@@ -35,6 +35,9 @@ impl Cx<'_, '_> {
         out: &mut Vec<Item>,
     ) -> (f32, f32) {
         let n = m.nodes.len();
+        if n == 0 {
+            return (0.0, 0.0);
+        }
         let mut children = vec![Vec::new(); n];
         let mut depth = vec![0usize; n];
         for (i, node) in m.nodes.iter().enumerate() {
@@ -165,11 +168,11 @@ impl Cx<'_, '_> {
     }
 }
 
-/// 把以 `i` 为根的子树放在 `near`（左侧时为右边缘，右侧时为左边缘）外侧、上边缘为 `top` 的
-/// 一段里，节点在子树的高度范围内垂直居中。
+/// 把以 `root` 为根的子树放在 `near`（左侧时为右边缘，右侧时为左边缘）外侧、上边缘为 `top` 的
+/// 一段里，节点在子树的高度范围内垂直居中。使用显式栈避免深层导图递归爆栈。
 #[allow(clippy::too_many_arguments)]
 fn place(
-    i: usize,
+    root: usize,
     near: f32,
     top: f32,
     left: bool,
@@ -179,23 +182,26 @@ fn place(
     depth: &[usize],
     spots: &mut [Spot],
 ) {
-    let (w, h) = spots[i].size;
-    let x = if left {
-        near - s * LEVEL_GAP - w
-    } else {
-        near + s * LEVEL_GAP
-    };
-    spots[i].at = (x, top + (extent[i] - h) / 2.0);
-    spots[i].left = left;
-    let kids = &children[i];
-    let gap = if depth[i] == 0 { s } else { s * 0.5 };
-    let stacked =
-        kids.iter().map(|&c| extent[c]).sum::<f32>() + gap * kids.len().saturating_sub(1) as f32;
-    let mut y = top + (extent[i] - stacked) / 2.0;
-    let outer = if left { x } else { x + w };
-    for &c in kids {
-        place(c, outer, y, left, s, children, extent, depth, spots);
-        y += extent[c] + gap;
+    let mut stack = vec![(root, near, top)];
+    while let Some((i, near, top)) = stack.pop() {
+        let (w, h) = spots[i].size;
+        let x = if left {
+            near - s * LEVEL_GAP - w
+        } else {
+            near + s * LEVEL_GAP
+        };
+        spots[i].at = (x, top + (extent[i] - h) / 2.0);
+        spots[i].left = left;
+        let kids = &children[i];
+        let gap = if depth[i] == 0 { s } else { s * 0.5 };
+        let stacked = kids.iter().map(|&c| extent[c]).sum::<f32>()
+            + gap * kids.len().saturating_sub(1) as f32;
+        let mut y = top + (extent[i] - stacked) / 2.0;
+        let outer = if left { x } else { x + w };
+        for &c in kids {
+            stack.push((c, outer, y));
+            y += extent[c] + gap;
+        }
     }
 }
 

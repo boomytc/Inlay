@@ -12,6 +12,8 @@ pub const VS16: char = '\u{fe0f}';
 pub const ZWJ: char = '\u{200d}';
 /// 键帽：与前面的数字、`#`、`*` 合成按键的图形。
 pub const KEYCAP: char = '\u{20e3}';
+/// 向前查找 emoji 序列起点时的字符数上限（个）：Unicode 推荐序列最长 10 个码点，取 16 留有余量。
+pub const SEQUENCE_LOOKBACK: usize = 16;
 
 /// 默认按 emoji 显示的字符所在的码点范围（含两端），按码点从小到大排列。
 ///

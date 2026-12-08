@@ -16,18 +16,13 @@ use super::words;
 use super::{Cx, Flow, Item, Para, Span, TextSlice};
 use crate::ImageSlot;
 
-/// 行内文字拆出的一个单位（一个字、图片、行内代码两边的留白）。
-/// 查找 emoji 序列的起点时向前看的字符数上限（个）：Unicode 推荐的 emoji 序列最长 10 个
-/// 字符（带肤色的多人组合），取 16 留有余量。
-const SEQUENCE_LOOKBACK: usize = 16;
-
 /// 字符 `c` 接在 `atoms` 末尾的若干字符之后组成 emoji 序列时，返回序列第一个字符在 `atoms`
 /// 中的下标；只看样式 `run` 相同的连续字符，取最长的一个序列。
 fn sequence_start(atoms: &[Atom], c: char, run: usize) -> Option<usize> {
     let tail: Vec<char> = atoms
         .iter()
         .rev()
-        .take(SEQUENCE_LOOKBACK)
+        .take(inlay_emoji::SEQUENCE_LOOKBACK)
         .map_while(|a| match a.kind {
             AtomKind::Char(p) if a.run == run => Some(p),
             _ => None,

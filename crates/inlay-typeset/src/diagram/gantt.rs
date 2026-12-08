@@ -42,7 +42,7 @@ impl Cx<'_, '_> {
             .map(|t| t.end)
             .max()
             .unwrap_or(0)
-            .max(t0 + HOUR);
+            .max(t0.saturating_add(HOUR));
         let sections: Vec<_> = g
             .sections
             .iter()
@@ -51,7 +51,8 @@ impl Cx<'_, '_> {
         let side = sections.iter().map(|l| l.w).fold(0.0, f32::max);
         let left = if side > 0.0 { side + s * 1.6 } else { 0.0 };
         let width = s * AXIS_WIDTH;
-        let x_of = |t: i64| left + (t - t0) as f32 / (t1 - t0) as f32 * width;
+        let span_secs = (i128::from(t1) - i128::from(t0)).max(1) as f32;
+        let x_of = |t: i64| left + (i128::from(t) - i128::from(t0)) as f32 / span_secs * width;
         let mut top = 0.0;
         if let Some(title) = &g.title {
             let t = self.styled_label(title, s * 1.1, look.text, s * 40.0, true);
@@ -102,9 +103,15 @@ impl Cx<'_, '_> {
             grid.push(Stroke::Line(x, top, x, bottom + s * 0.3));
             let label = self.label(&format_time(t, &format), s * 0.75, look.soft_text, s * 10.0);
             self.put_label(&label, x, bottom + s * 0.5 + label.h / 2.0, out);
-            t = next_tick(t, step);
+            let next = next_tick(t, step);
+            if next <= t {
+                break;
+            }
+            t = next;
         }
-        out.push(Item::path(grid, 1.0, look.group_border));
+        if !grid.is_empty() {
+            out.push(Item::path(grid, 1.0, look.group_border));
+        }
         out.push(Item::path(
             vec![Stroke::Line(left, bottom, left + width, bottom)],
             1.0,
@@ -117,7 +124,8 @@ impl Cx<'_, '_> {
             let name = self.label(&task.name, s * 0.85, look.text, s * 20.0);
             let (fill, border) = colors(task, look);
             if task.milestone {
-                let x = x_of((task.start + task.end) / 2);
+                let mid = ((i128::from(task.start) + i128::from(task.end)) / 2) as i64;
+                let x = x_of(mid);
                 let d = bar * 0.45;
                 out.push(Item::polygon(
                     vec![(x, cy - d), (x + d, cy), (x, cy + d), (x - d, cy)],
@@ -164,7 +172,7 @@ impl Cx<'_, '_> {
             Step::Months(6),
             Step::Months(12),
         ];
-        let span = (t1 - t0) as f32;
+        let span = (i128::from(t1) - i128::from(t0)).max(1) as f32;
         for step in candidates {
             let format = g.axis.as_deref().unwrap_or(default_format(step));
             let sample = self.label(&format_time(t0, format), s * 0.75, look.soft_text, s * 10.0);
@@ -194,16 +202,19 @@ fn first_tick(t: i64, step: Step) -> i64 {
     match step {
         Step::Seconds(n) if n >= 7 * DAY => {
             // 1970-01-01 是周四，往后 4 天是周一。
-            let monday = 4 * DAY;
-            (t - monday).div_euclid(n) * n
-                + monday
-                + if (t - monday).rem_euclid(n) == 0 {
-                    0
-                } else {
-                    n
-                }
+            let monday = i128::from(4 * DAY);
+            let n = i128::from(n);
+            let rel = i128::from(t) - monday;
+            let aligned =
+                rel.div_euclid(n) * n + monday + if rel.rem_euclid(n) == 0 { 0 } else { n };
+            aligned.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
         }
-        Step::Seconds(n) => t.div_euclid(n) * n + if t.rem_euclid(n) == 0 { 0 } else { n },
+        Step::Seconds(n) => {
+            let n = i128::from(n);
+            let t = i128::from(t);
+            let aligned = t.div_euclid(n) * n + if t.rem_euclid(n) == 0 { 0 } else { n };
+            aligned.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+        }
         Step::Months(n) => {
             let first = month_start(t, 0);
             let first = if first < t { month_start(t, 1) } else { first };
@@ -217,7 +228,7 @@ fn first_tick(t: i64, step: Step) -> i64 {
 /// `t` 之后的下一个刻度。
 fn next_tick(t: i64, step: Step) -> i64 {
     match step {
-        Step::Seconds(n) => t + n,
+        Step::Seconds(n) => t.saturating_add(n),
         Step::Months(n) => month_start(t, n),
     }
 }

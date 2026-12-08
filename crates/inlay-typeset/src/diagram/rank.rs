@@ -309,8 +309,10 @@ pub(crate) fn layout(
         })
         .collect();
     // 2. 分层：最长路径；只有出边的节点再往下挪，挨着它连到的节点。
+    let mut dag_out: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
     let mut indegree = vec![0usize; n];
-    for &(_, _, b, _) in &dag {
+    for &(_, a, b, len) in &dag {
+        dag_out[a].push((b, len));
         indegree[b] += 1;
     }
     let mut order: Vec<usize> = (0..n).filter(|&v| indegree[v] == 0).collect();
@@ -318,30 +320,26 @@ pub(crate) fn layout(
     let mut left = indegree.clone();
     while i < order.len() {
         let v = order[i];
-        for &(_, a, b, _) in &dag {
-            if a == v {
-                left[b] -= 1;
-                if left[b] == 0 {
-                    order.push(b);
-                }
+        for &(b, _) in &dag_out[v] {
+            left[b] -= 1;
+            if left[b] == 0 {
+                order.push(b);
             }
         }
         i += 1;
     }
     let mut rank = vec![0usize; n];
     for &v in &order {
-        for &(_, a, b, len) in &dag {
-            if a == v {
-                rank[b] = rank[b].max(rank[v] + len);
-            }
+        let rv = rank[v];
+        for &(b, len) in &dag_out[v] {
+            rank[b] = rank[b].max(rv + len);
         }
     }
     for &v in order.iter().rev() {
         if indegree[v] == 0 {
-            let lowest = dag
+            let lowest = dag_out[v]
                 .iter()
-                .filter(|e| e.1 == v)
-                .map(|&(_, _, b, len)| rank[b].saturating_sub(len))
+                .map(|&(b, len)| rank[b].saturating_sub(len))
                 .min();
             if let Some(lowest) = lowest {
                 rank[v] = rank[v].max(lowest);
@@ -485,6 +483,7 @@ pub(crate) fn layout(
     let mut best = layers.clone();
     let mut best_crossings = crossings(&layers, &vs, &pos);
     // 24 轮排序（往下、往上交替）：再多交叉数不再下降。
+    let mut key = vec![0f32; vs.len()];
     for round in 0..24 {
         let downward = round % 2 == 0;
         let range: Vec<usize> = if downward {
@@ -493,7 +492,7 @@ pub(crate) fn layout(
             (0..ranks.saturating_sub(1)).rev().collect()
         };
         for r in range {
-            let mut key = pos.clone();
+            key.copy_from_slice(&pos);
             for &v in &layers[r] {
                 let near = if downward { &vs[v].up } else { &vs[v].down };
                 if !near.is_empty() && !vs[v].border() {
@@ -589,18 +588,20 @@ pub(crate) fn layout(
                         }
                         _ => {}
                     }
-                    let mut near: Vec<usize> = Vec::new();
+                    let (mut sum, mut count) = (0.0f32, 0usize);
                     if downward || both {
-                        near.extend(&vs[v].up);
+                        for &u in &vs[v].up {
+                            sum += x[u];
+                        }
+                        count += vs[v].up.len();
                     }
                     if !downward || both {
-                        near.extend(&vs[v].down);
+                        for &u in &vs[v].down {
+                            sum += x[u];
+                        }
+                        count += vs[v].down.len();
                     }
-                    if near.is_empty() {
-                        x[v]
-                    } else {
-                        near.iter().map(|&u| x[u]).sum::<f32>() / near.len() as f32
-                    }
+                    if count == 0 { x[v] } else { sum / count as f32 }
                 })
                 .collect();
             let m = layer.len();
@@ -844,8 +845,7 @@ fn transpose(layers: &mut [Vec<usize>], pos: &mut [f32], vs: &[Vertex], explore:
                 let (left, right) = (&layer[a.clone()], &layer[b.clone()]);
                 let (now, swapped) = (block_cost(left, right, pos), block_cost(right, left, pos));
                 if swapped < now || (explore && swapped == now && swapped > 0) {
-                    let moved: Vec<usize> = right.iter().chain(left).copied().collect();
-                    layer.splice(a.start..b.end, moved);
+                    layer[a.start..b.end].rotate_left(a.len());
                     for k in a.start..b.end {
                         pos[layer[k]] = k as f32;
                     }
@@ -888,20 +888,39 @@ fn next_pair(
     None
 }
 
-/// 相邻两层之间连线的交叉数（不算边框点之间的线）。
+/// 相邻两层之间连线的交叉数（不算边框点之间的线），使用树状数组在 O(E log V) 内精确统计。
 fn crossings(layers: &[Vec<usize>], vs: &[Vertex], pos: &[f32]) -> usize {
     let mut total = 0;
-    for layer in layers {
-        let segments: Vec<(f32, f32)> = layer
-            .iter()
-            .filter(|&&v| !vs[v].border())
-            .flat_map(|&v| vs[v].down.iter().map(move |&w| (pos[v], pos[w])))
-            .collect();
-        for (i, a) in segments.iter().enumerate() {
-            for b in &segments[i + 1..] {
-                if (a.0 - b.0) * (a.1 - b.1) < 0.0 {
-                    total += 1;
+    let mut bit: Vec<usize> = Vec::new();
+    for (r, layer) in layers.iter().enumerate() {
+        let next_len = layers.get(r + 1).map_or(0, Vec::len);
+        if next_len == 0 {
+            continue;
+        }
+        bit.clear();
+        bit.resize(next_len + 1, 0);
+        let mut inserted = 0usize;
+        for &v in layer {
+            if vs[v].border() || vs[v].down.is_empty() {
+                continue;
+            }
+            // 同源边（`pos[v]` 相等）不计交叉，因此先查询本顶点全部出边，再统一插入树状数组。
+            for &w in &vs[v].down {
+                let mut i = (pos[w] as usize + 1).min(next_len);
+                let mut le = 0usize;
+                while i > 0 {
+                    le += bit[i];
+                    i &= i - 1;
                 }
+                total += inserted - le;
+            }
+            for &w in &vs[v].down {
+                let mut i = (pos[w] as usize + 1).min(next_len);
+                while i <= next_len {
+                    bit[i] += 1;
+                    i += i & i.wrapping_neg();
+                }
+                inserted += 1;
             }
         }
     }

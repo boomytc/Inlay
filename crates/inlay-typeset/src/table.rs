@@ -26,7 +26,7 @@ impl Cx<'_, '_> {
             .max()
             .unwrap_or(0)
             .max(aligns.len());
-        if cols == 0 {
+        if cols == 0 || rows.is_empty() {
             return Flow {
                 height: 0.0,
                 first_baseline: None,
@@ -205,7 +205,14 @@ impl Cx<'_, '_> {
         // 空单元格的原文位置与解析结果一致（左侧 `|` 之后一个空格处），光标进出时不跳动。
         let (start, content) = match cell_content(segment, caret) {
             Some(shown) => (range.start + shown.start, &segment[shown]),
-            None => ((range.start + 1).min(range.end), ""),
+            None => (
+                if segment.starts_with(' ') {
+                    range.start + 1
+                } else {
+                    range.start
+                },
+                "",
+            ),
         };
         let cell = (!content.is_empty()).then(|| {
             let caret = raw.caret.saturating_sub(start).min(content.len());

@@ -491,12 +491,16 @@ impl Cx<'_, '_> {
                     break;
                 };
                 let at = &mut placed[i].1;
+                let prev = *at;
                 if across {
                     let side = if dx < 0.0 { -1.0 } else { 1.0 };
                     at.0 = (at.0 + side * ox).clamp(hw, (size.0 - hw).max(hw));
                 } else {
                     let side = if dy < 0.0 { -1.0 } else { 1.0 };
                     at.1 = (at.1 + side * oy).clamp(hh, (size.1 - hh).max(hh));
+                }
+                if (at.0 - prev.0).abs() < 1e-4 && (at.1 - prev.1).abs() < 1e-4 {
+                    break;
                 }
             }
         }
@@ -1246,21 +1250,37 @@ pub(crate) fn arrow_head(
 
 /// 虚线：沿折线画 `on` 长、空 `off` 长（都是逻辑像素）。
 pub(crate) fn dashed(points: &[(f32, f32)], on: f32, off: f32) -> Vec<Stroke> {
+    if !on.is_finite() || !off.is_finite() || on <= 0.0 || off < 0.0 {
+        return Vec::new();
+    }
     let mut out = Vec::new();
+    if off == 0.0 {
+        for w in points.windows(2) {
+            out.push(Stroke::Line(w[0].0, w[0].1, w[1].0, w[1].1));
+        }
+        return out;
+    }
     let mut drawing = true;
     let mut left = on;
     for w in points.windows(2) {
         let (a, b) = (w[0], w[1]);
         let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+        if !len.is_finite() || len <= 0.0 {
+            continue;
+        }
         let mut at = 0.0;
         while at < len {
             let step = left.min(len - at);
+            let next = at + step;
+            if next <= at {
+                break;
+            }
             if drawing {
                 let p = |t: f32| (a.0 + (b.0 - a.0) * t / len, a.1 + (b.1 - a.1) * t / len);
-                let (p0, p1) = (p(at), p(at + step));
+                let (p0, p1) = (p(at), p(next));
                 out.push(Stroke::Line(p0.0, p0.1, p1.0, p1.1));
             }
-            at += step;
+            at = next;
             left -= step;
             if left <= 1e-3 {
                 drawing = !drawing;

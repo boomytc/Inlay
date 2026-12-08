@@ -121,20 +121,13 @@ const TABLE_RADIUS: f32 = 6.0;
 /// 返回沿 `rect` 内侧描一圈、圆角半径为 `radius` 的外框的线段和圆弧：线宽 1 时恰好落在 `rect` 的
 /// 最外一圈像素上。
 fn rounded_frame(rect: Rect, radius: f32) -> Vec<Stroke> {
-    use std::f32::consts::{FRAC_PI_2, PI};
-    let (l, t) = (rect.x + 0.5, rect.y + 0.5);
-    let (r, b) = (rect.right() - 0.5, rect.bottom() - 0.5);
-    let k = radius.min((r - l) / 2.0).min((b - t) / 2.0).max(0.0);
-    vec![
-        Stroke::Line(l + k, t, r - k, t),
-        Stroke::Line(r, t + k, r, b - k),
-        Stroke::Line(r - k, b, l + k, b),
-        Stroke::Line(l, b - k, l, t + k),
-        Stroke::Arc(l + k, t + k, k, -PI, -FRAC_PI_2),
-        Stroke::Arc(r - k, t + k, k, -FRAC_PI_2, 0.0),
-        Stroke::Arc(r - k, b - k, k, 0.0, FRAC_PI_2),
-        Stroke::Arc(l + k, b - k, k, FRAC_PI_2, PI),
-    ]
+    let inset = Rect::new(
+        rect.x + 0.5,
+        rect.y + 0.5,
+        (rect.w - 1.0).max(0.0),
+        (rect.h - 1.0).max(0.0),
+    );
+    Stroke::rounded_rect(inset, radius).to_vec()
 }
 
 /// 表格文字与正文字号之比：表格比正文小一级。
@@ -374,9 +367,8 @@ impl Span {
                 pos = at + d as usize;
                 next += 1;
             }
-            // 第一个字的位置就是 `at`，不超过 `source`，所以这里的 `k` 至少是 1。
             if pos > source {
-                return Some(k - 1);
+                return Some(k.saturating_sub(1));
             }
             pos += c.len_utf8();
         }
@@ -525,7 +517,9 @@ impl Item {
     pub fn path(strokes: Vec<Stroke>, width: f32, color: Color) -> Item {
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
         let mut grow = |x: f32, y: f32, r: f32| {
-            (x0, y0, x1, y1) = (x0.min(x - r), y0.min(y - r), x1.max(x + r), y1.max(y + r));
+            if x.is_finite() && y.is_finite() && r.is_finite() {
+                (x0, y0, x1, y1) = (x0.min(x - r), y0.min(y - r), x1.max(x + r), y1.max(y + r));
+            }
         };
         for &stroke in &strokes {
             match stroke {
@@ -538,9 +532,23 @@ impl Item {
                 _ => {}
             }
         }
+        let width = if width.is_finite() && width >= 0.0 {
+            width
+        } else {
+            0.0
+        };
         let half = width / 2.0;
+        let rect = if x0 <= x1
+            && y0 <= y1
+            && (x1 - x0 + width).is_finite()
+            && (y1 - y0 + width).is_finite()
+        {
+            Rect::new(x0 - half, y0 - half, x1 - x0 + width, y1 - y0 + width)
+        } else {
+            Rect::new(0.0, 0.0, 0.0, 0.0)
+        };
         Item::Path {
-            rect: Rect::new(x0 - half, y0 - half, x1 - x0 + width, y1 - y0 + width),
+            rect,
             strokes: strokes.into(),
             width,
             color,
@@ -551,10 +559,17 @@ impl Item {
     pub fn polygon(points: Vec<(f32, f32)>, color: Color) -> Item {
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
         for &(x, y) in &points {
-            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            if x.is_finite() && y.is_finite() {
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            }
         }
+        let rect = if x0 <= x1 && y0 <= y1 && (x1 - x0).is_finite() && (y1 - y0).is_finite() {
+            Rect::new(x0, y0, x1 - x0, y1 - y0)
+        } else {
+            Rect::new(0.0, 0.0, 0.0, 0.0)
+        };
         Item::Polygon {
-            rect: Rect::new(x0, y0, x1 - x0, y1 - y0),
+            rect,
             points: points.into(),
             color,
         }

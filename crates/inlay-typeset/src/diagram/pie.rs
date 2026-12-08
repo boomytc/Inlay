@@ -14,7 +14,20 @@ use super::{Look, bounds, ellipse, palette};
 impl Cx<'_, '_> {
     /// 排饼图，返回宽高。
     pub(crate) fn pie(&mut self, pie: &Pie, s: f32, look: Look, out: &mut Vec<Item>) -> (f32, f32) {
-        let total: f64 = pie.slices.iter().map(|(_, v)| v.max(0.0)).sum();
+        // 先按最大有限正值缩放再求和，避免极大数相加溢出为无穷大或被 NaN/Inf 污染。
+        let scale: f64 = pie
+            .slices
+            .iter()
+            .filter_map(|(_, v)| (v.is_finite() && *v > 0.0).then_some(*v))
+            .fold(0.0, f64::max);
+        let total: f64 = if scale > 0.0 {
+            pie.slices
+                .iter()
+                .filter_map(|(_, v)| (v.is_finite() && *v > 0.0).then_some(*v / scale))
+                .sum()
+        } else {
+            0.0
+        };
         let mut top = 0.0;
         // 饼的半径（逻辑像素）：字号的 7 倍，加上图例后仍能排进正文宽度。
         let r = s * 7.0;
@@ -32,7 +45,12 @@ impl Cx<'_, '_> {
             if total <= 0.0 {
                 break;
             }
-            let share = (value.max(0.0) / total) as f32;
+            let normalized = if value.is_finite() && *value > 0.0 {
+                *value / scale
+            } else {
+                0.0
+            };
+            let share = (normalized / total) as f32;
             let sweep = share * TAU;
             let color = palette(k);
             // 多边形要凸：每块切成不超过四分之一圈的小扇形。

@@ -53,7 +53,7 @@ impl Cx<'_, '_> {
         let head = if across {
             widest + s * 1.5
         } else {
-            names[0].h + s * 2.0
+            names.first().map_or(0.0, |l| l.h) + s * 2.0
         };
         let n = g.commits.len();
         let along = |k: usize| {

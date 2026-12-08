@@ -556,3 +556,179 @@ fn split_text_ends_where_it_was_measured() {
         assert!(pieces > 2, "{markdown}");
     }
 }
+
+/// 检查所有排版产物的几何坐标均有限（无 `NaN` 或 `±inf`）。
+fn assert_all_items_finite(laid: &[(Out, f32)], context: &str) {
+    let check_rect = |rect: Rect, label: &str| {
+        assert!(
+            rect.x.is_finite() && rect.y.is_finite() && rect.w.is_finite() && rect.h.is_finite(),
+            "{context}: {label}={rect:?}"
+        );
+    };
+    for (out, height) in laid {
+        assert!(
+            height.is_finite() && *height >= 0.0,
+            "{context}: height={height}"
+        );
+        for item in &out.items {
+            match item {
+                Item::Text { x, baseline, .. } => {
+                    assert!(x.is_finite() && baseline.is_finite(), "{context}: Text");
+                }
+                Item::Fill { rect, .. }
+                | Item::Corners { rect, .. }
+                | Item::Image { rect, .. }
+                | Item::Link { rect, .. }
+                | Item::Spot { rect, .. }
+                | Item::Check { rect, .. }
+                | Item::Code { rect, .. }
+                | Item::Table { rect, .. }
+                | Item::Path { rect, .. }
+                | Item::Polygon { rect, .. } => check_rect(*rect, "rect"),
+            }
+        }
+    }
+}
+
+/// 属性测试与边界回归：覆盖 `Memo::paste` 偏移、`Item::path/polygon`、`Pie` 极大/非有限值、
+/// `Table` 空表/全角空白、`Math` 空对齐、深层 `Mindmap`、`Gantt` 极端日期与 `Span` 零跳跃。
+#[test]
+fn prop_typeset_adversarial_inputs_never_panic_or_produce_non_finite_rects() {
+    // 1. 回归：`Item::path` 与 `Item::polygon` 对空或非有限输入返回有限零矩形，而非 `(f32::MAX, -inf)`。
+    for item in [
+        Item::path(Vec::new(), 1.0, TEXT),
+        Item::path(vec![Stroke::Line(f32::NAN, 0.0, 1.0, 1.0)], 1.0, TEXT),
+        Item::polygon(Vec::new(), TEXT),
+        Item::polygon(vec![(f32::INFINITY, 0.0), (1.0, f32::NAN)], TEXT),
+    ] {
+        match item {
+            Item::Path { rect, .. } | Item::Polygon { rect, .. } => {
+                assert!(rect.x.is_finite() && rect.y.is_finite());
+                assert!(rect.w.is_finite() && rect.h.is_finite());
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    // 2. 回归：`Span::char_at_source` 遇到 `(0, d)` 跳跃时不发生下溢 panic。
+    let span = Span {
+        start: 0,
+        source: Some(10),
+        advances: vec![8.0, 8.0].into(),
+        jumps: Some(vec![(0, 3)].into()),
+    };
+    assert_eq!(span.char_at_source("ab", 10), Some(0));
+    assert_eq!(span.char_at_source("ab", 13), Some(0));
+    assert_eq!(span.char_at_source("ab", 14), Some(1));
+
+    // 3. 回归：`Memo::paste` 必须平移 `Item::Spot`（行内数学）与 `Item::Check` 的源偏移。
+    {
+        let mut renderer = Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff)).unwrap();
+        let mut memo = Memo::default();
+        let toggled = HashSet::new();
+        let images = HashMap::new();
+        let run_doc = |renderer: &mut Renderer, memo: &mut Memo, md: &str| {
+            let parsed = inlay_preview::markdown::parse(md);
+            let mut out_blocks = Vec::new();
+            renderer.draw(|frame| {
+                let accent = Color::hex(0x3574f0);
+                let mut cx = Cx {
+                    frame,
+                    base: 16.0,
+                    prose: FontKind::Ui,
+                    token: &|_| TOKEN,
+                    surface: Color::hex(0xffffff),
+                    accent,
+                    colors: Colors::new(TEXT, Color::hex(0x808080), accent, false),
+                    dark: false,
+                    images: &images,
+                    image_path: &|_| None,
+                    wanted: Vec::new(),
+                    memo,
+                    toggled: &toggled,
+                    text: String::new(),
+                    chars: 0,
+                    raw: None,
+                    cell: None,
+                    preedit: false,
+                    line_numbers: false,
+                    tall: f32::INFINITY,
+                    repeat: 0,
+                    toggles: HashMap::new(),
+                    bleed: (0.0, 0.0),
+                };
+                let env = Env {
+                    color: TEXT,
+                    depth: 0,
+                };
+                for block in &parsed.blocks {
+                    let mut out = Out::default();
+                    let flow = cx.block(block, 0.0, 0.0, 600.0, env, &mut out);
+                    out_blocks.push((out, flow.height));
+                }
+            });
+            out_blocks
+        };
+
+        let md1 = "prefix\n\ninline $x+1$ math\n";
+        let md2 = "longer prefix here\n\ninline $x+1$ math\n";
+        let _ = run_doc(&mut renderer, &mut memo, md1);
+        let cached = run_doc(&mut renderer, &mut memo, md2);
+        let mut fresh_memo = Memo::default();
+        let fresh = run_doc(&mut renderer, &mut fresh_memo, md2);
+
+        let spots = |blocks: &[(Out, f32)]| -> Vec<(usize, u32)> {
+            blocks
+                .iter()
+                .flat_map(|(o, _)| o.items.iter())
+                .filter_map(|item| match item {
+                    Item::Spot { at, .. } => Some(*at),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            spots(&cached),
+            spots(&fresh),
+            "Memo::paste 必须同步平移 Item::Spot 源偏移"
+        );
+        assert!(!spots(&cached).is_empty());
+    }
+
+    // 4. 回归：各类病态 Markdown / Math / Mermaid 输入不得 panic、无限循环或产出非有限坐标。
+    let mut deep_mindmap = String::from("```mermaid\nmindmap\n  root\n");
+    for i in 1..400 {
+        for _ in 0..(i + 1) {
+            deep_mindmap.push_str("  ");
+        }
+        deep_mindmap.push_str(&format!("n{i}\n"));
+    }
+    deep_mindmap.push_str("```\n");
+
+    let cases: Vec<(&str, String)> = vec![
+        (
+            "pie_overflow_and_non_finite",
+            "```mermaid\npie\n  \"A\" : 1e308\n  \"B\" : 1e308\n  \"C\" : inf\n  \"D\" : NaN\n```\n"
+                .into(),
+        ),
+        ("table_multibyte_empty_cell", "| A | B |\n|---|---|\n|　|x|\n".into()),
+        ("math_empty_align", "$$\\begin{array}{} a & b \\end{array}$$\n".into()),
+        ("math_big_delim", "$$\\Bigg( x \\Bigg)$$\n".into()),
+        ("empty_git_graph", "```mermaid\ngitGraph\n```\n".into()),
+        ("empty_mindmap", "```mermaid\nmindmap\n```\n".into()),
+        ("deep_mindmap", deep_mindmap),
+        (
+            "dashed_flowchart",
+            "```mermaid\nflowchart LR\n  A -.-> B\n  B -. label .-> C\n```\n".into(),
+        ),
+        (
+            "gantt_extreme",
+            "```mermaid\ngantt\n  dateFormat YYYY-MM-DD\n  section S\n  T1 : 0001-01-01, 9999d\n```\n"
+                .into(),
+        ),
+    ];
+    for (name, md) in &cases {
+        let laid = lay(md, 600.0);
+        assert_all_items_finite(&laid, name);
+    }
+}

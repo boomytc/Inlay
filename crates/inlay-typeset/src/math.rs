@@ -171,7 +171,8 @@ impl Math<'_, '_, '_> {
                 Laid::new(out, Class::Ord)
             }
             Node::Big(delim, level, class) => {
-                let target = self.size(env.level) * [1.2, 1.8, 2.4, 3.0][*level as usize - 1];
+                let idx = (*level as usize).saturating_sub(1).min(3);
+                let target = self.size(env.level) * [1.2, 1.8, 2.4, 3.0][idx];
                 Laid::new(self.delimiter(delim, target, env), *class)
             }
             Node::Accent(accent, body) => self.accent(*accent, body, env),
@@ -902,7 +903,10 @@ impl Math<'_, '_, '_> {
         };
         let align = |j: usize| {
             if aligned {
-                grid.align[j % grid.align.len().max(1)]
+                grid.align
+                    .get(j % grid.align.len().max(1))
+                    .copied()
+                    .unwrap_or('c')
             } else {
                 grid.align
                     .get(j)

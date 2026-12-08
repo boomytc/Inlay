@@ -240,27 +240,49 @@ pub(super) fn square_routes(
         lines[k] = Some(points);
     }
     // 同一个空隙里的横线段依次取第一条不冲突的轨道：横向不重叠，或者有一端在同一列。
+    // 按空隙分组且各组内按左端升序扫描，仅保留仍在横向重叠窗口内的活跃区间，消除 O(J^3) 全局回扫。
     let same = |a: f32, b: f32| (a - b).abs() < 0.5;
     let left = |j: &Jog| j.columns.0.min(j.columns.1);
     let right = |j: &Jog| j.columns.0.max(j.columns.1);
-    let mut order: Vec<usize> = (0..jogs.len()).collect();
-    order.sort_by(|&a, &b| left(&jogs[a]).total_cmp(&left(&jogs[b])));
-    for (i, &j) in order.iter().enumerate() {
-        let fits = |track: usize| {
-            order[..i].iter().all(|&o| {
-                let (a, b) = (&jogs[o], &jogs[j]);
-                let apart = a.gap != b.gap
-                    || a.track != track
-                    || right(a) + s * 0.4 < left(b)
-                    || right(b) + s * 0.4 < left(a);
-                apart || same(a.columns.0, b.columns.0) || same(a.columns.1, b.columns.1)
-            })
-        };
-        jogs[j].track = (0..).find(|&t| fits(t)).unwrap_or(0);
+    let mut by_gap: Vec<Vec<usize>> = vec![Vec::new(); plan.rows.len()];
+    for (idx, jog) in jogs.iter().enumerate() {
+        by_gap[jog.gap].push(idx);
     }
     let mut used = vec![0usize; plan.rows.len()];
-    for jog in &jogs {
-        used[jog.gap] = used[jog.gap].max(jog.track + 1);
+    let margin = s * 0.4;
+    for (gap, group) in by_gap.iter_mut().enumerate() {
+        if group.is_empty() {
+            continue;
+        }
+        group.sort_by(|&a, &b| left(&jogs[a]).total_cmp(&left(&jogs[b])));
+        // 每条轨道只保存右端尚未过期（`right + margin >= cur_left`）的 `(right, col0, col1)`。
+        let mut tracks: Vec<Vec<(f32, f32, f32)>> = Vec::new();
+        for &j in group.iter() {
+            let cur_left = left(&jogs[j]);
+            let cur_right = right(&jogs[j]);
+            let (c0, c1) = jogs[j].columns;
+            let mut chosen = None;
+            for (t, active) in tracks.iter_mut().enumerate() {
+                active.retain(|&(ar, _, _)| ar + margin >= cur_left);
+                if active
+                    .iter()
+                    .all(|&(_, ac0, ac1)| same(ac0, c0) || same(ac1, c1))
+                {
+                    active.push((cur_right, c0, c1));
+                    chosen = Some(t);
+                    break;
+                }
+            }
+            let track = match chosen {
+                Some(t) => t,
+                None => {
+                    tracks.push(vec![(cur_right, c0, c1)]);
+                    tracks.len() - 1
+                }
+            };
+            jogs[j].track = track;
+        }
+        used[gap] = tracks.len();
     }
     // 轨道与上下两层之间各留一段直线，相邻两条轨道相隔 [`PITCH`]；空隙不够高时报告还需要增加的
     // 高度。
@@ -275,20 +297,35 @@ pub(super) fn square_routes(
         let needed = lead * 2.0 + (used[jog.gap] - 1) as f32 * pitch;
         room[jog.gap] = room[jog.gap].max(needed - (jog.band.1 - jog.band.0));
     }
-    let mut added = vec![0usize; flow.edges.len()];
+    // 按连线收集每条横线段插入的拐点，单趟前向构造新点列（O(k) 而非反复 `splice` 的 O(k^2)）。
+    type JogInsert = (usize, Point, Point);
+    let mut edge_jogs: Vec<Vec<JogInsert>> = vec![Vec::new(); flow.edges.len()];
     for jog in &jogs {
         // 各轨道在留出两段直线之后的范围内均匀排开；范围不足时都在空隙的正中。
         let inner = (jog.band.1 - jog.band.0 - lead * 2.0).max(0.0);
         let middle = (jog.band.0 + jog.band.1) / 2.0;
         let slot = (jog.track as f32 + 0.5) / used[jog.gap] as f32 - 0.5;
         let along = middle + inner * slot;
-        let Some(points) = lines[jog.edge].as_mut() else {
+        edge_jogs[jog.edge].push((jog.at, (jog.columns.0, along), (jog.columns.1, along)));
+    }
+    for (edge_idx, inserts) in edge_jogs.into_iter().enumerate() {
+        if inserts.is_empty() {
+            continue;
+        }
+        let Some(points) = lines[edge_idx].as_mut() else {
             continue;
         };
-        // 每条横线段在原来的两点之间加两个拐点；同一条连线上前面的段已加入的拐点使下标后移。
-        let at = jog.at + 1 + added[jog.edge];
-        points.splice(at..at, [(jog.columns.0, along), (jog.columns.1, along)]);
-        added[jog.edge] += 2;
+        let mut rebuilt = Vec::with_capacity(points.len() + inserts.len() * 2);
+        let mut next_ins = 0usize;
+        for (i, &pt) in points.iter().enumerate() {
+            rebuilt.push(pt);
+            while next_ins < inserts.len() && inserts[next_ins].0 == i {
+                rebuilt.push(inserts[next_ins].1);
+                rebuilt.push(inserts[next_ins].2);
+                next_ins += 1;
+            }
+        }
+        *points = rebuilt;
     }
     let radius = s * RADIUS;
     let squared = (lines.into_iter().zip(labels))

@@ -1055,6 +1055,7 @@ fn pie(args: &str, lines: &[&str]) -> Pie {
         }
         if let Some((name, value)) = line.rsplit_once(':')
             && let Ok(value) = value.trim().parse::<f64>()
+            && value.is_finite()
             && value >= 0.0
         {
             pie.slices.push((label(name), value));
