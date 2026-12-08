@@ -1,0 +1,9 @@
+#!/usr/bin/env sh
+# Starts inlay from a shell. WSL finds this script through the Windows Path; inlay receives the
+# distribution so that absolute paths given here resolve inside it. --launcher lets inlay.exe start its
+# window in the background, so the command returns instead of waiting for inlay to exit.
+dir="$(dirname "$(dirname "$(realpath "$0")")")"
+if [ -n "$WSL_DISTRO_NAME" ]; then
+    exec "$dir/inlay.exe" --launcher --wsl "$WSL_DISTRO_NAME" "$@"
+fi
+exec "$dir/inlay.exe" --launcher "$@"

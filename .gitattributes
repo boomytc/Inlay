@@ -1,0 +1,2 @@
+# shell 集成脚本由 Linux、WSL 和远端主机上的 shell 读取：总以 LF 检出，Windows 上同样如此。
+crates/inlay-pty/shell/* text eol=lf

@@ -1,0 +1,13 @@
+# Dolphin service menu, installed to /usr/share/kio/servicemenus. Applies to a selected folder and to
+# the empty space of the folder being viewed.
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;
+Actions=openInInlay;
+X-KDE-Priority=TopLevel
+
+[Desktop Action openInInlay]
+Name=Open in Inlay
+Name[zh_CN]=在 Inlay 中打开
+Icon=inlay
+Exec=inlay %F

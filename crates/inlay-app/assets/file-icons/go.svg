@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Inlay go document</title>
+  <defs>
+    <linearGradient id="band" x1="48" y1="190" x2="208" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2F8CFC"/><stop offset="1" stop-color="#0A4FF0"/>
+    </linearGradient>
+    <clipPath id="page"><path d="M62 12h102l44 44v174a14 14 0 0 1-14 14H62a14 14 0 0 1-14-14V26a14 14 0 0 1 14-14z"/></clipPath>
+  </defs>
+  <path d="M62 12h102l44 44v174a14 14 0 0 1-14 14H62a14 14 0 0 1-14-14V26a14 14 0 0 1 14-14z" fill="#FFFFFF"/>
+  <g clip-path="url(#page)"><rect x="48" y="190" width="160" height="54" fill="url(#band)"/></g>
+  <path d="M164 12v30a14 14 0 0 0 14 14h30z" fill="#E6EAF0"/>
+  <path d="M62 13.5h101.4l43.1 43.1V230a12.500 12.500 0 0 1-12.500 12.500H62A12.500 12.500 0 0 1 49.500 230V26A12.500 12.500 0 0 1 62 13.500zM164 13.500V42a14 14 0 0 0 14 14h28.500" fill="none" stroke="#B4BAC5" stroke-width="3" stroke-linejoin="round"/>
+  <text x="128" y="133" font-size="70" fill="#1C7F99" font-family="Inter, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="700" text-anchor="middle">GO</text>
+</svg>

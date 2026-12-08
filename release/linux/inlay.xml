@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Inlay's project file type, installed to /usr/share/mime/packages so that file managers open
+     .inlay-project files with Inlay (inlay.desktop lists the type) and show its document icon,
+     installed as hicolor/scalable/mimetypes/application-x-inlay-project.svg. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-inlay-project">
+    <comment>Inlay project</comment>
+    <comment xml:lang="zh_CN">Inlay 项目</comment>
+    <sub-class-of type="application/json"/>
+    <icon name="application-x-inlay-project"/>
+    <glob pattern="*.inlay-project"/>
+  </mime-type>
+</mime-info>

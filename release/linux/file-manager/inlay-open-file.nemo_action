@@ -1,0 +1,10 @@
+# Nemo action, installed to /usr/share/nemo/actions. Text files only, as in inlay-open-file.desktop.
+[Nemo Action]
+Name=Open with Inlay
+Name[zh_CN]=通过 Inlay 打开
+Comment=Open the selected files in Inlay
+Comment[zh_CN]=在 Inlay 中打开所选文件
+Exec=inlay %F
+Icon-Name=inlay
+Selection=notnone
+Mimetypes=text/plain;

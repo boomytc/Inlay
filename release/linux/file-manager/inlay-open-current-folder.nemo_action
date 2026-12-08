@@ -1,0 +1,11 @@
+# Nemo action, installed to /usr/share/nemo/actions. Applies to the empty space of the folder being
+# viewed; %P is that folder.
+[Nemo Action]
+Name=Open in Inlay
+Name[zh_CN]=在 Inlay 中打开
+Comment=Open this folder in Inlay
+Comment[zh_CN]=在 Inlay 中打开当前文件夹
+Exec=inlay %P
+Icon-Name=inlay
+Selection=none
+Extensions=any;

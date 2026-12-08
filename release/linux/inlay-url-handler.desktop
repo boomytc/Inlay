@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Inlay
+Comment=Open inlay:// links in Inlay
+Exec=inlay %u
+Icon=inlay
+Type=Application
+NoDisplay=true
+Terminal=false
+MimeType=x-scheme-handler/inlay;

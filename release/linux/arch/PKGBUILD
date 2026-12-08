@@ -1,0 +1,27 @@
+pkgname=inlay
+pkgver=${INLAY_ARCH_VERSION:?INLAY_ARCH_VERSION is required}
+pkgrel=1
+pkgdesc='A lighter, faster desktop code editor'
+arch=('x86_64' 'aarch64')
+url='https://inlay.si'
+license=('GPL-3.0-or-later')
+depends=('glibc>=2.28' 'libgcc' 'fontconfig' 'ttf-font' 'libxkbcommon'
+         'libxkbcommon-x11' 'libx11' 'libxcb' 'libxcursor' 'libxi' 'libxrandr' 'wayland')
+options=('!strip' '!debug')
+
+package() {
+  install -Dm755 "$startdir/inlay" "$pkgdir/usr/bin/inlay"
+  install -Dm755 "$startdir/inlay-pty" "$pkgdir/usr/bin/inlay-pty"
+  install -Dm644 "$startdir/inlay.desktop" "$pkgdir/usr/share/applications/inlay.desktop"
+  # Opens inlay:// links; hidden from application menus.
+  install -Dm644 "$startdir/inlay-url-handler.desktop" "$pkgdir/usr/share/applications/inlay-url-handler.desktop"
+  install -Dm644 "$startdir/inlay.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/inlay.png"
+  # The .inlay-project type; the shared-mime-info hook updates the database.
+  install -Dm644 "$startdir/inlay.xml" "$pkgdir/usr/share/mime/packages/inlay.xml"
+  install -Dm644 "$startdir/project.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/mimetypes/application-x-inlay-project.svg"
+  # Context menus of the Dolphin and Nemo file managers.
+  install -Dm644 "$startdir/inlay-open-file.desktop" "$startdir/inlay-open-folder.desktop" \
+    -t "$pkgdir/usr/share/kio/servicemenus"
+  install -Dm644 "$startdir"/inlay-open-*.nemo_action -t "$pkgdir/usr/share/nemo/actions"
+}
