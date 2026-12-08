@@ -3,7 +3,8 @@
 use unic_langid::LanguageIdentifier;
 
 /// 一种界面语言，每种语言对应 `locales/` 下的一个目录。
-// TODO: 新增语言时同步修改 `COUNT`、`ALL`、`tag` 和 `native_name`；常量与变体的一致性由测试保证。
+///
+/// 新增语言时须同步更新 `COUNT`、`ALL`、`tag` 和 `native_name`；常量与变体的一致性由单元测试保证。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Locale {
     /// 简体中文。

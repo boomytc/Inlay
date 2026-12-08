@@ -7,7 +7,6 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
-use std::path::Path;
 
 use pulldown_cmark::{Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Tag, TagEnd};
 
@@ -20,15 +19,6 @@ pub const IMAGE_MARK: char = '\u{FFFC}';
 /// `>` 会导致栈溢出、进程中止。超过上限的引用、列表、`<details>` 结束时不再嵌套一层，其中的块
 /// 直接放进外层容器，文字仍然显示。依据 Markdown 解析器 markdown-it 的 `maxNesting` 默认值。
 const MAX_NESTING: usize = 100;
-
-/// 是否为 Markdown 文件（按扩展名判断）。
-pub fn is_markdown(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        ["md", "markdown", "mdown", "mkd", "mkdn"]
-            .iter()
-            .any(|m| e.eq_ignore_ascii_case(m))
-    })
-}
 
 /// 一个叶子块（见 [`Markdown::leaves`]）。
 #[derive(Debug, Clone, PartialEq, Eq)]

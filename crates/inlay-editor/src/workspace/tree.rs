@@ -713,28 +713,7 @@ impl Workspace {
     /// 名称无效或越出工作区时返回 `InvalidInput`，已存在时返回 `AlreadyExists`，创建失败时
     /// 返回对应的 `std::io::Error`。
     pub fn create(&mut self, dir: &Path, name: &str, kind: EntryKind) -> io::Result<PathBuf> {
-        self.create_entry(dir, name, kind, &[])
-    }
-
-    /// 在 `dir` 中新建内容为 `contents` 的文件，其余与 [`Workspace::create`] 相同（粘贴文本、
-    /// 图片为新文件时使用）。
-    ///
-    /// # Errors
-    ///
-    /// 与 [`Workspace::create`] 相同；写入失败时删除写了一半的文件。
-    pub fn create_file(&mut self, dir: &Path, name: &str, contents: &[u8]) -> io::Result<PathBuf> {
-        self.create_entry(dir, name, EntryKind::File, contents)
-    }
-
-    /// 新建文件（内容为 `contents`）或目录，见 [`Workspace::create`]。
-    fn create_entry(
-        &mut self,
-        dir: &Path,
-        name: &str,
-        kind: EntryKind,
-        contents: &[u8],
-    ) -> io::Result<PathBuf> {
-        let path = create_at(self.folder_or_root(dir), dir, name, kind, contents)?;
+        let path = create_at(self.folder_or_root(dir), dir, name, kind, &[])?;
         self.created(&path);
         Ok(path)
     }

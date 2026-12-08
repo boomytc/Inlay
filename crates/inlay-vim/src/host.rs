@@ -95,20 +95,6 @@ pub enum Message {
     Char(char),
 }
 
-impl Message {
-    /// 是否为出错的提示：回放按键时遇到即中止。
-    pub fn is_error(&self) -> bool {
-        !matches!(
-            self,
-            Self::Substituted { .. }
-                | Self::Matched { .. }
-                | Self::LineDelta(_)
-                | Self::Option(_)
-                | Self::Char(_)
-        )
-    }
-}
-
 /// 由宿主保存的选项，供 `:set` 读写。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostOption {

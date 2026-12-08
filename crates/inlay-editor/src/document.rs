@@ -1295,13 +1295,6 @@ impl Document {
         self.follow_unicode_escapes();
     }
 
-    /// 为文档选择窗口注册的词法定义。
-    pub fn choose_runtime_language(&mut self, registry: &inlay_syntax::LanguageRegistry, id: &str) {
-        let highlighter = registry.highlighter(id);
-        self.choose_language(highlighter.language());
-        self.highlighter = highlighter;
-    }
-
     /// 返回经 [`Document::choose_language`] 指定的语言；语言按文件名识别时返回 `None`。
     pub fn chosen_language(&self) -> Option<&'static inlay_syntax::Language> {
         self.language_chosen.then(|| self.highlighter.language())

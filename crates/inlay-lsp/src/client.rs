@@ -232,11 +232,6 @@ impl Client {
         String::from_utf8_lossy(&bytes).into_owned()
     }
 
-    /// 返回已启动的服务器进程号，供后台采样使用。
-    pub fn process_id(&self) -> Option<u32> {
-        lock(&self.shared.state).pid
-    }
-
     /// 排入文档打开通知。应在收到就绪事件后调用。
     pub fn did_open(&self, uri: String, language: String, version: i32, text: Rope) {
         let _ = self.send.send(Input::Open {

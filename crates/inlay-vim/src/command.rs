@@ -619,8 +619,6 @@ pub enum Arg {
 pub enum Support {
     /// 已实现，且有录制用例核对。
     Supported,
-    /// 在兼容目标之内，尚未实现；输入后提示不支持。
-    Planned,
     /// 不支持：输入后提示不支持，不执行任何操作。
     Unsupported,
 }

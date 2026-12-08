@@ -29,11 +29,6 @@ impl Host {
     pub fn is_windows(self) -> bool {
         matches!(self, Self::Windows(_))
     }
-
-    /// 登录 shell 是否为 POSIX shell：Unix 主机，或在 Windows 主机上用 Git Bash 等登录。
-    pub fn posix_shell(self) -> bool {
-        matches!(self, Self::Unix | Self::Windows(Shell::Posix))
-    }
 }
 
 /// 返回 `target` 上的系统和登录 shell；没有登记连接时返回 `None`。不等待网络，可以在界面线程
