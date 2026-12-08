@@ -672,6 +672,10 @@ impl Document {
         } else {
             units.iter().rev().collect()
         };
+        // 多光标批量修改期间暂缓逐光标重建内联提示索引与重断换行，循环结束后统一执行一次。
+        if let Some(lsp) = self.lsp.as_deref_mut() {
+            lsp.inlays.set_deferred(true);
+        }
         for unit in order {
             let members = unit.members.clone();
             let selections = &current.selections;
@@ -710,6 +714,19 @@ impl Document {
             current.apply(members, command, &transaction);
             changes.extend(transaction.changes);
         }
+        if let Some(lsp) = self.lsp.as_deref_mut() {
+            lsp.inlays.set_deferred(false);
+        }
+        // 触发一次 `Tracked::drop`，在存在过期内联提示时统一重建索引并仅重断有提示的连续行段。
+        drop(Tracked {
+            text: &mut self.text,
+            folds: &mut self.folds,
+            bookmarks: &mut self.bookmarks,
+            whole: &mut self.whole,
+            marks: &mut self.marks,
+            parked: &mut self.parked,
+            lsp: &mut self.lsp,
+        });
 
         // 只移动了光标而没有改动文本的修改（例如跳过已有的右括号）不记入撤销栈。
         changes.retain(|c| c.removed != c.inserted);

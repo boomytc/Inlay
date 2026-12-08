@@ -182,3 +182,221 @@ fn joined_empty_matches_use_document_offsets_without_duplicates() {
         ]
     );
 }
+
+/// 属性测试：整块预筛选（`block_find`）绝不漏掉单行匹配，涵盖环视锚点与内联标志重置。
+#[test]
+fn prop_block_find_never_misses_line_matches() {
+    let patterns = [
+        r"^(?=a)a",
+        r"a$(?<!b)",
+        r"^(?=foo)foo$",
+        r"(?-m)^foo",
+        r"(?-R)foo$",
+        r"(?i-m)^bar",
+        r"(?<=x)(?-m:^y)",
+        r"(?i)(?<!x)foo(?=y)",
+        r"^(\w+)\1$",
+    ];
+    let mut seed = 0xdead_beef_1234_5678_u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let tokens = ["a", "ba", "foo", "bar", "fooy", "xfooy", "aa", "中", "xy"];
+    let eols = ["\n", "\r\n", "\r"];
+
+    for pattern in patterns {
+        let options = Options {
+            case_sensitive: true,
+            whole_word: false,
+            regex: true,
+        };
+        let matcher = Matcher::new(pattern, options).unwrap();
+        for _ in 0..40 {
+            let line_count = 2 + (next() as usize % 8);
+            let mut text = String::new();
+            let mut lines = Vec::with_capacity(line_count);
+            for i in 0..line_count {
+                let line = tokens[(next() as usize) % tokens.len()];
+                lines.push(line);
+                text.push_str(line);
+                if i + 1 < line_count {
+                    text.push_str(eols[(next() as usize) % eols.len()]);
+                }
+            }
+            if !matcher.has_block() {
+                continue;
+            }
+            // 只要某一行有单行匹配，整块预筛选就必须在该行或之前报告候选。
+            let mut expected_lines = Vec::new();
+            for (idx, line) in lines.iter().enumerate() {
+                let mut found = false;
+                let _ = matcher.find_all(line, |_, _| {
+                    found = true;
+                    ControlFlow::Break(())
+                });
+                if found {
+                    expected_lines.push(idx);
+                }
+            }
+            let mut block_hits = Vec::new();
+            let bytes = text.as_bytes();
+            let mut pos = 0;
+            let mut line_no = 0;
+            while let Some(mut at) = matcher.block_find(&text, pos) {
+                if at > pos && bytes.get(at) == Some(&b'\n') && bytes[at - 1] == b'\r' {
+                    at -= 1;
+                }
+                let start =
+                    memchr::memrchr2(b'\n', b'\r', &bytes[pos..at]).map_or(pos, |i| pos + i + 1);
+                let end = memchr::memchr2(b'\n', b'\r', &bytes[start..])
+                    .map_or(bytes.len(), |i| start + i);
+                let crlf = bytes[end..].starts_with(b"\r\n");
+                // 计算 `pos..start` 之间的换行数。
+                let mut breaks = 0;
+                let mut k = pos;
+                while k < start {
+                    match bytes[k] {
+                        b'\n' => {
+                            breaks += 1;
+                            k += 1;
+                        }
+                        b'\r' => {
+                            breaks += 1;
+                            k += 1 + usize::from(k + 1 < start && bytes[k + 1] == b'\n');
+                        }
+                        _ => k += 1,
+                    }
+                }
+                line_no += breaks;
+                let mut matched = false;
+                let _ = matcher.find_all(&text[start..end], |_, _| {
+                    matched = true;
+                    ControlFlow::Break(())
+                });
+                if matched {
+                    block_hits.push(line_no);
+                }
+                line_no += 1;
+                let next_pos = end + 1 + usize::from(crlf);
+                if next_pos > bytes.len() {
+                    break;
+                }
+                pos = next_pos;
+            }
+            assert_eq!(
+                block_hits, expected_lines,
+                "整块预筛选漏匹配: pattern={pattern:?}, text={text:?}"
+            );
+        }
+    }
+}
+
+/// 属性测试：`visible_len` 在任意截断上限与 CRLF 边界下均保证合法 UTF-8 边界且不遗留行尾 `\r`。
+#[test]
+fn prop_visible_len_utf8_and_crlf_boundary() {
+    use crate::file::visible_len;
+
+    // 显式回归：行内容加 `\r` 恰好等于 `cap` 且以 `\n` 结尾时，必须剥离 `\r`。
+    assert_eq!(visible_len(b"abc\r", true, 4), 3);
+    assert_eq!(
+        visible_len("新行\u{957f}".as_bytes()[..7].as_ref(), false, 7),
+        6
+    );
+
+    let mut seed = 0xfeed_face_0102_0304_u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let units = ["a", "é", "中", "😀", "\r"];
+    for _ in 0..300 {
+        let n = 1 + (next() as usize % 8);
+        let mut s = String::new();
+        for _ in 0..n {
+            s.push_str(units[(next() as usize) % units.len()]);
+        }
+        let ended = next() % 2 == 0;
+        let cap = (next() as usize) % (s.len() + 3);
+        let bytes = s.as_bytes();
+        let vis = visible_len(bytes, ended, cap);
+        assert!(
+            vis <= cap.min(bytes.len()),
+            "s={s:?} ended={ended} cap={cap}"
+        );
+        assert!(
+            s.is_char_boundary(vis),
+            "切开 UTF-8 字符: s={s:?} vis={vis}"
+        );
+        if ended && bytes.last() == Some(&b'\r') && bytes.len() <= cap {
+            assert_eq!(vis, bytes.len() - 1, "未剥离 CRLF 行尾 \\r");
+        }
+    }
+}
+
+/// 属性测试：ASCII 大小写无关 SIMD 匹配器与正则 `(?i)`（含 `ſ`/`K` Unicode 折叠）完全一致。
+#[test]
+fn prop_ascii_caseless_matches_unicode_regex_equivalently() {
+    let queries = ["zqxjwv", "let", "Fn", "struct", "Key", "s", "k", "a_1"];
+    let haystacks = [
+        "hello LET world\nfn main() {}\nStruct S\nkey=1\n",
+        "prefix \u{017f}truct middle \u{212a}ey end\n",
+        "中文 Let 混合 ZQXJWV 结尾\r\n\u{017f} \u{212a}\n",
+        "short",
+    ];
+    for q in queries {
+        let fast = Matcher::new(
+            q,
+            Options {
+                case_sensitive: false,
+                whole_word: false,
+                regex: false,
+            },
+        )
+        .unwrap();
+        let oracle = Matcher::new(
+            &regex::escape(q),
+            Options {
+                case_sensitive: false,
+                whole_word: false,
+                regex: true,
+            },
+        )
+        .unwrap();
+        for text in haystacks {
+            for line in text.lines() {
+                let mut a = Vec::new();
+                let mut b = Vec::new();
+                let _ = fast.find_all(line, |s, e| {
+                    a.push((s, e));
+                    ControlFlow::Continue(())
+                });
+                let _ = oracle.find_all(line, |s, e| {
+                    b.push((s, e));
+                    ControlFlow::Continue(())
+                });
+                assert_eq!(a, b, "q={q:?}, line={line:?}");
+            }
+            if fast.has_byte_block() {
+                let any_line = text.lines().any(|l| {
+                    let mut hit = false;
+                    let _ = oracle.find_all(l, |_, _| {
+                        hit = true;
+                        ControlFlow::Break(())
+                    });
+                    hit
+                });
+                if any_line {
+                    assert!(
+                        fast.block_find_bytes(text.as_bytes(), 0).is_some(),
+                        "字节块预筛漏检: q={q:?}, text={text:?}"
+                    );
+                }
+            }
+        }
+    }
+}

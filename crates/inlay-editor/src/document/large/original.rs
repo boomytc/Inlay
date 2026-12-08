@@ -295,6 +295,27 @@ impl Original {
         (at.byte, at.char)
     }
 
+    /// 返回原文件中行首字节偏移 `byte` 对应的（行号，字符偏移）。
+    pub(super) fn line_at_byte(&self, byte: u64) -> (u64, u64) {
+        let byte = byte.min(self.len);
+        let mut at = self.checkpoint_by(|c| c.byte <= byte);
+        if at.byte == byte {
+            return (at.line, at.char);
+        }
+        let mut buf = [0u8; PROBE];
+        while at.byte < byte {
+            let want = ((byte - at.byte) as usize).min(buf.len());
+            let chunk = self.read_aligned(at.byte, &mut buf[..want]);
+            if chunk.is_empty() {
+                break;
+            }
+            at.line += memchr::memchr_iter(b'\n', chunk).count() as u64;
+            at.char += char_count(chunk);
+            at.byte += chunk.len() as u64;
+        }
+        (at.line, at.char)
+    }
+
     /// 返回第 `char` 个字符的（字节偏移，所在行号）；`char` 超出时取末尾。
     pub(super) fn locate_char(&self, char: u64) -> (u64, u64) {
         let char = char.min(self.chars);

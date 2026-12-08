@@ -248,6 +248,274 @@ impl LargeText {
         }
     }
 
+    /// 从第 `from` 行起只把可能命中的行交给 `f`：先用 `matcher` 在 512 KiB 大块字节上 SIMD 预筛，
+    /// 无命中块既不逐行校验 UTF-8、也不统计换行数和字符数，仅在真正命中或时间片暂停时按检查点
+    /// O(log N) 解析行号与字符偏移。
+    ///
+    /// 仅当文本全部为合法 UTF-8、无超长行且 `matcher.has_block()` 且不能匹配空串时启用；否则调用方
+    /// 退回逐行 [`Lines::visit_lines`]。`on_block` 在每个数据块边界传入当前行号，返回 `Break` 时暂停
+    /// 并返回该行号。
+    pub(crate) fn visit_matching_lines(
+        &self,
+        from: usize,
+        matcher: &inlay_search::Matcher,
+        mut on_block: impl FnMut() -> ControlFlow<()>,
+        mut f: impl FnMut(usize, usize, &str) -> ControlFlow<()>,
+    ) -> Option<usize> {
+        const BLOCK_CHUNK: usize = 512 << 10;
+        const BLOCK_FIRST: usize = 64 << 10;
+
+        if from >= self.line_count() {
+            return None;
+        }
+        let (loc, init_start) = self.locate_line(from);
+        let mut line = Some(from);
+        let mut start = Some(init_start as usize);
+        // 当 `line` 暂未统计（跳过了无匹配的原文块）时，记录当前未结行起点的原文位置 `(片段下标, 原文偏移)`。
+        let mut origin: Option<(usize, u64)> = None;
+        let mut carry: Vec<u8> = Vec::new();
+        let mut buf: Vec<u8> = Vec::new();
+        let byte_block = matcher.has_byte_block();
+
+        let resolve = |line: &mut Option<usize>,
+                       start: &mut Option<usize>,
+                       origin: Option<(usize, u64)>|
+         -> (usize, usize) {
+            if let Some(l) = *line {
+                let s = start.unwrap_or_else(|| self.line_start(l));
+                *start = Some(s);
+                return (l, s);
+            }
+            let (pi, file_byte) = origin.expect("跳过原文块必记录原文起点");
+            let p = &self.pieces[pi];
+            let (orig_line, orig_char) = self.original.line_at_byte(file_byte);
+            let l = (self.lines_before[pi] + (orig_line - p.orig_line)) as usize;
+            let s = (self.chars_before[pi] + (orig_char - p.orig_char)) as usize;
+            *line = Some(l);
+            *start = Some(s);
+            (l, s)
+        };
+
+        let match_in = |bytes: &[u8], text: Option<&str>, pos: usize| -> Option<usize> {
+            if byte_block {
+                matcher.block_find_bytes(bytes, pos)
+            } else {
+                matcher.block_find(text?, pos)
+            }
+        };
+
+        let mut size = BLOCK_FIRST;
+        for (pi, p) in self.pieces.iter().enumerate().skip(loc.piece) {
+            let mut offset = if pi == loc.piece { loc.offset } else { 0 };
+            // 跨进非原文片段前先结清延迟的 `line`（新增缓冲一般很小）。
+            if !matches!(p.source, Source::Original) && line.is_none() {
+                resolve(&mut line, &mut start, origin);
+            }
+            loop {
+                let mut chunk: &[u8] = match p.source {
+                    Source::Added => {
+                        if offset >= p.bytes {
+                            break;
+                        }
+                        let slice = &self.added_bytes(p)[offset as usize..];
+                        offset = p.bytes;
+                        slice
+                    }
+                    Source::Original => {
+                        if offset >= p.bytes {
+                            break;
+                        }
+                        let want = ((p.bytes - offset) as usize).min(size);
+                        if buf.len() < want {
+                            buf.resize(want, 0);
+                        }
+                        let read = self
+                            .original
+                            .read_aligned(p.start + offset, &mut buf[..want]);
+                        if read.is_empty() {
+                            break;
+                        }
+                        size = (size * 2).min(BLOCK_CHUNK);
+                        read
+                    }
+                };
+                let chunk_orig_start = if matches!(p.source, Source::Original) {
+                    let s = p.start + offset;
+                    offset += chunk.len() as u64;
+                    Some(s)
+                } else {
+                    None
+                };
+
+                // 先探测时间片是否耗尽，仅在即将暂停时才从检查点精确解析行号。
+                if on_block().is_break() {
+                    let (l, _) = resolve(&mut line, &mut start, origin);
+                    return Some(l);
+                }
+
+                let mut chunk_rel = 0u64;
+                // 1. 先拼完上一块末尾遗留的半行。
+                if !carry.is_empty() {
+                    let Some(first_nl) = memchr::memchr(b'\n', chunk) else {
+                        carry.extend_from_slice(chunk);
+                        continue;
+                    };
+                    carry.extend_from_slice(&chunk[..first_nl]);
+                    let visible = carry.strip_suffix(b"\r").unwrap_or(&carry);
+                    if let Ok(text) = std::str::from_utf8(visible)
+                        && match_in(visible, Some(text), 0).is_some()
+                    {
+                        let (l, line_start) = resolve(&mut line, &mut start, origin);
+                        if f(l, line_start, text).is_break() {
+                            return Some(l);
+                        }
+                        line = Some(l + 1);
+                        start = Some(line_start + count_valid(&carry) as usize + 1);
+                    } else if let Some(l) = line {
+                        line = Some(l + 1);
+                        start = start.map(|s| s + count_valid(&carry) as usize + 1);
+                    } else if let Some(base) = chunk_orig_start {
+                        origin = Some((pi, base + first_nl as u64 + 1));
+                    }
+                    carry.clear();
+                    chunk_rel = first_nl as u64 + 1;
+                    chunk = &chunk[first_nl + 1..];
+                    if chunk.is_empty() {
+                        continue;
+                    }
+                }
+
+                // 2. 整块完整行（到最后一个 `\n` 为止）做 SIMD 预筛。
+                let Some(last_nl) = memchr::memrchr(b'\n', chunk) else {
+                    if line.is_none()
+                        && let Some(base) = chunk_orig_start
+                    {
+                        origin = Some((pi, base + chunk_rel));
+                    }
+                    carry.extend_from_slice(chunk);
+                    continue;
+                };
+                let block = &chunk[..=last_nl];
+                let tail = &chunk[last_nl + 1..];
+                let block_str = (!byte_block)
+                    .then(|| std::str::from_utf8(block).ok())
+                    .flatten();
+
+                // 零命中极速分支：整个 512 KiB 原文块不含候选时，连 `\n` 计数也一并跳过。
+                let first_hit = if byte_block || block_str.is_some() {
+                    match_in(block, block_str, 0)
+                } else {
+                    Some(0)
+                };
+                if first_hit.is_none() {
+                    if let Some(base) = chunk_orig_start {
+                        line = None;
+                        start = None;
+                        origin = Some((pi, base + chunk_rel + last_nl as u64 + 1));
+                    } else if let Some(l) = line {
+                        line = Some(l + memchr::memchr_iter(b'\n', block).count());
+                        start = None;
+                    }
+                    carry.extend_from_slice(tail);
+                    continue;
+                }
+
+                // 块内存在候选：必要时从检查点解析本块起点的精确 `(line, start)`，再只访问命中行。
+                if line.is_none() {
+                    let block_orig = chunk_orig_start.map(|base| (pi, base + chunk_rel));
+                    resolve(&mut line, &mut start, block_orig.or(origin));
+                }
+                let mut cur_line = line.unwrap();
+                let mut cur_start = start;
+                let mut counted_to = 0usize;
+                if byte_block || block_str.is_some() {
+                    let mut hit_opt = first_hit;
+                    while let Some(hit) = hit_opt {
+                        let line_begin = memchr::memrchr(b'\n', &block[counted_to..hit])
+                            .map_or(counted_to, |p| counted_to + p + 1);
+                        let line_end = hit + memchr::memchr(b'\n', &block[hit..]).unwrap();
+                        let gap_bytes = line_begin - counted_to;
+                        if gap_bytes > 0 {
+                            cur_line +=
+                                memchr::memchr_iter(b'\n', &block[counted_to..line_begin]).count();
+                            if gap_bytes <= 4096
+                                && let Some(s) = cur_start
+                            {
+                                cur_start =
+                                    Some(s + count_valid(&block[counted_to..line_begin]) as usize);
+                            } else {
+                                cur_start = None;
+                            }
+                        }
+                        let raw = &block[line_begin..line_end];
+                        let visible = raw.strip_suffix(b"\r").unwrap_or(raw);
+                        if let Ok(text) = std::str::from_utf8(visible) {
+                            let line_start = cur_start.unwrap_or_else(|| self.line_start(cur_line));
+                            if f(cur_line, line_start, text).is_break() {
+                                return Some(cur_line);
+                            }
+                            cur_start = Some(
+                                line_start + count_valid(&block[line_begin..=line_end]) as usize,
+                            );
+                        } else {
+                            cur_start = None;
+                        }
+                        cur_line += 1;
+                        counted_to = line_end + 1;
+                        hit_opt = match_in(block, block_str, counted_to);
+                    }
+                    if counted_to < block.len() {
+                        if let Some(base) = chunk_orig_start {
+                            line = None;
+                            start = None;
+                            origin = Some((pi, base + chunk_rel + last_nl as u64 + 1));
+                        } else {
+                            line = Some(
+                                cur_line + memchr::memchr_iter(b'\n', &block[counted_to..]).count(),
+                            );
+                            start = None;
+                        }
+                    } else {
+                        line = Some(cur_line);
+                        start = cur_start;
+                    }
+                } else {
+                    let mut at = 0;
+                    while let Some(i) = memchr::memchr(b'\n', &block[at..]).map(|i| at + i) {
+                        let raw = &block[at..i];
+                        let visible = raw.strip_suffix(b"\r").unwrap_or(raw);
+                        let decoded = String::from_utf8_lossy(visible);
+                        let line_start = self.line_start(cur_line);
+                        if f(cur_line, line_start, &decoded).is_break() {
+                            return Some(cur_line);
+                        }
+                        cur_line += 1;
+                        at = i + 1;
+                    }
+                    line = Some(cur_line);
+                    start = None;
+                }
+                carry.extend_from_slice(tail);
+            }
+        }
+
+        if !carry.is_empty()
+            && let Ok(text) = std::str::from_utf8(&carry)
+            && match_in(&carry, Some(text), 0).is_some()
+        {
+            let (l, line_start) = resolve(&mut line, &mut start, origin);
+            if f(l, line_start, text).is_break() {
+                return Some(l);
+            }
+        }
+        None
+    }
+
+    /// 是否支持按块 SIMD 预筛（无超长行且原文全部为合法 UTF-8）。
+    pub(crate) fn can_block_scan(&self) -> bool {
+        !self.has_overlong_lines() && self.original.utf8
+    }
+
     /// 用第 `line` 行的文字和字符数调用 `f`；该行不是最近读出的行时，先从磁盘读出、解码并缓存。
     fn with_line<R>(&self, line: usize, f: impl FnOnce(&str, usize) -> R) -> R {
         let mut last = self

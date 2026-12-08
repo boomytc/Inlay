@@ -446,4 +446,148 @@ fn wrapped_lines_move_by_screen_row_and_home_end_by_segment() {
     assert_eq!(d.selection.head, 0);
 }
 
+/// 属性测试：CR/LF/CRLF 拆分合并与批量 `replace_each` 下，`parked` 行增量与 `marks` 始终同步。
+#[test]
+fn prop_tracked_edits_keep_parked_and_marks_in_sync() {
+    use inlay_core::{Change, EditKind, Transaction};
+
+    use crate::panes::PaneId;
+
+    // 1. 显式回归：CRLF 合并（`\r` 后插入 `\n`）与拆分（删去 `\r\n` 中的 `\n`）以及纯 `\r` 插入，
+    //    `parked` 的滚动行号必须按真实行数变化量 `after - before` 移动，而非按 `\n` 计数估算。
+    {
+        let mut d = doc("a\rb\nc\nd\ne\nf\n");
+        let p1 = PaneId(1);
+        let p2 = PaneId(2);
+        d.show_in(p1, None);
+        d.copy_view(p1, p2);
+        d.scroll_line = 5.0;
+        d.show_in(p2, Some(p1)); // 原视图（scroll_line = 5.0）停泊到 `parked`。
+
+        // 在第 0 行末尾的 `\r` 之后插入 `\n`：合并成 `\r\n`，总行数不变（delta = 0）。
+        let before_lines = d.text().line_count();
+        let tx = Transaction::new(
+            vec![Change {
+                start: 2,
+                removed: String::new(),
+                inserted: "\n".into(),
+            }],
+            Selection::point(2),
+            Selection::point(3),
+            EditKind::Other,
+        );
+        d.apply(tx);
+        assert_eq!(d.text().line_count(), before_lines);
+
+        // 再在第一行开头插入一个纯 `\r`：总行数 +1（delta = +1）。
+        let tx2 = Transaction::new(
+            vec![Change {
+                start: 0,
+                removed: String::new(),
+                inserted: "\r".into(),
+            }],
+            Selection::point(0),
+            Selection::point(1),
+            EditKind::Other,
+        );
+        d.apply(tx2);
+        assert_eq!(d.text().line_count(), before_lines + 1);
+
+        // 切回 `p1`，其 `scroll_line` 应恰好为 `5.0 + 0 + 1 = 6.0`。
+        d.show_in(p1, Some(p2));
+        assert!(
+            (d.scroll_line - 6.0).abs() < 1e-6,
+            "parked scroll_line 应为 6.0，实际为 {}",
+            d.scroll_line
+        );
+    }
+
+    // 2. 显式回归：有 Vim 标记时，`replace_each` 批量编辑不得走跳过 `marks.edit` 的快路径。
+    {
+        let mut d = doc("alpha\nbeta\ngamma\ndelta\n");
+        let mark_pos = d.text().line_start(2); // "gamma" 开头
+        d.set_modal_mark('a', mark_pos);
+        // 用 `replace_each` 在第 0、1 行插入前缀（按降序应用）。
+        let mut tracked = Tracked {
+            text: &mut d.text,
+            folds: &mut d.folds,
+            bookmarks: &mut d.bookmarks,
+            whole: &mut d.whole,
+            marks: &mut d.marks,
+            parked: &mut d.parked,
+            lsp: &mut d.lsp,
+        };
+        let edits = [(6usize, 0usize, "XX"), (0usize, 0usize, "YYY")];
+        tracked.replace_each(&edits);
+        drop(tracked);
+        let moved = d.modal_mark('a').expect("标记 'a' 不应丢失");
+        assert_eq!(moved, mark_pos + 5, "批量编辑后标记应同步后移 5 个字符");
+    }
+
+    // 3. 随机属性测试：100 轮随机 CR/LF/CRLF 单处及批量编辑，核验 `parked` 滚动增量与 `marks` 不变量。
+    let mut seed = 0x517c_c1b7_2722_0a95_u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let tokens = ["x", "\n", "\r", "\r\n", "中", ""];
+    for _ in 0..100 {
+        let mut d = doc("l0\rl1\r\nl2\nl3\nl4\nl5\nl6\nl7\n");
+        let p1 = PaneId(1);
+        let p2 = PaneId(2);
+        d.show_in(p1, None);
+        d.copy_view(p1, p2);
+        let mut expected_scroll = 6.0_f64;
+        d.scroll_line = expected_scroll;
+        d.show_in(p2, Some(p1));
+
+        let mut expected_mark = d.text().line_start(6);
+        d.set_modal_mark('m', expected_mark);
+
+        for _ in 0..12 {
+            let len = d.text().end_pos();
+            let pos = (next() as usize) % (len.min(18) + 1);
+            let max_rem = (expected_mark.saturating_sub(pos)).min(3).min(len - pos);
+            let rem = if max_rem == 0 {
+                0
+            } else {
+                (next() as usize) % (max_rem + 1)
+            };
+            let ins = tokens[(next() as usize) % tokens.len()];
+            let first_line = d.text().line_of(pos);
+            let before_lines = d.text().line_count();
+            let removed = d.text().rope().unwrap().slice(pos..pos + rem).to_string();
+            let tx = Transaction::new(
+                vec![Change {
+                    start: pos,
+                    removed,
+                    inserted: ins.into(),
+                }],
+                Selection::point(pos),
+                Selection::point(pos),
+                EditKind::Other,
+            );
+            d.apply(tx);
+            let delta = d.text().line_count() as isize - before_lines as isize;
+            if (first_line as f64) < expected_scroll {
+                expected_scroll = (expected_scroll + delta as f64).max(first_line as f64);
+            }
+            let ins_chars = ins.chars().count();
+            if expected_mark >= pos + rem {
+                expected_mark = expected_mark - rem + ins_chars;
+            }
+            assert_eq!(d.modal_mark('m'), Some(expected_mark));
+        }
+        d.show_in(p1, Some(p2));
+        assert!(
+            (d.scroll_line - expected_scroll).abs() < 1e-6,
+            "随机编辑后 scroll_line 漂移: got={}, expected={}",
+            d.scroll_line,
+            expected_scroll
+        );
+    }
+}
+
 mod measure;

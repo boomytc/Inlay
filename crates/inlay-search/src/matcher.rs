@@ -105,17 +105,154 @@ pub struct Matcher {
     include_empty: bool,
     /// 是否跨行查找（见 `is_multiline`）：在整篇文本上匹配，不逐行匹配。
     multiline: bool,
-    /// 在多行文本块上预先查找候选位置的正则（见 [`Self::block_find`]）。
+    /// 在多行文本块上预先查找候选位置的预筛器（见 [`Self::block_find`]）。
     ///
     /// `^`、`$` 按行首、行尾匹配，换行识别 `\n`、`\r\n`、`\r`。查询含 `\A`、`\z`（无法放宽），
-    /// 或使用 `Kind::Literal`、跨行查找时为 `None`。查询用到环视、反向引用时，这里是
-    /// `relaxed` 放宽后的版本；调用方给出必含的文字时（见 [`Self::requiring`]），这里只找这段文字。
-    block: Option<Regex>,
+    /// 或使用 `Kind::Literal`、`Kind::AsciiCaseless`、跨行查找时为 `None`。查询用到环视、反向引用
+    /// 时，这里是 `relaxed` 放宽后的版本；调用方给出必含的文字时（见 [`Self::requiring`]），这里只找
+    /// 这段文字。
+    block: Option<Block>,
     /// 是否有匹配因回溯超出 `fancy-regex` 的上限而放弃：放弃的那一处之后，同一行（跨行查找时为
     /// 整篇文本）不再查找，结果不完整。
     ///
     /// 各副本共用（并行搜索的每个线程一个副本）；由 [`Self::take_gave_up`] 读出并清除。
     gave_up: Arc<AtomicBool>,
+}
+
+/// 整块预筛器：优先使用纯字节 SIMD（零 UTF-8 校验与正则状态机开销），复杂正则退回 `regex::Regex`。
+#[derive(Debug, Clone)]
+enum Block {
+    /// 不区分大小写的纯 ASCII 预筛器（即使含 `'s'`/`'k'` 也保证对 `ſ`/`K` 无漏检）。
+    AsciiCaseless(AsciiCaseless),
+    /// 通用多行正则预筛器。
+    Regex(Regex),
+}
+
+impl Block {
+    fn is_match(&self, text: &str) -> bool {
+        match self {
+            Block::AsciiCaseless(finder) => finder.find(text.as_bytes(), 0).is_some(),
+            Block::Regex(regex) => regex.is_match(text),
+        }
+    }
+}
+
+/// 不区分大小写的纯 ASCII 字面量 SIMD 查找器（基于最稀有字节的 `memchr2` 锚点）。
+///
+/// Unicode 简单大小写折叠表里仅有 `U+017F (ſ) -> s` 与 `U+212A (K) -> k` 两个非 ASCII 码点会折叠到
+/// ASCII 字母：
+/// - `has_sk == false` 时：与 `regex` Unicode `(?i)` 逐比特完全等价，可直接作为精确匹配器；
+/// - `has_sk == true` 时：锚点取非 `s`/`k` 字节，匹配到锚点且邻近出现非 ASCII 字节时保守放行给精确
+///   正则，保证整块预筛零漏检。
+#[derive(Debug, Clone)]
+struct AsciiCaseless {
+    needle: Arc<[u8]>,
+    anchor: usize,
+    lo: u8,
+    hi: u8,
+    has_sk: bool,
+}
+
+impl AsciiCaseless {
+    /// 构造精确匹配器：要求非空、纯 ASCII 且不含 `'s'`/`'S'`/`'k'`/`'K'`。
+    fn exact(query: &str) -> Option<Self> {
+        let finder = Self::prefilter(query)?;
+        (!finder.has_sk).then_some(finder)
+    }
+
+    /// 构造整块预筛器：要求非空、纯 ASCII 且至少包含一个非 `'s'`/`'S'`/`'k'`/`'K'` 的锚点字节。
+    fn prefilter(query: &str) -> Option<Self> {
+        if query.is_empty() || !query.is_ascii() {
+            return None;
+        }
+        let bytes = query.as_bytes();
+        let has_sk = bytes
+            .iter()
+            .any(|b| matches!(b.to_ascii_lowercase(), b's' | b'k'));
+        let anchor = bytes
+            .iter()
+            .enumerate()
+            .filter(|&(_, b)| !matches!(b.to_ascii_lowercase(), b's' | b'k'))
+            .min_by_key(|&(_, &b)| ascii_rarity(b))
+            .map(|(i, _)| i)?;
+        let b = bytes[anchor];
+        Some(Self {
+            needle: Arc::from(bytes),
+            anchor,
+            lo: b.to_ascii_lowercase(),
+            hi: b.to_ascii_uppercase(),
+            has_sk,
+        })
+    }
+
+    /// 在 `bytes[from..]` 中查找第一个匹配（或 `has_sk == true` 时的候选字节偏移）。
+    fn find(&self, bytes: &[u8], from: usize) -> Option<usize> {
+        let n = self.needle.len();
+        if !self.has_sk {
+            if from + n > bytes.len() {
+                return None;
+            }
+            let mut search = from + self.anchor;
+            let tail = n - 1 - self.anchor;
+            let limit = bytes.len() - tail;
+            while search < limit {
+                let rel = if self.lo == self.hi {
+                    memchr::memchr(self.lo, &bytes[search..limit])?
+                } else {
+                    memchr::memchr2(self.lo, self.hi, &bytes[search..limit])?
+                };
+                let hit = search + rel;
+                let start = hit - self.anchor;
+                if bytes[start..start + n].eq_ignore_ascii_case(&self.needle) {
+                    return Some(start);
+                }
+                search = hit + 1;
+            }
+            return None;
+        }
+        // 含 `s`/`k` 的预筛模式：`ſ`(2 字节)/`K`(3 字节) 可能比 ASCII 多占字节，因此只在整段范围内搜锚点。
+        let mut search = from;
+        let tail = n - 1 - self.anchor;
+        while search < bytes.len() {
+            let rel = if self.lo == self.hi {
+                memchr::memchr(self.lo, &bytes[search..])?
+            } else {
+                memchr::memchr2(self.lo, self.hi, &bytes[search..])?
+            };
+            let hit = search + rel;
+            if hit >= self.anchor && hit + 1 + tail <= bytes.len() {
+                let start = hit - self.anchor;
+                if start >= from && bytes[start..start + n].eq_ignore_ascii_case(&self.needle) {
+                    return Some(start);
+                }
+            }
+            // 若锚点邻域（每字节最多膨胀为 3 字节 UTF-8）内出现非 ASCII 字节，保守视为候选行。
+            let win_lo = hit.saturating_sub(self.anchor * 3).max(from);
+            let win_hi = (hit + 1 + tail * 3).min(bytes.len());
+            if bytes[win_lo..win_hi].iter().any(|&b| b >= 0x80) {
+                return Some(hit);
+            }
+            search = hit + 1;
+        }
+        None
+    }
+}
+
+/// 估算 ASCII 字节在源码与英文文本中的常见度（值越小越稀有，越适合作为 SIMD 锚点）。
+fn ascii_rarity(b: u8) -> u8 {
+    match b.to_ascii_lowercase() {
+        b'z' | b'q' => 1,
+        b'x' | b'j' => 2,
+        b'v' | b'w' | b'y' => 3,
+        b'b' | b'g' | b'f' | b'p' => 4,
+        b'm' | b'u' | b'c' | b'd' => 5,
+        b'l' | b'h' | b'r' | b'n' => 6,
+        b'i' | b'o' | b'a' | b't' => 7,
+        b'e' => 8,
+        b' ' => 12,
+        b'0'..=b'9' => 3,
+        _ => 2,
+    }
 }
 
 /// 查询的匹配方式。
@@ -125,7 +262,9 @@ enum Kind {
     ///
     /// 放在堆上：`x86_64` 上的查找器包含几种 SIMD 实现，有近 300 字节，比正则大得多。
     Literal(Box<Finder<'static>>),
-    /// 正则，以及不区分大小写的纯文本（转义后编译为正则）。
+    /// 不区分大小写且不含 `s`/`k` 的纯 ASCII 文本，按字节 SIMD 精确查找。
+    AsciiCaseless(AsciiCaseless),
+    /// 正则，以及其余不区分大小写的纯文本（转义后编译为正则）。
     ///
     /// 大小写按 Unicode 简单大小写折叠处理：Σ、σ、ς 视为同一字母，开尔文符号（U+212A）视为 `k`。
     /// 纯文本与正则的折叠规则相同。
@@ -310,6 +449,12 @@ impl Matcher {
         let mut block = None;
         let kind = if options.case_sensitive && !options.regex && !multiline {
             Kind::Literal(Box::new(Finder::new(query.as_bytes()).into_owned()))
+        } else if !options.case_sensitive
+            && !options.regex
+            && !multiline
+            && let Some(caseless) = AsciiCaseless::exact(query)
+        {
+            Kind::AsciiCaseless(caseless)
         } else {
             let escaped;
             let pattern = if options.regex {
@@ -322,19 +467,30 @@ impl Matcher {
             let regex = Pattern::new(pattern, !options.case_sensitive, multiline)?;
             let plain = match regex {
                 _ if !required.is_empty() => Some(Cow::Owned(regex::escape(required))),
-                Pattern::Plain(_) if !pattern.contains("\\A") && !pattern.contains("\\z") => {
-                    Some(Cow::Borrowed(pattern))
-                }
+                Pattern::Plain(_) if block_safe_pattern(pattern) => Some(Cow::Borrowed(pattern)),
                 Pattern::Plain(_) => None,
                 Pattern::Fancy(_) => relaxed(pattern).map(Cow::Owned),
             };
-            if !multiline && let Some(plain) = plain {
-                block = RegexBuilder::new(&plain)
-                    .case_insensitive(!options.case_sensitive)
-                    .multi_line(true)
-                    .crlf(true)
-                    .build()
-                    .ok();
+            if !multiline {
+                if !options.case_sensitive
+                    && !options.regex
+                    && let Some(caseless) = AsciiCaseless::prefilter(query)
+                {
+                    block = Some(Block::AsciiCaseless(caseless));
+                } else if !options.case_sensitive
+                    && !required.is_empty()
+                    && let Some(caseless) = AsciiCaseless::prefilter(required)
+                {
+                    block = Some(Block::AsciiCaseless(caseless));
+                } else if let Some(plain) = plain {
+                    block = RegexBuilder::new(&plain)
+                        .case_insensitive(!options.case_sensitive)
+                        .multi_line(true)
+                        .crlf(true)
+                        .build()
+                        .ok()
+                        .map(Block::Regex);
+                }
             }
             Kind::Regex(regex)
         };
@@ -358,7 +514,13 @@ impl Matcher {
 
     /// 是否可以用 [`Self::block_find`] 在整块文本上预先查找候选位置。
     pub fn has_block(&self) -> bool {
-        matches!(self.kind, Kind::Literal(_)) || self.block.is_some()
+        matches!(self.kind, Kind::Literal(_) | Kind::AsciiCaseless(_)) || self.block.is_some()
+    }
+
+    /// 是否支持直接在原始字节切片上用 [`Self::block_find_bytes`] 进行 SIMD 预筛（无需整块 UTF-8 校验）。
+    pub fn has_byte_block(&self) -> bool {
+        matches!(self.kind, Kind::Literal(_) | Kind::AsciiCaseless(_))
+            || matches!(self.block, Some(Block::AsciiCaseless(_)))
     }
 
     /// 在由多行连接成的 `text` 中，返回从字节偏移 `from` 起第一个候选匹配的字节偏移。
@@ -370,8 +532,26 @@ impl Matcher {
     pub fn block_find(&self, text: &str, from: usize) -> Option<usize> {
         match (&self.kind, &self.block) {
             (Kind::Literal(finder), _) => finder.find(&text.as_bytes()[from..]).map(|at| from + at),
-            (Kind::Regex(_), Some(block)) => block.find_at(text, from).map(|m| m.start()),
+            (Kind::AsciiCaseless(finder), _) => finder.find(text.as_bytes(), from),
+            (Kind::Regex(_), Some(Block::AsciiCaseless(finder))) => {
+                finder.find(text.as_bytes(), from)
+            }
+            (Kind::Regex(_), Some(Block::Regex(block))) => {
+                block.find_at(text, from).map(|m| m.start())
+            }
             (Kind::Regex(_), None) => None,
+        }
+    }
+
+    /// 在合法 UTF-8 字节块 `bytes` 中，返回从字节偏移 `from` 起第一个候选匹配的字节偏移。
+    ///
+    /// 仅在 [`Self::has_byte_block`] 为 `true` 时有效；需要正则预筛时返回 `None`。
+    pub fn block_find_bytes(&self, bytes: &[u8], from: usize) -> Option<usize> {
+        match (&self.kind, &self.block) {
+            (Kind::Literal(finder), _) => finder.find(&bytes[from..]).map(|at| from + at),
+            (Kind::AsciiCaseless(finder), _) => finder.find(bytes, from),
+            (Kind::Regex(_), Some(Block::AsciiCaseless(finder))) => finder.find(bytes, from),
+            _ => None,
         }
     }
 
@@ -478,6 +658,9 @@ impl Matcher {
             Kind::Literal(finder) => finder
                 .find(&text.as_bytes()[from..])
                 .map(|at| (from + at, from + at + finder.needle().len())),
+            Kind::AsciiCaseless(finder) => finder
+                .find(text.as_bytes(), from)
+                .map(|at| (at, at + finder.needle.len())),
             Kind::Regex(regex) => regex.find_at(text, from).unwrap_or_else(|GaveUp| {
                 self.gave_up.store(true, Ordering::Relaxed);
                 None
@@ -501,17 +684,23 @@ pub fn relaxed(pattern: &str) -> Option<String> {
             | Expr::LookAround(..)
             | Expr::KeepOut
             | Expr::ContinueFromPreviousMatchEnd => out.push_str("(?:)"),
-            // 保留行首、行尾断言（`\A`、`^` 都写成 `^`；整块文本按行匹配，语义恰好对应），
-            // 其余断言移除。
-            Expr::Assertion(
-                Assertion::StartText
-                | Assertion::EndText
-                | Assertion::StartLine { .. }
-                | Assertion::EndLine { .. },
-            )
-            | Expr::Literal { .. }
-            | Expr::Any { .. }
-            | Expr::Delegate { .. } => {
+            // 保留行首、行尾断言（`\A`、`^` 都写成 `^`，`\z`、`$` 都写成 `$`；整块文本按行匹配，
+            // 语义恰好对应），其余断言移除。
+            Expr::Assertion(Assertion::StartText | Assertion::StartLine { .. }) => {
+                out.push_str("(?:^)");
+            }
+            Expr::Assertion(Assertion::EndText | Assertion::EndLine { .. }) => {
+                out.push_str("(?:$)");
+            }
+            Expr::Literal { .. } | Expr::Any { .. } => {
+                out.push_str("(?:");
+                expr.to_str(out, 0);
+                out.push(')');
+            }
+            Expr::Delegate { inner, .. } => {
+                if !block_safe_pattern(inner) {
+                    return None;
+                }
                 out.push_str("(?:");
                 expr.to_str(out, 0);
                 out.push(')');
@@ -559,6 +748,45 @@ pub fn relaxed(pattern: &str) -> Option<String> {
     let mut out = String::new();
     write(&tree.expr, &mut out)?;
     Some(out)
+}
+
+/// 正则 `pattern` 是否可以安全地用于开启了 `multi_line` 与 `crlf` 的整块预筛选。
+///
+/// 含 `\A`、`\z` 或在内部关闭 `m` / `R` 标志（如 `(?-m)`、`(?-R)`）时，整块匹配会比逐行匹配少
+/// 命中，不能用于预筛选。
+fn block_safe_pattern(pattern: &str) -> bool {
+    if pattern.contains("\\A") || pattern.contains("\\z") {
+        return false;
+    }
+    let bytes = pattern.as_bytes();
+    let mut i = 0;
+    let mut in_class = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 2;
+                continue;
+            }
+            b'[' if !in_class => in_class = true,
+            b']' if in_class => in_class = false,
+            b'(' if !in_class && bytes.get(i + 1) == Some(&b'?') => {
+                let mut j = i + 2;
+                let mut neg = false;
+                while let Some(&b) = bytes.get(j) {
+                    match b {
+                        b'-' => neg = true,
+                        b'm' | b'R' if neg => return false,
+                        b'i' | b'm' | b's' | b'R' | b'U' | b'u' | b'x' => {}
+                        _ => break,
+                    }
+                    j += 1;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    true
 }
 
 /// 是否需要跨行查找：查询含换行符，或正则模式下含 `\n`、`\r`、`\W`（`\W` 也能匹配换行符）。

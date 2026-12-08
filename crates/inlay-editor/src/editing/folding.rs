@@ -746,26 +746,24 @@ impl Drop for Tracked<'_> {
     /// 一批修改结束：重建内联提示的索引，补断有提示的行。修改期间提示的索引待重建，各行按没有
     /// 提示断开。
     fn drop(&mut self) {
-        let Some(lsp) = self.lsp.as_deref_mut().filter(|lsp| lsp.inlays.stale()) else {
+        let Some(lsp) = self
+            .lsp
+            .as_deref_mut()
+            .filter(|lsp| lsp.inlays.stale() && !lsp.inlays.deferred())
+        else {
             return;
         };
         let Some(rope) = self.text.rope() else { return };
         lsp.inlays.reindex(rope);
-        let Some(lines) = lsp.inlays.lines(rope) else {
+        let runs = lsp.inlays.line_runs();
+        if runs.is_empty() {
             return;
-        };
-        let last = lines.end - 1;
+        }
         let inlays = Some(&lsp.inlays);
-        (self.folds).edit_wrap(
-            &*self.text,
-            (lines.start, last, last),
-            (&*self.whole, inlays),
-        );
-        (self.parked).edit_wraps(
-            &*self.text,
-            (lines.start, last, last),
-            (&*self.whole, inlays),
-        );
+        for (first, last) in runs {
+            (self.folds).edit_wrap(&*self.text, (first, last, last), (&*self.whole, inlays));
+            (self.parked).edit_wraps(&*self.text, (first, last, last), (&*self.whole, inlays));
+        }
     }
 }
 
@@ -804,18 +802,18 @@ impl EditBuffer for Tracked<'_> {
             let last = self
                 .text
                 .line_of((start + removed).min(self.text.end_pos()));
-            let delta = inserted.matches('\n').count() as isize - (last - first) as isize;
-            self.parked
-                .edit(start, removed, inserted.chars().count(), (first, delta));
             (first, last)
         });
         self.text.replace(start, removed, inserted);
         let after = self.text.line_count();
-        if !self.folds.is_empty() {
-            self.folds
-                .edit(start, removed, inserted, after as isize - before as isize);
-        }
         let delta = after as isize - before as isize;
+        if let Some((first, _)) = parked_lines {
+            self.parked
+                .edit(start, removed, inserted.chars().count(), (first, delta));
+        }
+        if !self.folds.is_empty() {
+            self.folds.edit(start, removed, inserted, delta);
+        }
         self.bookmarks
             .edit(start_line, end_line, delta, whole_lines);
         if marked {
@@ -844,6 +842,7 @@ impl EditBuffer for Tracked<'_> {
         if self.lsp.is_none()
             && self.folds.is_empty()
             && self.folds.wrap.is_none()
+            && self.marks.is_empty()
             && !marked
             && !parked
         {

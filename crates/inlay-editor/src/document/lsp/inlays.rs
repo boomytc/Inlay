@@ -61,12 +61,38 @@ pub(crate) struct Inlays {
     gaps: Vec<(usize, usize)>,
     /// 修改之后索引是否尚未重建：此时按没有提示处理，查询不读取过时的索引。
     stale: bool,
+    /// 多光标批量修改期间暂缓在每次子事务结束时重建索引，待整批修改完成后统一重建一次。
+    deferred: bool,
 }
 
 impl Inlays {
     /// 是否没有提示。
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
+    }
+
+    /// 设置是否暂缓重建索引。
+    pub fn set_deferred(&mut self, deferred: bool) {
+        self.deferred = deferred;
+    }
+
+    /// 当前是否处于暂缓重建索引状态。
+    pub fn deferred(&self) -> bool {
+        self.deferred
+    }
+
+    /// 返回当前已索引提示实际所在的有序不重叠连续行段（闭区间 `(first, last)`）。
+    ///
+    /// 供自动换行按精确行段重断，避免提示分散在文档首尾时重断整段包围盒。
+    pub fn line_runs(&self) -> Vec<(usize, usize)> {
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for &line in &self.lines {
+            match runs.last_mut() {
+                Some((_, last)) if line <= *last + 1 => *last = (*last).max(line),
+                _ => runs.push((line, line)),
+            }
+        }
+        runs
     }
 
     /// 按一处修改（在 `start` 处删去 `removed` 个字符、插入 `inserted` 个字符）移动提示，并记下

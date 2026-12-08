@@ -34,12 +34,15 @@ pub fn looks_binary(bytes: &[u8]) -> bool {
 
 /// 返回一行中可访问部分的字节数。
 ///
-/// 超过 `cap` 时截到 `cap`，不切开字符；读到换行符时（`ended`）去掉行尾的 `\r`。
+/// 读到换行符时（`ended`）去掉行尾的 `\r`；达到或超过 `cap` 时截到 `cap`，不切开字符。
 pub fn visible_len(bytes: &[u8], ended: bool, cap: usize) -> usize {
+    let bytes = if ended && bytes.last() == Some(&b'\r') {
+        &bytes[..bytes.len() - 1]
+    } else {
+        bytes
+    };
     if bytes.len() >= cap {
         complete_prefix(&bytes[..cap])
-    } else if ended && bytes.last() == Some(&b'\r') {
-        bytes.len() - 1
     } else {
         bytes.len()
     }

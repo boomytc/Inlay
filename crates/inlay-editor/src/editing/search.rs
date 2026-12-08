@@ -15,6 +15,7 @@ use inlay_core::{Change, EditKind, Lines, Selection, Transaction};
 use inlay_i18n::t;
 use inlay_search::{JoinedCursor, MatchCursor};
 
+use crate::document::content::Content;
 use crate::document::{Document, DocumentId};
 
 /// 匹配窗口最多保存的范围数（处），也用于限制多选和全部替换。
@@ -471,7 +472,7 @@ impl Search {
     }
 
     /// 从上次的断点起继续搜索，跨行计数需要一次取得整篇文本。
-    fn scan(&mut self, text: &impl Lines, multiline: bool) {
+    fn scan(&mut self, text: &impl Searchable, multiline: bool) {
         if self.holding && !self.fresh {
             return;
         }
@@ -499,35 +500,23 @@ impl Search {
     }
 
     /// 单行计数与填充共用匹配断点，长行也可以在匹配之间暂停。
-    fn scan_lines(&mut self, text: &impl Lines, from: Resume, slice: Duration) {
+    fn scan_lines(&mut self, text: &impl Searchable, from: Resume, slice: Duration) {
         let matcher = self.matcher.as_ref().unwrap();
         let started = Instant::now();
         let (mut count, mut bytes) = (0, 0);
         let mut paused = None;
         let refilling = self.refilling;
-        text.visit_lines(from.line, usize::MAX, |index, start, line| {
-            count += 1;
-            if count % CLOCK_INTERVAL == 0 || bytes >= CLOCK_BYTES {
-                bytes = 0;
-                if started.elapsed() >= slice {
-                    paused = Some(Resume {
-                        line: index,
-                        pos: start,
-                        ..Resume::default()
-                    });
-                    return ControlFlow::Break(());
-                }
-            }
-            let mut cursor = if index == from.line {
-                from.cursor
-            } else {
-                MatchCursor::default()
-            };
-            let (mut byte, mut pos) = if index == from.line {
-                (from.byte, from.pos)
-            } else {
-                (0, start)
-            };
+        let can_block = matcher.has_block() && matcher.block_find("", 0).is_none();
+
+        let mut scan_one_line = |index: usize,
+                                 line: &str,
+                                 init_cursor: MatchCursor,
+                                 init_byte: usize,
+                                 init_pos: usize,
+                                 paused: &mut Option<Resume>|
+         -> ControlFlow<()> {
+            let mut cursor = init_cursor;
+            let (mut byte, mut pos) = (init_byte, init_pos);
             let mut line_budget = SliceBudget::new(started, slice, byte);
             let mut paused_in_line = false;
             let flow = matcher.find_all_from(line, &mut cursor, |s, e, before| {
@@ -572,7 +561,7 @@ impl Search {
                 ControlFlow::Continue(())
             });
             if paused_in_line {
-                paused = Some(Resume {
+                *paused = Some(Resume {
                     line: index,
                     pos,
                     cursor,
@@ -582,9 +571,110 @@ impl Search {
             if matcher.take_gave_up() && !refilling {
                 self.gave_up.get_or_insert(index);
             }
-            bytes += line.len();
             flow
-        });
+        };
+
+        // 优先走整块 SIMD 预筛路径（大文件与内存 Rope 均可跳过绝大多数无匹配行）。
+        let mut fallback_from = Some(from);
+        if can_block && text.can_block_scan() {
+            let mut block_from = from.line;
+            let mut mid_stopped = false;
+            if from.byte > 0 && from.line < text.line_count() {
+                let first_line = text.line_content(from.line).slice().to_string();
+                if scan_one_line(
+                    from.line,
+                    &first_line,
+                    from.cursor,
+                    from.byte,
+                    from.pos,
+                    &mut paused,
+                )
+                .is_break()
+                {
+                    mid_stopped = true;
+                }
+                block_from = from.line + 1;
+            }
+            if mid_stopped {
+                fallback_from = None;
+            } else {
+                let mut clock_paused = false;
+                let outcome = text.visit_matching_lines(
+                    block_from,
+                    matcher,
+                    || {
+                        if started.elapsed() >= slice {
+                            clock_paused = true;
+                            ControlFlow::Break(())
+                        } else {
+                            ControlFlow::Continue(())
+                        }
+                    },
+                    |index, start, line| {
+                        count += 1;
+                        if count % CLOCK_INTERVAL == 0 || bytes >= CLOCK_BYTES {
+                            bytes = 0;
+                            if started.elapsed() >= slice {
+                                paused = Some(Resume {
+                                    line: index,
+                                    pos: start,
+                                    ..Resume::default()
+                                });
+                                return ControlFlow::Break(());
+                            }
+                        }
+                        bytes += line.len();
+                        scan_one_line(index, line, MatchCursor::default(), 0, start, &mut paused)
+                    },
+                );
+                match outcome {
+                    Ok(stopped) => {
+                        if paused.is_none()
+                            && clock_paused
+                            && let Some(line) = stopped
+                        {
+                            paused = Some(Resume {
+                                line,
+                                pos: text.line_start(line),
+                                ..Resume::default()
+                            });
+                        }
+                        fallback_from = None;
+                    }
+                    Err(resume_line) => {
+                        fallback_from = Some(Resume {
+                            line: resume_line,
+                            pos: text.line_start(resume_line),
+                            ..Resume::default()
+                        });
+                    }
+                }
+            }
+        }
+
+        if let Some(from) = fallback_from {
+            text.visit_lines(from.line, usize::MAX, |index, start, line| {
+                count += 1;
+                if count % CLOCK_INTERVAL == 0 || bytes >= CLOCK_BYTES {
+                    bytes = 0;
+                    if started.elapsed() >= slice {
+                        paused = Some(Resume {
+                            line: index,
+                            pos: start,
+                            ..Resume::default()
+                        });
+                        return ControlFlow::Break(());
+                    }
+                }
+                let (init_cursor, init_byte, init_pos) = if index == from.line {
+                    (from.cursor, from.byte, from.pos)
+                } else {
+                    (MatchCursor::default(), 0, start)
+                };
+                bytes += line.len();
+                scan_one_line(index, line, init_cursor, init_byte, init_pos, &mut paused)
+            });
+        }
         self.resume = paused;
     }
 
@@ -1023,6 +1113,149 @@ fn replace_transaction(
         after,
         EditKind::Other,
     ))
+}
+
+/// 支持按整块 SIMD 预筛的文本类型（内存 `Rope` 与按需读取的 `Content`）。
+trait Searchable: Lines {
+    /// 当前文本是否具备整块预筛条件。
+    fn can_block_scan(&self) -> bool;
+
+    /// 从第 `from` 行起只把可能命中的行交给 `f`；返回 `Err(line)` 表示遇到孤立 `\r` 等特殊
+    /// 换行，调用方应从 `line` 起无缝退回逐行遍历。
+    fn visit_matching_lines(
+        &self,
+        from: usize,
+        matcher: &Matcher,
+        on_block: impl FnMut() -> ControlFlow<()>,
+        f: impl FnMut(usize, usize, &str) -> ControlFlow<()>,
+    ) -> Result<Option<usize>, usize>;
+}
+
+/// 字节片中是否出现未紧跟 `\n` 的孤立 `\r`（含末尾 `\r`）。
+fn has_bare_cr(bytes: &[u8]) -> bool {
+    let mut at = 0;
+    while let Some(rel) = memchr::memchr(b'\r', &bytes[at..]) {
+        let i = at + rel;
+        if bytes.get(i + 1) != Some(&b'\n') {
+            return true;
+        }
+        at = i + 2;
+    }
+    false
+}
+
+impl Searchable for ropey::Rope {
+    fn can_block_scan(&self) -> bool {
+        true
+    }
+
+    fn visit_matching_lines(
+        &self,
+        from: usize,
+        matcher: &Matcher,
+        mut on_block: impl FnMut() -> ControlFlow<()>,
+        mut f: impl FnMut(usize, usize, &str) -> ControlFlow<()>,
+    ) -> Result<Option<usize>, usize> {
+        if from >= self.len_lines() {
+            return Ok(None);
+        }
+        let mut line = from;
+        let mut carry = String::new();
+        let mut bytes_seen = 0usize;
+
+        for mut chunk in self.slice(self.line_to_char(from)..).chunks() {
+            bytes_seen += chunk.len();
+            if bytes_seen >= CLOCK_BYTES {
+                bytes_seen = 0;
+                if on_block().is_break() {
+                    return Ok(Some(line));
+                }
+            }
+            if has_bare_cr(chunk.as_bytes()) {
+                return Err(line);
+            }
+
+            if !carry.is_empty() {
+                let Some(first_nl) = memchr::memchr(b'\n', chunk.as_bytes()) else {
+                    carry.push_str(chunk);
+                    continue;
+                };
+                carry.push_str(&chunk[..first_nl]);
+                let vis = carry.strip_suffix('\r').unwrap_or(&carry);
+                if matcher.block_find(vis, 0).is_some()
+                    && f(line, self.line_to_char(line), vis).is_break()
+                {
+                    return Ok(Some(line));
+                }
+                carry.clear();
+                line += 1;
+                chunk = &chunk[first_nl + 1..];
+                if chunk.is_empty() {
+                    continue;
+                }
+            }
+
+            let Some(last_nl) = memchr::memrchr(b'\n', chunk.as_bytes()) else {
+                carry.push_str(chunk);
+                continue;
+            };
+            let block = &chunk[..=last_nl];
+            let tail = &chunk[last_nl + 1..];
+            let mut scan_from = 0usize;
+            let mut counted_to = 0usize;
+            while let Some(hit) = matcher.block_find(block, scan_from) {
+                let b = block.as_bytes();
+                let line_begin = memchr::memrchr(b'\n', &b[counted_to..hit])
+                    .map_or(counted_to, |p| counted_to + p + 1);
+                let line_end = hit + memchr::memchr(b'\n', &b[hit..]).unwrap();
+                if line_begin > counted_to {
+                    line += memchr::memchr_iter(b'\n', &b[counted_to..line_begin]).count();
+                }
+                let raw = &block[line_begin..line_end];
+                let vis = raw.strip_suffix('\r').unwrap_or(raw);
+                if f(line, self.line_to_char(line), vis).is_break() {
+                    return Ok(Some(line));
+                }
+                line += 1;
+                counted_to = line_end + 1;
+                scan_from = counted_to;
+            }
+            if counted_to < block.len() {
+                line += memchr::memchr_iter(b'\n', &block.as_bytes()[counted_to..]).count();
+            }
+            carry.push_str(tail);
+        }
+
+        if !carry.is_empty()
+            && matcher.block_find(&carry, 0).is_some()
+            && f(line, self.line_to_char(line), &carry).is_break()
+        {
+            return Ok(Some(line));
+        }
+        Ok(None)
+    }
+}
+
+impl Searchable for Content {
+    fn can_block_scan(&self) -> bool {
+        match self {
+            Content::Rope(rope) => rope.can_block_scan(),
+            Content::Large(large) => large.can_block_scan(),
+        }
+    }
+
+    fn visit_matching_lines(
+        &self,
+        from: usize,
+        matcher: &Matcher,
+        on_block: impl FnMut() -> ControlFlow<()>,
+        f: impl FnMut(usize, usize, &str) -> ControlFlow<()>,
+    ) -> Result<Option<usize>, usize> {
+        match self {
+            Content::Rope(rope) => rope.visit_matching_lines(from, matcher, on_block, f),
+            Content::Large(large) => Ok(large.visit_matching_lines(from, matcher, on_block, f)),
+        }
+    }
 }
 
 #[cfg(test)]
