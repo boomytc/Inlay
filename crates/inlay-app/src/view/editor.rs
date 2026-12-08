@@ -22,7 +22,7 @@ pub(super) use glyphs::*;
 pub(crate) use minimap::MinimapCache;
 pub(in crate::view) use picture::*;
 pub(in crate::view) use placeholder::draw_waiting;
-use placeholder::*;
+pub(in crate::view) use placeholder::*;
 pub(crate) use ruler::*;
 use sticky::*;
 pub(in crate::view) use sticky::{draw_pinned_rows, draw_pinned_shadow, pinned_height};
@@ -106,6 +106,7 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
     app.preview.pdf.area = Rect::default();
     app.preview.pdf.page = None;
     app.preview.pdf.strip = Rect::default();
+    app.preview.media.area = Rect::default();
 
     let Some(index) = app.editor.active else {
         // 没有标签：释放缩放后的预览缓存，避免继续占用内存。
@@ -214,6 +215,15 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         }
         return None;
     }
+    // 音视频：独立播放器或远端下载占位。
+    if matches!(
+        app.editor.documents[index].unsupported,
+        Some(Unsupported::Media(_))
+    ) {
+        let area = app.layout.editor;
+        super::preview::media::draw(app, frame, area);
+        return None;
+    }
     let doc = &app.editor.documents[index];
     if let Some(view) = doc.table.as_deref().filter(|_| !doc.shows_text()) {
         let workbook = doc.unsupported.is_some();
@@ -303,7 +313,8 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
             | Unsupported::Workbook
             | Unsupported::Docx
             | Unsupported::Epub
-            | Unsupported::Pdf => &[
+            | Unsupported::Pdf
+            | Unsupported::Media(_) => &[
                 (Retry, t!("editor-retry")),
                 (Reveal, system::reveal_label()),
             ],

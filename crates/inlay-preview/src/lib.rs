@@ -1,8 +1,10 @@
-//! 预览的解析和光栅化：图片解码成像素、SVG 画成像素、Markdown 解析成块、表格读成单元格。
+//! 预览的解析和光栅化：图片解码成像素、SVG 画成像素、Markdown 解析成块、表格读成单元格、
+//! 音视频解码为帧和音频输出。
 //!
 //! `image` 解码位图并缩放，`svg` 解析矢量图并按显示大小绘制，`markdown` 把 Markdown 转成排版
 //! 用的块和行内文字，`table` 把 xlsx、csv 读成各行的单元格文字，`docx`、`epub`、`latex` 把文档
-//! 转换成 Markdown 文本，`synctex` 读 TeX 源码与 PDF 位置的对照。
+//! 转换成 Markdown 文本，`synctex` 读 TeX 源码与 PDF 位置的对照，`media` 用系统原生引擎播放
+//! 音视频并拉取视频帧。
 //!
 //! 只认字节和文本，不知道文档、标签和界面；编辑器决定什么时候预览，界面负责排版和绘制。
 
@@ -15,6 +17,7 @@ pub mod epub;
 pub mod image;
 pub mod latex;
 pub mod markdown;
+pub mod media;
 mod ooxml;
 pub mod pdf;
 pub mod svg;

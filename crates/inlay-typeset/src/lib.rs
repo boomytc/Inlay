@@ -181,10 +181,16 @@ impl LaidBlock {
     /// 很长的文档中离视口远的块以这种形式保留，占用的内存只与文字的长度有关；回到视口附近时
     /// 重新排版。
     pub fn shed(&self) -> LaidBlock {
-        let images = self.items.iter().filter_map(|item| match item {
-            Item::Image { path, .. } => Some(path.clone()),
-            _ => None,
-        });
+        let images = self
+            .items
+            .iter()
+            .flat_map(|item| match item {
+                Item::Image { path, .. } => [Some(path), None],
+                Item::Media { path, poster, .. } => [path.as_ref(), poster.as_ref()],
+                _ => [None, None],
+            })
+            .flatten()
+            .cloned();
         let links = self.items.iter().filter_map(|item| match item {
             Item::Link { rect, url, .. } => Some((Arc::clone(url), rect.y, rect.h)),
             _ => None,
@@ -228,10 +234,15 @@ impl LaidBlock {
     /// 块里有没有用到 `paths` 里的图片（排版时还在读的也算）。
     pub fn uses_any(&self, paths: &[PathBuf]) -> bool {
         let kept = self.shed.iter().flat_map(|shed| shed.images.iter());
-        let drawn = self.items.iter().filter_map(|item| match item {
-            Item::Image { path, .. } => Some(path),
-            _ => None,
-        });
+        let drawn = self
+            .items
+            .iter()
+            .flat_map(|item| match item {
+                Item::Image { path, .. } => [Some(path), None],
+                Item::Media { path, poster, .. } => [path.as_ref(), poster.as_ref()],
+                _ => [None, None],
+            })
+            .flatten();
         !paths.is_empty() && kept.chain(drawn).any(|path| paths.contains(path))
     }
 
@@ -278,7 +289,8 @@ impl Item {
             | Item::Code { rect, .. }
             | Item::Table { rect, .. }
             | Item::Path { rect, .. }
-            | Item::Polygon { rect, .. } => (rect.y, rect.bottom()),
+            | Item::Polygon { rect, .. }
+            | Item::Media { rect, .. } => (rect.y, rect.bottom()),
         }
     }
 
@@ -298,7 +310,8 @@ impl Item {
             | Item::Code { rect, .. }
             | Item::Table { rect, .. }
             | Item::Path { rect, .. }
-            | Item::Polygon { rect, .. } => (rect.x, rect.right()),
+            | Item::Polygon { rect, .. }
+            | Item::Media { rect, .. } => (rect.x, rect.right()),
         }
     }
 }
@@ -509,6 +522,25 @@ pub enum Item {
         /// 颜色。
         color: Color,
     },
+    /// 内嵌的视频或音频播放器。
+    Media {
+        /// 整体范围（含底部控制栏）。
+        rect: Rect,
+        /// 本地或远端工作区文件路径；HTTP/HTTPS 网络地址为 `None`。
+        path: Option<PathBuf>,
+        /// 原文中写的原始地址。
+        url: Arc<str>,
+        /// 视频或音频种类。
+        kind: inlay_preview::media::MediaKind,
+        /// `<video poster="…">` 解析后的本地图片路径。
+        poster: Option<PathBuf>,
+        /// 是否启用循环。
+        looping: bool,
+        /// 是否默认静音。
+        muted: bool,
+        /// 原文位置（相对顶层块）。
+        source: u32,
+    },
 }
 
 impl Item {
@@ -596,6 +628,7 @@ impl Item {
             }
             | Item::Spot { at: (_, src), .. } => shift(src),
             Item::Check { source, .. } if *source != u32::MAX => shift(source),
+            Item::Media { source, .. } => shift(source),
             _ => {}
         }
     }
@@ -679,6 +712,10 @@ pub struct Cx<'a, 'f> {
     pub images: &'a HashMap<PathBuf, ImageSlot>,
     /// 返回图片地址对应的本地文件；不显示该图片时返回 `None`。
     pub image_path: &'a dyn Fn(&str) -> Option<PathBuf>,
+    /// 已读取分辨率的本地音视频尺寸（像素），按路径查。
+    pub media_sizes: &'a HashMap<PathBuf, (u32, u32)>,
+    /// 返回音视频地址对应的本地文件；HTTP/HTTPS 网络地址返回 `None`。
+    pub media_path: &'a dyn Fn(&str) -> Option<PathBuf>,
     /// 排版时遇到、还没读过的图片：本地路径和文件里写的地址。
     pub wanted: Vec<(PathBuf, String)>,
     /// 跨次排版留着的排版缓存。
@@ -1116,6 +1153,7 @@ impl Cx<'_, '_> {
                 let id = self.toggle_id(details_id(block));
                 self.details(id, *open, summary, blocks, x, y, width, env, out)
             }
+            Block::Media { media, source } => self.media_block(media, *source, x, y, width, out),
         };
         if drift != Drift::NONE {
             for item in &mut out.items[first_item..] {

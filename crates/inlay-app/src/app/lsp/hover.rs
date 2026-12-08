@@ -547,6 +547,11 @@ fn push_blocks(blocks: &[Block], rows: &mut Vec<HoverLine>) {
                 push_inline(summary, rows);
                 push_blocks(blocks, rows);
             }
+            Block::Media { media, .. } => {
+                let mut row = HoverLine::text(media.url.clone());
+                row.clip();
+                rows.push(row);
+            }
         }
     }
 }

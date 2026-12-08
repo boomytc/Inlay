@@ -237,6 +237,25 @@ impl Item {
                 points: points.iter().map(|&(x, y)| (x + dx, y + dy)).collect(),
                 color: *color,
             },
+            Item::Media {
+                rect: r,
+                path,
+                url,
+                kind,
+                poster,
+                looping,
+                muted,
+                source,
+            } => Item::Media {
+                rect: rect(r),
+                path: path.clone(),
+                url: Arc::clone(url),
+                kind: *kind,
+                poster: poster.clone(),
+                looping: *looping,
+                muted: *muted,
+                source: *source,
+            },
         }
     }
 }
@@ -292,6 +311,9 @@ impl Cx<'_, '_> {
                     at.1 = shifted(at.1);
                 }
                 Item::Check { source, .. } if ds != 0 && *source != u32::MAX => {
+                    *source = shifted(*source);
+                }
+                Item::Media { source, .. } if ds != 0 => {
                     *source = shifted(*source);
                 }
                 _ => {}

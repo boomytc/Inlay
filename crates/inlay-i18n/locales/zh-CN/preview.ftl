@@ -177,3 +177,25 @@ preview-tool-strike = 删除线
 preview-tool-code = 行内代码
 preview-tool-highlight = 高亮
 preview-tool-link = 链接
+
+## 音视频预览
+
+preview-media-unsupported = 不支持的音视频格式或缺少系统解码器
+preview-media-gstreamer-missing = 当前系统未安装 GStreamer，无法播放音视频
+preview-media-open-failed = 无法打开音视频文件（{ $error }）
+preview-media-not-regular-file = 不是普通文件
+preview-media-remote-title = 远端音视频文件（{ $size }）
+preview-media-remote-detail = 为避免占用网络带宽，不会自动下载远端媒体文件
+preview-media-download = 下载并预览
+preview-media-downloading = 正在下载「{ $name }」…（{ $done } / { $total }）
+preview-media-cancel = 取消
+preview-media-remote-url-video = 网络视频 · 点击在浏览器中打开
+preview-media-remote-url-audio = 网络音频 · 点击在浏览器中打开
+preview-media-play = 播放
+preview-media-pause = 暂停
+preview-media-mute = 静音
+preview-media-unmute = 取消静音
+preview-media-loop = 循环播放
+preview-media-speed = 播放速度
+preview-media-status-video = { $format } · { $width } × { $height } · { $duration }
+preview-media-status-audio = { $format } · { $duration }

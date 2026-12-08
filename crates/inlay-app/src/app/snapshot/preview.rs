@@ -15,6 +15,7 @@ mod latex;
 mod links;
 mod live;
 mod markdown;
+mod media;
 mod navigation;
 mod new_paragraphs;
 mod options;
@@ -513,6 +514,9 @@ fn heap_breakdown(md: &inlay_preview::markdown::Markdown) {
                 } => {
                     inline(summary, s);
                     blocks(b, s);
+                }
+                Block::Media { media, .. } => {
+                    s.other += media.url.capacity() + media.alt.capacity()
                 }
             }
         }

@@ -54,6 +54,10 @@ pub enum Hover {
     MarkdownToc(crate::app::preview::markdown::TocTarget),
     /// PDF 预览右下角工具栏上的按钮。
     PdfTool(crate::app::preview::pdf::PdfTool),
+    /// 音视频播放控制栏上的按钮与轨道。
+    MediaControl(crate::app::preview::media::MediaControlHit),
+    /// Markdown 预览中未激活的内嵌音视频卡片。
+    MarkdownMedia(usize),
     /// LaTeX 预览右上角的编译状态（有错误时）。
     LatexStatus,
     /// 行号栏里 LaTeX 编译出错的红点，参数是行（从 0 起）。
@@ -305,6 +309,13 @@ impl Hover {
                 | Hover::LatexStatus
                 | Hover::LatexProblem(_)
                 | Hover::LspDiagnostic(_)
+                | Hover::MediaControl(crate::app::preview::media::MediaControlHit {
+                    control: crate::app::preview::media::MediaControl::TogglePlay
+                        | crate::app::preview::media::MediaControl::Mute
+                        | crate::app::preview::media::MediaControl::Speed
+                        | crate::app::preview::media::MediaControl::Loop,
+                    ..
+                })
         )
     }
 }

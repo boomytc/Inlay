@@ -68,6 +68,9 @@ fn blocks(blocks: &[Block], depth: usize, out: &mut String) {
                 ));
                 self::blocks(inner, depth + 1, out);
             }
+            Block::Media { media, .. } => {
+                out.push_str(&format!("{pad}Media {:?} {}\n", media.kind, media.url));
+            }
         }
     }
 }

@@ -347,6 +347,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let mut toolbar = None;
     // 可横向滚动的表格的滚动条，各块绘制完成后再绘制：（块，表格，显示区域，滚动位置）。
     let mut bars = Vec::new();
+    let mut media_items: Vec<super::media::MarkdownMediaDraw> = Vec::new();
     let first = laid
         .tops
         .partition_point(|&t| origin_y + t <= area.y)
@@ -627,6 +628,51 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         ..
                     } => toolbar = Some((fixed(rect), *align)),
                     Item::Table { .. } | Item::Spot { .. } => {}
+                    Item::Media {
+                        rect,
+                        path,
+                        url,
+                        kind,
+                        poster,
+                        looping,
+                        muted,
+                        source,
+                    } => {
+                        let r = at(rect);
+                        let poster_px = poster.as_ref().and_then(|p_path| {
+                            let scale = frame.scale();
+                            let stage_h = (r.h - 40.0).max(1.0);
+                            let size = (
+                                (r.w * scale).round().max(1.0) as u32,
+                                (stage_h * scale).round().max(1.0) as u32,
+                            );
+                            let px = match md.images.get(p_path) {
+                                Some(ImageSlot::Ready { pixels, .. }) => pixels
+                                    .iter()
+                                    .find(|px| (px.width, px.height) == size)
+                                    .cloned()
+                                    .or_else(|| pixels.first().cloned()),
+                                _ => None,
+                            };
+                            if px.is_none() {
+                                wanted.push((p_path.clone(), size));
+                            }
+                            images.push(p_path.clone());
+                            px
+                        });
+                        let doc_source =
+                            laid.ranges.get(i).map_or(0, |range| range.start as u32) + *source;
+                        media_items.push(super::media::MarkdownMediaDraw {
+                            rect: r,
+                            path: path.clone(),
+                            url: std::sync::Arc::clone(url),
+                            kind: *kind,
+                            poster: poster_px,
+                            looping: *looping,
+                            muted: *muted,
+                            source: doc_source,
+                        });
+                    }
                     Item::Code {
                         rect,
                         text,
@@ -818,6 +864,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         app.request_markdown_pixels(&path, size);
     }
     app.release_markdown_images(&images, &missing);
+    let doc_id = app
+        .editor
+        .active()
+        .map_or(inlay_editor::DocumentId(0), |d| d.id);
+    super::media::draw_markdown_media_items(app, frame, area, doc_id, media_items);
     draw_table_scrollbar(app, frame, chosen, area);
     let (arrows, covered) = draw_heading_folds(app, frame, area, caret_bar);
     if let Some(bar) = caret_bar.filter(|_| !covered) {

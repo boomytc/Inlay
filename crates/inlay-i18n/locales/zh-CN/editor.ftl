@@ -157,6 +157,7 @@ editor-unsupported-workbook = 工作簿
 editor-unsupported-docx = Word 文档
 editor-unsupported-epub = EPUB 电子书
 editor-unsupported-pdf = PDF 文档
+editor-unsupported-media = 音视频文件
 editor-unsupported-binary = 二进制文件或不支持的文本编码（{ $size }），无法显示预览
 editor-unsupported-too-large = 文件过大（{ $size } GB，上限 { $limit } GB），无法显示预览
 editor-unsupported-unreadable = { $reason }，无法显示预览

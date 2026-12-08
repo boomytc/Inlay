@@ -13,6 +13,7 @@ use crate::app::{App, NoticeKind, UserEvent};
 pub(crate) mod images;
 pub(crate) mod latex;
 pub(crate) mod markdown;
+pub(crate) mod media;
 pub(crate) mod pdf;
 pub(crate) mod tables;
 
@@ -112,6 +113,8 @@ pub(crate) struct PreviewState {
     pub(crate) markdown: markdown::MarkdownPreview,
     /// 当前标签的 PDF 预览。
     pub(crate) pdf: pdf::PdfPreview,
+    /// 当前标签或 Markdown 内嵌单活的音视频预览。
+    pub(crate) media: media::MediaPreview,
     /// LaTeX 文档的编译，各窗格共用。
     pub(crate) latex: latex::LatexBuilds,
     /// 分栏预览时在前的一边（左边或上边）占分栏前宽度或高度的比例，取值 0 到 1，`None` 表示

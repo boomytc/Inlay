@@ -202,6 +202,10 @@ pub struct Hits {
     pub(crate) pdf_thumbs: Vec<(Rect, f32)>,
     /// PDF 预览右下角工具栏上各按钮的位置。
     pub(crate) pdf_tools: Vec<(Rect, crate::app::preview::pdf::PdfTool)>,
+    /// 音视频播放控制栏和按钮的可点击区域。
+    pub(crate) media_controls: Vec<(Rect, crate::app::preview::media::MediaControlHit)>,
+    /// Markdown 预览中可点击激活的内嵌媒体卡片。
+    pub(crate) markdown_media: Vec<(Rect, crate::app::preview::media::MarkdownMediaHit)>,
     /// LaTeX 预览右上角编译状态的位置；没有错误时为空矩形。
     pub(crate) latex_status: Rect,
     /// 当前帧绘制出的「安装方法…」链接的位置，以及链接所属的设置项。
@@ -284,6 +288,8 @@ impl Hits {
             selection_tools,
             pdf_thumbs,
             pdf_tools,
+            media_controls,
+            markdown_media,
             latex_status,
             install_links,
             reset_links,
@@ -352,6 +358,8 @@ impl Hits {
         markdown_toc_blocks.clear();
         pdf_thumbs.clear();
         pdf_tools.clear();
+        media_controls.clear();
+        markdown_media.clear();
         *latex_status = Rect::default();
         install_links.clear();
         reset_links.clear();

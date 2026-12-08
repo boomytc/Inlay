@@ -120,6 +120,11 @@ pub struct State {
     pub sign_off_repos: Vec<PathBuf>,
     /// PDF 预览是否隐藏页面缩略图栏；默认显示。所有窗口共用，下次启动沿用。
     pub pdf_thumbnails_hidden: bool,
+    /// 音视频预览的全局音量（0.0 到 1.0）；`None` 表示尚未调整过，默认 1.0。所有窗口共用，
+    /// 下次启动沿用。
+    pub media_volume: Option<f32>,
+    /// 音视频预览是否全局静音；默认不静音。所有窗口共用，下次启动沿用。
+    pub media_muted: bool,
     /// Markdown 预览左侧的标题列表是否钉住、一直展开；默认只在鼠标停留时展开。所有窗口共用，
     /// 下次启动沿用。
     pub markdown_toc_pinned: bool,
@@ -530,6 +535,12 @@ impl State {
             .get("pdfThumbnailsHidden")
             .and_then(Json::as_bool)
             .unwrap_or(false);
+        state.media_volume = root
+            .get("mediaVolume")
+            .and_then(Json::as_number)
+            .filter(|v| v.is_finite())
+            .map(|v| (v as f32).clamp(0.0, 1.0));
+        state.media_muted = root.get("mediaMuted").and_then(Json::as_bool) == Some(true);
         state.markdown_toc_pinned =
             root.get("markdownTocPinned").and_then(Json::as_bool) == Some(true);
         state.vim_keys_noticed = root.get("vimKeysNoticed").and_then(Json::as_bool) == Some(true);
@@ -735,6 +746,15 @@ impl State {
         }
         if self.pdf_thumbnails_hidden {
             fields.push(("pdfThumbnailsHidden", Json::Bool(true)));
+        }
+        if let Some(volume) = self.media_volume {
+            fields.push((
+                "mediaVolume",
+                Json::Number(f64::from(volume.clamp(0.0, 1.0))),
+            ));
+        }
+        if self.media_muted {
+            fields.push(("mediaMuted", Json::Bool(true)));
         }
         if self.markdown_toc_pinned {
             fields.push(("markdownTocPinned", Json::Bool(true)));

@@ -387,7 +387,7 @@ fn shift_block_base(block: &mut Block, delta: usize) {
                 shift_block_base(b, delta);
             }
         }
-        Block::Math(_, source) | Block::Rule(Some(source)) => {
+        Block::Math(_, source) | Block::Rule(Some(source)) | Block::Media { source, .. } => {
             *source = source.saturating_sub(delta);
         }
         Block::Rule(None) => {}
@@ -414,7 +414,7 @@ fn block_span(block: &Block) -> Option<(usize, usize)> {
             || inline.text.is_empty())
         .then_some((inline.source, inline.source)),
         Block::Code { map, .. } => map.first().map(|s| (s, s)),
-        Block::Math(_, source) => Some((*source, *source)),
+        Block::Math(_, source) | Block::Media { source, .. } => Some((*source, *source)),
         Block::Rule(source) => source.map(|s| (s, s)),
         Block::Table(_, rows, _) => rows
             .iter()

@@ -39,6 +39,13 @@ pub(super) fn shrink(blocks: &mut Vec<Block>) {
                 shrink_inline(summary);
                 shrink(blocks);
             }
+            Block::Media { media, .. } => {
+                media.url.shrink_to_fit();
+                media.alt.shrink_to_fit();
+                if let Some(poster) = &mut media.poster {
+                    poster.shrink_to_fit();
+                }
+            }
         }
     }
 }

@@ -99,6 +99,24 @@ pub(super) fn with_cx<R>(
     let remote = app.config.markdown_remote_images != Some(false);
     let image_path =
         |url: &str| crate::app::preview::markdown::image_path(doc.as_deref(), url, remote);
+    let media_path = |url: &str| {
+        doc.as_deref()
+            .and_then(|d| crate::app::preview::markdown::local_target(d, url))
+    };
+    let media_sizes: HashMap<std::path::PathBuf, (u32, u32)> = app
+        .preview
+        .media
+        .thumbs
+        .iter()
+        .filter_map(|(path, slot)| match slot {
+            crate::app::preview::media::MediaThumbSlot::Ready { info, .. }
+                if info.width > 0 && info.height > 0 =>
+            {
+                Some((path.clone(), (info.width, info.height)))
+            }
+            _ => None,
+        })
+        .collect();
     let token = |kind| p.token(kind);
     let markdown = &mut app.preview.markdown;
     let mut cx = Cx {
@@ -112,6 +130,8 @@ pub(super) fn with_cx<R>(
         dark: p.dark,
         images: &markdown.images,
         image_path: &image_path,
+        media_sizes: &media_sizes,
+        media_path: &media_path,
         wanted: Vec::new(),
         memo: &mut markdown.memo,
         toggled: &markdown.toggled,

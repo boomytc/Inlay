@@ -1,0 +1,226 @@
+//! 音视频预览与 Markdown 内嵌媒体的测试：本地音频标签打开/控制/切走释放、远端占位不自动
+//! 下载、Markdown 内嵌本地播放器激活与滚出视口自动释放。
+
+use std::time::{Duration, Instant};
+
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+use super::*;
+use crate::app::Hover;
+use crate::app::preview::media::{MediaControl, MediaControlHit, MediaPhase};
+use crate::app::snapshot::remote::{loopback, remote_test};
+use crate::keymap::Action;
+
+fn sample_wav(secs: f32) -> Vec<u8> {
+    let sample_rate: u32 = 8000;
+    let num_samples = (sample_rate as f32 * secs).round().max(160.0) as u32;
+    let data_bytes = num_samples * 2;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    wav.resize(44 + data_bytes as usize, 0);
+    wav
+}
+
+fn wait_media_ready(app: &mut App) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        app.poll_media();
+        if matches!(
+            app.preview.media.phase,
+            MediaPhase::Ready | MediaPhase::Failed(_)
+        ) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn standalone_local_audio_plays_persists_volume_and_releases_on_tab_switch() {
+    let dir = sample_folder("media-local-audio");
+    let wav = dir.join("clip.wav");
+    let note = dir.join("note.txt");
+    std::fs::write(&wav, sample_wav(0.3)).unwrap();
+    std::fs::write(&note, "hello").unwrap();
+
+    let mut app = app_with(&wav, false);
+    app.advance_media();
+    paint(&mut app);
+    wait_media_ready(&mut app);
+    paint(&mut app);
+
+    let doc = app.editor.active().unwrap();
+    assert!(matches!(
+        doc.unsupported,
+        Some(inlay_editor::Unsupported::Media(_))
+    ));
+    assert!(doc.readonly);
+    assert!(matches!(app.preview.media.phase, MediaPhase::Ready));
+    assert!(
+        app.hits
+            .media_controls
+            .iter()
+            .any(|(_, h)| !h.embedded && h.control == MediaControl::TogglePlay)
+    );
+
+    // 快捷键播放/暂停与音量持久化。
+    assert!(!app.preview.media.session.snapshot.playing);
+    assert!(app.media_key(&Key::Named(NamedKey::Space)));
+    assert!(app.preview.media.session.snapshot.playing);
+    assert!(app.media_key(&Key::Named(NamedKey::ArrowDown)));
+    assert!((app.media_volume() - 0.95).abs() < 0.01);
+    assert!(app.media_key(&Key::Character("m".into())));
+    assert!(app.media_muted());
+
+    // 切到文本标签后自动停止并释放播放会话。
+    app.open_path(&note);
+    app.advance_media();
+    paint(&mut app);
+    assert!(matches!(app.preview.media.phase, MediaPhase::Idle));
+    assert!(app.preview.media.doc.is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn remote_media_shows_prompt_without_auto_downloading() {
+    let _connections = remote_test();
+    let dir = sample_folder("media-remote-prompt").canonicalize().unwrap();
+    let local_mp4 = dir.join("demo.mp4");
+    std::fs::write(&local_mp4, b"12345678").unwrap();
+    let target = loopback("app-remote-media");
+    let remote_root = inlay_backend::virtual_path(&target, dir.as_os_str().as_encoded_bytes());
+    let remote_mp4 = remote_root.join("demo.mp4");
+
+    let mut app = blank_app(false);
+    app.config.remote_enabled = Some(true);
+    app.open_folder(&remote_root);
+    app.open_path(&remote_mp4);
+    app.advance_media();
+    paint(&mut app);
+
+    assert!(matches!(
+        app.preview.media.phase,
+        MediaPhase::RemotePrompt { size: 8 }
+    ));
+    assert!(
+        app.hits
+            .media_controls
+            .iter()
+            .any(|(_, h)| !h.embedded && h.control == MediaControl::Download)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn markdown_embedded_media_activates_and_releases_when_scrolled_out() {
+    let dir = sample_folder("media-markdown-embed");
+    let wav = dir.join("voice.wav");
+    std::fs::write(&wav, sample_wav(0.3)).unwrap();
+    let filler = "占位行\n\n".repeat(40);
+    let md_text = format!(
+        "<audio src=\"voice.wav\"></audio>\n\n![net](https://example.com/movie.mp4)\n\n{filler}"
+    );
+    let md_path = dir.join("README.md");
+    std::fs::write(&md_path, &md_text).unwrap();
+
+    let mut app = app_with(&md_path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    // HTTP 远程视频显示为外链卡片；本地音频注册为可点击激活的内嵌媒体。
+    assert!(
+        app.hits
+            .markdown_links
+            .iter()
+            .any(|(_, url, _)| url == "https://example.com/movie.mp4")
+    );
+    let (media_rect, _) = app
+        .hits
+        .markdown_media
+        .first()
+        .cloned()
+        .expect("expected markdown_media hit");
+
+    // 点击激活本地内嵌音频。
+    click(&mut app, (media_rect.x + 12.0, media_rect.y + 12.0));
+    assert!(app.preview.media.embedded.is_some());
+    paint(&mut app);
+    assert!(app.preview.media.embedded.is_some());
+
+    // 向下滚出视口后自动暂停并释放。
+    app.preview.markdown.set_scroll(2000.0);
+    paint(&mut app);
+    assert!(app.preview.media.embedded.is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn split_pane_preserves_foreground_media_until_focused_away() {
+    let dir = sample_folder("media-split-panes");
+    let wav = dir.join("clip.wav");
+    let note = dir.join("note.txt");
+    std::fs::write(&wav, sample_wav(0.5)).unwrap();
+    std::fs::write(&note, "hello").unwrap();
+
+    let mut app = app_with(&wav, false);
+    app.run_action(Action::SplitRight);
+    paint(&mut app);
+    let [left, right] = app.panes.rects[..] else {
+        panic!("expected two panes: {:?}", app.panes.rects);
+    };
+    assert_eq!(app.editor.panes.focused, right.id);
+
+    app.advance_media();
+    wait_media_ready(&mut app);
+    assert!(app.media_key(&Key::Named(NamedKey::Space)));
+    assert!(app.preview.media.session.snapshot.playing);
+
+    // 重绘时后台窗格不会清空前台正在播放的媒体会话。
+    paint(&mut app);
+    assert!(matches!(app.preview.media.phase, MediaPhase::Ready));
+    assert!(app.preview.media.session.snapshot.playing);
+
+    // 区分画面点击热区与底栏播放按钮的悬停提示，并支持 Shift+M 静音切换。
+    assert!(
+        !Hover::MediaControl(MediaControlHit {
+            embedded: false,
+            control: MediaControl::StageToggle,
+        })
+        .has_tooltip()
+    );
+    assert!(
+        Hover::MediaControl(MediaControlHit {
+            embedded: false,
+            control: MediaControl::TogglePlay,
+        })
+        .has_tooltip()
+    );
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    assert!(app.media_key(&Key::Character("M".into())));
+    assert!(app.media_muted());
+    app.pointer.modifiers = ModifiersState::empty();
+
+    // 在左侧窗格打开文本并切到该窗格时，独立媒体会话释放。
+    app.focus_pane(left.id);
+    app.open_path(&note);
+    app.advance_media();
+    paint(&mut app);
+    assert!(matches!(app.preview.media.phase, MediaPhase::Idle));
+    assert!(app.preview.media.doc.is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

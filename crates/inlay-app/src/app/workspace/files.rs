@@ -487,10 +487,19 @@ impl App {
             PlaceholderAction::ShowSource => self.toggle_preview(),
             PlaceholderAction::ShowHex => self.show_hex(),
             PlaceholderAction::OpenAsText | PlaceholderAction::Retry => {
-                let as_text = action == PlaceholderAction::OpenAsText;
-                // 读好后由 `poll_loads` 换入标签并提示只读的原因。
-                if self.editor.reopen(index, as_text) {
-                    self.load_active_in_background();
+                if action == PlaceholderAction::Retry
+                    && matches!(
+                        self.editor.documents[index].unsupported,
+                        Some(inlay_editor::Unsupported::Media(_))
+                    )
+                {
+                    self.retry_media();
+                } else {
+                    let as_text = action == PlaceholderAction::OpenAsText;
+                    // 读好后由 `poll_loads` 换入标签并提示只读的原因。
+                    if self.editor.reopen(index, as_text) {
+                        self.load_active_in_background();
+                    }
                 }
             }
             PlaceholderAction::OpenWithDefaultApp => self.open_with_default_app(&path),

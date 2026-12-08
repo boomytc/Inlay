@@ -149,6 +149,14 @@ impl App {
                 self.resize_search_dialog((x, y), edge, (from, rect));
             }
             Drag::Picture { at } => self.drag_picture(x, y, at),
+            Drag::MediaSeek { track, embedded } => {
+                let frac = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
+                self.seek_media_fraction(embedded, frac, false);
+            }
+            Drag::MediaVolume { track, .. } => {
+                let vol = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
+                self.set_media_volume(vol);
+            }
             Drag::TerminalSelect | Drag::TerminalMouse(_) => self.terminal_mouse_drag(x, y),
             Drag::None if self.terminal_group_focused_at(x, y) => self.terminal_mouse_hover(x, y),
             Drag::Select { by_word, origin } => self.drag_select(x, y, by_word, origin),

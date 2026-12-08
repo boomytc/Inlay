@@ -8,7 +8,7 @@ use crate::app::StartAction;
 /// 绘制编辑区不显示文本时的说明页：正中是描边的文档图标、一句原因和可用的操作按钮。
 ///
 /// 第一个按钮是主要操作，可以没有按钮；编辑区高度不足 200 逻辑像素时不绘制图标。
-pub(super) fn draw_placeholder(
+pub(in crate::view) fn draw_placeholder(
     app: &mut App,
     frame: &mut Frame<'_>,
     message: String,

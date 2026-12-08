@@ -1105,3 +1105,46 @@ fn strict_soft_breaks_join_lines() {
     );
     assert_eq!(local, parse_with(&next, SoftBreaks::Joined));
 }
+
+#[test]
+fn video_audio_tags_and_media_links_parse_to_media_blocks() {
+    let md = r#"<video src="a.mp4" poster="p.png" width="400" loop muted autoplay>Your browser does not support video.</video>
+
+<video><source src="b.mov" type="video/quicktime"></video>
+
+<audio src="s.mp3"></audio>
+
+![demo](clip.mp4)
+"#;
+    let parsed = parse(md);
+    assert_eq!(parsed.blocks.len(), 4);
+
+    let Block::Media { media: m0, .. } = &parsed.blocks[0] else {
+        panic!("expected media block 0");
+    };
+    assert_eq!(m0.kind, crate::media::MediaKind::Video);
+    assert_eq!(m0.url, "a.mp4");
+    assert_eq!(m0.poster.as_deref(), Some("p.png"));
+    assert_eq!(m0.width, Some(Length::Px(400)));
+    assert!(m0.looping);
+    assert!(m0.muted);
+
+    let Block::Media { media: m1, .. } = &parsed.blocks[1] else {
+        panic!("expected media block 1");
+    };
+    assert_eq!(m1.kind, crate::media::MediaKind::Video);
+    assert_eq!(m1.url, "b.mov");
+
+    let Block::Media { media: m2, .. } = &parsed.blocks[2] else {
+        panic!("expected media block 2");
+    };
+    assert_eq!(m2.kind, crate::media::MediaKind::Audio);
+    assert_eq!(m2.url, "s.mp3");
+
+    let Block::Media { media: m3, .. } = &parsed.blocks[3] else {
+        panic!("expected media block 3");
+    };
+    assert_eq!(m3.kind, crate::media::MediaKind::Video);
+    assert_eq!(m3.url, "clip.mp4");
+    assert_eq!(m3.alt, "demo");
+}

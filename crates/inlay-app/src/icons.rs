@@ -852,3 +852,46 @@ pub fn shrink(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
 pub fn copy(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(frame, Icon::Copy, center, 11.5, STROKE, color, clip);
 }
+
+/// 绘制「播放」三角形图标，中心在 `center`，外形约 `size` 逻辑像素。
+pub fn media_play(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color, clip: Rect) {
+    draw(frame, Icon::Play, center, size, STROKE, color, clip);
+}
+
+/// 绘制「暂停」双竖线图标，中心在 `center`，外形约 `size` 逻辑像素。
+pub fn pause(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color, clip: Rect) {
+    draw(frame, Icon::Pause, center, size, STROKE, color, clip);
+}
+
+/// 绘制「音量」图标，中心在 `center`，外形约 `size` 逻辑像素。
+pub fn volume(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    size: f32,
+    loud: bool,
+    color: Color,
+    clip: Rect,
+) {
+    let icon = if loud { Icon::VolumeHigh } else { Icon::Volume };
+    draw(frame, icon, center, size, STROKE, color, clip);
+}
+
+/// 绘制「静音」图标，中心在 `center`，外形约 `size` 逻辑像素。
+pub fn volume_off(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color, clip: Rect) {
+    draw(frame, Icon::VolumeOff, center, size, STROKE, color, clip);
+}
+
+/// 绘制「循环播放」图标，中心在 `center`，外形约 `size` 逻辑像素。
+pub fn repeat(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color, clip: Rect) {
+    draw(frame, Icon::Repeat, center, size, STROKE, color, clip);
+}
+
+/// 绘制「音频」音符图标，中心在 `center`，外形约 `size` 逻辑像素。
+pub fn music_note(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color, clip: Rect) {
+    draw(frame, Icon::MusicNote, center, size, STROKE, color, clip);
+}
+
+/// 绘制「视频」圆角方框带播放三角形图标，中心在 `center`，外形约 `size` 逻辑像素。
+pub fn play_square(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color, clip: Rect) {
+    draw(frame, Icon::PlaySquare, center, size, STROKE, color, clip);
+}

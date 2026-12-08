@@ -175,11 +175,13 @@ impl App {
     pub(crate) fn advance_previews(&mut self) {
         self.poll_markdown();
         self.poll_pdf();
+        self.poll_media();
         self.poll_latex();
         self.advance_split();
         self.advance_latex();
         self.advance_markdown();
         self.advance_pdf();
+        self.advance_media();
         self.sync_latex_pdf();
         self.advance_picture_view();
         self.advance_tables();
@@ -347,6 +349,7 @@ impl App {
         self.poll_copied_images();
         self.poll_markdown();
         self.poll_pdf();
+        self.poll_media();
         self.poll_tables();
         self.poll_wallpaper();
     }

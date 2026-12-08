@@ -65,6 +65,9 @@ const PICTURE: &[StatusKey] = &[
 /// PDF 预览组的项。
 const PDF: &[StatusKey] = &[StatusKey::PdfPage];
 
+/// 音视频预览组的项。
+const MEDIA: &[StatusKey] = &[StatusKey::MediaInfo];
+
 /// 分支图标的宽度（逻辑像素），位于分支名左侧。
 const BRANCH_ICON: f32 = 14.0;
 
@@ -595,6 +598,37 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         &mut motion,
         animate,
         PDF,
+        items,
+        1.0,
+        bar,
+        &mut right,
+        &mut status_hits,
+    );
+
+    // 音视频预览：格式、分辨率与时长。
+    let mut items = Vec::new();
+    if app
+        .editor
+        .active()
+        .is_some_and(|d| matches!(d.unsupported, Some(inlay_editor::Unsupported::Media(_))))
+        && matches!(
+            app.preview.media.phase,
+            crate::app::preview::media::MediaPhase::Ready
+        )
+        && let (Some(path), Some(info)) = (
+            app.preview.media.path.as_deref(),
+            app.preview.media.session.info.as_ref(),
+        )
+    {
+        let text = crate::app::preview::media::media_status_summary(path, info);
+        items.push((StatusKey::MediaInfo, text, None));
+    }
+    draw_group(
+        frame,
+        app,
+        &mut motion,
+        animate,
+        MEDIA,
         items,
         1.0,
         bar,

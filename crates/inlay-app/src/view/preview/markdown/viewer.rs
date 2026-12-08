@@ -153,6 +153,7 @@ fn lay_diagram(
 ) -> Option<(Vec<Item>, f32, f32)> {
     let p = &*app.palette;
     let images = HashMap::new();
+    let media_sizes = HashMap::new();
     let toggled = HashSet::new();
     let mut memo = Memo::default();
     let token = |kind| p.token(kind);
@@ -167,6 +168,8 @@ fn lay_diagram(
         dark: p.dark,
         images: &images,
         image_path: &|_| None,
+        media_sizes: &media_sizes,
+        media_path: &|_| None,
         wanted: Vec::new(),
         memo: &mut memo,
         toggled: &toggled,

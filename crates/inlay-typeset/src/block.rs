@@ -196,6 +196,74 @@ impl Cx<'_, '_> {
         }
     }
 
+    /// 排一个内嵌视频或音频块。
+    pub(super) fn media_block(
+        &mut self,
+        media: &inlay_preview::markdown::Media,
+        source: usize,
+        x: f32,
+        y: f32,
+        width: f32,
+        out: &mut Out,
+    ) -> Flow {
+        let path = (self.media_path)(&media.url);
+        let poster = media.poster.as_deref().and_then(|u| {
+            let p = (self.image_path)(u)?;
+            if !self.images.contains_key(&p) {
+                self.wanted.push((p.clone(), u.to_owned()));
+            }
+            Some(p)
+        });
+
+        let width = width.max(1.0);
+        let (w, h) = if path.is_none() {
+            (width.min(480.0), 64.0)
+        } else {
+            match media.kind {
+                inlay_preview::media::MediaKind::Audio => (width.min(480.0), 84.0),
+                inlay_preview::media::MediaKind::Video => {
+                    let min_w = 160.0f32.min(width);
+                    let w = match media.width {
+                        Some(inlay_preview::markdown::Length::Px(px)) => {
+                            (px as f32).clamp(min_w, width)
+                        }
+                        Some(inlay_preview::markdown::Length::Percent(bp)) => {
+                            (width * bp as f32 / 10_000.0).clamp(min_w, width)
+                        }
+                        None => width,
+                    };
+                    let (nat_w, nat_h) = path
+                        .as_ref()
+                        .and_then(|p| self.media_sizes.get(p))
+                        .filter(|&&(vw, vh)| vw > 0 && vh > 0)
+                        .map(|&(vw, vh)| (vw as f32, vh as f32))
+                        .unwrap_or((16.0, 9.0));
+                    let stage_h = match media.height {
+                        Some(px) => (px as f32).clamp(80.0, 420.0),
+                        None => (w * nat_h / nat_w).round().clamp(120.0, 420.0),
+                    };
+                    (w, stage_h + 40.0)
+                }
+            }
+        };
+
+        let src = u32::try_from(source).unwrap_or(0);
+        out.items.push(Item::Media {
+            rect: Rect::new(x, y, w, h),
+            path,
+            url: Arc::from(media.url.as_str()),
+            kind: media.kind,
+            poster,
+            looping: media.looping,
+            muted: media.muted,
+            source: src,
+        });
+        Flow {
+            height: h,
+            first_baseline: None,
+        }
+    }
+
     /// 返回正文段落的样式：正文字号、不加粗、颜色取自 `env`。
     pub(super) fn body_para(&self, env: Env) -> Para {
         Para {

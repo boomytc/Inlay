@@ -551,7 +551,7 @@ impl Focus {
 
 /// 正在进行的鼠标拖动。
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Drag {
+pub(crate) enum Drag {
     None,
     /// 拖动设置卡片的标题行；`grab` 是按下处相对卡片左上角的位置。
     SettingsCard {
@@ -617,6 +617,16 @@ enum Drag {
     /// 拖动图片预览中的图片（`App::drag_picture`）；`at` 是上一次的鼠标位置（窗口坐标）。
     Picture {
         at: (f32, f32),
+    },
+    /// 拖动音视频进度条。
+    MediaSeek {
+        track: Rect,
+        embedded: bool,
+    },
+    /// 拖动音视频音量条。
+    MediaVolume {
+        track: Rect,
+        embedded: bool,
     },
     /// 在终端中拖选文字。
     TerminalSelect,

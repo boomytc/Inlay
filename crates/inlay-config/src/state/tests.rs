@@ -248,6 +248,8 @@ fn sample() -> State {
         commit_fix: true,
         sign_off_repos: vec![PathBuf::from("/a/项目")],
         pdf_thumbnails_hidden: true,
+        media_volume: Some(0.625),
+        media_muted: true,
         markdown_toc_pinned: true,
         recent_languages: vec!["markdown".to_owned(), "json".to_owned()],
         vim_marks: vec![('A', PathBuf::from("/a/项目/x.rs"), 12, 3)],

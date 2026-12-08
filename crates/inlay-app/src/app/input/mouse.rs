@@ -4,6 +4,7 @@
 //! 焦点和这些表找到目标。拖动包括标签排序、文件树拖动、滚动条和文本选区。
 
 mod click;
+mod cursor;
 mod drag;
 mod regions;
 mod shortcut;
@@ -119,6 +120,10 @@ impl App {
         }
         if matches!(self.pointer.drag, Drag::ImageResize) {
             self.finish_image_resize();
+        }
+        if let Drag::MediaSeek { track, embedded } = self.pointer.drag {
+            let frac = ((self.pointer.mouse.0 - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
+            self.seek_media_fraction(embedded, frac, true);
         }
         if button == MouseButton::Left && matches!(self.pointer.drag, Drag::MarkdownText) {
             self.offer_selection_toolbar();

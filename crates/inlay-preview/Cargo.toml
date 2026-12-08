@@ -25,15 +25,22 @@ inlay-backend.workspace = true
 inlay-i18n.workspace = true
 
 # macOS：要缩小的 JPEG 交给 ImageIO 按目标大小解码（见 src/image/imageio.rs），PDF 由 CoreGraphics
-# 渲染（见 src/pdf/mac.rs）。和渲染层 cpui-render 用的是同一版本的绑定，不多出新的 crate。
+# 渲染（见 src/pdf/mac.rs），音视频由 AVFoundation 播放（见 src/media/mac.rs）。和渲染层
+# cpui-render / inlay-app 用的是同一版本的绑定，不多出新的 crate。
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFDictionary", "CFNumber", "CFString", "CFCGTypes", "CFURL"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGDataProvider", "CGImage", "CGPDFDocument", "CGPDFPage"] }
 
-# Windows：PDF 由系统的 `Windows.Data.Pdf` 渲染、WIC 解码（见 src/pdf/win.rs）。只开用到的 WinRT
-# 命名空间。
+# 其他 Unix 平台：运行期按需动态加载系统 GStreamer 播放音视频（见 src/media/linux.rs）。
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+libc.workspace = true
+
+# Windows：PDF 由系统的 `Windows.Data.Pdf` 渲染、WIC 解码（见 src/pdf/win.rs），音视频由
+# `Windows.Media.Playback.MediaPlayer` 与 Direct3D11 离屏拉帧（见 src/media/win.rs）。
+# 只开用到的 WinRT / Win32 命名空间。
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", default-features = false, features = ["std", "Data_Pdf", "Foundation", "Graphics_Imaging", "Storage", "Storage_Streams"] }
+windows = { version = "0.62", default-features = false, features = ["std", "Data_Pdf", "Foundation", "Graphics_DirectX_Direct3D11", "Graphics_Imaging", "Media_Core", "Media_Playback", "Storage", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_WinRT_Direct3D11"] }
 
 [lints]
 workspace = true

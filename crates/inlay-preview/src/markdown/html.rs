@@ -3,7 +3,9 @@
 
 use pulldown_cmark::TagEnd;
 
-use super::{Align, Block, Builder, Container, Image, Inline, Leaf, Length, SourceMap, Style};
+use super::{
+    Align, Block, Builder, Container, Image, Inline, Leaf, Length, Media, SourceMap, Style,
+};
 
 impl Builder<'_> {
     /// `</details>`：最里面未关闭的容器是 `<details>` 时结束它，生成一块。
@@ -52,7 +54,7 @@ impl Builder<'_> {
             let first = rest.chars().next().map_or(1, char::len_utf8);
             let end = rest[first..].find('<').map_or(rest.len(), |i| i + first);
             let text = collapse(&decode_entities(&rest[..end]));
-            if !text.trim().is_empty() || self.inline.is_some() {
+            if self.pending_media.is_none() && (!text.trim().is_empty() || self.inline.is_some()) {
                 self.text(&text, 0);
             }
             rest = &rest[end..];
@@ -117,18 +119,76 @@ impl Builder<'_> {
                     None => self.push_style(0, None),
                 }
             }
+            ("video" | "audio", false) => {
+                if !self.in_cell() {
+                    self.finish_html_leaf();
+                }
+                let kind = if name == "video" {
+                    crate::media::MediaKind::Video
+                } else {
+                    crate::media::MediaKind::Audio
+                };
+                let style = attribute(tag, "style")
+                    .map(|s| css_size(&s))
+                    .unwrap_or_default();
+                let url = attribute(tag, "src").unwrap_or_default();
+                let poster = (name == "video")
+                    .then(|| attribute(tag, "poster"))
+                    .flatten()
+                    .filter(|s| !s.is_empty());
+                let media = Media {
+                    kind,
+                    url,
+                    poster,
+                    alt: String::new(),
+                    width: style
+                        .0
+                        .or_else(|| attribute(tag, "width").and_then(|v| length(&v))),
+                    height: style
+                        .1
+                        .or_else(|| attribute(tag, "height").and_then(|v| pixels(&v))),
+                    looping: has_flag(tag, "loop") || attribute(tag, "loop").is_some(),
+                    muted: has_flag(tag, "muted") || attribute(tag, "muted").is_some(),
+                };
+                if tag.trim_end().ends_with('/') {
+                    if !media.url.is_empty() && !self.in_cell() {
+                        self.push_block(Block::Media {
+                            media,
+                            source: self.start,
+                        });
+                    }
+                } else {
+                    self.pending_media = Some((media, self.start));
+                }
+            }
+            ("video" | "audio", true) => {
+                if let Some((media, source)) = self.pending_media.take()
+                    && !media.url.is_empty()
+                    && !self.in_cell()
+                {
+                    self.push_block(Block::Media { media, source });
+                }
+            }
             ("source", false) => {
-                // `srcset` 可能写了多张（带宽度、倍数），取第一张。
-                let url = attribute(tag, "srcset").and_then(|s| {
-                    s.split([',', ' '])
-                        .find(|u| !u.is_empty())
-                        .map(str::to_owned)
-                });
-                let media = attribute(tag, "media").unwrap_or_default();
-                if media.contains("dark") {
-                    self.sources.1 = url;
-                } else if media.contains("light") {
-                    self.sources.0 = url;
+                if let Some((media, _)) = &mut self.pending_media {
+                    if media.url.is_empty()
+                        && let Some(src) = attribute(tag, "src").filter(|s| !s.is_empty())
+                    {
+                        media.url = src;
+                    }
+                } else {
+                    // `srcset` 可能写了多张（带宽度、倍数），取第一张。
+                    let url = attribute(tag, "srcset").and_then(|s| {
+                        s.split([',', ' '])
+                            .find(|u| !u.is_empty())
+                            .map(str::to_owned)
+                    });
+                    let media = attribute(tag, "media").unwrap_or_default();
+                    if media.contains("dark") {
+                        self.sources.1 = url;
+                    } else if media.contains("light") {
+                        self.sources.0 = url;
+                    }
                 }
             }
             ("picture", true) => self.sources = (None, None),

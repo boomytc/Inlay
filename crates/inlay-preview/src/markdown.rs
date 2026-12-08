@@ -75,152 +75,8 @@ pub struct Markdown {
     soft_breaks: SoftBreaks,
 }
 
-/// 文字与原文的对照：文字中的字节偏移对应原文中的哪个字节偏移。
-///
-/// 按文字的先后记下若干段：每段文字与原文逐字节相同；由原文生成的文字（软换行换成的空格、
-/// emoji、脚注编号）记一个对应点。[`SourceMap::source`] 中不在任何一段里的文字对应前一段的
-/// 末尾，[`SourceMap::char_source`] 中只有对应点之后的文字有位置。
-#[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
-pub struct SourceMap(Vec<Anchor>);
-
-/// [`SourceMap`] 的一段：文字从 `text` 起、原文从 `source` 起的 `len` 个字节相同；`len` 为 0
-/// 时只是一个对应点。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct Anchor {
-    text: u32,
-    source: u32,
-    len: u32,
-}
-
-/// 把原文的字节偏移转成 [`Anchor`] 中记录的 `u32`；超过 4 GB 时返回 `None`。
-///
-/// 超过 4 GB 的文件按大文件打开，不生成预览，因此不记录文字与原文的对照。
-fn offset(at: usize) -> Option<u32> {
-    u32::try_from(at).ok()
-}
-
-impl SourceMap {
-    /// 文字中第 `at` 个字节对应原文中的字节偏移；`at` 在第一段之前或没有对照时为 `None`。
-    pub fn source(&self, at: usize) -> Option<usize> {
-        let i = self
-            .0
-            .partition_point(|a| a.text as usize <= at)
-            .checked_sub(1)?;
-        let a = self.0[i];
-        Some(a.source as usize + (at - a.text as usize).min(a.len as usize))
-    }
-
-    /// 返回文字中第 `at` 个字节对应的原文位置；不在任何一段里、也不在对应点之后时为 `None`。
-    ///
-    /// 排版时据此记下每个字的原文位置：没有对应点的生成文字（脚注末尾的 ` ↩`）不计入正文。
-    pub fn char_source(&self, at: usize) -> Option<usize> {
-        let i = self
-            .0
-            .partition_point(|a| a.text as usize <= at)
-            .checked_sub(1)?;
-        let a = self.0[i];
-        let off = at - a.text as usize;
-        if a.len == 0 {
-            Some(a.source as usize)
-        } else {
-            (off < a.len as usize).then_some(a.source as usize + off)
-        }
-    }
-
-    /// 占用的堆内存（字节，按容量计算），用于内存测量。
-    pub fn heap_bytes(&self) -> usize {
-        self.0.capacity() * std::mem::size_of::<Anchor>()
-    }
-
-    /// 对照的段数。
-    pub fn anchors(&self) -> usize {
-        self.0.len()
-    }
-
-    /// 是否没有任何对照。
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// 记下文字从 `text` 起的 `len` 个字节与原文从 `source` 起的字节相同；与前一段首尾相接时
-    /// 合并。`len` 为 0 时是一个对应点，不并入前一段：其后的生成文字据此对应原文位置。
-    fn push(&mut self, text: usize, source: usize, len: usize) {
-        let (Some(text), Some(source), Some(len)) = (offset(text), offset(source), offset(len))
-        else {
-            return;
-        };
-        if let Some(last) = self.0.last_mut() {
-            if len > 0
-                && last.len > 0
-                && last.text + last.len == text
-                && last.source + last.len == source
-            {
-                last.len += len;
-                return;
-            }
-            // 同一处的对应点只留最后一个。
-            if last.len == 0 && last.text == text {
-                *last = Anchor { text, source, len };
-                return;
-            }
-        }
-        self.0.push(Anchor { text, source, len });
-    }
-
-    /// 文字中 `range` 内的字节换成了 `len` 个字节的新文字。
-    ///
-    /// 新文字对应原范围的起点，其后各段的文字偏移按长度差平移。
-    fn replace(&mut self, range: Range<usize>, len: usize) {
-        let Some(start) = self.source(range.start) else {
-            return;
-        };
-        let (from, to) = (range.start as i64, range.end as i64);
-        let delta = len as i64 - (to - from);
-        let mut out = Vec::with_capacity(self.0.len() + 1);
-        for a in &self.0 {
-            let (text, end) = (a.text as i64, a.text as i64 + a.len as i64);
-            if text < from {
-                let len = (end.min(from) - text) as u32;
-                out.push(Anchor { len, ..*a });
-            }
-        }
-        out.push(Anchor {
-            text: range.start as u32,
-            source: start as u32,
-            len: 0,
-        });
-        for a in &self.0 {
-            let (text, end) = (a.text as i64, a.text as i64 + a.len as i64);
-            if text >= to {
-                out.push(Anchor {
-                    text: (text + delta) as u32,
-                    ..*a
-                });
-            } else if end > to {
-                let cut = (to - text) as u32;
-                out.push(Anchor {
-                    text: (to + delta) as u32,
-                    source: a.source + cut,
-                    len: a.len - cut,
-                });
-            }
-        }
-        self.0 = out;
-    }
-
-    /// 最靠前的原文位置。
-    fn first(&self) -> Option<usize> {
-        self.0.iter().map(|a| a.source as usize).min()
-    }
-
-    /// 记录的各段原文位置都减去 `by`，改为相对于原文第 `by` 个字节。
-    fn rebase(&mut self, by: usize) {
-        let by = offset(by).unwrap_or(u32::MAX);
-        for a in &mut self.0 {
-            a.source = a.source.saturating_sub(by);
-        }
-    }
-}
+mod source_map;
+pub use source_map::SourceMap;
 
 /// 在原文 `source` 的 `*cursor..end` 中找刚放进文字第 `at` 个字节起的 `text`，记到 `map`，
 /// `*cursor` 移到找到处之后。
@@ -331,6 +187,34 @@ pub enum Block {
         /// 展开时显示的内容。
         blocks: Vec<Block>,
     },
+    /// 内嵌的视频或音频播放器（`<video>`、`<audio>` 或 `![](demo.mp4)`）。
+    Media {
+        /// 媒体地址、尺寸和播放属性。
+        media: Media,
+        /// 在原文中的起点（字节偏移，解析完成后相对所在的顶层块）。
+        source: usize,
+    },
+}
+
+/// 内嵌的一个视频或音频。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Media {
+    /// 视频或音频种类。
+    pub kind: crate::media::MediaKind,
+    /// 媒体地址：相对路径、绝对路径或网址。
+    pub url: String,
+    /// `<video poster="…">` 指定的封面图片地址。
+    pub poster: Option<String>,
+    /// 替代文字。
+    pub alt: String,
+    /// 写明的宽度：HTML 的 `width`、`style="width: …"`，或替代文字末尾的 `|300`。
+    pub width: Option<Length>,
+    /// 写明的高度（像素）。
+    pub height: Option<u32>,
+    /// 是否写了 `loop` 属性。
+    pub looping: bool,
+    /// 是否写了 `muted` 属性。
+    pub muted: bool,
 }
 
 /// 列表里的一项。
@@ -683,6 +567,8 @@ struct Builder<'s> {
     soft: bool,
     /// `<picture>` 里浅色、深色外观的 `<source>` 写的地址，留给后面的 `<img>`。
     sources: (Option<String>, Option<String>),
+    /// 正在收集的 HTML `<video>` 或 `<audio>` 及其原文位置。
+    pending_media: Option<(Media, usize)>,
     /// 正在填的 HTML 表格单元格是 `<th>`（或者正在写 `<dt>`），压了一层粗体，结束时弹出。
     cell_style: bool,
     /// 正在收集的代码块是文件开头的 YAML front matter。
@@ -727,6 +613,9 @@ impl Builder<'_> {
     }
 
     fn text(&mut self, text: &str, flags: u16) {
+        if self.pending_media.is_some() {
+            return;
+        }
         if let Some(image) = &mut self.image {
             image.alt.push_str(text);
         } else if let Some((_, code)) = &mut self.code {
@@ -868,9 +757,11 @@ impl Builder<'_> {
         let table = matches!(block, Block::Table(..));
         let leaf = match block {
             Block::Paragraph(_) | Block::Heading(..) => self.leaf.clone().map(|r| (r, true)),
-            Block::Code { .. } | Block::Math(..) | Block::Rule(_) | Block::Table(..) => {
-                Some((self.start..self.end, false))
-            }
+            Block::Code { .. }
+            | Block::Math(..)
+            | Block::Rule(_)
+            | Block::Table(..)
+            | Block::Media { .. } => Some((self.start..self.end, false)),
             _ => None,
         };
         if let Some((range, prose)) = leaf.filter(|_| !self.in_html) {
@@ -1218,7 +1109,28 @@ impl Builder<'_> {
             TagEnd::Image => {
                 if let Some(mut image) = self.image.take() {
                     resize::alt_size(&mut image);
-                    self.push_image(image);
+                    if let Some(kind) = crate::media::is_media_url(&image.url)
+                        && !self.in_cell()
+                        && !matches!(self.inline, Some((Leaf::Heading(_), _)))
+                    {
+                        self.finish_inline();
+                        let media = Media {
+                            kind,
+                            url: image.url,
+                            poster: None,
+                            alt: image.alt,
+                            width: image.width,
+                            height: image.height,
+                            looping: false,
+                            muted: false,
+                        };
+                        self.push_block(Block::Media {
+                            media,
+                            source: self.start,
+                        });
+                    } else {
+                        self.push_image(image);
+                    }
                 }
             }
             TagEnd::Superscript
@@ -1252,6 +1164,11 @@ impl Builder<'_> {
     }
 
     fn finish(mut self, source: &str) -> Markdown {
+        if let Some((media, at)) = self.pending_media.take()
+            && !media.url.is_empty()
+        {
+            self.push_block(Block::Media { media, source: at });
+        }
         self.finish_inline();
         // 没关上的容器（不会出现，pulldown-cmark 总是成对给出）按顺序收下。
         while !self.stack.is_empty() {
@@ -1401,7 +1318,7 @@ fn rebase(block: &mut Block, start: usize) {
             inline(summary);
             blocks(b);
         }
-        Block::Math(_, source) | Block::Rule(Some(source)) => {
+        Block::Math(_, source) | Block::Rule(Some(source)) | Block::Media { source, .. } => {
             *source = source.saturating_sub(start);
         }
         Block::Rule(None) => {}

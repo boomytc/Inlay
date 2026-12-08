@@ -1166,6 +1166,50 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::InlineBlame(line) => app.inline_blame_tip(line),
         Hover::LatexStatus => Some((app.hits.latex_status, app.latex_status_tip()?)),
         Hover::LatexProblem(line) => app.latex_problem_tip(line),
+        Hover::MediaControl(hit) => {
+            use crate::app::preview::media::MediaControl;
+            let (rect, _) = app
+                .hits
+                .media_controls
+                .iter()
+                .rev()
+                .find(|(_, h)| *h == hit)
+                .copied()?;
+            let playing = if hit.embedded {
+                app.preview
+                    .media
+                    .embedded
+                    .as_ref()
+                    .is_some_and(|e| e.session.snapshot.playing)
+            } else {
+                app.preview.media.session.snapshot.playing
+            };
+            let muted = if hit.embedded {
+                app.media_muted() || app.preview.media.embedded.as_ref().is_some_and(|e| e.muted)
+            } else {
+                app.media_muted()
+            };
+            let label = match hit.control {
+                MediaControl::TogglePlay => {
+                    if playing {
+                        t!("preview-media-pause")
+                    } else {
+                        t!("preview-media-play")
+                    }
+                }
+                MediaControl::Mute => {
+                    if muted {
+                        t!("preview-media-unmute")
+                    } else {
+                        t!("preview-media-mute")
+                    }
+                }
+                MediaControl::Speed => t!("preview-media-speed"),
+                MediaControl::Loop => t!("preview-media-loop"),
+                _ => return None,
+            };
+            Some((rect, label.to_owned()))
+        }
         Hover::Change(target) => {
             use crate::app::ChangeTarget;
             let rect = app.hits.changes.iter().find(|(_, t)| *t == target)?.0;

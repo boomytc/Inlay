@@ -203,6 +203,8 @@ enum OpenedContent {
     Epub(Option<Stamp>),
     /// PDF：只有修改时间，读取和渲染另外做。
     Pdf(Option<Stamp>),
+    /// 音视频文件：只有修改时间和大小，在播放或用户要求下载时才读取。
+    Media(Option<Stamp>, u64),
     /// 十六进制视图：打开的文件，字节按需读取。
     Hex(Box<crate::hex::HexView>),
     /// 文本，或者打不开的原因。
@@ -547,6 +549,7 @@ impl Document {
                     | Unsupported::Docx
                     | Unsupported::Epub
                     | Unsupported::Pdf
+                    | Unsupported::Media(_)
             )
         ) {
             let mtime = metadata.and_then(|m| m.modified);
@@ -555,6 +558,10 @@ impl Document {
             }
             self.disk_mtime = mtime;
             self.revision += 1;
+            if let (Some(Unsupported::Media(size)), Some(meta)) = (&mut self.unsupported, metadata)
+            {
+                *size = meta.len;
+            }
             if self.unsupported == Some(Unsupported::Image) {
                 self.picture = Some(PictureState::Loading);
             }
@@ -886,6 +893,11 @@ impl Document {
                 && inlay_preview::pdf::is_pdf(path)
             {
                 OpenedContent::Pdf(mtime())
+            } else if !as_text && inlay_preview::media::is_media(path) {
+                let meta = inlay_backend::fs::metadata(path).ok();
+                let mtime = meta.as_ref().and_then(|m| m.modified);
+                let size = meta.map_or(0, |m| m.len);
+                OpenedContent::Media(mtime, size)
             } else {
                 let loaded = load_chosen(path, encoding, as_text, Encoding::Utf8, progress);
                 OpenedContent::Text(loaded)
@@ -929,6 +941,11 @@ impl Document {
             OpenedContent::Pdf(mtime) => {
                 document.readonly = true;
                 document.unsupported = Some(Unsupported::Pdf);
+                document.disk_mtime = mtime;
+            }
+            OpenedContent::Media(mtime, size) => {
+                document.readonly = true;
+                document.unsupported = Some(Unsupported::Media(size));
                 document.disk_mtime = mtime;
             }
             OpenedContent::Hex(view) => {

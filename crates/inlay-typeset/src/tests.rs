@@ -31,6 +31,7 @@ fn lay_in(
     let toggled = HashSet::new();
     let mut memo = Memo::default();
     let mut laid = Vec::new();
+    let media_sizes = HashMap::new();
     renderer.draw(|frame| {
         let accent = Color::hex(0x3574f0);
         let mut cx = Cx {
@@ -44,6 +45,11 @@ fn lay_in(
             dark: false,
             images,
             image_path: &|url| (!images.is_empty()).then(|| PathBuf::from(url)),
+            media_sizes: &media_sizes,
+            media_path: &|url| {
+                (!url.starts_with("http://") && !url.starts_with("https://"))
+                    .then(|| PathBuf::from(url))
+            },
             wanted: Vec::new(),
             memo: &mut memo,
             toggled: &toggled,
@@ -584,7 +590,8 @@ fn assert_all_items_finite(laid: &[(Out, f32)], context: &str) {
                 | Item::Code { rect, .. }
                 | Item::Table { rect, .. }
                 | Item::Path { rect, .. }
-                | Item::Polygon { rect, .. } => check_rect(*rect, "rect"),
+                | Item::Polygon { rect, .. }
+                | Item::Media { rect, .. } => check_rect(*rect, "rect"),
             }
         }
     }
@@ -627,6 +634,7 @@ fn prop_typeset_adversarial_inputs_never_panic_or_produce_non_finite_rects() {
         let mut memo = Memo::default();
         let toggled = HashSet::new();
         let images = HashMap::new();
+        let media_sizes = HashMap::new();
         let run_doc = |renderer: &mut Renderer, memo: &mut Memo, md: &str| {
             let parsed = inlay_preview::markdown::parse(md);
             let mut out_blocks = Vec::new();
@@ -643,6 +651,8 @@ fn prop_typeset_adversarial_inputs_never_panic_or_produce_non_finite_rects() {
                     dark: false,
                     images: &images,
                     image_path: &|_| None,
+                    media_sizes: &media_sizes,
+                    media_path: &|_| None,
                     wanted: Vec::new(),
                     memo,
                     toggled: &toggled,
@@ -731,4 +741,51 @@ fn prop_typeset_adversarial_inputs_never_panic_or_produce_non_finite_rects() {
         let laid = lay(md, 600.0);
         assert_all_items_finite(&laid, name);
     }
+}
+
+#[test]
+fn media_blocks_size_local_video_audio_and_remote_urls() {
+    let md = "<video src=\"demo.mp4\" width=\"320\" height=\"180\"></video>\n\n<audio src=\"song.mp3\"></audio>\n\n![net](https://example.com/v.mp4)\n";
+    let laid = lay(md, 600.0);
+    assert_eq!(laid.len(), 3);
+
+    let Item::Media {
+        rect: v_rect,
+        path: v_path,
+        kind: v_kind,
+        ..
+    } = &laid[0].0.items[0]
+    else {
+        panic!("expected video Item::Media");
+    };
+    assert_eq!(*v_kind, inlay_preview::media::MediaKind::Video);
+    assert_eq!(v_path.as_deref(), Some(std::path::Path::new("demo.mp4")));
+    assert_eq!(v_rect.w, 320.0);
+    assert_eq!(v_rect.h, 220.0); // 180 stage + 40 control bar
+
+    let Item::Media {
+        rect: a_rect,
+        path: a_path,
+        kind: a_kind,
+        ..
+    } = &laid[1].0.items[0]
+    else {
+        panic!("expected audio Item::Media");
+    };
+    assert_eq!(*a_kind, inlay_preview::media::MediaKind::Audio);
+    assert_eq!(a_path.as_deref(), Some(std::path::Path::new("song.mp3")));
+    assert_eq!(a_rect.w, 480.0);
+    assert_eq!(a_rect.h, 84.0);
+
+    let Item::Media {
+        rect: r_rect,
+        path: r_path,
+        ..
+    } = &laid[2].0.items[0]
+    else {
+        panic!("expected remote Item::Media");
+    };
+    assert!(r_path.is_none());
+    assert_eq!(r_rect.w, 480.0);
+    assert_eq!(r_rect.h, 64.0);
 }

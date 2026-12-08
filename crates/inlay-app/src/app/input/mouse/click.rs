@@ -359,6 +359,30 @@ impl App {
             }
             Target::PdfThumb(to) => self.scroll_pdf_to(to),
             Target::PdfTool(tool) => self.press_pdf_tool(tool),
+            Target::MediaControl(hit) => {
+                if let Some(rect) = self
+                    .hits
+                    .media_controls
+                    .iter()
+                    .rev()
+                    .find(|(r, h)| *h == hit && r.contains(x, y))
+                    .map(|&(r, _)| r)
+                    && let Some(drag) = self.press_media_control(hit, rect, x)
+                {
+                    self.pointer.drag = drag;
+                }
+            }
+            Target::MarkdownMedia(index) => {
+                if let Some((_, hit)) = self.hits.markdown_media.get(index).cloned() {
+                    self.activate_embedded_media(
+                        hit.doc,
+                        hit.source,
+                        hit.path,
+                        hit.looping,
+                        hit.muted,
+                    );
+                }
+            }
             Target::LatexStatus => self.open_latex_problems(),
             Target::LatexProblem(line) => self.go_to_latex_problem_line(line),
             Target::LatexSource => {

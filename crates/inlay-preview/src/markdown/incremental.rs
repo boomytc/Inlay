@@ -97,6 +97,7 @@ fn block_may_affect_boundary(block: &Block) -> bool {
             | Block::Details { .. }
             | Block::Footnote(..)
             | Block::Rule(None)
+            | Block::Media { .. }
     )
 }
 

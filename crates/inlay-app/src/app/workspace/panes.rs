@@ -506,6 +506,11 @@ impl App {
         }
     }
 
+    /// 当前是否正处于 `with_pane` 临时切到后台窗格执行的状态。
+    pub(crate) fn is_background_pane(&self) -> bool {
+        self.panes.front.is_some()
+    }
+
     /// 前台以外的窗格，按从左到右、从上到下的顺序。
     pub(crate) fn background_panes(&self) -> Vec<PaneId> {
         let focused = self.editor.panes.focused;
