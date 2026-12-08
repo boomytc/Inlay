@@ -116,19 +116,26 @@ fn a_file_that_is_not_an_icon_is_rejected() {
     assert_eq!(build_icon::icon_resources(&ico, 1), None);
 }
 
-/// macOS 图标的底板在 1024 × 1024 的画布上距各边约 100 像素。
+/// macOS 图标的底板在 1024 × 1024 的画布上精确居中为 824 × 824（四周各留 100 像素），且四角满铺无透明缝。
 #[test]
 fn the_macos_icon_follows_the_app_icon_template() {
-    let picture = load_app_icon().unwrap();
-    let pixels = crate::dmg::macos_icon(&picture, 1024);
+    let raw = decode_app_icon().unwrap();
+    let (tile, _) = crate::dmg::full_bleed_tile(&raw);
+    assert_eq!(tile.width, tile.height);
+    // 满铺正方形底板的所有像素都应完全不透明（包括四角）。
+    assert!(tile.rgba.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
+
+    let pixels = crate::dmg::macos_icon(&tile, 1024);
     assert_eq!((pixels.width, pixels.height), (1024, 1024));
     let opaque = |x: usize, y: usize| pixels.rgba[(y * 1024 + x) * 4 + 3] > 128;
     let left = (0..1024).find(|&x| opaque(x, 512)).unwrap();
     let right = (0..1024).rev().find(|&x| opaque(x, 512)).unwrap();
     let top = (0..1024).find(|&y| opaque(512, y)).unwrap();
     let bottom = (0..1024).rev().find(|&y| opaque(512, y)).unwrap();
-    assert!((822..=826).contains(&(right + 1 - left)));
-    for edge in [left, 1023 - right, top, 1023 - bottom] {
-        assert!((96..=107).contains(&edge), "{left} {right} {top} {bottom}");
-    }
+    assert_eq!(right + 1 - left, 824);
+    assert_eq!(bottom + 1 - top, 824);
+    assert_eq!(
+        [left, 1023 - right, top, 1023 - bottom],
+        [100, 100, 100, 100]
+    );
 }

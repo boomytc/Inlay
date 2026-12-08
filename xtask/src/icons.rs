@@ -14,6 +14,20 @@ pub(crate) fn load_app_icon() -> Result<Picture, String> {
     ))
 }
 
+/// 解码浅色应用图标的原图像素（未缩放），供 macOS 图标与 `Assets.car` 裁切填充。
+pub(crate) fn decode_app_icon() -> Result<Pixels, String> {
+    inlay_preview::image::decode_bytes(include_bytes!(
+        "../../crates/inlay-app/assets/icon-light.png"
+    ))
+}
+
+/// 解码深色应用图标的原图像素（未缩放），供 macOS 深色外观图标使用。
+pub(crate) fn decode_dark_app_icon() -> Result<Pixels, String> {
+    inlay_preview::image::decode_bytes(include_bytes!(
+        "../../crates/inlay-app/assets/icon-dark.png"
+    ))
+}
+
 fn document_sources() -> PathBuf {
     crate::root().join("crates/inlay-app/assets/file-icons")
 }

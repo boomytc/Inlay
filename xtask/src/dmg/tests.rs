@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn info_plist_declares_the_open_service_for_text_files_and_folders() {
-    let plist = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64");
+    let plist = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64", true);
     let start = plist.find("<key>NSServices</key>").expect("声明了服务");
     let service = &plist[start..];
     let service = &service[..service.find("</array>\n\t<key>").unwrap()];
@@ -43,7 +43,7 @@ fn info_plist_declares_the_open_service_for_text_files_and_folders() {
 /// `Info.plist` 声明 `inlay` 协议，`inlay://` 链接交给 Inlay 打开。
 #[test]
 fn info_plist_declares_the_inlay_url_scheme() {
-    let plist = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64");
+    let plist = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64", true);
     let start = plist
         .find("<key>CFBundleURLTypes</key>")
         .expect("声明了协议");
@@ -59,7 +59,7 @@ fn info_plist_declares_the_inlay_url_scheme() {
 /// 回归：只声明任意文件（`public.data`）时，访达的「打开方式」不列出 Inlay。
 #[test]
 fn info_plist_declares_the_types_inlay_opens() {
-    let plist = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64");
+    let plist = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64", true);
     let start = plist.find("<key>CFBundleDocumentTypes</key>").unwrap();
     let types = &plist[start..];
     let types = &types[..types.find("\t</array>\n\t<key>").unwrap()];
@@ -118,9 +118,12 @@ fn the_project_document_icon_is_built() {
     project_icon(&work, &icns).unwrap();
     assert!(std::fs::metadata(&icns).unwrap().len() > 1000);
     let _ = std::fs::remove_dir_all(&work);
-    let plist = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64");
+    let plist = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64", true);
     for key in ["CFBundleTypeIconFile", "UTTypeIconFile"] {
         let entry = format!("<key>{key}</key>\n\t\t\t<string>{PROJECT_ICON}</string>");
         assert!(plist.contains(&entry), "{key}");
     }
+    assert!(plist.contains("<key>CFBundleIconName</key>\n\t<string>inlay</string>"));
+    let fallback = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64", false);
+    assert!(!fallback.contains("<key>CFBundleIconName</key>"));
 }

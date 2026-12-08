@@ -70,13 +70,9 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
     // 主程序不链接 Sparkle，运行时从 `Contents/Frameworks` 加载；没有更新配置时也带着。
     sparkle::embed(&contents)?;
     let updates = sparkle::UpdateConfig::load();
-    std::fs::write(
-        contents.join("Info.plist"),
-        info_plist(version, &updates, arch),
-    )
-    .map_err(io)?;
+    let resources = contents.join("Resources");
     std::fs::write(contents.join("PkgInfo"), "APPL????").map_err(io)?;
-    write_services_menu(&contents.join("Resources"))?;
+    write_services_menu(&resources)?;
     // 远端的服务进程：发布的构建记下了它们（`INLAY_REMOTE_SERVERS`），连接时按需下载，不放进
     // 应用包。没有记下时（自己构建）放在 Resources 中，由应用的签名一并封存；macOS 的程序由链接器
     // 连同签名一起产出，上传到那台主机后直接运行。也没有构建过（`cargo xtask server`）时不带，这个
@@ -86,17 +82,25 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
     for (_, name) in crate::server::PROGRAMS.iter().filter(|_| !recorded) {
         let built = crate::server::dir().join(name);
         if built.is_file() {
-            std::fs::copy(&built, contents.join("Resources").join(name)).map_err(io)?;
+            std::fs::copy(&built, resources.join(name)).map_err(io)?;
             servers += 1;
         }
     }
-    // 图标必须在签名之前放进去：签名会封存 Resources 里的全部文件。
-    let icon = contents.join("Resources").join(format!("{ICON_NAME}.icns"));
-    app_icon(&bundle, &icon)?;
-    let project = contents
-        .join("Resources")
-        .join(format!("{PROJECT_ICON}.icns"));
+    // 图标与 Info.plist 必须在签名之前放进去：签名会封存 Resources 里的全部文件。
+    // `inlay.icns` 用于 macOS 11–15、dmg 卷图标和无 `actool` 时的回退；安装 Xcode 26+ 时
+    // 再一并编译 `Assets.car`（支持浅色/深色外观与 macOS 26+ 液态玻璃图标，消除各尺寸白边）。
+    let light = full_bleed_tile(&crate::icons::decode_app_icon()?);
+    let dark = full_bleed_tile(&crate::icons::decode_dark_app_icon()?);
+    let icon = resources.join(format!("{ICON_NAME}.icns"));
+    app_icon_from_tile(&bundle, &icon, &light.0)?;
+    let has_icon_catalog = app_icon_catalog(&bundle, &resources, &light, &dark)?;
+    let project = resources.join(format!("{PROJECT_ICON}.icns"));
     project_icon(&bundle, &project)?;
+    std::fs::write(
+        contents.join("Info.plist"),
+        info_plist(version, &updates, arch, has_icon_catalog),
+    )
+    .map_err(io)?;
 
     // 可执行文件先单独签，应用的签名才包含它们（否则校验报未签名的子组件）。框架保留发布包
     // 自带的签名。
@@ -521,17 +525,17 @@ fn dmg_background(work: &Path, output: &Path) -> Result<(), String> {
 /// 项目文件文档图标（`.icns`）的文件名（不含扩展名），即 `Info.plist` 中该类型的图标名。
 const PROJECT_ICON: &str = "inlay-project";
 
-/// 浅色源图中，底板在水平中线上的宽度占画布的比例。
-const ICON_TILE_RATIO: f32 = 1193.0 / 1254.0;
-
 /// macOS 应用图标中底板的边长（像素），以 1024 × 1024 的画布计。
 ///
 /// 依据 Apple Design Resources 中的 macOS 应用图标模板：底板 824 × 824，四周各留 100，留白用于
-/// 系统绘制的阴影。macOS 15 及更早的版本按原样显示图标，底板超出该尺寸时，程序坞中的显示尺寸
-/// 大于按模板制作的图标。
+/// 系统绘制的阴影。底板与系统标准超椭圆蒙版精确对齐，避免旧版 macOS 尺寸偏差，也避免 macOS 26+
+/// 因外形不对称将其缩入灰白外框。
 pub(crate) const MACOS_ICON_TILE: f32 = 824.0;
 
-/// `.icns` 的文件名（不含扩展名），也是 `Info.plist` 中 `CFBundleIconFile` 的值。
+/// macOS 原生应用图标超椭圆蒙版的指数，对应 1024 画布上 824 底板的圆角曲率（对角线起点 162）。
+const MACOS_SQUIRCLE_EXPONENT: f32 = 4.25;
+
+/// `.icns` 的文件名（不含扩展名），也是 `Info.plist` 中 `CFBundleIconFile` / `CFBundleIconName` 的值。
 const ICON_NAME: &str = "inlay";
 
 /// `iconutil` 要求的图标尺寸：（文件名中的尺寸，倍率）。
@@ -550,21 +554,177 @@ const ICON_SIZES: [(u32, u32); 10] = [
     (512, 2),
 ];
 
-/// 把浅色应用图标缩放成各个尺寸的 PNG，用 `iconutil` 合成 `.icns` 写到 `output`。
+/// 把已铺满四角的浅色底板 `tile` 按标准 macOS 模板裁成各尺寸 PNG，用 `iconutil` 合成 `.icns`。
 ///
 /// 中间文件放在 `work` 下的 `.iconset` 目录里，完成后删除。
 ///
 /// # Errors
 ///
-/// 解码源图、写文件或 `iconutil` 失败时返回原因。
-fn app_icon(work: &Path, output: &Path) -> Result<(), String> {
-    let picture = crate::icons::load_app_icon()?;
-    write_icns(work, ICON_NAME, output, |pixels| {
-        macos_icon(&picture, pixels)
-    })
+/// 写文件或 `iconutil` 失败时返回原因。
+fn app_icon_from_tile(
+    work: &Path,
+    output: &Path,
+    tile: &inlay_preview::image::Pixels,
+) -> Result<(), String> {
+    write_icns(work, ICON_NAME, output, |pixels| macos_icon(tile, pixels))
 }
 
-/// 从各平台共用的 SVG 生成项目文件的文档图标，写到 `output`；其余同 [`app_icon`]。
+/// 用 Xcode 的 `actool` 将浅色与深色满铺底板编译为 `Resources/Assets.car`。
+///
+/// macOS 26+ 对仅提供 `.icns` 的应用在小尺寸（如 32 px 聚焦搜索角标、访达列表）仍会套一层灰白
+/// 外框；提供由 `.icon` 编译出的 `Assets.car` 并声明 `CFBundleIconName` 后，所有尺寸均无额外白边，
+/// 同时原生适配浅色与深色系统外观。本机未安装 Xcode 或 `actool` 版本不支持 `.icon` 时返回
+/// `Ok(false)`，由调用方安全回退至 `.icns`。
+fn app_icon_catalog(
+    work: &Path,
+    resources: &Path,
+    light: &(inlay_preview::image::Pixels, [f32; 3]),
+    dark: &(inlay_preview::image::Pixels, [f32; 3]),
+) -> Result<bool, String> {
+    let found = Command::new("xcrun")
+        .args(["--find", "actool"])
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if !found {
+        println!("未检测到 Xcode actool：跳过 Assets.car 编译，仅使用 inlay.icns");
+        return Ok(false);
+    }
+
+    let io = |e: std::io::Error| e.to_string();
+    let icon_pkg = work.join(format!("{ICON_NAME}.icon"));
+    let assets = icon_pkg.join("Assets");
+    let out_dir = work.join("actool-out");
+    let _ = std::fs::remove_dir_all(&icon_pkg);
+    let _ = std::fs::remove_dir_all(&out_dir);
+    std::fs::create_dir_all(&assets).map_err(io)?;
+    std::fs::create_dir_all(&out_dir).map_err(io)?;
+
+    let light_1024 = inlay_preview::image::resize(&light.0, 1024, 1024);
+    let dark_1024 = inlay_preview::image::resize(&dark.0, 1024, 1024);
+    write_png(&assets.join("light.png"), &light_1024)?;
+    write_png(&assets.join("dark.png"), &dark_1024)?;
+
+    let [lr, lg, lb] = light.1;
+    let [dr, dg, db] = dark.1;
+    let icon_json = format!(
+        r#"{{
+  "fill-specializations": [
+    {{
+      "value": {{
+        "solid": "srgb:{lr:.5},{lg:.5},{lb:.5},1.00000"
+      }}
+    }},
+    {{
+      "appearance": "dark",
+      "value": {{
+        "solid": "srgb:{dr:.5},{dg:.5},{db:.5},1.00000"
+      }}
+    }}
+  ],
+  "groups": [
+    {{
+      "layers": [
+        {{
+          "glass": false,
+          "hidden-specializations": [
+            {{
+              "value": false
+            }},
+            {{
+              "appearance": "dark",
+              "value": true
+            }}
+          ],
+          "image-name": "light.png",
+          "name": "light"
+        }},
+        {{
+          "glass": false,
+          "hidden-specializations": [
+            {{
+              "value": true
+            }},
+            {{
+              "appearance": "dark",
+              "value": false
+            }}
+          ],
+          "image-name": "dark.png",
+          "name": "dark"
+        }}
+      ],
+      "shadow": {{
+        "kind": "none",
+        "opacity": 0
+      }},
+      "specular": false,
+      "translucency": {{
+        "enabled": false,
+        "value": 0
+      }}
+    }}
+  ],
+  "supported-platforms": {{
+    "squares": [
+      "macOS"
+    ]
+  }}
+}}
+"#
+    );
+    std::fs::write(icon_pkg.join("icon.json"), icon_json).map_err(io)?;
+
+    let partial = out_dir.join("partial.plist");
+    let output = Command::new("xcrun")
+        .arg("actool")
+        .arg(&icon_pkg)
+        .arg("--compile")
+        .arg(&out_dir)
+        .args([
+            "--output-format",
+            "human-readable-text",
+            "--notices",
+            "--warnings",
+            "--errors",
+            "--output-partial-info-plist",
+        ])
+        .arg(&partial)
+        .args([
+            "--app-icon",
+            ICON_NAME,
+            "--include-all-app-icons",
+            "--enable-on-demand-resources",
+            "NO",
+            "--development-region",
+            "zh_CN",
+            "--target-device",
+            "mac",
+            "--minimum-deployment-target",
+            "11.0",
+            "--platform",
+            "macosx",
+        ])
+        .output()
+        .map_err(|e| format!("无法运行 xcrun actool：{e}"))?;
+
+    let car = out_dir.join("Assets.car");
+    let built = if output.status.success() && car.is_file() {
+        std::fs::copy(&car, resources.join("Assets.car")).map_err(io)?;
+        true
+    } else {
+        println!(
+            "actool 未生成 Assets.car，回退仅使用 inlay.icns：{}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        false
+    };
+
+    let _ = std::fs::remove_dir_all(&icon_pkg);
+    let _ = std::fs::remove_dir_all(&out_dir);
+    Ok(built)
+}
+
+/// 从各平台共用的 SVG 生成项目文件的文档图标，写到 `output`；其余同 [`app_icon_from_tile`]。
 ///
 /// # Errors
 ///
@@ -605,23 +765,171 @@ fn write_icns(
     std::fs::remove_dir_all(&iconset).map_err(io)
 }
 
-/// 将应用图标渲染为边长 `size`（像素）的 macOS 图标。
+/// 从带透明圆角留白的源图 `src` 提取居中的满铺正方形底板，同时返回两侧纸面的平均 sRGB 颜色。
 ///
-/// 将底板等比缩到模板规定的宽度，放在透明画布中央。
+/// 源图底板四周存在不对称透明边距，且四角曲率略大于 macOS 标准模板。本函数按不透明包围盒精确
+/// 居中裁成正方形，并对四角极小透明三角沿径向向内采样真实纸面纹理延展铺满，消除透明缝隙与平涂色块。
+pub(crate) fn full_bleed_tile(
+    src: &inlay_preview::image::Pixels,
+) -> (inlay_preview::image::Pixels, [f32; 3]) {
+    let (sw, sh) = (src.width as usize, src.height as usize);
+    let alpha_at = |x: usize, y: usize| src.rgba[(y * sw + x) * 4 + 3];
+
+    let (mut min_x, mut max_x, mut min_y, mut max_y) = (sw, 0usize, sh, 0usize);
+    for y in 0..sh {
+        for x in 0..sw {
+            if alpha_at(x, y) >= 250 {
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    let tile_w = max_x.saturating_sub(min_x) + 1;
+    let tile_h = max_y.saturating_sub(min_y) + 1;
+    let side = tile_w.min(tile_h).max(1);
+    let cx = (min_x + max_x + 1) as f32 * 0.5;
+    let cy = (min_y + max_y + 1) as f32 * 0.5;
+
+    // 源图底板为凸圆角矩形：只要以目标点为中心 ±2 px 的四角都完全不透明，其双线性邻域必然全在纸面内。
+    let is_solid = |x: f32, y: f32| -> bool {
+        let ix = x.floor() as isize;
+        let iy = y.floor() as isize;
+        if ix < 2 || iy < 2 || ix + 2 >= sw as isize || iy + 2 >= sh as isize {
+            return false;
+        }
+        let (x0, x1, y0, y1) = (
+            (ix - 2) as usize,
+            (ix + 2) as usize,
+            (iy - 2) as usize,
+            (iy + 2) as usize,
+        );
+        alpha_at(x0, y0) >= 250
+            && alpha_at(x1, y0) >= 250
+            && alpha_at(x0, y1) >= 250
+            && alpha_at(x1, y1) >= 250
+    };
+
+    let sample_rgb = |x: f32, y: f32| -> [u8; 4] {
+        let u = (x - 0.5).clamp(0.0, (sw - 1) as f32);
+        let v = (y - 0.5).clamp(0.0, (sh - 1) as f32);
+        let x0 = u.floor() as usize;
+        let y0 = v.floor() as usize;
+        let x1 = (x0 + 1).min(sw - 1);
+        let y1 = (y0 + 1).min(sh - 1);
+        let fx = u - x0 as f32;
+        let fy = v - y0 as f32;
+        let px = |px: usize, py: usize| &src.rgba[(py * sw + px) * 4..(py * sw + px) * 4 + 4];
+        let (c00, c10, c01, c11) = (px(x0, y0), px(x1, y0), px(x0, y1), px(x1, y1));
+        let ch = |i: usize| {
+            let top = f32::from(c00[i]) * (1.0 - fx) + f32::from(c10[i]) * fx;
+            let bot = f32::from(c01[i]) * (1.0 - fx) + f32::from(c11[i]) * fx;
+            (top * (1.0 - fy) + bot * fy).round() as u8
+        };
+        [ch(0), ch(1), ch(2), 255]
+    };
+
+    let half = side as f32 * 0.5;
+    let mut rgba = vec![0u8; side * side * 4];
+    for y in 0..side {
+        let dy = (y as f32 + 0.5) - half;
+        for x in 0..side {
+            let dx = (x as f32 + 0.5) - half;
+            let (sx, sy) = (cx + dx, cy + dy);
+            let color = if is_solid(sx, sy) {
+                sample_rgb(sx, sy)
+            } else {
+                let (mut lo, mut hi) = (0.0f32, 1.0f32);
+                for _ in 0..12 {
+                    let mid = (lo + hi) * 0.5;
+                    if is_solid(cx + dx * mid, cy + dy * mid) {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let dist = (dx * dx + dy * dy).sqrt().max(1.0);
+                let t = (lo - 2.0 / dist).max(0.0);
+                sample_rgb(cx + dx * t, cy + dy * t)
+            };
+            let at = (y * side + x) * 4;
+            rgba[at..at + 4].copy_from_slice(&color);
+        }
+    }
+
+    // 从左右两侧纯纸面区域取均值，作为 `icon.json` 的底色声明。
+    let (mut sr, mut sg, mut sb, mut count) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let cols = [side / 10, side - 1 - side / 10];
+    for y in (side / 5..side * 4 / 5).step_by(8) {
+        for &x in &cols {
+            let at = (y * side + x) * 4;
+            sr += f64::from(rgba[at]) / 255.0;
+            sg += f64::from(rgba[at + 1]) / 255.0;
+            sb += f64::from(rgba[at + 2]) / 255.0;
+            count += 1.0;
+        }
+    }
+    let avg = if count > 0.0 {
+        [
+            (sr / count) as f32,
+            (sg / count) as f32,
+            (sb / count) as f32,
+        ]
+    } else {
+        [0.93, 0.87, 0.80]
+    };
+
+    (
+        inlay_preview::image::Pixels {
+            width: side as u32,
+            height: side as u32,
+            rgba,
+        },
+        avg,
+    )
+}
+
+/// 用已准备好的满铺底板 `tile` 渲染边长 `size`（像素）的 macOS 标准模板图标。
+///
+/// 按 824 / 1024 缩放居中，并以 4×4 超采样超椭圆蒙版精确裁出四边对称圆角。
 pub(crate) fn macos_icon(
-    picture: &inlay_preview::image::Picture,
+    tile: &inlay_preview::image::Pixels,
     size: u32,
 ) -> inlay_preview::image::Pixels {
-    let scale = MACOS_ICON_TILE / (1024.0 * ICON_TILE_RATIO);
-    let inner = ((size as f32) * scale).round() as u32;
-    let art = picture.render(inner, inner);
+    let inner = ((size as f32) * (MACOS_ICON_TILE / 1024.0))
+        .round()
+        .clamp(1.0, size as f32) as u32;
+    let art = inlay_preview::image::resize(tile, inner, inner);
     let offset = (size - inner) / 2;
+    let half = inner as f32 * 0.5;
     let row = 4 * size as usize;
-    let mut rgba = vec![0; row * size as usize];
+    let mut rgba = vec![0u8; row * size as usize];
+
     for y in 0..inner as usize {
-        let from = &art.rgba[y * 4 * inner as usize..(y + 1) * 4 * inner as usize];
-        let at = (y + offset as usize) * row + 4 * offset as usize;
-        rgba[at..at + from.len()].copy_from_slice(from);
+        for x in 0..inner as usize {
+            // 4×4 超采样超椭圆覆盖率，保证所有尺寸圆角边缘平滑无锯齿。
+            let mut inside = 0u32;
+            for sy in 0..4 {
+                let dy = ((y as f32 + (sy as f32 + 0.5) * 0.25) - half).abs() / half;
+                let dy_p = dy.powf(MACOS_SQUIRCLE_EXPONENT);
+                for sx in 0..4 {
+                    let dx = ((x as f32 + (sx as f32 + 0.5) * 0.25) - half).abs() / half;
+                    if dx.powf(MACOS_SQUIRCLE_EXPONENT) + dy_p <= 1.0 {
+                        inside += 1;
+                    }
+                }
+            }
+            if inside == 0 {
+                continue;
+            }
+            let src_at = (y * inner as usize + x) * 4;
+            let dst_at = (y + offset as usize) * row + (x + offset as usize) * 4;
+            rgba[dst_at] = art.rgba[src_at];
+            rgba[dst_at + 1] = art.rgba[src_at + 1];
+            rgba[dst_at + 2] = art.rgba[src_at + 2];
+            rgba[dst_at + 3] = ((u32::from(art.rgba[src_at + 3]) * inside + 8) / 16) as u8;
+        }
     }
     inlay_preview::image::Pixels {
         width: size,
@@ -983,10 +1291,20 @@ fn document_type<'a>(
 /// `NSServices` 声明一项服务「在 Inlay 中打开」（见 [`SERVICE_TITLE`]），只针对文本文件
 /// （`public.text`）和文件夹，由应用委托处理，声明了 `NSRequiredContext`，安装后即启用；不安装
 /// 扩展，也不修改任何文件类型的默认打开方式。
-fn info_plist(version: &str, updates: &sparkle::UpdateConfig, arch: &str) -> String {
+fn info_plist(
+    version: &str,
+    updates: &sparkle::UpdateConfig,
+    arch: &str,
+    has_icon_catalog: bool,
+) -> String {
     let updates = updates.plist_entries(arch);
     let types = document_types();
     let exported = exported_types();
+    let icon_name = if has_icon_catalog {
+        format!("\t<key>CFBundleIconName</key>\n\t<string>{ICON_NAME}</string>\n")
+    } else {
+        String::new()
+    };
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1036,7 +1354,7 @@ fn info_plist(version: &str, updates: &sparkle::UpdateConfig, arch: &str) -> Str
 	<string>inlay</string>
 	<key>CFBundleIconFile</key>
 	<string>{ICON_NAME}</string>
-	<key>CFBundleIdentifier</key>
+{icon_name}	<key>CFBundleIdentifier</key>
 	<string>{BUNDLE_ID}</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
