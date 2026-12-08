@@ -1,6 +1,6 @@
 //! 首次设置：第一次运行时开始页只显示语言、外观、主题和模块几项，点击「继续」后是快捷键一页
 //! （选用键位方案，或从本机的其他编辑器导入），点击「完成」后换回开始操作和最近目录。页面出现
-//! 之前播放一段启动动画：应用图标在窗口中央淡入，停留片刻后淡出，
+//! 之前播放一段启动动画：应用图标在窗口中央逐层出现，停留片刻后淡出，
 //! 之后标题和各行逐个淡入。
 
 use std::time::Duration;
@@ -9,18 +9,18 @@ use super::animation::stage;
 use super::*;
 use crate::keymap::Preset;
 
-/// 启动动画的时长（毫秒）：图标淡入、停留、淡出，之后内容淡入，各阶段占的比例见
-/// [`FADE_IN_END`]、[`FADE`] 和 [`CONTENT_START`]。
+/// 启动动画的时长（毫秒）：图标逐层出现、停留、淡出，之后内容淡入，各阶段占的比例见
+/// [`BUILD_END`]、[`FADE`] 和 [`CONTENT_START`]。
 ///
-/// 取 2200 毫秒时，图标淡入用 1.1 秒，停留约 0.26 秒，淡出与内容
+/// 取 2200 毫秒时，图标逐层出现用 1.1 秒，停留约 0.26 秒，淡出与内容
 /// 的淡入共约 0.84 秒。
 pub(in crate::app) const INTRO: Duration = Duration::from_millis(2200);
 
-/// 「关于」页的图标淡入时长，与启动动画中这一段相同。
-pub(in crate::app) const LOGO_FADE_IN: Duration = Duration::from_millis(1100);
+/// 「关于」页与首次设置共用的图标入场时长。
+pub(in crate::app) const LOGO_BUILD: Duration = Duration::from_millis(1100);
 
-/// 图标淡入完成时的进度（占整段动画的比例）。
-const FADE_IN_END: f32 = 0.50;
+/// 图标入场完成时的进度（占整段动画的比例）。
+const BUILD_END: f32 = LOGO_BUILD.as_secs_f32() / INTRO.as_secs_f32();
 
 /// 图标淡出的起止进度：之前图标完整地停留在窗口中央。
 const FADE: (f32, f32) = (0.62, 0.78);
@@ -157,7 +157,9 @@ impl App {
 /// 启动动画进行到某一时刻时窗口中央图标的样子。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Splash {
-    /// 图标的不透明度，0 到 1。
+    /// 图标未加缓动的入场进度，0 到 1。
+    pub build: f32,
+    /// 整张图标在退场时的不透明度，0 到 1。
     pub opacity: f32,
     /// 图标比最终位置高出的距离（逻辑像素）：淡出途中向上移动。
     pub rise: f32,
@@ -167,7 +169,8 @@ pub(crate) struct Splash {
 pub(crate) fn splash(t: f32) -> Option<Splash> {
     let fade = stage(t, FADE.0, FADE.1);
     (fade < 1.0).then(|| Splash {
-        opacity: stage(t, 0.0, FADE_IN_END) * (1.0 - fade),
+        build: (t / BUILD_END).clamp(0.0, 1.0),
+        opacity: 1.0 - fade,
         rise: SPLASH_RISE * fade,
     })
 }

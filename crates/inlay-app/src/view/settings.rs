@@ -706,19 +706,14 @@ fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
 
 /// 绘制「关于」页顶部的产品信息：应用图标、名称和版本号，水平居中（[`ProductParts`]）。
 ///
-/// 图标随外观切换，该页刚显示时淡入（[`App::track_about_logo`]）。版本号点击复制，悬停时只在文字处
+/// 图标随外观切换，该页刚显示时逐层出现（[`App::track_about_logo`]）。版本号点击复制，悬停时只在文字处
 /// 铺悬停底色。
 fn draw_product(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let parts = ProductParts::new(row.row);
-    let size = (SETTINGS_LOGO * frame.scale()).round() as u32;
-    let logo = parts.logo;
-    let opacity = app.about_logo_opacity();
-    let pixels = app.product_logo(size);
-    frame.with_opacity(opacity, |frame| {
-        frame.pixels((logo.x, logo.y), size, size, pixels, clip);
-    });
+    let build = app.about_logo_build();
+    draw_product_logo(app, frame, parts.logo, clip, build, 1.0);
 
     // 名称比界面文字大 7 点，随界面字号一同缩放。
     let name_size = app.fonts.ui + 7.0;

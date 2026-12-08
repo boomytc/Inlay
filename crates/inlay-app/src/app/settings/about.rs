@@ -1,4 +1,4 @@
-//! 「关于」页：产品图标及其淡入动画、链接、检查更新，以及复制版本信息。
+//! 「关于」页：产品图标及其入场动画、链接、检查更新，以及复制版本信息。
 
 use super::*;
 
@@ -56,29 +56,7 @@ impl UpdateAction {
 }
 
 impl App {
-    /// 返回当前外观下边长为 `size`（物理像素）的产品图标（RGBA），按外观和边长缓存。
-    pub(crate) fn product_logo(&mut self, size: u32) -> &[u8] {
-        let dark = self.palette.dark;
-        if self
-            .settings
-            .logo
-            .as_ref()
-            .is_none_or(|&(s, d, _)| (s, d) != (size, dark))
-        {
-            let source: &[u8] = if dark {
-                include_bytes!("../../../assets/icon-dark.png")
-            } else {
-                include_bytes!("../../../assets/icon-light.png")
-            };
-            let rgba = inlay_preview::image::decode_bytes(source)
-                .map(|pixels| inlay_preview::image::resize(&pixels, size, size).rgba)
-                .unwrap_or_default();
-            self.settings.logo = Some((size, dark, rgba));
-        }
-        self.settings.logo.as_ref().map_or(&[], |(_, _, rgba)| rgba)
-    }
-
-    /// 每帧绘制前调用：「关于」页刚显示出来时播放一次图标淡入动画。
+    /// 每帧绘制前调用：「关于」页刚显示出来时播放一次图标入场动画。
     ///
     /// 设置浮层出现期间画的是开头的快照，动画等浮层出现之后再开始；动态效果关闭时不播放。
     pub(in crate::app) fn track_about_logo(&mut self) {
@@ -95,16 +73,16 @@ impl App {
                 Some((true, clock)) => super::animation::DIALOG_IN.mul_f32(1.0 - clock.linear()),
                 _ => std::time::Duration::ZERO,
             };
-            let total = wait + crate::app::setup::LOGO_FADE_IN;
+            let total = wait + crate::app::setup::LOGO_BUILD;
             let delay = wait.as_secs_f32() / total.as_secs_f32();
             self.motion.about_logo = self.clock(total).map(|clock| (clock, delay));
         }
     }
 
-    /// 返回「关于」页图标的不透明度；没有在播放动画时为 1。
-    pub(crate) fn about_logo_opacity(&self) -> f32 {
+    /// 返回「关于」页图标未加缓动的入场进度；没有在播放动画时为 1。
+    pub(crate) fn about_logo_build(&self) -> f32 {
         self.motion.about_logo.map_or(1.0, |(clock, delay)| {
-            super::animation::stage(clock.linear(), delay, 1.0)
+            ((clock.linear() - delay) / (1.0 - delay)).clamp(0.0, 1.0)
         })
     }
 

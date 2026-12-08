@@ -92,10 +92,8 @@ pub struct SettingsState {
     /// 搜索开始前选中的设置项，以及搜索时自动选中的第一条结果：清空搜索框时仍选中后者（没有另选
     /// 结果）则回到前者。进入结果或换页后为 `None`。
     pub before_search: Option<(Setting, Setting)>,
-    /// 产品图标缓存：边长（物理像素）、是否为深色版和 RGBA 像素；关闭设置时释放。
-    ///
-    /// 渲染失败时像素为空，不再重试，图标不显示。
-    pub logo: Option<(u32, bool, Vec<u8>)>,
+    /// 产品图标和入场动画的像素缓存；关闭设置时释放。
+    pub(super) logo: Option<super::logo::Logo>,
     /// 这次显示「关于」页是否已经播放过图标的动画；离开该页或重新打开设置后再播放一次。
     pub logo_played: bool,
     /// 快捷键页的搜索框：按命令名或按键搜索。

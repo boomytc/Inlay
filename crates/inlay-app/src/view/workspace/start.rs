@@ -401,15 +401,13 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     let intro = app.motion.setup_intro.map(|clock| clock.linear());
 
     if let Some(splash) = intro.and_then(crate::app::setup::splash) {
-        let size = (SPLASH_LOGO * frame.scale()).round() as u32;
-        let pixels = app.product_logo(size);
-        let at = (
+        let logo = Rect::new(
             clip.x + (clip.w - SPLASH_LOGO) / 2.0,
             clip.y + (clip.h - SPLASH_LOGO) / 2.0 - 24.0 - splash.rise,
+            SPLASH_LOGO,
+            SPLASH_LOGO,
         );
-        frame.with_opacity(splash.opacity, |frame| {
-            frame.pixels(at, size, size, pixels, clip);
-        });
+        crate::view::draw_product_logo(app, frame, logo, clip, splash.build, splash.opacity);
     }
 
     let mut y = top;

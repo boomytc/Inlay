@@ -54,6 +54,23 @@ use workspace::sidebar::{
 };
 use workspace::top_bar::{draw_top_bar, draw_window_controls};
 
+/// 首次设置和「关于」页共用的图标入场绘制。`opacity` 还可叠加整个图标的退场淡出。
+fn draw_product_logo(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    clip: Rect,
+    build: f32,
+    opacity: f32,
+) {
+    let size = (rect.w * frame.scale()).round() as u32;
+    let pixels = app.product_logo(size, build);
+    let paper = crate::app::paper_opacity(build);
+    frame.with_opacity(paper * opacity, |frame| {
+        frame.pixels((rect.x, rect.y), size, size, pixels, clip);
+    });
+}
+
 /// 返回本帧的底色矩形：侧栏、顶栏、编辑区的底色，由 [`draw`] 最先绘制。
 ///
 /// `App::declare_base` 事先向渲染器声明，使其随窗口背景色一趟绘制（见 [`Frame::base`]）。

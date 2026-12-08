@@ -298,6 +298,55 @@ fn the_about_icon_follows_the_appearance_at_the_same_scale() {
     assert!(red(&app, paper) > 190 && red(&app, ink) < 100);
 }
 
+#[cfg(unix)]
+#[test]
+fn the_about_icon_reveals_paper_then_the_three_strokes() {
+    use crate::app::animation::Clock;
+    use crate::app::setup::LOGO_BUILD;
+
+    for (tag, dark) in [("light", false), ("dark", true)] {
+        let mut app = blank_app(dark);
+        app.open_settings();
+        app.settings.motion = None;
+        app.settings_show_page(SettingsPage::About);
+        let version = app
+            .settings_layout()
+            .rows
+            .into_iter()
+            .find(|row| row.setting == Setting::Version)
+            .unwrap();
+        let logo = crate::layout::ProductParts::new(version.row).logo;
+        let points = [
+            (0.20, 0.50),
+            (0.45, 0.25),
+            (0.46, 0.55),
+            (0.32, 0.76),
+            (0.68, 0.75),
+        ];
+        let mut frame = |name, build| {
+            app.motion.about_logo =
+                Some((Clock::stopped(LOGO_BUILD, LOGO_BUILD.mul_f32(build)), 0.0));
+            shoot_if_asked(&mut app, &format!("about-logo-{tag}-{name}"));
+            points.map(|(x, y)| {
+                (pixel(&app, (logo.x + logo.w * x, logo.y + logo.h * y)) >> 16) & 0xff
+            })
+        };
+
+        let [paper, top, stem, left, right] = frame("paper", 0.31);
+        let visible = |ink: u32| ink.abs_diff(paper) > 100;
+        let hidden = |ink: u32| ink.abs_diff(paper) < 25;
+        assert!([top, stem, left, right].into_iter().all(hidden));
+        let [_, top, stem, left, right] = frame("top", 0.44);
+        assert!(visible(top) && [stem, left, right].into_iter().all(hidden));
+        let [_, top, stem, left, right] = frame("stem", 0.68);
+        assert!([top, stem].into_iter().all(visible) && [left, right].into_iter().all(hidden));
+        let [_, _, _, left, right] = frame("bottom", 0.87);
+        assert!(hidden(left) && visible(right));
+        let [_, top, stem, left, right] = frame("complete", 1.0);
+        assert!([top, stem, left, right].into_iter().all(visible));
+    }
+}
+
 /// 创建格式化设置页测试用的应用，返回应用及其项目目录。
 ///
 /// 项目的 `pyproject.toml` 中配置了 Ruff；`PATH` 中只有 `bin` 目录，其中有 `rustfmt`、`gofmt`、
