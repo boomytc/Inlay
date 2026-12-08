@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::app::terminal::python::TermPython;
-use crate::keymap::Action;
 use inlay_pty::protocol::ToHelper;
 
 /// 在 `dir` 中建一个虚拟环境 `name`，返回其中的解释器。
@@ -35,11 +34,11 @@ fn the_chosen_interpreter_runs_scripts_and_loads_in_terminals() {
     let root = app.editor.root().unwrap().to_path_buf();
     venv(&root, ".venv");
     let api = venv(&root, "api/venv");
+    let open_picker = |app: &mut App| app.open_python_picker_in(Some(dir.clone()), None);
 
-    assert!(app.run_action(Action::SelectPythonInterpreter));
-    let shown = titles(&app);
+    open_picker(&mut app);
     assert_eq!(
-        shown[..3],
+        titles(&app),
         [
             "自动选择",
             "Python 3.12.1 (.venv)",
@@ -74,16 +73,19 @@ fn the_chosen_interpreter_runs_scripts_and_loads_in_terminals() {
     assert_eq!(app.python_choices(), Some(vec![TermPython::Chosen(env)]));
 
     // 输入路径：列出这个解释器；选中后同样记下。
-    app.run_action(Action::SelectPythonInterpreter);
+    open_picker(&mut app);
     let typed = venv(&dir, "elsewhere/env");
-    app.overlays.picker.input.set_text(typed.to_str().unwrap());
+    app.overlays
+        .picker
+        .input
+        .set_text("~/elsewhere/env/bin/python");
     app.picker_refresh();
     assert_eq!(titles(&app), ["Python 3.12.1 (elsewhere/env)"]);
     app.picker_accept();
     assert_eq!(app.chosen_python(), Some(typed));
 
     // 改回「自动选择」：终端按启动目录中的环境处理。
-    app.run_action(Action::SelectPythonInterpreter);
+    open_picker(&mut app);
     app.overlays.picker.selected = 0;
     app.picker_accept();
     assert_eq!(app.chosen_python(), None);

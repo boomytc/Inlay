@@ -8,7 +8,7 @@ edition = "2024"
 rust-version = "1.89"
 publish = false
 license = "GPL-3.0-or-later"
-repository = ""
+repository = "https://github.com/boomytc/Inlay"
 homepage = "https://inlay.si"
 
 [workspace.dependencies]

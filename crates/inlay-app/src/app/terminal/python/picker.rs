@@ -5,6 +5,7 @@
 //! 结果列表的各行是 [`PythonList::row`] 的下标：0 是「自动选择」，之后依次是找到的解释器，最后
 //! 是输入的路径。
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use inlay_i18n::t;
@@ -23,6 +24,8 @@ pub(crate) struct PythonList {
     pub(crate) typed: Option<Interpreter>,
     /// 打开的各个目录，用来把项目中的环境写成相对路径。
     pub(crate) folders: Vec<PathBuf>,
+    /// 用来查找环境和展开输入路径里的 `~` 的主目录。
+    home: Option<PathBuf>,
 }
 
 /// 列表中的一行。
@@ -97,6 +100,21 @@ impl App {
     /// 要先打开目录；远端的目录不支持（运行按钮和终端不在远端使用选择的解释器）。查找只检查
     /// 文件是否存在、读取环境的配置文件，在界面线程上进行。
     pub(in crate::app) fn open_python_picker(&mut self) {
+        let path = self
+            .format
+            .formatter
+            .shell()
+            .path_now()
+            .or_else(|| std::env::var_os("PATH"));
+        self.open_python_picker_in(home_dir(), path.as_deref());
+    }
+
+    /// 按指定的主目录和搜索路径打开解释器选择面板。
+    pub(in crate::app) fn open_python_picker_in(
+        &mut self,
+        home: Option<PathBuf>,
+        path: Option<&OsStr>,
+    ) {
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             self.flash(t!("workspace-open-folder-first"));
             return;
@@ -107,19 +125,17 @@ impl App {
         }
         self.finish_name_input();
         let folders: Vec<PathBuf> = std::iter::once(root).chain(self.extra_folders()).collect();
-        let home = home_dir();
-        let path = self.format.formatter.shell().path_now();
-        let path = path.or_else(|| std::env::var_os("PATH"));
         let places = Places {
             folders: &folders,
             home: home.as_deref(),
-            path: path.as_deref(),
+            path,
             windows: cfg!(windows),
         };
         let mut list = PythonList {
             found: found::interpreters(&places),
             typed: None,
             folders,
+            home,
         };
         // 选择的解释器不在找到的里面（输入的路径）时也列出，停在它上面。
         let chosen = self.chosen_python();
@@ -163,11 +179,11 @@ impl App {
     /// 名字不匹配的再按路径匹配，排在后面。
     pub(in crate::app) fn python_picker_refresh(&mut self) {
         let query = self.overlays.picker.input.text().to_owned();
-        let typed = typed_path(&query, home_dir().as_deref());
         let Some(list) = self.overlays.picker.python.as_mut() else {
             return;
         };
-        list.typed = typed.map(|path| found::describe(&path, cfg!(windows)));
+        list.typed = typed_path(&query, list.home.as_deref())
+            .map(|path| found::describe(&path, cfg!(windows)));
         let count = list.found.len() + 1;
         let hits = if list.typed.is_some() {
             vec![count]

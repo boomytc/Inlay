@@ -36,10 +36,10 @@ impl App {
             state.version = Some(current.to_owned());
             state.setup_pending |= first_run;
         });
-        let older = previous
+        let same_or_older = previous
             .as_deref()
-            .is_some_and(|previous| compare_versions(current, previous).is_lt());
-        if first_run || older {
+            .is_some_and(|previous| compare_versions(current, previous).is_le());
+        if first_run || same_or_older {
             return;
         }
         self.release_notes.notice = Some(previous);
