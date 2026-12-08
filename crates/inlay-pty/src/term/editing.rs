@@ -19,7 +19,23 @@ impl Emulator {
             if !cursor.pending_wrap && cursor.col + 1 < cols {
                 let (row, col) = (cursor.row, cursor.col);
                 cursor.col += 1;
-                screen.rows[row].write(col, c, &pen, false);
+                let line = &mut screen.rows[row];
+                // 由宽字符配对不变量：`cells[col]` 不含 `WIDE | SPACER` 时，`cells[col + 1]` 必不是
+                // 它的 `SPACER`，可直接覆写该格，省去两次 `cut` 与额外属性判定。
+                if pen.underline_color == Color::Default
+                    && pen.link == 0
+                    && (line.cells[col].attrs.0 & (super::row::WIDE | super::row::SPACER)) == 0
+                {
+                    line.cells[col] = super::row::Cell {
+                        ch: c,
+                        fg: pen.fg,
+                        bg: pen.bg,
+                        attrs: pen.attrs,
+                        extra: 0,
+                    };
+                } else {
+                    line.write(col, c, &pen, false);
+                }
                 self.damage.row(row);
                 self.last_char = Some(c);
                 self.cluster = Cluster::Narrow(c);
@@ -132,7 +148,16 @@ impl Emulator {
         if !self.autowrap || cols < 2 {
             return;
         }
-        let base = self.screen_mut().rows[cursor.row].cells[col].ch;
+        let (base, style, combining) = {
+            let row = &self.screen().rows[cursor.row];
+            let cell = row.cells[col];
+            let combining = if cell.extra != 0 {
+                row.extras[usize::from(cell.extra) - 1].combining.clone()
+            } else {
+                String::new()
+            };
+            (cell.ch, row.style(col), combining)
+        };
         let row = &mut self.screen_mut().rows[cursor.row];
         row.erase(col, cols, Color::Default);
         row.cells[col]
@@ -141,10 +166,12 @@ impl Emulator {
         row.wrapped = true;
         self.damage.row(cursor.row);
         self.linefeed();
-        let pen = self.pen;
         let next = self.cursor().row;
         let row = &mut self.screen_mut().rows[next];
-        row.write(0, base, &pen, true);
+        row.write(0, base, &style, true);
+        for c in combining.chars() {
+            row.push_combining(0, c);
+        }
         row.push_combining(0, selector);
         self.damage.row(next);
         let screen = self.screen_mut();

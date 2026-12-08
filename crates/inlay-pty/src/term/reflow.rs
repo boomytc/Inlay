@@ -31,6 +31,228 @@ enum Item {
     Row(Row),
 }
 
+/// 重排期间复用的临时缓冲：避免对数十万条回滚行反复分配、释放行格子数组。
+struct Scratch {
+    /// 拼合逻辑行用的临时格缓冲。
+    cells: Vec<(Cell, Option<Extra>)>,
+    /// 仅输出为 `Item::Line`（纯回滚行）时复用的输出行。
+    out_row: Row,
+    /// 从 `Line` 解码到 `group` 时复用的输入行池。
+    pool: Vec<Row>,
+    /// 可打印 ASCII 回滚逻辑行直接重切用的拼合文本与样式段缓冲。
+    plain_buf: String,
+    plain_runs: Vec<(usize, crate::protocol::Style)>,
+}
+
+impl Scratch {
+    fn new(cols: usize) -> Self {
+        Self {
+            cells: Vec::new(),
+            out_row: Row::new(cols, Color::Default),
+            pool: Vec::new(),
+            plain_buf: String::new(),
+            plain_runs: Vec::new(),
+        }
+    }
+}
+
+/// 一行是否为无占位空格、无背景色、无额外属性槽且纯可打印 ASCII 文字，可直接按字节宽度重切。
+///
+/// 满足该条件时：每个字节占恰好 1 格（无宽字符/组合字符），无 `FILLER` 占位格，且空白格是否可
+/// 裁切（[`Cell::is_empty`]）仅取决于 `style.attrs.0 == 0`。
+fn is_direct_ascii(line: &Line) -> bool {
+    line.runs.iter().all(|r| {
+        !r.style.attrs.has(Attrs::FILLER)
+            && r.style.bg == Color::Default
+            && r.style.underline_color == Color::Default
+            && r.style.link == 0
+    }) && line
+        .text
+        .as_bytes()
+        .iter()
+        .all(|&b| (0x20..0x7f).contains(&b))
+}
+
+/// 返回协议样式段 `runs` 在第 `col` 列生效的样式（与 [`Row::fill_from_line`] 一致）。
+fn run_style_at(runs: &[crate::protocol::Run], col: usize) -> crate::protocol::Style {
+    if runs.is_empty() {
+        return crate::protocol::Style::default();
+    }
+    let idx = runs
+        .partition_point(|r| usize::from(r.start) <= col)
+        .saturating_sub(1);
+    runs[idx].style
+}
+
+/// 把可打印 ASCII 的回滚逻辑行 `plain`（含 ANSI 样式段）直接按 `cols` 重切为 `Item::Line`，
+/// 跳过全部 `Row`/`Cell` 往返转换。
+fn flush_plain(
+    plain: &mut Vec<(Line, usize)>,
+    cols: usize,
+    items: &mut Vec<Item>,
+    continues: bool,
+    buf: &mut String,
+    runs: &mut Vec<(usize, crate::protocol::Style)>,
+) {
+    if plain.is_empty() {
+        return;
+    }
+    let mut marks = plain[0].0.marks;
+    for (line, _) in &plain[1..] {
+        marks.flags |= line.marks.flags;
+        if line.marks.flags & Marks::DONE != 0 {
+            marks.exit = line.marks.exit;
+        }
+        if line.marks.flags & Marks::PROMPT != 0 && marks.block == 0 {
+            marks.block = line.marks.block;
+        }
+    }
+
+    buf.clear();
+    runs.clear();
+    let default_style = crate::protocol::Style::default();
+    let push_run = |runs: &mut Vec<(usize, crate::protocol::Style)>,
+                    start: usize,
+                    style: crate::protocol::Style| {
+        if runs.last().is_some_and(|&(s, _)| s == start) {
+            runs.pop();
+        }
+        if runs
+            .last()
+            .map_or(style != default_style, |&(_, prev)| prev != style)
+        {
+            runs.push((start, style));
+        }
+    };
+
+    let last = plain.len() - 1;
+    for (i, (line, width)) in plain.drain(..).enumerate() {
+        let base = buf.len();
+        let wraps = i != last || continues;
+        let text = &line.text[..line.text.len().min(width)];
+        let eff_len = if wraps {
+            buf.push_str(text);
+            if text.len() < width {
+                buf.extend(std::iter::repeat_n(' ', width - text.len()));
+            }
+            width
+        } else {
+            let mut end = text.len();
+            let bytes = text.as_bytes();
+            while end > 0
+                && bytes[end - 1] == b' '
+                && run_style_at(&line.runs, end - 1).attrs.0 == 0
+            {
+                end -= 1;
+            }
+            buf.push_str(&text[..end]);
+            end
+        };
+        if eff_len == 0 {
+            continue;
+        }
+        let limit = text.len().min(eff_len);
+        if limit > 0 {
+            if let Some(first_run) = line.runs.first() {
+                push_run(runs, base, first_run.style);
+                for r in &line.runs[1..] {
+                    let rel = usize::from(r.start);
+                    if rel >= limit {
+                        break;
+                    }
+                    push_run(runs, base + rel, r.style);
+                }
+            } else {
+                push_run(runs, base, default_style);
+            }
+        }
+        if wraps && text.len() < width {
+            // 补齐的空格为默认样式。
+            push_run(runs, base + text.len(), default_style);
+        }
+    }
+
+    if buf.is_empty() {
+        items.push(Item::Line(Line {
+            text: String::new(),
+            runs: Vec::new(),
+            wrapped: continues,
+            marks,
+        }));
+        return;
+    }
+
+    let total_chunks = buf.len().div_ceil(cols);
+    let mut run_idx = 0usize;
+    let mut active_style = default_style;
+    for (k, chunk) in buf.as_bytes().chunks(cols).enumerate() {
+        let c_start = k * cols;
+        let c_end = c_start + chunk.len();
+        while run_idx < runs.len() && runs[run_idx].0 <= c_start {
+            active_style = runs[run_idx].1;
+            run_idx += 1;
+        }
+        let mut out_runs = Vec::new();
+        if active_style != default_style {
+            out_runs.push(crate::protocol::Run {
+                start: 0,
+                style: active_style,
+            });
+        }
+        while run_idx < runs.len() && runs[run_idx].0 < c_end {
+            let (pos, style) = runs[run_idx];
+            if out_runs.is_empty() && pos > c_start && active_style == default_style {
+                out_runs.push(crate::protocol::Run {
+                    start: 0,
+                    style: default_style,
+                });
+            }
+            out_runs.push(crate::protocol::Run {
+                start: (pos - c_start) as u16,
+                style,
+            });
+            active_style = style;
+            run_idx += 1;
+        }
+        let wrapped = k + 1 < total_chunks || continues;
+        let chunk = if wrapped {
+            chunk
+        } else {
+            let mut end = chunk.len();
+            while end > 0 && chunk[end - 1] == b' ' && run_style_at(&out_runs, end - 1).attrs.0 == 0
+            {
+                end -= 1;
+            }
+            while out_runs.last().is_some_and(|r| usize::from(r.start) >= end) {
+                out_runs.pop();
+            }
+            if out_runs.len() == 1 && out_runs[0].style == default_style {
+                out_runs.clear();
+            }
+            &chunk[..end]
+        };
+        let s = std::str::from_utf8(chunk).expect("纯 ASCII 切片必为合法 UTF-8");
+        items.push(Item::Line(Line {
+            text: s.to_owned(),
+            runs: out_runs,
+            wrapped,
+            marks: if k == 0 { marks } else { Marks::default() },
+        }));
+    }
+}
+
+/// 将尚未刷出的纯 ASCII 回滚段提升为 `Row` 放进 `group`（用于遇上带样式行或跨入屏幕时）。
+fn promote_plain(plain: &mut Vec<(Line, usize)>, group: &mut Vec<Row>, scratch: &mut Scratch) {
+    for (line, width) in plain.drain(..) {
+        let mut row = scratch
+            .pool
+            .pop()
+            .unwrap_or_else(|| Row::new(width, Color::Default));
+        row.fill_from_line(&line, width);
+        group.push(row);
+    }
+}
+
 /// 按新宽度重排主屏，返回新的回滚缓冲、屏幕和光标。
 ///
 /// `screen` 是屏幕上从第一行到最后一个有内容的行（光标所在行更靠下时到光标所在行），`cursor`
@@ -55,8 +277,10 @@ pub(super) fn reflow(
     let history_len = history.len();
     let mut screen_start = 0;
     let mut group: Vec<Row> = Vec::new();
+    let mut plain: Vec<(Line, usize)> = Vec::new();
     let mut group_cursor = None;
     let mut cursor_at = None;
+    let mut scratch = Scratch::new(cols);
     // 清屏前的内容重排后占 `items` 开头的多少项；跨过分界的逻辑行算在分界之后。
     let mut floor = 0;
 
@@ -68,18 +292,32 @@ pub(super) fn reflow(
     );
 
     for (index, source) in sources.enumerate() {
+        let in_history = index < history_len;
         if keep_history && index == history_len {
             // 屏幕从这里开始：伪终端只重画屏幕，分界之前的文字留在回滚缓冲，跨过分界的逻辑行
             // 从这里断开。
-            flush(
-                &mut group,
-                &mut group_cursor,
-                pending,
-                cols,
-                &mut items,
-                &mut cursor_at,
-                true,
-            );
+            if !plain.is_empty() {
+                flush_plain(
+                    &mut plain,
+                    cols,
+                    &mut items,
+                    true,
+                    &mut scratch.plain_buf,
+                    &mut scratch.plain_runs,
+                );
+            } else {
+                flush(
+                    &mut group,
+                    &mut group_cursor,
+                    pending,
+                    cols,
+                    &mut items,
+                    &mut cursor_at,
+                    true,
+                    true,
+                    &mut scratch,
+                );
+            }
             screen_start = items.len();
         }
         if index == cleared {
@@ -87,7 +325,14 @@ pub(super) fn reflow(
         }
         let row = match source {
             Source::Line(line) => {
-                if group.is_empty() && !line.wrapped && line_cells(&line) <= cols {
+                // 不变量：任意 UTF-8 字符占用的显示列数不超过其 UTF-8 字节数（ASCII 1<=1、
+                // 2/3/4 字节字符宽 <=2<=len_utf8），因此 `text.len() <= cols` 足以推出
+                // `line_cells(&line) <= cols`，可在 O(1) 内跳过绝大多数未折行的回滚行。
+                if group.is_empty()
+                    && plain.is_empty()
+                    && !line.wrapped
+                    && (line.text.len() <= cols || line_cells(&line) <= cols)
+                {
                     items.push(Item::Line(line));
                     continue;
                 }
@@ -96,9 +341,35 @@ pub(super) fn reflow(
                 } else {
                     old_cols
                 };
-                Row::from_line(&line, width)
+                if group.is_empty() && is_direct_ascii(&line) {
+                    let wrapped = line.wrapped;
+                    plain.push((line, width));
+                    if !wrapped {
+                        flush_plain(
+                            &mut plain,
+                            cols,
+                            &mut items,
+                            false,
+                            &mut scratch.plain_buf,
+                            &mut scratch.plain_runs,
+                        );
+                    }
+                    continue;
+                }
+                if !plain.is_empty() {
+                    promote_plain(&mut plain, &mut group, &mut scratch);
+                }
+                let mut row = scratch
+                    .pool
+                    .pop()
+                    .unwrap_or_else(|| Row::new(width, Color::Default));
+                row.fill_from_line(&line, width);
+                row
             }
             Source::Row(index, mut row) => {
+                if !plain.is_empty() {
+                    promote_plain(&mut plain, &mut group, &mut scratch);
+                }
                 if prompt.is_some_and(|start| index >= start) {
                     // 提示符保留原有内容和行距，shell 可从光标所在行退回提示符首行重画。
                     flush(
@@ -109,6 +380,8 @@ pub(super) fn reflow(
                         &mut items,
                         &mut cursor_at,
                         false,
+                        false,
+                        &mut scratch,
                     );
                     if index == cursor.0 {
                         cursor_at = Some((items.len(), cursor.1.min(cols - 1)));
@@ -134,8 +407,20 @@ pub(super) fn reflow(
                 &mut items,
                 &mut cursor_at,
                 false,
+                in_history,
+                &mut scratch,
             );
         }
+    }
+    if !plain.is_empty() {
+        flush_plain(
+            &mut plain,
+            cols,
+            &mut items,
+            false,
+            &mut scratch.plain_buf,
+            &mut scratch.plain_runs,
+        );
     }
     flush(
         &mut group,
@@ -145,6 +430,8 @@ pub(super) fn reflow(
         &mut items,
         &mut cursor_at,
         false,
+        false,
+        &mut scratch,
     );
 
     // 屏幕放最后 `rows` 行，光标必须在里面。
@@ -242,7 +529,9 @@ enum Source {
 /// 把一个逻辑行 `group` 按 `cols` 重新折开，放进 `items`。
 ///
 /// 逻辑行的标记合到折开后的第一行上。光标在逻辑行末尾且 `pending` 为真时停在最后一行的行尾
-/// （列等于 `cols`），不另起一行。`continues` 表示逻辑行跨过回滚缓冲与屏幕的分界。
+/// （列等于 `cols`），不另起一行。`continues` 表示逻辑行跨过回滚缓冲与屏幕的分界。`emit_lines`
+/// 为真时复用临时 `Row` 直接写出 `Item::Line`，省去回滚行的整行堆分配。
+#[allow(clippy::too_many_arguments)]
 fn flush(
     group: &mut Vec<Row>,
     group_cursor: &mut Option<(usize, usize)>,
@@ -251,6 +540,8 @@ fn flush(
     items: &mut Vec<Item>,
     cursor_at: &mut Option<(usize, usize)>,
     continues: bool,
+    emit_lines: bool,
+    scratch: &mut Scratch,
 ) {
     if group.is_empty() {
         return;
@@ -270,7 +561,8 @@ fn flush(
     let cursor = group_cursor.take();
 
     // 逐格拼起来：去掉换行时留下的占位空格，最后一行去掉行尾的空白（光标停在空白里时留到光标）。
-    let mut cells: Vec<(Cell, Option<Extra>)> = Vec::new();
+    let cells = &mut scratch.cells;
+    cells.clear();
     let mut cursor_offset = None;
     let last = group.len() - 1;
     for (i, row) in group.iter_mut().enumerate() {
@@ -301,14 +593,27 @@ fn flush(
             cursor_offset = Some(cells.len());
         }
     }
-    group.clear();
+    // 回收输入行到对象池（上限 16 行，防止超长逻辑行长期占内存）。
+    for row in group.drain(..) {
+        if scratch.pool.len() < 16 {
+            scratch.pool.push(row);
+        }
+    }
 
     let first = items.len();
-    let mut row = Row::new(cols, Color::Default);
+    let use_scratch = emit_lines && cursor_offset.is_none();
+    let mut owned_row;
+    let row: &mut Row = if use_scratch {
+        scratch.out_row.reset(cols, Color::Default);
+        &mut scratch.out_row
+    } else {
+        owned_row = Row::new(cols, Color::Default);
+        &mut owned_row
+    };
     let mut col: usize = 0;
     let mut out_cursor = None;
 
-    for (k, (cell, extra)) in cells.into_iter().enumerate() {
+    for (k, (cell, extra)) in cells.drain(..).enumerate() {
         if cell.attrs.has(SPACER) {
             if cursor_offset == Some(k) {
                 out_cursor = Some((items.len() - first, col.saturating_sub(1)));
@@ -317,6 +622,9 @@ fn flush(
         }
         let width = if cell.attrs.has(WIDE) { 2 } else { 1 };
         if width > cols {
+            if cursor_offset == Some(k) {
+                out_cursor = Some((items.len() - first, col.min(cols)));
+            }
             continue;
         }
         if col + width > cols {
@@ -327,10 +635,15 @@ fn flush(
                 };
             }
             row.wrapped = true;
-            items.push(Item::Row(std::mem::replace(
-                &mut row,
-                Row::new(cols, Color::Default),
-            )));
+            if use_scratch {
+                items.push(Item::Line(row.to_line()));
+                row.reset(cols, Color::Default);
+            } else {
+                items.push(Item::Row(std::mem::replace(
+                    row,
+                    Row::new(cols, Color::Default),
+                )));
+            }
             col = 0;
         }
         if cursor_offset == Some(k) {
@@ -357,7 +670,7 @@ fn flush(
         if col >= cols && !pending {
             row.wrapped = true;
             items.push(Item::Row(std::mem::replace(
-                &mut row,
+                row,
                 Row::new(cols, Color::Default),
             )));
             col = 0;
@@ -369,12 +682,76 @@ fn flush(
         // 此行只放回回滚缓冲，保留实际内容，复制时可与下一行直接拼接。
         row.cells.truncate(col);
     }
-    items.push(Item::Row(row));
+    if use_scratch {
+        items.push(Item::Line(row.to_line()));
+    } else {
+        items.push(Item::Row(std::mem::replace(
+            row,
+            Row::new(0, Color::Default),
+        )));
+    }
 
-    if let Some(Item::Row(head)) = items.get_mut(first) {
-        head.marks = marks;
+    match items.get_mut(first) {
+        Some(Item::Row(head)) => head.marks = marks,
+        Some(Item::Line(head)) => head.marks = marks,
+        None => {}
     }
     if let Some((r, c)) = out_cursor {
         *cursor_at = Some((first + r, c));
     }
+}
+
+#[cfg(test)]
+pub(super) fn compare_plain_and_row(
+    lines: Vec<(Line, usize)>,
+    cols: usize,
+    continues: bool,
+) -> (Vec<Line>, Vec<Line>) {
+    let mut fast_items = Vec::new();
+    let mut plain = lines.clone();
+    let mut buf = String::new();
+    let mut runs = Vec::new();
+    flush_plain(
+        &mut plain,
+        cols,
+        &mut fast_items,
+        continues,
+        &mut buf,
+        &mut runs,
+    );
+    let fast: Vec<Line> = fast_items
+        .into_iter()
+        .map(|item| match item {
+            Item::Line(l) => l,
+            Item::Row(r) => r.to_line(),
+        })
+        .collect();
+
+    let mut slow_items = Vec::new();
+    let mut group: Vec<Row> = lines
+        .into_iter()
+        .map(|(l, w)| Row::from_line(&l, w))
+        .collect();
+    let mut gc = None;
+    let mut ca = None;
+    let mut scratch = Scratch::new(cols);
+    flush(
+        &mut group,
+        &mut gc,
+        false,
+        cols,
+        &mut slow_items,
+        &mut ca,
+        continues,
+        true,
+        &mut scratch,
+    );
+    let slow: Vec<Line> = slow_items
+        .into_iter()
+        .map(|item| match item {
+            Item::Line(l) => l,
+            Item::Row(r) => r.to_line(),
+        })
+        .collect();
+    (fast, slow)
 }

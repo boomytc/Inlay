@@ -211,12 +211,13 @@ impl Row {
 
     /// 把第 `col` 格的字加宽到两格：后一格变成它的后半格。
     pub fn widen(&mut self, col: usize) {
+        self.cut(col);
         self.cut(col + 2);
         let cell = self.cells[col];
         self.cells[col].attrs.0 |= WIDE;
         self.cells[col + 1] = Cell {
             ch: ' ',
-            attrs: Attrs(cell.attrs.0 | SPACER),
+            attrs: Attrs((cell.attrs.0 & !WIDE) | SPACER),
             extra: 0,
             ..cell
         };
@@ -336,10 +337,10 @@ impl Row {
             runs.clear();
         }
         // 复用来的内存比这一行大得多时释放多余容量，避免回滚缓冲里每一行都保留最长那一行的容量。
-        if text.capacity() > text.len() * 2 + 64 {
+        if text.capacity() > (text.len() * 2 + 256).max(512) {
             text.shrink_to_fit();
         }
-        if runs.capacity() > runs.len() * 2 + 4 {
+        if runs.capacity() > (runs.len() * 2 + 8).max(16) {
             runs.shrink_to_fit();
         }
         line.wrapped = self.wrapped;
@@ -349,15 +350,59 @@ impl Row {
     /// 从协议里的一行建出 `cols` 格，放不下的部分丢弃。
     pub fn from_line(line: &Line, cols: usize) -> Self {
         let mut row = Row::new(cols, Color::Default);
-        row.wrapped = line.wrapped;
-        row.marks = line.marks;
+        row.fill_from_line(line, cols);
+        row
+    }
+
+    /// 复用本行内存，把协议里的一行 `line` 解码为 `cols` 格，放不下的部分丢弃。
+    pub fn fill_from_line(&mut self, line: &Line, cols: usize) {
+        self.reset(cols, Color::Default);
+        self.wrapped = line.wrapped;
+        self.marks = line.marks;
+
+        // 常见快速路径：纯可打印 ASCII 行每个字节占 1 格，跳过字素宽度状态机与宽字符切割。
+        let bytes = line.text.as_bytes();
+        if bytes.iter().all(|&b| (0x20..0x7f).contains(&b)) {
+            let len = bytes.len().min(cols);
+            if line.runs.is_empty() {
+                for (col, &b) in bytes[..len].iter().enumerate() {
+                    self.cells[col].ch = b as char;
+                }
+            } else {
+                let mut run = 0;
+                for (col, &b) in bytes[..len].iter().enumerate() {
+                    while run + 1 < line.runs.len() && usize::from(line.runs[run + 1].start) <= col
+                    {
+                        run += 1;
+                    }
+                    let style = line.runs.get(run).map_or_else(Style::default, |r| r.style);
+                    let extra = if style.underline_color != Color::Default || style.link != 0 {
+                        self.add_extra(Extra {
+                            combining: String::new(),
+                            underline_color: style.underline_color,
+                            link: style.link,
+                        })
+                    } else {
+                        0
+                    };
+                    self.cells[col] = Cell {
+                        ch: b as char,
+                        fg: style.fg,
+                        bg: style.bg,
+                        attrs: style.attrs,
+                        extra,
+                    };
+                }
+            }
+            return;
+        }
 
         let mut run = 0;
         let mut col = 0;
         for (c, width) in cells(&line.text) {
             if width == 0 {
                 if col > 0 {
-                    row.push_combining(col - 1, c);
+                    self.push_combining(col - 1, c);
                 }
                 continue;
             }
@@ -368,14 +413,20 @@ impl Row {
                 run += 1;
             }
             let style = line.runs.get(run).map_or_else(Style::default, |r| r.style);
-            row.write(col, c, &style, width == 2);
+            self.write(col, c, &style, width == 2);
             col += width;
         }
-        row
     }
 }
 
 /// 一行文字占几格。
 pub(super) fn line_cells(line: &Line) -> usize {
+    if line.text.is_ascii() {
+        // ASCII 可打印字符占 1 格，无宽字符与组合字符；避免走完整字素宽度状态机。
+        let bytes = line.text.as_bytes();
+        if bytes.iter().all(|&b| (0x20..0x7f).contains(&b)) {
+            return bytes.len();
+        }
+    }
     cells(&line.text).map(|(_, width)| width).sum()
 }

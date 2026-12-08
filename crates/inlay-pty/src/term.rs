@@ -102,13 +102,27 @@ impl Terminal {
         while !bytes.is_empty() {
             match self.osc {
                 Osc::Outside => {
-                    let Some(at) = bytes.iter().position(|&b| b == ESC) else {
+                    // 只在真正遇到 OSC 开头（`ESC ]`）或缓冲区末尾恰好落在 `ESC` 时切分，
+                    // 避免每个 CSI 颜色序列（`ESC [`）都打断整块喂给 `vte` 的切片。
+                    let mut search = 0;
+                    let split = loop {
+                        let Some(rel) = bytes[search..].iter().position(|&b| b == ESC) else {
+                            break None;
+                        };
+                        let at = search + rel;
+                        match bytes.get(at + 1) {
+                            Some(b']') => break Some((at + 2, Osc::Inside(0))),
+                            None => break Some((at + 1, Osc::Escaped)),
+                            Some(_) => search = at + 1,
+                        }
+                    };
+                    let Some((end, next)) = split else {
                         self.parser.advance(&mut self.emu, bytes);
                         return;
                     };
-                    self.parser.advance(&mut self.emu, &bytes[..=at]);
-                    bytes = &bytes[at + 1..];
-                    self.osc = Osc::Escaped;
+                    self.parser.advance(&mut self.emu, &bytes[..end]);
+                    bytes = &bytes[end..];
+                    self.osc = next;
                 }
                 Osc::Escaped => {
                     if bytes[0] == b']' {

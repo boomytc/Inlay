@@ -1125,3 +1125,231 @@ fn repeated_cells_are_reported_as_work() {
     assert_eq!(t.take_work(), 80);
     assert_eq!(t.take_work(), 0);
 }
+
+/// 核验终端网格的宽字符配对不变量、属性位互斥不变量和光标边界不变量。
+fn assert_grid_invariants(t: &Terminal) {
+    use super::row::{SPACER, WIDE};
+
+    let (cols, rows) = (t.cols(), t.rows());
+    let (cr, cc) = t.cursor();
+    assert!(cr < rows, "光标行越界: {cr} >= {rows}");
+    assert!(cc < cols, "光标列越界: {cc} >= {cols}");
+
+    let grid_rows = if t.emu.alt {
+        &t.emu.alternate.rows
+    } else {
+        &t.emu.primary.rows
+    };
+    for (r, row) in grid_rows.iter().enumerate() {
+        assert_eq!(row.cells.len(), cols, "第 {r} 行格数与终端列宽不符");
+        for (c, cell) in row.cells.iter().enumerate() {
+            let is_wide = cell.attrs.0 & WIDE != 0;
+            let is_spacer = cell.attrs.0 & SPACER != 0;
+            assert!(
+                !(is_wide && is_spacer),
+                "第 {r} 行第 {c} 格同时带有 WIDE 与 SPACER"
+            );
+            if is_wide {
+                assert!(
+                    c + 1 < cols,
+                    "第 {r} 行第 {c} 格的 WIDE 位于末列（cols={cols}）"
+                );
+                let next = row.cells[c + 1];
+                assert!(
+                    next.attrs.0 & SPACER != 0 && next.attrs.0 & WIDE == 0,
+                    "第 {r} 行第 {c} 格的 WIDE 右侧不是纯 SPACER"
+                );
+            }
+            if is_spacer {
+                assert!(c > 0, "第 {r} 行第 0 格出现孤立 SPACER");
+                let prev = row.cells[c - 1];
+                assert!(
+                    prev.attrs.0 & WIDE != 0 && prev.attrs.0 & SPACER == 0,
+                    "第 {r} 行第 {c} 格的 SPACER 左侧不是纯 WIDE"
+                );
+            }
+        }
+    }
+}
+
+/// 属性测试：宽字符加宽（VS16）、末列换行保样式/组合字符、缩窄至 `cols = 1` 与随机重排不破坏网格不变量。
+#[test]
+fn prop_wide_char_and_reflow_invariants() {
+    use super::row::WIDE;
+
+    // 1. 显式回归：末列写入带 SGR 颜色与组合字符的窄字符，再跟 VS16 触发加宽并换到下一行，
+    //    原样式与既有组合字符必须随字符一起搬到下一行，且不留下悬空 WIDE/SPACER。
+    {
+        let mut t = term(4, 3);
+        // 第 0..3 列填 "abc"，第 3 列以红色写入 '❤' + 组合音标 U+0301，再写入 U+FE0F (VS16) 触发加宽。
+        feed(&mut t, "abc\x1b[31m\u{2764}\u{0301}\u{fe0f}");
+        assert_grid_invariants(&t);
+        let wrapped = t.emu.primary.rows[1].cells[0];
+        assert_eq!(wrapped.ch, '\u{2764}');
+        assert_eq!(
+            wrapped.fg,
+            Color::Indexed(1),
+            "加宽换行后应保留原字符前景色"
+        );
+        assert!(wrapped.attrs.0 & WIDE != 0);
+        assert!(wrapped.extra != 0);
+        assert!(
+            t.emu.primary.rows[1].extras[usize::from(wrapped.extra) - 1]
+                .combining
+                .contains('\u{0301}'),
+            "加宽换行后应保留原有组合字符"
+        );
+    }
+
+    // 2. 显式回归：行内覆盖宽字符左侧再以 VS16 加宽，`Row::widen` 不得产生 `WIDE | SPACER` 叠位。
+    {
+        let mut t = term(6, 2);
+        feed(&mut t, "ab中文\x1b[1;2H\u{2764}\u{fe0f}");
+        assert_grid_invariants(&t);
+    }
+
+    // 3. 显式回归：含宽字符且光标位于宽字符上时，重排缩窄到 `cols = 1` 不得丢弃光标位置。
+    {
+        let mut t = term(6, 4);
+        feed(&mut t, "a中b");
+        t.resize(size(1, 4));
+        assert_grid_invariants(&t);
+        t.resize(size(6, 4));
+        assert_grid_invariants(&t);
+    }
+
+    // 4. 随机属性测试：120 轮随机混合 ASCII、CJK、VS16 表情、组合字符、CSI 光标移动与随机 `resize`（含 cols=1）。
+    let mut seed = 0xdead_beef_cafe_babe_u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let snippets = [
+        "a",
+        "bc",
+        "中",
+        "文字",
+        "\u{2764}\u{fe0f}",
+        "\u{2764}\u{0301}\u{fe0f}",
+        "\x1b[32m#\x1b[0m",
+        "\r\n",
+        "\x1b[1;1H",
+        "\x1b[K",
+        "\x1b[1P",
+        "\x1b[1@",
+        "😀",
+    ];
+    for _ in 0..80 {
+        let mut t = term(2 + (next() as usize % 8), 2 + (next() as usize % 4));
+        let mut mirror = Mirror::default();
+        for _ in 0..25 {
+            if next() % 5 == 0 {
+                let new_cols = 1 + (next() as u16 % 10);
+                let new_rows = 1 + (next() as u16 % 6);
+                t.resize(size(new_cols, new_rows));
+            } else {
+                let s = snippets[(next() as usize) % snippets.len()];
+                feed(&mut t, s);
+            }
+            assert_grid_invariants(&t);
+            mirror.check(&mut t);
+        }
+    }
+}
+
+/// 属性测试：ASCII 回滚快路径 `flush_plain` 与 `Row` 慢路径在任意样式、尾随空格和断行组合下逐位一致。
+#[test]
+fn prop_flush_plain_matches_row_reflow() {
+    use crate::protocol::{Attrs, Line, Marks, Run, Style};
+
+    let styles = [
+        Style::default(),
+        Style {
+            fg: Color::Indexed(1),
+            ..Style::default()
+        },
+        Style {
+            fg: Color::Indexed(2),
+            attrs: Attrs(Attrs::BOLD),
+            ..Style::default()
+        },
+        Style {
+            attrs: Attrs(Attrs::INVERSE),
+            ..Style::default()
+        },
+        Style {
+            fg: Color::Rgb(12, 34, 56),
+            attrs: Attrs(Attrs::ITALIC),
+            ..Style::default()
+        },
+    ];
+    let alphabet = *b"abc   ";
+
+    let mut seed = 0x51a7_9f03_22bc_4d19_u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+
+    for case in 0..500 {
+        let count = 1 + (next() as usize % 4);
+        let old_cols = 1 + (next() as usize % 10);
+        let new_cols = 1 + (next() as usize % 12);
+        let continues = next() % 3 == 0;
+        let mut lines = Vec::with_capacity(count);
+        for i in 0..count {
+            let len = next() as usize % (old_cols + 3);
+            let mut text = String::with_capacity(len);
+            for _ in 0..len {
+                text.push(alphabet[(next() as usize) % alphabet.len()] as char);
+            }
+            let mut runs = Vec::new();
+            if next() % 4 != 0 && len > 0 {
+                let mut pos = 0usize;
+                while pos < len {
+                    let style = styles[(next() as usize) % styles.len()];
+                    if runs.last().is_none_or(|r: &Run| r.style != style) {
+                        runs.push(Run {
+                            start: pos as u16,
+                            style,
+                        });
+                    }
+                    pos += 1 + (next() as usize % 4);
+                }
+                if runs.len() == 1 && runs[0].style == Style::default() {
+                    runs.clear();
+                }
+            }
+            let width = if next() % 5 == 0 {
+                len.min(old_cols)
+            } else {
+                old_cols
+            };
+            let line = Line {
+                text,
+                runs,
+                wrapped: i + 1 < count || continues,
+                marks: if i == 0 {
+                    Marks {
+                        flags: Marks::PROMPT,
+                        exit: 0,
+                        block: 7,
+                    }
+                } else {
+                    Marks::default()
+                },
+            };
+            lines.push((line, width));
+        }
+
+        let (fast, slow) = super::reflow::compare_plain_and_row(lines.clone(), new_cols, continues);
+        assert_eq!(
+            fast, slow,
+            "case={case} old_cols={old_cols} new_cols={new_cols} continues={continues} lines={lines:?}"
+        );
+    }
+}
