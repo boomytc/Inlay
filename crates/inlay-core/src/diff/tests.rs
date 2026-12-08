@@ -369,3 +369,77 @@ fn pick_changes_keeps_kept_lines_apart_at_the_end_of_the_file() {
         "a\nb\n"
     );
 }
+
+/// 属性测试：逐行差分健全性、`hunk_key` 单换行语义、`pick/drop` 对合律与 `map_positions` 批单一致性。
+#[test]
+fn prop_diff_soundness_eol_and_position_mapping() {
+    // 显式回归：`eol_free` 与 `hunk_key` 每次至多剥离一个换行符，不得把 `\r\r` 折叠成 `\n`。
+    assert_ne!(hunk_key(["a\r\r"], ["b"]), hunk_key(["a\n"], ["b"]));
+    assert_eq!(hunk_key(["a\r\n"], ["b\r"]), hunk_key(["a\n"], ["b\n"]));
+
+    let mut seed = 0x243f_6a88_85a3_08d3_u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+
+    let pieces = ["foo", "bar", "  baz", "中文", "", "x_1"];
+    let eols = ["\n", "\r\n", "\r", ""];
+    let mut make_doc = |max_lines: usize| {
+        let n = (next() as usize) % (max_lines + 1);
+        let mut s = String::new();
+        for i in 0..n {
+            s.push_str(pieces[(next() as usize) % pieces.len()]);
+            if i + 1 < n {
+                s.push_str(eols[(next() as usize) % 3]);
+            } else {
+                s.push_str(eols[(next() as usize) % 4]);
+            }
+        }
+        s
+    };
+
+    for _ in 0..150 {
+        let old = make_doc(12);
+        let new = make_doc(12);
+
+        // 1. 健全性：将 `line_changes(old, new)` 应用到 `old` 必须精确得到 `new`。
+        let changes = line_changes(&old, &new);
+        let mut rope = ropey::Rope::from_str(&old);
+        for change in &changes {
+            let end = change.start + change.removed.chars().count();
+            assert_eq!(rope.slice(change.start..end).to_string(), change.removed);
+            rope.remove(change.start..end);
+            rope.insert(change.start, &change.inserted);
+        }
+        assert_eq!(
+            rope.to_string(),
+            new,
+            "diff 健全性违背: old={old:?}, new={new:?}"
+        );
+
+        // 2. `pick_changes` / `drop_changes` 边界恒等式。
+        assert_eq!(pick_changes(&old, &new, |_, _| Pick::Skip), old);
+        assert_eq!(drop_changes(&old, &new, |_, _| Pick::Skip), new);
+        assert_eq!(
+            pick_changes(&old, &new, |_, _| Pick::Lines(LineSet::default())),
+            pick_changes(&old, &new, |_, _| Pick::Apply)
+        );
+
+        // 3. `map_positions` 批量映射与逐点映射完全等价，且结果均在 `0..=new_chars` 内。
+        let old_chars = old.chars().count();
+        let new_chars = new.chars().count();
+        let positions: Vec<usize> = (0..=old_chars).collect();
+        let batch = map_positions(&changes, &positions);
+        for (&pos, &mapped) in positions.iter().zip(&batch) {
+            assert!(mapped <= new_chars, "映射位置越界");
+            assert_eq!(map_positions(&changes, &[pos]), vec![mapped]);
+        }
+        // 逆序传入也必须与逐点映射一致。
+        let rev: Vec<usize> = positions.iter().rev().copied().collect();
+        let rev_batch = map_positions(&changes, &rev);
+        assert_eq!(rev_batch, batch.iter().rev().copied().collect::<Vec<_>>());
+    }
+}

@@ -140,10 +140,30 @@ fn words(text: &str) -> Vec<(&str, usize, usize)> {
 /// `\r`，与 [`line_hunks`] 的逐行比较一致；其他词按内容比较。
 fn word_key(word: &str) -> (&str, usize) {
     if word.starts_with(['\n', '\r']) {
-        ("", lines(word).len())
+        ("", count_breaks(word.as_bytes()))
     } else {
         (word, 0)
     }
+}
+
+/// 统计字节串中的换行次数，`\r\n`、`\n`、单独的 `\r` 各计一次，不分配内存。
+fn count_breaks(bytes: &[u8]) -> usize {
+    let mut count = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\n' => {
+                count += 1;
+                i += 1;
+            }
+            b'\r' => {
+                count += 1;
+                i += 1 + usize::from(bytes.get(i + 1) == Some(&b'\n'));
+            }
+            _ => i += 1,
+        }
+    }
+    count
 }
 
 /// 逐行比较 `a` 和 `b`，返回不同的行区间（行号在 `a`、`b` 中的绝对位置），按位置从前往后排列。
@@ -213,33 +233,57 @@ pub fn line_changes(old: &str, new: &str) -> Vec<Change> {
 ///
 /// `changes` 中某一处的 `start` 加上 `removed` 的字符数超出 `usize` 的范围时 panic。
 pub fn map_positions(changes: &[Change], positions: &[usize]) -> Vec<usize> {
-    let mut mapped: Vec<Option<usize>> = vec![None; positions.len()];
-    let mut delta = 0isize;
+    if positions.is_empty() {
+        return Vec::new();
+    }
+    if changes.is_empty() {
+        return positions.to_vec();
+    }
+    let mut mapped = vec![0usize; positions.len()];
+    // 按位置升序排列下标，与从前到后的 `changes.iter().rev()` 同步单趟扫过：O(C + P log P)。
+    let mut order: Vec<usize> = (0..positions.len()).collect();
+    order.sort_unstable_by_key(|&i| positions[i]);
 
+    let mut delta = 0isize;
+    let mut cursor = 0usize;
     for change in changes.iter().rev() {
         let removed = change.removed.chars().count();
         let end = change.start + removed;
+        while cursor < order.len() && positions[order[cursor]] < change.start {
+            let idx = order[cursor];
+            mapped[idx] = positions[idx].saturating_add_signed(delta);
+            cursor += 1;
+        }
         let mut alignment = None;
-        for (pos, out) in positions.iter().zip(&mut mapped) {
-            if out.is_some() || *pos >= end {
-                continue;
-            }
-            *out = Some(if *pos < change.start {
-                pos.saturating_add_signed(delta)
-            } else {
-                let alignment = alignment
-                    .get_or_insert_with(|| Alignment::new(&change.removed, &change.inserted));
-                change.start.saturating_add_signed(delta) + alignment.map(pos - change.start)
-            });
+        while cursor < order.len() && positions[order[cursor]] < end {
+            let idx = order[cursor];
+            let alignment =
+                alignment.get_or_insert_with(|| Alignment::new(&change.removed, &change.inserted));
+            mapped[idx] = change.start.saturating_add_signed(delta)
+                + alignment.map(positions[idx] - change.start);
+            cursor += 1;
         }
         delta += change.inserted.chars().count() as isize - removed as isize;
     }
+    while cursor < order.len() {
+        let idx = order[cursor];
+        mapped[idx] = positions[idx].saturating_add_signed(delta);
+        cursor += 1;
+    }
+    mapped
+}
 
-    positions
-        .iter()
-        .zip(mapped)
-        .map(|(pos, out)| out.unwrap_or_else(|| pos.saturating_add_signed(delta)))
-        .collect()
+/// 一段改动内按字符前缀索引的片段：逐行对应段或整体差异块。
+struct AlignSpan {
+    /// 旧侧该片段的字符范围（相对整段改动起点）。
+    old_chars: Range<usize>,
+    /// 新侧该片段的字符起点（相对整段改动起点）。
+    new_start: usize,
+    /// 旧侧与新侧对应的行区间。
+    old_lines: Range<usize>,
+    new_lines: Range<usize>,
+    /// 是否为去空白后逐行相同的匹配段（否则为差异块）。
+    matched: bool,
 }
 
 /// 一段改动内新旧两侧的对应关系：去掉空白后相同的行一一对应，不同的行合成小段整体对应。
@@ -248,15 +292,31 @@ struct Alignment<'a> {
     old: Vec<&'a str>,
     /// 新文本的各行，含换行符。
     new: Vec<&'a str>,
-    /// 新旧两侧不同的行区间。
-    ///
-    /// 末尾补一个空区间，使最后一个区间之后的相同行与前面的相同行走同一套处理逻辑。
-    hunks: Vec<Hunk>,
+    /// 旧、新各行字符数的前缀和（长度比行数多 1），用于 O(log L) 定位行与字符偏移。
+    old_prefix: Vec<usize>,
+    new_prefix: Vec<usize>,
+    /// 按 `old_chars.end` 升序排列的片段表，实现 O(log L) 单点查询。
+    spans: Vec<AlignSpan>,
+    /// 新侧总字符数。
+    new_total: usize,
 }
 
 impl<'a> Alignment<'a> {
     fn new(old: &'a str, new: &'a str) -> Self {
         let (old, new) = (lines(old), lines(new));
+        let prefix = |ls: &[&str]| {
+            let mut p = Vec::with_capacity(ls.len() + 1);
+            p.push(0);
+            let mut sum = 0;
+            for l in ls {
+                sum += l.chars().count();
+                p.push(sum);
+            }
+            p
+        };
+        let old_prefix = prefix(&old);
+        let new_prefix = prefix(&new);
+        let new_total = *new_prefix.last().unwrap_or(&0);
         // 只比较去掉空白后的内容，并用其 64 位 FNV-1a 哈希代替字符串：整篇重排时这一段可能是
         // 整个文件，用哈希可避免为每行分配字符串。哈希碰撞的后果只是光标位置略有偏差。
         let squash = |lines: &[&str]| -> Vec<u64> {
@@ -268,38 +328,67 @@ impl<'a> Alignment<'a> {
         let mut hunks = diff(&squash(&old), &squash(&new))
             .unwrap_or_else(|| vec![(0..old.len(), 0..new.len())]);
         hunks.push((old.len()..old.len(), new.len()..new.len()));
-        Alignment { old, new, hunks }
+
+        let mut spans = Vec::with_capacity(hunks.len() * 2);
+        let (mut ai, mut bi) = (0usize, 0usize);
+        for (ra, rb) in hunks {
+            if ai < ra.start {
+                spans.push(AlignSpan {
+                    old_chars: old_prefix[ai]..old_prefix[ra.start],
+                    new_start: new_prefix[bi],
+                    old_lines: ai..ra.start,
+                    new_lines: bi..rb.start,
+                    matched: true,
+                });
+            }
+            if !ra.is_empty() {
+                spans.push(AlignSpan {
+                    old_chars: old_prefix[ra.start]..old_prefix[ra.end],
+                    new_start: new_prefix[rb.start],
+                    old_lines: ra.clone(),
+                    new_lines: rb.clone(),
+                    matched: false,
+                });
+            }
+            (ai, bi) = (ra.end, rb.end);
+        }
+        Alignment {
+            old,
+            new,
+            old_prefix,
+            new_prefix,
+            spans,
+            new_total,
+        }
     }
 
     /// 返回旧侧第 `offset` 个字符在新侧对应的位置（字符偏移，相对本段开头）。
     fn map(&self, offset: usize) -> usize {
-        let (a, b) = (&self.old, &self.new);
-        let chars = |lines: &[&str]| lines.iter().map(|l| l.chars().count()).sum::<usize>();
-        let (mut ai, mut bi) = (0, 0);
-        let (mut a_off, mut b_off) = (0, 0);
-        for (ra, rb) in &self.hunks {
-            for (old_line, new_line) in a[ai..ra.start].iter().zip(&b[bi..rb.start]) {
-                let len = old_line.chars().count();
-                if offset < a_off + len {
-                    return b_off + by_content(old_line.chars(), new_line.chars(), offset - a_off);
-                }
-                a_off += len;
-                b_off += new_line.chars().count();
-            }
-
-            let (old_part, new_part) = (&a[ra.clone()], &b[rb.clone()]);
-            let len = chars(old_part);
-            if offset < a_off + len {
-                let (old, new) = (old_part.iter(), new_part.iter());
-                let (old, new) = (old.flat_map(|l| l.chars()), new.flat_map(|l| l.chars()));
-                return b_off + by_content(old, new, offset - a_off);
-            }
-            a_off += len;
-            b_off += chars(new_part);
-            (ai, bi) = (ra.end, rb.end);
+        let idx = self.spans.partition_point(|s| s.old_chars.end <= offset);
+        let Some(span) = self.spans.get(idx) else {
+            return self.new_total;
+        };
+        if span.matched {
+            // 在匹配段内再二分定位到具体一行：行号在 `span.old_lines` 内。
+            let slice = &self.old_prefix[span.old_lines.start + 1..=span.old_lines.end];
+            let k = slice.partition_point(|&end| end <= offset);
+            let old_line_idx = span.old_lines.start + k;
+            let new_line_idx = span.new_lines.start + k;
+            let a_off = self.old_prefix[old_line_idx];
+            let b_off = self.new_prefix[new_line_idx];
+            b_off
+                + by_content(
+                    self.old[old_line_idx].chars(),
+                    self.new[new_line_idx].chars(),
+                    offset - a_off,
+                )
+        } else {
+            let old_part = &self.old[span.old_lines.clone()];
+            let new_part = &self.new[span.new_lines.clone()];
+            let old = old_part.iter().flat_map(|l| l.chars());
+            let new = new_part.iter().flat_map(|l| l.chars());
+            span.new_start + by_content(old, new, offset - span.old_chars.start)
         }
-
-        b_off
     }
 }
 
@@ -417,7 +506,7 @@ pub fn hunk_key<'a>(
     use std::hash::{DefaultHasher, Hasher};
     // 每行写入内容和是否换行，后者同时分隔相邻的行：「ab」与「a」「b」两行得到不同的键。
     fn write(hasher: &mut DefaultHasher, line: &str) {
-        let (content, broken) = eol_free(&[line])[0];
+        let (content, broken) = strip_eol(line);
         hasher.write(content.as_bytes());
         hasher.write_u8(u8::from(broken));
     }
@@ -521,20 +610,24 @@ fn rebuild(
     out
 }
 
+/// 去掉单行末尾至多一个换行符（`\r\n`、`\n` 或 `\r`），并返回是否有换行符。
+fn strip_eol(line: &str) -> (&str, bool) {
+    match line
+        .strip_suffix("\r\n")
+        .or_else(|| line.strip_suffix('\n'))
+        .or_else(|| line.strip_suffix('\r'))
+    {
+        Some(rest) => (rest, true),
+        None => (line, false),
+    }
+}
+
 /// 返回逐行比较用的各行：去掉换行符，并记下这一行有没有换行符。
 ///
 /// 换行符的写法由平台和 `core.autocrlf` 等设置决定，同一份内容在提交里和工作区里可能分别是
 /// `\n` 和 `\r\n`，不作为改动；文件末尾有无换行符是内容的一部分，仍然区分。
 fn eol_free<'a>(lines: &[&'a str]) -> Vec<(&'a str, bool)> {
-    lines
-        .iter()
-        .map(
-            |line| match line.strip_suffix('\n').or_else(|| line.strip_suffix('\r')) {
-                Some(rest) => (rest.strip_suffix('\r').unwrap_or(rest), true),
-                None => (*line, false),
-            },
-        )
-        .collect()
+    lines.iter().map(|line| strip_eol(line)).collect()
 }
 
 /// 按行切分文本，每行保留自己的换行符（`\n`、`\r\n` 或单独的 `\r`）。

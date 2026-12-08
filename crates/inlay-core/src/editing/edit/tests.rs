@@ -1044,3 +1044,369 @@ fn kept_provisional_edits_become_ordinary_undo_units() {
     history.undo(&mut rope).unwrap();
     assert_eq!(rope.to_string(), "foo\n");
 }
+
+/// 属性测试：任意单/多光标合并、amend、分组与临时编辑裁剪序列都保持撤销/重做/临时回退完全可逆。
+#[test]
+fn prop_history_merge_amend_group_provisional_invertibility() {
+    let mut seed = 0x51a7_9e3b_c4d2_10f5_u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+
+    // 1. 显式回归：多光标事务缩减为单光标后非紧邻键入不得错误拼接进上一处 `inserted`。
+    {
+        let mut rope = Rope::from_str("abcdefg");
+        let mut history = History::default();
+        let t1 = Transaction {
+            changes: vec![
+                Change {
+                    start: 5,
+                    removed: String::new(),
+                    inserted: "X".into(),
+                },
+                Change {
+                    start: 1,
+                    removed: String::new(),
+                    inserted: "Y".into(),
+                },
+            ],
+            before: Selection::point(1),
+            after: Selection::point(2),
+            extra_before: vec![Selection::point(5)],
+            extra_after: vec![Selection::point(7)],
+            kind: EditKind::Typing,
+            time: Instant::now(),
+            version: 0,
+            bytes: 0,
+        };
+        t1.apply(&mut rope);
+        history.push(t1);
+
+        let t2 = Transaction {
+            changes: vec![Change {
+                start: 4,
+                removed: String::new(),
+                inserted: "Z".into(),
+            }],
+            before: Selection::point(2),
+            after: Selection::point(5),
+            extra_before: vec![Selection::point(7)],
+            extra_after: Vec::new(),
+            kind: EditKind::Typing,
+            time: Instant::now(),
+            version: 0,
+            bytes: 0,
+        };
+        t2.apply(&mut rope);
+        history.push(t2);
+        assert_eq!(rope.to_string(), "aYbcZdeXfg");
+
+        history.undo(&mut rope).unwrap();
+        assert_eq!(rope.to_string(), "abcdefg");
+        history.redo(&mut rope).unwrap();
+        assert_eq!(rope.to_string(), "aYbcZdeXfg");
+    }
+
+    // 2. 显式回归：多处修改的 Typing 事务不得漏检后续修改，amend 非 Typing 后也不得继续合并后续键入。
+    {
+        let mut rope = Rope::from_str("hello world");
+        let mut history = History::default();
+        let t1 = Transaction::new(
+            vec![Change {
+                start: 0,
+                removed: String::new(),
+                inserted: "a".into(),
+            }],
+            Selection::point(0),
+            Selection::point(1),
+            EditKind::Typing,
+        );
+        t1.apply(&mut rope);
+        history.push(t1);
+
+        let amended = Transaction::new(
+            vec![Change {
+                start: 7,
+                removed: "w".into(),
+                inserted: "W".into(),
+            }],
+            Selection::point(1),
+            Selection::point(1),
+            EditKind::Other,
+        );
+        amended.apply(&mut rope);
+        history.amend(amended);
+
+        let t3 = Transaction::new(
+            vec![Change {
+                start: 1,
+                removed: String::new(),
+                inserted: "b".into(),
+            }],
+            Selection::point(1),
+            Selection::point(2),
+            EditKind::Typing,
+        );
+        t3.apply(&mut rope);
+        history.push(t3);
+
+        // 应拆成两个撤销单元：第一次撤销只撤掉 `b`，第二次撤掉 `a` 和 `W`。
+        history.undo(&mut rope).unwrap();
+        assert_eq!(rope.to_string(), "ahello World");
+        history.undo(&mut rope).unwrap();
+        assert_eq!(rope.to_string(), "hello world");
+    }
+
+    // 3. 显式回归：临时编辑期间触发 `trim()` 不得丢弃临时事务，保证 `end_provisional` 无损回退。
+    {
+        let mut rope = Rope::from_str("base");
+        let mut history = History::default();
+        let pre = Transaction::new(
+            vec![Change {
+                start: 4,
+                removed: String::new(),
+                inserted: "!".into(),
+            }],
+            Selection::point(4),
+            Selection::point(5),
+            EditKind::Other,
+        );
+        pre.apply(&mut rope);
+        history.push(pre);
+        let before_prov = rope.to_string();
+
+        history.begin_provisional();
+        for ch in ["1", "2", "3", "4"] {
+            let at = rope.len_chars();
+            let tx = Transaction::new(
+                vec![Change {
+                    start: at,
+                    removed: String::new(),
+                    inserted: ch.into(),
+                }],
+                Selection::point(at),
+                Selection::point(at + 1),
+                EditKind::Other,
+            );
+            tx.apply(&mut rope);
+            history.push(tx);
+            history.trim(1);
+        }
+        assert!(history.end_provisional(&mut rope).is_some());
+        assert_eq!(rope.to_string(), before_prov);
+    }
+
+    // 4. 随机属性测试：120 轮随机编辑/合并/amend/分组/撤销/重做，验证全程精确可逆。
+    let alphabet = ["a", "b", " ", "\n", "中", "😀", "xy"];
+    for _ in 0..120 {
+        let initial = "alpha\nbeta 中😀\r\ngamma";
+        let mut rope = Rope::from_str(initial);
+        let mut history = History::default();
+        let mut snapshots = vec![rope.to_string()];
+        let mut group_depth = 0usize;
+
+        for step in 0..25 {
+            let len = rope.len_chars();
+            let op = next() % 7;
+            if op == 0 {
+                history.begin_group();
+                group_depth += 1;
+                continue;
+            }
+            if op == 1 {
+                history.end_group();
+                group_depth = group_depth.saturating_sub(1);
+                continue;
+            }
+            if op == 2 {
+                history.seal();
+                continue;
+            }
+            let pos = (next() as usize) % (len + 1);
+            let del = if op == 3 {
+                0
+            } else {
+                (next() as usize) % (len - pos + 1).min(4)
+            };
+            let ins = alphabet[(next() as usize) % alphabet.len()].to_owned();
+            let removed = rope.slice(pos..pos + del).to_string();
+            let kind = if del == 0 && (next() % 2 == 0) {
+                EditKind::Typing
+            } else {
+                EditKind::Other
+            };
+            let tx = Transaction::new(
+                vec![Change {
+                    start: pos,
+                    removed,
+                    inserted: ins.clone(),
+                }],
+                Selection::point(pos),
+                Selection::point(pos + ins.chars().count()),
+                kind,
+            );
+            tx.apply(&mut rope);
+            if op == 4 && step > 0 {
+                history.amend(tx);
+            } else {
+                history.push(tx);
+            }
+            snapshots.push(rope.to_string());
+        }
+        while group_depth > 0 {
+            history.end_group();
+            group_depth -= 1;
+        }
+        let final_text = rope.to_string();
+        let mut undo_steps = 0;
+        while history.undo(&mut rope).is_some() {
+            undo_steps += 1;
+            assert!(undo_steps <= 64);
+        }
+        assert_eq!(rope.to_string(), initial, "撤销到底必须恢复原文");
+        while history.redo(&mut rope).is_some() {}
+        assert_eq!(rope.to_string(), final_text, "重做到顶必须恢复终态");
+    }
+}
+
+/// 属性测试：临时编辑区间变基满足区间分离不变量与精确交换律。
+#[test]
+fn prop_provisional_rebase_commutativity() {
+    use std::ops::Range;
+
+    use super::rebase::Regions;
+
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+
+    for _ in 0..200 {
+        let initial = "0123456789abcdefghij中文测试klmnopqrst";
+        let mut rope = Rope::from_str(initial);
+        let mut history = History::default();
+        history.begin_provisional();
+
+        // 生成 1~6 个临时编辑事务，记录下来用于直接构造 `Regions`。
+        let prov_count = 1 + (next() as usize % 6);
+        let mut prov_txs = Vec::with_capacity(prov_count);
+        for _ in 0..prov_count {
+            let len = rope.len_chars();
+            let pos = (next() as usize) % (len + 1);
+            let del = (next() as usize) % (len - pos + 1).min(4);
+            let ins_len = (next() as usize) % 5;
+            let ins: String = (0..ins_len).map(|_| 'p').collect();
+            let tx = Transaction::new(
+                vec![Change {
+                    start: pos,
+                    removed: rope.slice(pos..pos + del).to_string(),
+                    inserted: ins,
+                }],
+                Selection::point(pos),
+                Selection::point(pos),
+                EditKind::Other,
+            );
+            tx.apply(&mut rope);
+            history.push(tx.clone());
+            prov_txs.push(tx);
+        }
+
+        // 1. 核验 `revert_provisional_in` 精准还原初态。
+        let mut reverted = rope.clone();
+        history.revert_provisional_in(&mut reverted);
+        assert_eq!(reverted.to_string(), initial);
+
+        // 2. 构造 1~3 处修改的外部事务，验证变基结果在初态上合法可应用，且两端仅在临时区间上不同。
+        let change_count = 1 + (next() as usize % 3);
+        let mut sim = rope.clone();
+        let mut changes = Vec::with_capacity(change_count);
+        for _ in 0..change_count {
+            let len = sim.len_chars();
+            let pos = (next() as usize) % (len + 1);
+            let del = (next() as usize) % (len - pos + 1).min(3);
+            let ins = if next() % 2 == 0 { "X" } else { "中Y" };
+            let c = Change {
+                start: pos,
+                removed: sim.slice(pos..pos + del).to_string(),
+                inserted: ins.into(),
+            };
+            sim.remove(pos..pos + del);
+            sim.insert(pos, &c.inserted);
+            changes.push(c);
+        }
+        let before_pos = (next() as usize) % (rope.len_chars() + 1);
+        let after_pos = (next() as usize) % (sim.len_chars() + 1);
+        let tx = Transaction::new(
+            changes,
+            Selection::point(before_pos),
+            Selection::point(after_pos),
+            EditKind::Other,
+        );
+
+        let regions = Regions::of(prov_txs.iter());
+        let raw_ranges = regions.ranges();
+        // 核验严格分离不变量：相邻区间在 `now` 与 `start` 两侧间距相等且至少为 1。
+        for pair in raw_ranges.windows(2) {
+            let (now_a, start_a) = &pair[0];
+            let (now_b, start_b) = &pair[1];
+            assert!(now_a.end < now_b.start, "区间在当前文本上必须严格分离");
+            assert_eq!(
+                now_b.start - now_a.end,
+                start_b.start - start_a.end,
+                "区间间隙在初态与当前文本上必须等宽"
+            );
+        }
+
+        if let Some(rebased) = history.rebase_provisional(&tx) {
+            assert_eq!(rebased.changes.len(), tx.changes.len());
+            // 在初态 `T0` 上逐步应用 `rebased`，每一步被删除的切片必须与 `T0` 当前内容精确一致。
+            let mut t0_after = Rope::from_str(initial);
+            for c in &rebased.changes {
+                let end = c.start + c.removed.chars().count();
+                assert_eq!(
+                    t0_after.slice(c.start..end).to_string(),
+                    c.removed,
+                    "变基后的删除切片与初态不符"
+                );
+                t0_after.remove(c.start..end);
+                t0_after.insert(c.start, &c.inserted);
+            }
+            // 将原区间按 `tx` 的每处修改同步平移，在 `T0'` 上重放临时替换，必须精确等于 `sim = apply(tx, T1)`。
+            let mut shifted: Vec<(Range<usize>, Range<usize>, String)> = raw_ranges
+                .into_iter()
+                .map(|(now, start)| {
+                    let text = rope.slice(now.clone()).to_string();
+                    (now, start, text)
+                })
+                .collect();
+            for c in &tx.changes {
+                let removed = c.removed.chars().count();
+                let delta = c.inserted.chars().count() as isize - removed as isize;
+                for (now, start, _) in &mut shifted {
+                    if now.start > c.start + removed {
+                        *now = now.start.saturating_add_signed(delta)
+                            ..now.end.saturating_add_signed(delta);
+                        *start = start.start.saturating_add_signed(delta)
+                            ..start.end.saturating_add_signed(delta);
+                    }
+                }
+            }
+            let mut replay = t0_after.clone();
+            for (_, start, replacement) in shifted.into_iter().rev() {
+                replay.remove(start.clone());
+                replay.insert(start.start, &replacement);
+            }
+            assert_eq!(
+                replay.to_string(),
+                sim.to_string(),
+                "变基交换律失败: apply(shifted_prov, apply(rebased, T0)) != apply(tx, T1)"
+            );
+        }
+    }
+}

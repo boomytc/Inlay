@@ -186,7 +186,7 @@ impl History {
             // 多光标的修改各在一处，只能整组追加。分组期间不经 `can_merge`，在此判断是否紧邻。
             let single = transaction.extra_after.is_empty();
             let added = match (last.changes.last_mut(), transaction.changes.as_slice()) {
-                (Some(prev), [next]) if single && (!(grouping || amend) || extends(prev, next)) => {
+                (Some(prev), [next]) if single && extends(prev, next) => {
                     let before = heap(&prev.inserted);
                     prev.inserted.push_str(&next.inserted);
                     heap(&prev.inserted) - before
@@ -197,6 +197,9 @@ impl History {
                     added
                 }
             };
+            if transaction.kind != EditKind::Typing {
+                last.kind = transaction.kind;
+            }
             last.bytes += added;
             last.after = transaction.after;
             last.extra_after = transaction.extra_after;
@@ -217,9 +220,15 @@ impl History {
     }
 
     /// 撤销栈超过 `limit` 字节时，从最早的事务开始丢弃，直到不超过 `limit`；最近一次事务总会保留。
+    ///
+    /// 临时编辑期间不丢弃期间记录的事务，确保 [`History::end_provisional`] 总能完整撤回。
     pub(super) fn trim(&mut self, limit: usize) {
+        let keep_from = self.provisional.as_ref().map_or(u64::MAX, |p| p.version);
         let mut dropped = 0;
-        while self.undo_bytes > limit && dropped + 1 < self.undo.len() {
+        while self.undo_bytes > limit
+            && dropped + 1 < self.undo.len()
+            && self.undo[dropped].version <= keep_from
+        {
             self.undo_bytes -= self.undo[dropped].bytes;
             dropped += 1;
         }
@@ -464,7 +473,7 @@ fn can_merge(last: &Transaction, next: &Transaction) -> bool {
                 .all(|c| c.removed.is_empty() && !c.inserted.contains(char::is_whitespace));
     }
 
-    let (Some(prev), Some(change)) = (last.changes.last(), next.changes.first()) else {
+    let (Some(prev), [change]) = (last.changes.last(), next.changes.as_slice()) else {
         return false;
     };
 

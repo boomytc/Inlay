@@ -85,3 +85,68 @@ fn lines_at_or_past_the_line_count_map_to_the_end_of_the_text() {
         }
     }
 }
+
+/// 属性测试：UTF-16/UTF-32 位置双射性、代理对与 CRLF 中点拒绝，以及 `convert` 同编码一致性校验。
+#[test]
+fn prop_position_encoding_bijection_and_convert_validation() {
+    let mut seed = 0x7777_8888_9999_aaaa_u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let pieces = ["a", "Z", "中", "🙂", "🦀", "\n", "\r\n", "\r"];
+    for _ in 0..120 {
+        let n = (next() as usize) % 16;
+        let mut s = String::new();
+        for _ in 0..n {
+            s.push_str(pieces[(next() as usize) % pieces.len()]);
+        }
+        let rope = Rope::from_str(&s);
+        for offset in 0..=rope.len_chars() {
+            let in_crlf = offset > 0
+                && rope.get_char(offset) == Some('\n')
+                && rope.get_char(offset - 1) == Some('\r');
+            for enc in [PositionEncoding::Utf16, PositionEncoding::Utf32] {
+                let pos = enc.position(&rope, offset);
+                if in_crlf {
+                    assert_eq!(pos, None);
+                } else {
+                    let pos = pos.unwrap();
+                    assert_eq!(enc.offset(&rope, pos), Some(offset));
+                }
+            }
+        }
+        // 显式回归：非法范围（start > end）在同编码 `convert` 时也必须返回 `None`。
+        let reversed = Range {
+            start: Position {
+                line: 0,
+                character: 2,
+            },
+            end: Position {
+                line: 0,
+                character: 1,
+            },
+        };
+        for enc in [PositionEncoding::Utf16, PositionEncoding::Utf32] {
+            assert_eq!(enc.convert(&rope, reversed, enc), None);
+        }
+        // 代理对中点在同编码 `convert` 时也必须返回 `None`。
+        let emoji = Rope::from_str("🙂");
+        let mid = Range {
+            start: Position {
+                line: 0,
+                character: 1,
+            },
+            end: Position {
+                line: 0,
+                character: 1,
+            },
+        };
+        assert_eq!(
+            PositionEncoding::Utf16.convert(&emoji, mid, PositionEncoding::Utf16),
+            None
+        );
+    }
+}

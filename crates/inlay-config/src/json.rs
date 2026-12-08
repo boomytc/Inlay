@@ -538,7 +538,10 @@ impl<'a> Parser<'a> {
         }
 
         let text = std::str::from_utf8(self.bytes.get(start..self.pos)?).ok()?;
-        text.parse().ok().map(Json::Number)
+        text.parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .map(Json::Number)
     }
 }
 

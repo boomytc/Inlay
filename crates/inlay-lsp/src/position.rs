@@ -97,10 +97,10 @@ impl PositionEncoding {
 
     /// 把按此编码给出的协议范围改写为编码 `to` 的写法；范围不在 `text` 中时返回 `None`。
     pub fn convert(self, text: &Rope, range: Range, to: Self) -> Option<Range> {
+        let chars = self.char_range(text, range)?;
         if self == to {
             return Some(range);
         }
-        let chars = self.char_range(text, range)?;
         Some(Range {
             start: to.position(text, chars.start)?,
             end: to.position(text, chars.end)?,

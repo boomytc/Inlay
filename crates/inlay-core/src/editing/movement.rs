@@ -12,6 +12,11 @@ use crate::text::{CellLayout, Lines, leading_whitespace};
 /// 字符数。
 const GRAPHEME_WINDOW: usize = 64;
 
+/// 按扩展字素簇（UAX #29）依次返回 `text` 中的各个字素片段。
+pub fn graphemes(text: &str) -> impl Iterator<Item = &str> {
+    text.graphemes(true)
+}
+
 /// 返回 `pos` 向左移动一个字素后的位置。
 ///
 /// 在行首时返回上一行行末，在文本开头时返回 0。只检查 `pos` 之前至多 `GRAPHEME_WINDOW` 个

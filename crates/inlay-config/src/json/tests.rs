@@ -83,3 +83,27 @@ fn numbers_json_cannot_hold_are_written_as_null() {
         Some(Json::Array(vec![Json::Null, Json::Null, Json::Number(1.5)]))
     );
 }
+
+/// 属性测试：`Json::parse` 拒绝溢出成非有限浮点数的数字，所有成功解析的值序列化后再解析都精确往返。
+#[test]
+fn prop_json_parse_rejects_non_finite_and_roundtrips() {
+    for bad in ["1e999", "-1e999", "1e309", "-1e309"] {
+        assert!(Json::parse(bad).is_none(), "{bad} 溢出为无穷大，应拒绝");
+    }
+    let samples = [
+        "0",
+        "-0.5",
+        "42",
+        "1.25e10",
+        "true",
+        "false",
+        "null",
+        r#""hello\n\"中😀\\""#,
+        r#"{"k":[1,2.5,true,false,null,"a"],"nested":{"x":0}}"#,
+    ];
+    for text in samples {
+        let parsed = Json::parse(text).expect("valid json");
+        let reparsed = Json::parse(&parsed.write(0)).expect("roundtrip");
+        assert_eq!(parsed, reparsed, "{text}");
+    }
+}

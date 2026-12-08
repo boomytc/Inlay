@@ -5,23 +5,45 @@ use std::cmp::Ordering;
 /// 比较两个版本号字符串，返回 `a` 相对 `b` 的先后。
 ///
 /// 按 `SemVer` 的规则：先比较核心版本，正式版大于同一核心版本的预发布，忽略构建元数据；
-/// 两段和四段的旧版数字版本仍按数字比较，缺少的核心字段补零。
+/// 任意段数的数字版本均按数值比较，缺少的尾部核心字段按 `0` 处理（`1.0 == 1.0.0 == 1.0.0.0`）。
 pub fn compare_versions(a: &str, b: &str) -> Ordering {
-    fn parse(value: &str) -> (Vec<u64>, Option<&str>) {
+    fn split_parts(value: &str) -> (&str, Option<&str>) {
         let value = value.split('+').next().unwrap_or(value);
-        let (core, pre) = value
+        value
             .split_once('-')
-            .map_or((value, None), |(c, p)| (c, Some(p)));
-        let mut core: Vec<u64> = core
-            .split('.')
-            .map(|n| n.trim().parse().unwrap_or(0))
-            .collect();
-        core.resize(core.len().max(3), 0);
-        (core, pre)
+            .map_or((value, None), |(c, p)| (c, Some(p)))
     }
-    let (ac, ap) = parse(a);
-    let (bc, bp) = parse(b);
-    ac.cmp(&bc).then_with(|| match (ap, bp) {
+    fn numeric_key(segment: &str) -> &str {
+        let s = segment.trim();
+        if !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()) {
+            s.trim_start_matches('0')
+        } else {
+            ""
+        }
+    }
+    fn cmp_digits(a: &str, b: &str) -> Ordering {
+        a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+    }
+
+    let (ac, ap) = split_parts(a);
+    let (bc, bp) = split_parts(b);
+    let mut ai = ac.split('.');
+    let mut bi = bc.split('.');
+    loop {
+        match (ai.next(), bi.next()) {
+            (None, None) => break,
+            (sa, sb) => {
+                let ka = sa.map_or("", numeric_key);
+                let kb = sb.map_or("", numeric_key);
+                let order = cmp_digits(ka, kb);
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+        }
+    }
+
+    match (ap, bp) {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
@@ -38,9 +60,7 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
                 let numeric = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
                 let order = match (numeric(a), numeric(b)) {
                     (true, true) => {
-                        let a = a.trim_start_matches('0');
-                        let b = b.trim_start_matches('0');
-                        a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+                        cmp_digits(a.trim_start_matches('0'), b.trim_start_matches('0'))
                     }
                     (true, false) => Ordering::Less,
                     (false, true) => Ordering::Greater,
@@ -51,7 +71,7 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
                 }
             }
         }
-    })
+    }
 }
 
 #[cfg(test)]
