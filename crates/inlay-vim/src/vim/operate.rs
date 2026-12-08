@@ -326,13 +326,14 @@ impl Vim {
             return false;
         }
         let text = host.text();
+        let end_pos = text.end_pos();
         let (from, to) = match range.region {
             Region::Chars { from, to } => (from, to.saturating_sub(1).max(from)),
             Region::Lines { first, last } => (text.line_start(first), text.line_end(last)),
         };
         host.set_mark('[', from);
         host.set_mark(']', to);
-        host.yanked(from, to + 1);
+        host.yanked(from, to.saturating_add(1).min(end_pos));
         // 光标移到范围的起点；按行的范围向下延伸时起点就是光标。
         let pos = match range.region {
             Region::Lines { .. } => range.start,

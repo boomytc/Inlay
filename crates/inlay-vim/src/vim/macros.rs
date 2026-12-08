@@ -61,13 +61,21 @@ fn key_text(key: Key, out: &mut String) {
     }
 }
 
+/// 同步嵌套回放（`:normal`、`@:`）的最大递归深度，防止递归调用打穿调用栈。
+const MAX_CALL_DEPTH: u16 = 64;
+
+/// 单个尖括号按键记法的最大字节数，用于避免在长文本中无界查找 `>`。
+const MAX_NOTATION_BYTES: usize = 32;
+
 /// 返回 `text` 开头的尖括号记法所表示的按键与记法的长度：只识别在寄存器中写成记法的按键
 /// 与表示 `<` 的 `<lt>`。
 fn noted(text: &str) -> Option<(Key, usize)> {
-    let end = text.find('>')?;
     if !text.starts_with('<') {
         return None;
     }
+    let window = text.as_bytes();
+    let limit = window.len().min(MAX_NOTATION_BYTES);
+    let end = window[..limit].iter().position(|&b| b == b'>')?;
     let [key] = notation::parse(&text[..=end])[..] else {
         return None;
     };
@@ -106,13 +114,22 @@ fn keys_text(keys: &[Key]) -> String {
         })
         .collect();
     let mut text = String::new();
+    let mut ahead = String::new();
     for (index, piece) in pieces.iter().enumerate() {
-        let ahead: String = pieces[index..].concat();
-        if piece == "<" && noted(&ahead).is_some() {
-            text.push_str("<lt>");
-        } else {
-            text.push_str(piece);
+        if piece == "<" {
+            ahead.clear();
+            for next in &pieces[index..] {
+                ahead.push_str(next);
+                if ahead.len() >= MAX_NOTATION_BYTES || next.contains('>') {
+                    break;
+                }
+            }
+            if noted(&ahead).is_some() {
+                text.push_str("<lt>");
+                continue;
+            }
         }
+        text.push_str(piece);
     }
     text
 }
@@ -203,7 +220,14 @@ impl Vim {
             let Some(line) = shared.last_command.clone() else {
                 return self.error(host, Message::NoCommand);
             };
+            if self.call_depth >= MAX_CALL_DEPTH {
+                self.aborted = true;
+                self.typeahead.clear();
+                self.parser.reset();
+                return self.error(host, Message::Interrupted);
+            }
             shared.last_macro = Some(name);
+            self.call_depth += 1;
             for _ in 0..times {
                 // 命令行开始逐处确认之后不再重复。
                 if !self.spend(host) || self.failed || self.confirm.is_some() {
@@ -211,6 +235,7 @@ impl Vim {
                 }
                 self.command_line(shared, host, &line);
             }
+            self.call_depth -= 1;
             return;
         }
         let Some(content) = Self::read_register(shared, host, Some(name)) else {
@@ -294,6 +319,13 @@ impl Vim {
         keys: &[Key],
         remap: bool,
     ) {
+        if self.call_depth >= MAX_CALL_DEPTH {
+            self.aborted = true;
+            self.typeahead.clear();
+            self.parser.reset();
+            return self.error(host, Message::Interrupted);
+        }
+        self.call_depth += 1;
         let base = self.typeahead.len();
         for key in keys.iter().rev() {
             self.typeahead.push_front((*key, remap));
@@ -301,6 +333,7 @@ impl Vim {
         self.drain(shared, host, base);
         // 回放结束时仍在等待后续按键的映射按已有的按键执行。
         self.map_timeout(shared, host);
+        self.call_depth -= 1;
     }
 
     /// 按键入的方式处理按键 `key`：等待输入时进入行内的输入，插入模式下没有定义的按键作为

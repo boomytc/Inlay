@@ -110,8 +110,8 @@ fn split(args: &str) -> (Option<(String, String)>, &str) {
     (Some((pattern, replacement)), flags)
 }
 
-/// 把替换串中未转义的 `~` 展开成上一次的替换串 `previous`。
-fn with_previous(replacement: &str, previous: &str) -> String {
+/// 把替换串中未转义的 `~` 展开成上一次的替换串 `previous`；超过输出上限时返回 `None`。
+fn with_previous(replacement: &str, previous: &str) -> Option<String> {
     let mut out = String::new();
     let mut chars = replacement.chars();
     while let Some(c) = chars.next() {
@@ -124,11 +124,19 @@ fn with_previous(replacement: &str, previous: &str) -> String {
                 }
                 None => out.push(c),
             },
-            '~' => out.push_str(previous),
+            '~' => {
+                if out.len().saturating_add(previous.len()) > super::MAX_OUTPUT {
+                    return None;
+                }
+                out.push_str(previous);
+            }
             c => out.push(c),
         }
+        if out.len() > super::MAX_OUTPUT {
+            return None;
+        }
     }
-    out
+    Some(out)
 }
 
 /// 大小写转换的状态。
@@ -143,12 +151,25 @@ enum Case {
 }
 
 /// 按替换串 `replacement` 展开一处匹配：`groups` 是整个匹配与各分组的文本，`ending` 是换行符。
-fn expand(replacement: &str, groups: &[Option<String>], ending: &str) -> String {
+/// 展开结果超过 `limit` 字节时返回 `None`。
+fn expand(
+    replacement: &str,
+    groups: &[Option<String>],
+    ending: &str,
+    limit: usize,
+) -> Option<String> {
     let mut out = String::new();
     // 只作用于下一个字符的转换，与持续到 `\e` 的转换。
     let mut once = Case::Keep;
     let mut lasting = Case::Keep;
-    let push = |out: &mut String, piece: &str, once: &mut Case, lasting: Case| {
+    let push = |out: &mut String, piece: &str, once: &mut Case, lasting: Case| -> bool {
+        if *once == Case::Keep && lasting == Case::Keep {
+            if out.len().saturating_add(piece.len()) > limit {
+                return false;
+            }
+            out.push_str(piece);
+            return true;
+        }
         for c in piece.chars() {
             let case = if *once == Case::Keep { lasting } else { *once };
             *once = Case::Keep;
@@ -157,21 +178,46 @@ fn expand(replacement: &str, groups: &[Option<String>], ending: &str) -> String 
                 Case::Upper => out.extend(c.to_uppercase()),
                 Case::Lower => out.extend(c.to_lowercase()),
             }
+            if out.len() > limit {
+                return false;
+            }
         }
+        true
     };
     let group = |index: usize| groups.get(index).and_then(Option::as_deref).unwrap_or("");
     let mut chars = replacement.chars();
     while let Some(c) = chars.next() {
         match c {
-            '&' => push(&mut out, group(0), &mut once, lasting),
-            '\r' => out.push_str(ending),
+            '&' => {
+                if !push(&mut out, group(0), &mut once, lasting) {
+                    return None;
+                }
+            }
+            '\r' => {
+                if out.len().saturating_add(ending.len()) > limit {
+                    return None;
+                }
+                out.push_str(ending);
+            }
             '\\' => match chars.next() {
                 Some(digit @ '0'..='9') => {
                     let index = digit.to_digit(10).unwrap_or(0) as usize;
-                    push(&mut out, group(index), &mut once, lasting);
+                    if !push(&mut out, group(index), &mut once, lasting) {
+                        return None;
+                    }
                 }
-                Some('n' | 'r') => out.push_str(ending),
-                Some('t') => out.push('\t'),
+                Some('n' | 'r') => {
+                    if out.len().saturating_add(ending.len()) > limit {
+                        return None;
+                    }
+                    out.push_str(ending);
+                }
+                Some('t') => {
+                    if out.len() >= limit {
+                        return None;
+                    }
+                    out.push('\t');
+                }
                 Some('u') => once = Case::Upper,
                 Some('l') => once = Case::Lower,
                 Some('U') => lasting = Case::Upper,
@@ -180,13 +226,26 @@ fn expand(replacement: &str, groups: &[Option<String>], ending: &str) -> String 
                     once = Case::Keep;
                     lasting = Case::Keep;
                 }
-                Some(other) => push(&mut out, other.encode_utf8(&mut [0; 4]), &mut once, lasting),
-                None => out.push('\\'),
+                Some(other) => {
+                    if !push(&mut out, other.encode_utf8(&mut [0; 4]), &mut once, lasting) {
+                        return None;
+                    }
+                }
+                None => {
+                    if out.len() >= limit {
+                        return None;
+                    }
+                    out.push('\\');
+                }
             },
-            c => push(&mut out, c.encode_utf8(&mut [0; 4]), &mut once, lasting),
+            c => {
+                if !push(&mut out, c.encode_utf8(&mut [0; 4]), &mut once, lasting) {
+                    return None;
+                }
+            }
         }
     }
-    out
+    Some(out)
 }
 
 impl Shared {
@@ -266,7 +325,10 @@ impl Vim {
                 } else {
                     Some(pattern)
                 };
-                (pattern, with_previous(&replacement, last))
+                let Some(expanded) = with_previous(&replacement, last) else {
+                    return self.fail(host, Message::TooLarge);
+                };
+                (pattern, expanded)
             }
             (None, Some(last)) => {
                 let pattern = if flags.searched {
@@ -305,9 +367,9 @@ impl Vim {
             }
             None => (first, last),
         };
-        let Some((hits, lines)) = find_hits(host, &query, &replacement, first, last, flags.global)
-        else {
-            return self.fail(host, Message::Interrupted);
+        let (hits, lines) = match find_hits(host, &query, &replacement, first, last, flags.global) {
+            Ok(found) => found,
+            Err(message) => return self.fail(host, message),
         };
         let next = (!next.is_empty()).then(|| next.to_owned());
         if hits.is_empty() {
@@ -492,8 +554,8 @@ fn spans_lines(query: &Query) -> bool {
     query.regex.contains("\\n") || query.regex.contains("(?s")
 }
 
-/// 在第 `first` 至 `last` 行上找出 `query` 的匹配，返回各处匹配与有匹配的行数；超过时间上限时
-/// 返回 `None`。
+/// 在第 `first` 至 `last` 行上找出 `query` 的匹配，返回各处匹配与有匹配的行数；超过时间或
+/// 输出上限时返回对应的错误消息。
 fn find_hits<H: Host>(
     host: &mut H,
     query: &Query,
@@ -501,15 +563,16 @@ fn find_hits<H: Host>(
     first: usize,
     last: usize,
     global: bool,
-) -> Option<(Vec<Hit>, usize)> {
+) -> Result<(Vec<Hit>, usize), Message> {
     let started = Instant::now();
     let ending = host.line_ending().to_owned();
     let mut hits = Vec::new();
+    let mut total_bytes = 0usize;
     let mut lines = 0;
     let mut line = first;
     while line <= last {
         if line % 256 == 255 && started.elapsed() > FIND_BUDGET {
-            return None;
+            return Err(Message::Interrupted);
         }
         // 跨行的匹配把之后的行并入当前行：`reach` 是当前行延伸到的末行。
         let mut reach = line;
@@ -517,6 +580,9 @@ fn find_hits<H: Host>(
         let mut previous = None;
         let before = hits.len();
         loop {
+            if hits.len() % 256 == 255 && started.elapsed() > FIND_BUDGET {
+                return Err(Message::Interrupted);
+            }
             let limit = host.text().line_end(reach);
             if from > limit {
                 break;
@@ -550,7 +616,11 @@ fn find_hits<H: Host>(
             let stop = text.line_end(text::last_line(text)).max(start);
             let (end, clamped) = (end.min(stop), end > stop);
             let joins = text::line_of(text, end) > text::line_of(text, start);
-            let replaced = expand(replacement, &pieces, &ending);
+            let remaining = super::MAX_OUTPUT.saturating_sub(total_bytes);
+            let Some(replaced) = expand(replacement, &pieces, &ending, remaining) else {
+                return Err(Message::TooLarge);
+            };
+            total_bytes += replaced.len();
             if clamped && start == end && replaced.is_empty() {
                 break;
             }
@@ -576,5 +646,5 @@ fn find_hits<H: Host>(
         lines += usize::from(hits.len() > before);
         line = reach + 1;
     }
-    Some((hits, lines))
+    Ok((hits, lines))
 }

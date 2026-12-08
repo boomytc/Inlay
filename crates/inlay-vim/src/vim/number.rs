@@ -49,21 +49,20 @@ fn find(chars: &[char], col: usize) -> Option<Found> {
             && digit(i + 1, radix)
     };
 
-    // 先判断光标是否在十六进制或二进制数的各位上。
+    // 先判断光标是否在二进制或十六进制数的各位上：二进制只向前回溯十进制数字（与 Vim 9.1 一致），
+    // 避免把 `0b10a` 中光标停在十六进制字母 `a` 处误判成前面的 `0b10`。
     let mut at = col;
-    while at > 0 && digit(at, 2) {
+    while at > 0 && digit(at, 10) {
         at -= 1;
     }
-    while at > 0 && digit(at, 16) {
-        at -= 1;
-    }
-    if !prefixed(at, ['x', 'X'], 16) {
-        at = col;
-        while at > 0 && digit(at, 10) {
+    let binary = prefixed(at, ['b', 'B'], 2);
+    if !binary {
+        while at > 0 && digit(at, 16) {
             at -= 1;
         }
     }
-    let mut start = if prefixed(at, ['x', 'X'], 16) || prefixed(at, ['b', 'B'], 2) {
+    let hex = !binary && prefixed(at, ['x', 'X'], 16);
+    let mut start = if binary || hex {
         at - 1
     } else {
         // 向后找到第一个数字，再退到这串数字的开头。

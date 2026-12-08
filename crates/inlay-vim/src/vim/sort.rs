@@ -1,7 +1,5 @@
 //! `:sort`：对范围中的行排序。
 
-use std::cmp::Ordering;
-
 use inlay_core::{Change, Lines};
 
 use super::ex::Span;
@@ -39,7 +37,9 @@ fn number_in(key: &str, hex: bool) -> Option<i128> {
             b.is_ascii_digit()
         }
     };
-    let mut start = bytes.iter().position(|b| digit(*b))?;
+    let first = bytes.iter().position(|b| digit(*b))?;
+    let negative = first > 0 && bytes[first - 1] == b'-';
+    let mut start = first;
     // 十六进制数可以带 `0x` 前缀。
     if hex && bytes[start] == b'0' && matches!(bytes.get(start + 1), Some(b'x' | b'X')) {
         let after = start + 2;
@@ -53,24 +53,27 @@ fn number_in(key: &str, hex: bool) -> Option<i128> {
     let radix = if hex { 16 } else { 10 };
     // 位数过多时取上限。
     let value = i128::from_str_radix(&key[start..end], radix).unwrap_or(i128::MAX);
-    let negative = start > 0 && bytes[start - 1] == b'-';
     Some(if negative { -value } else { value })
 }
 
-/// 比较两行的排序依据。
-fn compare(a: &str, b: &str, order: Order) -> Ordering {
-    if order.numeric || order.hex {
-        // 没有数的行排在最前。
-        number_in(a, order.hex).cmp(&number_in(b, order.hex))
-    } else if order.ignore_case {
-        let fold = |text: &str| {
-            text.chars()
-                .flat_map(char::to_lowercase)
-                .collect::<String>()
-        };
-        fold(a).cmp(&fold(b))
-    } else {
-        a.cmp(b)
+/// 预先计算好的一行排序键，避免在 `sort_by` 比较中重复解析数字或分配折叠后的字符串。
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum SortKey {
+    /// 数值排序（十进制或十六进制），没有数的行排在最前。
+    Number(Option<i128>),
+    /// 文本排序（区分或忽略大小写）。
+    Text(String),
+}
+
+impl SortKey {
+    fn from_key(key: String, order: Order) -> Self {
+        if order.numeric || order.hex {
+            Self::Number(number_in(&key, order.hex))
+        } else if order.ignore_case {
+            Self::Text(key.chars().flat_map(char::to_lowercase).collect())
+        } else {
+            Self::Text(key)
+        }
     }
 }
 
@@ -130,8 +133,8 @@ impl Vim {
         if !host.fits(from, to) {
             return self.fail(host, Message::TooLarge);
         }
-        // 各行的内容与排序依据。
-        let mut rows: Vec<(String, String)> = Vec::with_capacity(last - first + 1);
+        // 各行的内容与预计算的排序键。
+        let mut rows: Vec<(String, SortKey)> = Vec::with_capacity(last - first + 1);
         for line in first..=last {
             let text = host.text();
             let (start, end) = (text.line_start(line), text.line_end(line));
@@ -147,16 +150,16 @@ impl Vim {
                 None if query.is_some() => String::new(),
                 None => content.clone(),
             };
-            rows.push((content, key));
+            rows.push((content, SortKey::from_key(key, order)));
         }
         let before: Vec<String> = rows.iter().map(|(content, _)| content.clone()).collect();
-        rows.sort_by(|a, b| compare(&a.1, &b.1, order));
+        rows.sort_by(|a, b| a.1.cmp(&b.1));
         // 从大到小是把排好的结果倒过来，相同的行次序随之相反。
         if order.reverse {
             rows.reverse();
         }
         if order.unique {
-            rows.dedup_by(|b, a| compare(&a.1, &b.1, order) == Ordering::Equal);
+            rows.dedup_by(|b, a| a.1 == b.1);
         }
         let sorted: Vec<String> = rows.into_iter().map(|(content, _)| content).collect();
         if sorted != before {

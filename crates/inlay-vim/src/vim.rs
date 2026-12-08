@@ -197,6 +197,8 @@ pub struct Vim {
     in_global: bool,
     /// 命令行中正在执行的是否为以 `|` 分隔的最后一条命令。
     ex_last: bool,
+    /// 同步嵌套回放（`:normal`、`@:`）的当前深度，防止递归爆栈。
+    call_depth: u16,
     /// 等待映射的后续按键期间保存的按键，以及各按键是否已显示在文本里。
     mapped: Vec<(Key, bool)>,
 }
@@ -233,6 +235,7 @@ impl Default for Vim {
             confirm: None,
             in_global: false,
             ex_last: true,
+            call_depth: 0,
             mapped: Vec::new(),
         }
     }

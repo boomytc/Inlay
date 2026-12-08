@@ -304,12 +304,15 @@ pub(crate) fn join(
     count: usize,
     spaces: bool,
 ) -> Option<(Vec<Change>, usize)> {
-    let last = (first + count.max(2) - 1).min(text::last_line(text));
+    let last = first
+        .saturating_add(count.max(2) - 1)
+        .min(text::last_line(text));
     if last <= first {
         return None;
     }
     let line = |line: usize| normalized(text.substring(text.line_start(line), text.line_end(line)));
     let mut joined = line(first);
+    let mut joined_chars = joined.chars().count();
     let mut cursor = 0;
     // 上一行的最后两个字符，用于决定行间的空格。
     let tail = |piece: &str| {
@@ -340,9 +343,12 @@ pub(crate) fn join(
                 gap += 1;
             }
         }
-        cursor = joined.chars().count();
-        joined.push_str(&" ".repeat(gap));
+        cursor = joined_chars;
+        for _ in 0..gap {
+            joined.push(' ');
+        }
         joined.push_str(piece);
+        joined_chars += gap + piece.chars().count();
         (end1, end2) = if spaces && !piece.is_empty() {
             tail(piece)
         } else {

@@ -9,7 +9,7 @@ use inlay_core::{Change, Lines, Selection, movement};
 use super::insert::After;
 use super::{Extent, Shared, Vim, Visual, VisualKind};
 use crate::command::Operator;
-use crate::host::Host;
+use crate::host::{Host, Message};
 use crate::operator;
 use crate::parser::Command;
 use crate::register::{Content, Kind, Source};
@@ -213,12 +213,23 @@ impl Vim {
             lines: block.last - block.first + 1,
             cells: if to_end { usize::MAX } else { width },
         };
+        let pad_width = width.saturating_add(usize::from(to_end));
+        let mut padded_bytes = 0usize;
+        for (row, piece) in rows.iter().zip(&pieces) {
+            let line_bytes = if row.short { pad_width } else { piece.len() };
+            padded_bytes = padded_bytes.saturating_add(line_bytes.saturating_add(1));
+            if padded_bytes > super::MAX_OUTPUT {
+                self.end_visual(host);
+                self.error(host, Message::TooLarge);
+                return true;
+            }
+        }
         // 不到左边界的行在寄存器中记作与块同宽的空格。
         let padded: Vec<String> = (rows.iter().zip(&pieces))
             .map(|(row, piece)| {
                 if row.short {
                     // 延伸到行尾的块多记一列。
-                    " ".repeat(width + usize::from(to_end))
+                    " ".repeat(pad_width)
                 } else {
                     piece.clone()
                 }
@@ -292,7 +303,13 @@ impl Vim {
                 let amount = command
                     .count
                     .map_or(1, |n| usize::try_from(n).unwrap_or(usize::MAX));
-                let changes = shift(host, &rows, amount, operator == Operator::Outdent);
+                let left = operator == Operator::Outdent;
+                let step = host.indentation().width.max(1).saturating_mul(amount);
+                if !left && rows.len().saturating_mul(step) > super::MAX_OUTPUT {
+                    self.error(host, Message::TooLarge);
+                    return true;
+                }
+                let changes = shift(host, &rows, amount, left);
                 if self.edit(host, changes, top.from, block.first) {
                     self.remember(shared, command, Some(extent));
                 }
@@ -488,29 +505,59 @@ impl Vim {
         let pieces: Vec<&str> = content.lines().collect();
         let mut changes = Vec::new();
         let mut appended = String::new();
+        let mut appended_chars = 0usize;
+        let mut total_bytes = 0usize;
+        let ending_chars = ending.chars().count();
         let mut first = cursor;
         let mut after = cursor;
         let mut grown = 0;
         for (index, piece) in pieces.iter().enumerate() {
             let target = line + index;
             let fill = width.saturating_sub(width_of(piece, tab_width));
+            let body_bytes = |short: bool| {
+                let fills = if short {
+                    count.saturating_sub(1)
+                } else {
+                    count
+                };
+                piece
+                    .len()
+                    .saturating_mul(count)
+                    .saturating_add(fill.saturating_mul(fills))
+            };
             let body = |short: bool| {
-                let mut out = String::new();
+                let mut out = String::with_capacity(body_bytes(short));
                 for repeat in 0..count {
                     out.push_str(piece);
                     // 之后还有文本时才补齐到块的宽度。
                     if repeat + 1 < count || !short {
-                        out.push_str(&" ".repeat(fill));
+                        for _ in 0..fill {
+                            out.push(' ');
+                        }
                     }
                 }
                 out
             };
             if target > last {
+                let added = ending
+                    .len()
+                    .saturating_add(column)
+                    .saturating_add(body_bytes(true));
+                total_bytes = total_bytes.saturating_add(added);
+                if total_bytes > super::MAX_OUTPUT {
+                    self.error(host, Message::TooLarge);
+                    return None;
+                }
                 // 超出文本末尾的部分另起新行。
+                let chunk = body(true);
+                let chunk_chars = chunk.chars().count();
                 appended.push_str(&ending);
-                appended.push_str(&" ".repeat(column));
-                appended.push_str(&body(true));
-                after = text.line_end(last) + grown + appended.chars().count();
+                for _ in 0..column {
+                    appended.push(' ');
+                }
+                appended.push_str(&chunk);
+                appended_chars += ending_chars + column + chunk_chars;
+                after = text.line_end(last) + grown + appended_chars;
                 continue;
             }
             let end = text.line_end(target);
@@ -522,6 +569,12 @@ impl Vim {
                 let pos = text::pos_at_cell(text, target, column, tab_width);
                 (pos, 0, pos == end)
             };
+            let added = pad.saturating_add(body_bytes(short));
+            total_bytes = total_bytes.saturating_add(added);
+            if total_bytes > super::MAX_OUTPUT {
+                self.error(host, Message::TooLarge);
+                return None;
+            }
             let inserted = format!("{}{}", " ".repeat(pad), body(short));
             if index == 0 {
                 first = pos + pad;

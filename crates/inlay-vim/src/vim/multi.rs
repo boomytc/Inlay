@@ -101,7 +101,8 @@ impl Vim {
         };
 
         shared.capture = Some(Vec::new());
-        let mut results: Vec<Selection> = Vec::with_capacity(all.len());
+        let mut results: Vec<(Selection, isize)> = Vec::with_capacity(all.len());
+        let mut total_delta: isize = 0;
         let mut session = None;
         for (index, selection) in all.iter().enumerate().rev() {
             self.mode = Mode::Normal;
@@ -125,24 +126,24 @@ impl Vim {
             let before = host.text().end_pos();
             self.execute(shared, host, command);
             let after = host.text().end_pos();
-            // 已得到的结果都在这次修改之后。
-            let moved = |pos: usize| {
-                if after >= before {
-                    pos + (after - before)
-                } else {
-                    pos.saturating_sub(before - after)
-                }
-            };
-            for result in &mut results {
-                *result = Selection::new(moved(result.anchor), moved(result.head));
-            }
-            results.push(host.selection());
+            total_delta += after as isize - before as isize;
+            results.push((host.selection(), total_delta));
             if self.mode == Mode::Insert {
                 session = self.insert.take().or(session);
             }
         }
         shared.piece = None;
-        results.reverse();
+        let results: Vec<Selection> = results
+            .into_iter()
+            .rev()
+            .map(|(sel, seen)| {
+                let delta = total_delta - seen;
+                Selection::new(
+                    sel.anchor.saturating_add_signed(delta),
+                    sel.head.saturating_add_signed(delta),
+                )
+            })
+            .collect();
 
         // 各光标写入寄存器的文本合成一份。
         let captured = shared.capture.take().unwrap_or_default();

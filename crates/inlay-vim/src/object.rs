@@ -413,7 +413,9 @@ fn first_blank(text: &impl Lines, pos: usize) -> usize {
 fn sentences_forward<T: Lines>(text: &T, from: usize, count: usize, at_start: bool) -> usize {
     let mut pos = from;
     let mut at_start = at_start;
+    let mut stuck = 0u8;
     for remaining in (0..count).rev() {
+        let prev = pos;
         pos = sent(text, pos, true);
         if at_start {
             pos = first_blank(text, pos);
@@ -422,6 +424,14 @@ fn sentences_forward<T: Lines>(text: &T, from: usize, count: usize, at_start: bo
             pos = decl(text, pos).unwrap_or(pos);
         }
         at_start = !at_start;
+        if pos == prev {
+            stuck += 1;
+            if stuck >= 2 && remaining > 1 {
+                break;
+            }
+        } else {
+            stuck = 0;
+        }
     }
     pos
 }
@@ -513,7 +523,9 @@ fn sentence<T: Lines>(text: &T, at: At, around: bool) -> Option<Selected> {
         if around {
             count *= 2;
         }
+        let mut stuck = 0u8;
         for _ in 0..count {
+            let prev = cursor;
             if at_start {
                 cursor = first_blank(text, cursor);
             }
@@ -521,6 +533,14 @@ fn sentence<T: Lines>(text: &T, at: At, around: bool) -> Option<Selected> {
                 cursor = sent(text, cursor, false);
             }
             at_start = !at_start;
+            if cursor == prev {
+                stuck += 1;
+                if stuck >= 2 {
+                    break;
+                }
+            } else {
+                stuck = 0;
+            }
         }
     } else {
         pos = incl(text, pos).0;
@@ -998,7 +1018,7 @@ fn is_word(c: char) -> bool {
 
 /// 判断 `chars` 从下标 `at`（一个 `<`）起是否为标签；`name` 给出时只接受该名字的标签
 /// （不区分大小写）。`chars` 是从某一行起的若干行，换行记作 `\n`。
-fn tag_at(chars: &[char], at: usize, name: Option<&[char]>) -> Option<bool> {
+fn tag_at(chars: &[char], at: usize, name: Option<&[char]>, budget: &mut usize) -> Option<bool> {
     let get = |i: usize| chars.get(i).copied();
     let space = |c: Option<char>| matches!(c, Some(' ' | '\t' | '\n'));
     if get(at + 1) == Some('/') {
@@ -1062,6 +1082,10 @@ fn tag_at(chars: &[char], at: usize, name: Option<&[char]>) -> Option<bool> {
     }
     let mut close = end + 1;
     loop {
+        if *budget == 0 {
+            return None;
+        }
+        *budget -= 1;
         match get(close) {
             Some('>') => break,
             None => return None,
@@ -1100,7 +1124,7 @@ fn tag_backward<T: Lines>(text: &T, pos: usize) -> Option<usize> {
             if chars.get(col) != Some(&'<') {
                 continue;
             }
-            match tag_at(&chars, col, None) {
+            match tag_at(&chars, col, None, &mut budget) {
                 Some(true) => nest += 1,
                 Some(false) => {
                     nest -= 1;
@@ -1108,6 +1132,7 @@ fn tag_backward<T: Lines>(text: &T, pos: usize) -> Option<usize> {
                         return Some(text.line_start(line) + col);
                     }
                 }
+                None if budget == 0 => return None,
                 None => {}
             }
         }
@@ -1143,7 +1168,7 @@ fn tag_forward<T: Lines>(text: &T, pos: usize, name: &[char]) -> Option<usize> {
             if chars.get(col) != Some(&'<') {
                 continue;
             }
-            match tag_at(&chars, col, Some(name)) {
+            match tag_at(&chars, col, Some(name), &mut budget) {
                 Some(false) => nest += 1,
                 Some(true) => {
                     nest -= 1;
@@ -1151,6 +1176,7 @@ fn tag_forward<T: Lines>(text: &T, pos: usize, name: &[char]) -> Option<usize> {
                         return Some(text.line_start(line) + col);
                     }
                 }
+                None if budget == 0 => return None,
                 None => {}
             }
         }
