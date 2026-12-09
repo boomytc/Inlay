@@ -14,14 +14,11 @@ pub const MAX_RECENT: usize = 50;
 /// 最近打开的文件的最大数量（个），与最近目录相同，列在「打开最近的项目」的目录之后。
 pub const MAX_RECENT_FILES: usize = MAX_RECENT;
 
-/// 项目名菜单列出的最近目录数（个），与徽章颜色数相同：菜单中的目录颜色互不相同。
-pub const RECENT_IN_MENU: usize = BADGE_COLORS;
+/// 项目名菜单列出的最近目录数（个）。
+pub const RECENT_IN_MENU: usize = 10;
 
 /// 保存现场的目录数和退出时记下的其他窗口数的上限（个）。
 pub const MAX_SESSIONS: usize = 10;
-
-/// 项目徽章的颜色数量（种）。
-pub const BADGE_COLORS: usize = 10;
 
 /// 记住的提交信息的条数上限，与输入框的输入历史相同。
 pub const MAX_COMMIT_MESSAGES: usize = 50;
@@ -150,12 +147,6 @@ pub struct State {
     /// 从磁盘映像等位置运行时不询问是否移到「应用程序」文件夹：用户曾选择不移动并勾选「不再
     /// 询问」。仅在 macOS 上使用。
     pub stay_outside_applications: bool,
-    /// 最近列表前 [`BADGE_COLORS`] 个目录的徽章颜色（值在 `0..BADGE_COLORS` 之内），互不相同；
-    /// 更早的目录按名字取色。
-    ///
-    /// 目录进入这一段时选一个其他目录未使用的颜色，之后保持不变，使项目名旁和最近项目菜单中
-    /// 始终显示同一种颜色。从列表中移除而仍有现场的目录保留原来的颜色，开着时颜色不变。
-    badges: Vec<(PathBuf, usize)>,
     /// 用户对项目自带格式化工具（位于 `node_modules/.bin` 等目录）的确认结果，最近的在前。
     ///
     /// 每项为（工具所在目录，是否运行该目录中的程序）；`false` 表示改用系统安装的程序。
@@ -378,19 +369,6 @@ impl State {
         }
 
         let mut earlier = Vec::new();
-        let badges = root
-            .get("badges")
-            .and_then(Json::as_object)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|(path, color)| {
-                        let color = color.as_number().filter(|n| n.fract() == 0.0)?;
-                        Some((PathBuf::from(path), color as usize))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
 
         let tool_choices = root
             .get("toolChoices")
@@ -453,7 +431,6 @@ impl State {
         let mut state = State {
             recent,
             recent_files,
-            badges,
             tool_choices,
             approved_commands,
             trusted_repos,
@@ -607,8 +584,6 @@ impl State {
             }
         }
         state.read_recent_details(root);
-        // 旧文件和手工修改过的文件里，颜色可能缺失、重复或越界；读入后统一理顺。
-        state.assign_badges();
         Some(state)
     }
 
@@ -797,12 +772,6 @@ impl State {
             fields.push(("window", window_json(frame)));
         }
 
-        let badges = self.badges.iter().map(|(folder, color)| {
-            let folder = folder.to_string_lossy().into_owned();
-            (folder, Json::Number(*color as f64))
-        });
-        fields.push(("badges", Json::object(badges)));
-
         let sessions = self.sessions.iter().map(session::session_json);
         fields.push(("sessions", Json::Array(sessions.collect())));
         if let Some(standalone) = &self.standalone {
@@ -903,14 +872,11 @@ impl State {
     }
 
     /// 记录打开了一个目录：移到最前面，超出 [`MAX_RECENT`] 的从末尾移除。
-    ///
-    /// 首次进入最近列表的目录会被分配一个徽章颜色。
     pub fn remember(&mut self, folder: &Path) {
         self.recent.retain(|p| p != folder);
         self.recent.insert(0, folder.to_path_buf());
         self.recent.truncate(MAX_RECENT);
         self.prune_recent_details();
-        self.assign_badges();
     }
 
     /// 从最近列表中移除文件 `file`（文件已不存在，或用户选择移除）。
@@ -921,8 +887,7 @@ impl State {
 
     /// 从最近列表中移除已经不存在的目录 `folder`。
     ///
-    /// 同时丢弃该目录的现场；该目录是上次退出时的目录时，清空 `last`。其徽章颜色被释放，
-    /// 供之后的目录使用。
+    /// 同时丢弃该目录的现场；该目录是上次退出时的目录时，清空 `last`。
     pub fn forget(&mut self, folder: &Path) {
         self.recent.retain(|p| p != folder);
         self.sessions.retain(|s| s.folder != folder);
@@ -930,7 +895,6 @@ impl State {
             self.last = None;
         }
         self.prune_recent_details();
-        self.assign_badges();
     }
 
     /// 返回用户为连接目标 `target` 指定的密钥文件；没有指定时返回 `None`。
@@ -1009,77 +973,6 @@ impl State {
             .insert(0, (root.to_path_buf(), fingerprint));
         self.trusted_repos.truncate(MAX_TOOL_CHOICES);
     }
-
-    /// 返回目录 `folder` 的徽章颜色（值在 `0..BADGE_COLORS` 之内）；不在最近列表的前
-    /// [`BADGE_COLORS`] 个中时按名字计算一个。
-    pub fn badge_color(&self, folder: &Path) -> usize {
-        self.badges
-            .iter()
-            .find(|(p, _)| p == folder)
-            .map_or_else(|| preferred_color(folder), |&(_, color)| color)
-    }
-
-    /// 使最近列表前 [`BADGE_COLORS`] 个目录各有一个互不相同的颜色。
-    ///
-    /// 已有的颜色保持不变，新来的目录从按名字算出的颜色起向后取第一个未占用的颜色。
-    fn assign_badges(&mut self) {
-        // 先保留已有的颜色，再给新来的目录分配：新来的目录排在列表最前面，先分配会占用其他
-        // 目录已有的颜色。
-        let mut taken = [false; BADGE_COLORS];
-        let mut colors: Vec<Option<usize>> = self
-            .recent
-            .iter()
-            .take(BADGE_COLORS)
-            .map(|folder| {
-                let color = self
-                    .badges
-                    .iter()
-                    .find(|(p, _)| p == folder)
-                    .map(|&(_, color)| color)
-                    .filter(|&color| color < BADGE_COLORS && !taken[color])?;
-                taken[color] = true;
-                Some(color)
-            })
-            .collect();
-
-        for (folder, color) in self.recent.iter().zip(&mut colors) {
-            if color.is_none() {
-                let start = preferred_color(folder);
-                let free = (0..BADGE_COLORS)
-                    .map(|i| (start + i) % BADGE_COLORS)
-                    .find(|&c| !taken[c])
-                    .unwrap_or(start);
-                taken[free] = true;
-                *color = Some(free);
-            }
-        }
-
-        self.badges.retain(|(path, color)| {
-            *color < BADGE_COLORS
-                && !self.recent.contains(path)
-                && self.sessions.iter().any(|session| session.folder == *path)
-        });
-        self.badges.extend(
-            self.recent
-                .iter()
-                .cloned()
-                .zip(colors.into_iter().flatten()),
-        );
-    }
-}
-
-/// 返回按目录名计算的颜色：32 位 FNV-1a 哈希对 `BADGE_COLORS` 取余。
-///
-/// 选用 FNV-1a 是因为其结果在各平台、各版本间一致，标准库的哈希不保证这一点。
-fn preferred_color(folder: &Path) -> usize {
-    let name = folder.file_name().unwrap_or(folder.as_os_str());
-    let hash = name
-        .as_encoded_bytes()
-        .iter()
-        .fold(0x811c_9dc5_u32, |h, &b| {
-            (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
-        });
-    hash as usize % BADGE_COLORS
 }
 
 /// 返回状态文件的路径；无法确定用户目录时返回 `None`。

@@ -1,4 +1,4 @@
-//! [`State`] 的测试：多进程读改写、容错读入、徽章颜色、现场与工具选择的记录。
+//! [`State`] 的测试：多进程读改写、容错读入、现场与工具选择的记录。
 
 use super::terminal::read_terminal_groups;
 use super::*;
@@ -273,7 +273,6 @@ fn sample() -> State {
             scale: 2.0,
             maximized: true,
         }),
-        badges: Vec::new(),
         tool_choices: vec![(PathBuf::from("/a/项目"), true)],
         approved_commands: vec![(PathBuf::from("/a/项目/.inlay"), "rustfmt \"$FILE\"".into())],
         trusted_repos: vec![(PathBuf::from("/a/项目"), u64::MAX - 1)],
@@ -281,7 +280,6 @@ fn sample() -> State {
     };
     state.set_remote_key("me@devbox:2200", "~/.ssh/工作 key");
     state.set_remote_key("build", "/keys/build");
-    state.assign_badges();
     state
 }
 
@@ -742,53 +740,19 @@ fn recent_times_and_names_round_trip_and_outlive_clearing() {
 }
 
 #[test]
-fn recent_folders_keep_their_own_badge_colors() {
-    let mut state = State::default();
-    for i in 0..BADGE_COLORS {
-        state.remember(Path::new(&format!("/projects/p{i}")));
-    }
-
-    // 最近列表中各目录的颜色互不相同。
-    let colors = |state: &State| -> Vec<usize> {
-        state.recent.iter().map(|p| state.badge_color(p)).collect()
-    };
-    let mut all = colors(&state);
-    all.sort_unstable();
-    all.dedup();
-    assert_eq!(all.len(), BADGE_COLORS);
-
-    // 重新打开已有目录：移到最前面，该目录与其他目录的颜色都不变。
-    let before = state.badge_color(Path::new("/projects/p3"));
-    let others: Vec<_> = state
-        .recent
-        .iter()
-        .map(|p| (p.clone(), state.badge_color(p)))
-        .collect();
-    state.remember(Path::new("/projects/p3"));
-    assert_eq!(state.badge_color(Path::new("/projects/p3")), before);
-    for (folder, color) in others {
-        assert_eq!(state.badge_color(&folder), color);
-    }
-
-    // 新目录把第十个目录挤出前十并获得它让出的颜色；该目录仍在列表中，按名字取色。序列化
-    // 后再读回，颜色保持不变。
-    let oldest = state.recent.last().cloned().unwrap();
-    let freed = state.badge_color(&oldest);
-    state.remember(Path::new("/projects/new"));
-    assert_eq!(state.badge_color(Path::new("/projects/new")), freed);
-    assert_eq!(state.recent.get(BADGE_COLORS), Some(&oldest));
-    assert_eq!(state.badge_color(&oldest), preferred_color(&oldest));
-    assert_eq!(colors(&State::parse(&state.to_json())), colors(&state));
-
-    // 旧文件缺少颜色、手工改成重复或越界时，读入后颜色被理顺为互不相同。
+fn parse_ignores_legacy_badges_field() {
     let old =
         r#"{"recent": ["/x/a", "/x/b", "/x/c"], "badges": {"/x/a": 4, "/x/b": 4, "/x/c": 99}}"#;
     let state = State::parse(old);
-    assert_eq!(state.badge_color(Path::new("/x/a")), 4);
-    let mut parsed = colors(&state);
-    parsed.sort_unstable();
-    parsed.dedup();
-    assert_eq!(parsed.len(), 3);
+    assert_eq!(
+        state.recent,
+        vec![
+            PathBuf::from("/x/a"),
+            PathBuf::from("/x/b"),
+            PathBuf::from("/x/c"),
+        ]
+    );
+    assert!(!state.to_json().contains("\"badges\""));
 }
 
 #[test]

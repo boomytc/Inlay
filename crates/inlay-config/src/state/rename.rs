@@ -43,7 +43,7 @@ impl Session {
 
 impl State {
     /// 把目录 `from` 的记录改到同一目录的另一种写法 `to` 下：现场（`to` 还没有现场时）、最近
-    /// 列表中的位置和徽章颜色、上次退出时的目录。
+    /// 列表中的位置和上次退出时的目录。
     ///
     /// `from` 没有记录时不做改动。
     pub fn rename_folder(&mut self, from: &Path, to: &Path) {
@@ -58,16 +58,9 @@ impl State {
                 false => self.recent[at] = to.to_path_buf(),
             }
         }
-        if !self.badges.iter().any(|(p, _)| p == to)
-            && let Some((path, _)) = self.badges.iter_mut().find(|(p, _)| p == from)
-        {
-            *path = to.to_path_buf();
-        }
         if self.last.as_deref() == Some(from) {
             self.last = Some(to.to_path_buf());
         }
         self.rename_recent_details(from, to);
-        // 两种写法都在列表中时去掉了 `from`：它的徽章颜色随之释放。
-        self.assign_badges();
     }
 }

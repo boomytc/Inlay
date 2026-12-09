@@ -24,8 +24,8 @@ use crate::app::{
 };
 use crate::icons::Direction;
 use crate::view::workspace::sidebar::{
-    BADGE_CENTER, BADGE_ROOM, CHAIN_FOLD, CHAIN_GAP, CHAIN_SEPARATOR, FADE_FROM, NAME_FADE,
-    fold_chain, git_color, retracting_color,
+    CHAIN_FOLD, CHAIN_GAP, CHAIN_SEPARATOR, FADE_FROM, NAME_FADE, fold_chain, git_color,
+    retracting_color,
 };
 use crate::view::*;
 
@@ -56,8 +56,8 @@ use worktrees::*;
 
 /// Git 上下文按钮里文字右边到按钮右边的宽度（逻辑像素）：空隙加下拉箭头。
 const CONTEXT_PICK_TAIL: f32 = 18.0;
-/// 上下文一行中跟在分隔符之后的按钮里，图标中心和文字左边离按钮左边的距离（逻辑像素）：
-/// 图标 12 宽，左右各留 6。
+/// Git 上下文按钮里，图标中心和文字左边离按钮左边的距离（逻辑像素）：
+/// 图标 12 宽，左右各留 6，左边缘与上方工作区标题对齐。
 const LOCATION_LEAD: (f32, f32) = (12.0, 24.0);
 /// 同步控件里提交数左边的留白（逻辑像素）。
 const SYNC_TEXT_LEFT: f32 = 8.0;

@@ -670,21 +670,6 @@ pub fn ref_icon(
     draw(frame, mark.icon(), center, extent, 1.25, color, clip);
 }
 
-/// 绘制项目徽章右下角的工作树记号，约 9×9：一个底色为 `fill` 的圆，外圈露出底面 `ring`（与徽章
-/// 底色隔开），内部为圈住的分支图形。
-pub fn worktree_mark(
-    frame: &mut Frame<'_>,
-    (cx, cy): (f32, f32),
-    (ring, fill, color): (Color, Color, Color),
-    clip: Rect,
-) {
-    let disc = |r: f32| Rect::new(cx - r, cy - r, 2.0 * r, 2.0 * r);
-    frame.surface_clipped(disc(6.0), 6.0, ring, clip);
-    frame.rect_clipped(disc(4.75), 4.75, fill, clip);
-    // 底色圆本身就是徽章的外框，里面只画分支。
-    draw(frame, Icon::GitBranch, (cx, cy), 4.86, 1.0, color, clip);
-}
-
 /// 窗框类图标（侧栏开关、终端面板、分栏等）的外形宽度（逻辑像素）。
 const FRAME: f32 = SIDEBAR_WIDTH - 1.5;
 

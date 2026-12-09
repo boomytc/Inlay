@@ -21,7 +21,6 @@ impl State {
     pub fn remove_recent_folder(&mut self, folder: &Path) {
         self.recent.retain(|path| path != folder);
         self.prune_recent_details();
-        self.assign_badges();
     }
 
     /// 清空最近目录和最近文件；现场、上次的目录和别名都保留。
@@ -29,7 +28,6 @@ impl State {
         self.recent.clear();
         self.recent_files.clear();
         self.prune_recent_details();
-        self.assign_badges();
     }
 
     /// 返回最近目录（`folder` 为 `true` 时）或最近文件 `path` 的打开时间；旧记录没有时间。

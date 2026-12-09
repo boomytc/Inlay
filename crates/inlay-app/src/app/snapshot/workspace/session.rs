@@ -450,11 +450,6 @@ fn switching_folders_keeps_each_folders_tabs() {
         );
     }
     assert!(app.menu_icon(MenuCommand::Rename).is_none());
-    // 项目名旁边的徽章：A 和 B 的颜色不同。
-    assert_ne!(
-        app.state.badge_color(&root_a),
-        app.state.badge_color(&root_b)
-    );
 
     // 两个最近的目录同名时无法区分，才在名字下方显示其所在目录。
     let twin = root_b

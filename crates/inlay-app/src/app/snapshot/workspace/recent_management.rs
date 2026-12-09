@@ -35,14 +35,11 @@ fn clear_and_delayed_menu_removal_preserve_open_sessions() {
     let mut inlay = Inlay::new(None, None);
     let opened = inlay.add_detached(app_with(&file, false));
     let start = inlay.add_detached(blank_app(false));
-    let (session, badge) = {
+    let session = {
         let app = inlay.app(opened);
         app.state.remember(&other);
         app.remember_session();
-        (
-            app.state.session_for(&folder).unwrap().clone(),
-            app.state.badge_color(&folder),
-        )
+        app.state.session_for(&folder).unwrap().clone()
     };
     let mut state = inlay.app(opened).state.clone();
     state.remember_file(&file, 1);
@@ -61,11 +58,9 @@ fn clear_and_delayed_menu_removal_preserve_open_sessions() {
     assert_eq!(app.state.recent, std::slice::from_ref(&other));
     assert_eq!(app.state.session_for(&folder), Some(&session));
     assert_eq!(app.state.last.as_deref(), Some(folder.as_path()));
-    assert_eq!(app.state.badge_color(&folder), badge);
     inlay.settle_for_test();
     let app = inlay.app(opened);
     assert_eq!(app.state.recent, std::slice::from_ref(&other));
-    assert_eq!(app.state.badge_color(&folder), badge);
     // 窗口内打开的文件先记在内存中，随现场写入。
     app.open_path(&file);
     app.run_action(Action::OpenRecent);
@@ -91,7 +86,6 @@ fn clear_and_delayed_menu_removal_preserve_open_sessions() {
     assert!(app.overlays.picker.hits.is_empty());
     assert_eq!(app.state.session_for(&folder), Some(&session));
     assert_eq!(app.state.last.as_deref(), Some(folder.as_path()));
-    assert_eq!(app.state.badge_color(&folder), badge);
     // 清空前打开、还没写入的文件随之丢弃，不会随之后记录的现场回到列表中。
     assert!(app.history.pending_recent.is_empty());
 }

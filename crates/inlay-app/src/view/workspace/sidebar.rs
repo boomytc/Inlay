@@ -82,7 +82,7 @@ fn draw_project_header(app: &mut App, frame: &mut Frame<'_>) {
         let only_more = header.right() - 8.0 - BUTTON_SMALL - 4.0;
         let name_right = (bar.left + bar.project_full() + 8.0)
             .min(only_more)
-            .max(bar.left + bar.name_offset() + TREE_NAME_MIN);
+            .max(bar.left + PROJECT_PAD + TREE_NAME_MIN);
         tree_tools(header, name_right)
     } else {
         (Vec::new(), None)
@@ -105,22 +105,20 @@ const GIT_DOT: f32 = 6.0;
 /// 文件树中放不下的名称在侧栏边缘淡出的宽度（逻辑像素），
 /// 与结果行上按钮左侧的渐隐同宽。
 pub(in crate::view) const NAME_FADE: f32 = 20.0;
-/// 项目按钮里徽章占的宽度（逻辑像素）：左边 6、徽章 20、右边 8。
-pub(in crate::view) const BADGE_ROOM: f32 = 34.0;
-/// 徽章中心相对项目按钮左边的距离（逻辑像素）。
-pub(in crate::view) const BADGE_CENTER: f32 = 16.0;
+/// 项目名相对项目按钮左边的偏移（逻辑像素）。
+const PROJECT_PAD: f32 = 6.0;
 
 /// 项目名与其后未保存的标注之间的间隔（逻辑像素）。
 const UNSAVED_GAP: f32 = 6.0;
 
 /// 侧栏第二行左边的上下文栏：现在在哪个项目。
 ///
-/// 项目按钮三个视图（文件、搜索、提交）都一样，切换视图时不动：首字母徽章、项目名和下拉箭头，
+/// 项目按钮三个视图（文件、搜索、提交）都一样，切换视图时不动：项目名和下拉箭头，
 /// 点击弹项目菜单（最近的目录、打开目录、关闭目录）。
 pub(in crate::view) struct ContextBar {
     /// 项目名；没有打开目录时是「未打开目录」。
     project: String,
-    /// 打开了目录（可以绘制徽章，名称用正文色）。
+    /// 打开了目录（名称用正文色）。
     opened: bool,
     /// 项目按钮的左边。
     left: f32,
@@ -152,12 +150,6 @@ impl ContextBar {
         }
     }
 
-    /// 项目名文字相对项目按钮左边的偏移：打开了目录时让出徽章（徽章一直在，名字放不下时
-    /// 截名字，不省徽章），否则留 6。
-    fn name_offset(&self) -> f32 {
-        if self.opened { BADGE_ROOM } else { 6.0 }
-    }
-
     /// 「未保存」标注的宽度，含与项目名之间的间隔。
     fn unsaved_w(&self) -> f32 {
         self.unsaved
@@ -167,7 +159,7 @@ impl ContextBar {
 
     /// 项目按钮完整显示时的宽度。
     pub(in crate::view) fn project_full(&self) -> f32 {
-        self.name_offset() + self.project_w + self.unsaved_w() + 18.0
+        PROJECT_PAD + self.project_w + self.unsaved_w() + 18.0
     }
 }
 
@@ -181,15 +173,9 @@ pub(super) fn draw_context_bar(app: &mut App, frame: &mut Frame<'_>, bar: &Conte
     // 留 0.5 的余量：刚好放得下时，浮点运算的误差不应该让名字被截短。
     let fits = bar.project_full() <= room + 0.5;
     let project_w = if fits { bar.project_full() } else { room };
-    let name_x = bar.left + bar.name_offset();
+    let name_x = bar.left + PROJECT_PAD;
 
-    // 项目：徽章一直在；名称太长时从末尾截短，其后是下拉箭头。
-    let badge_rect = Rect::new(
-        bar.left + 6.0,
-        header.y + (header.h - 20.0) / 2.0,
-        20.0,
-        20.0,
-    );
+    // 项目：名称太长时从末尾截短，其后是下拉箭头。
     let name_max = if fits {
         f32::INFINITY
     } else {
@@ -212,9 +198,6 @@ pub(super) fn draw_context_bar(app: &mut App, frame: &mut Frame<'_>, bar: &Conte
         app.pointer.hover == Hover::ProjectName,
         open,
     );
-    if bar.opened {
-        draw_badge(app, frame, badge_rect, &bar.project, clip);
-    }
     let color = if bar.opened { p.text } else { p.text_muted };
     let mut x = ui_text(frame, app, name_x, header, &name, color, clip);
     if let Some((tag, _)) = &bar.unsaved {
@@ -223,54 +206,6 @@ pub(super) fn draw_context_bar(app: &mut App, frame: &mut Frame<'_>, bar: &Conte
     let arrow = (x + 9.0, icon_center_y(app, header, app.fonts.ui));
     icons::chevron(frame, arrow, 6.5, Direction::Down, p.text_muted, clip);
     app.hits.project = hit.intersect(clip);
-}
-
-/// 绘制项目名前面的徽章：圆角方块内是 [`crate::theme::ProjectBadge::initials`]；窗口中有附加的
-/// 目录时是一组目录的图标。
-///
-/// 打开的是附属工作树时，徽章用主工作树的颜色（同一个仓库的工作树颜色相同），右下角加一个工作树
-/// 记号。
-fn draw_badge(app: &App, frame: &mut Frame<'_>, rect: Rect, project: &str, header: Rect) {
-    let main = app.git.main_worktree();
-    let color = match main {
-        Some(main) => app.state.badge_color(&main.path),
-        None => app
-            .editor
-            .root()
-            .map_or(0, |root| app.state.badge_color(root)),
-    };
-    let badge = app.palette.project_badge(project, color);
-    frame.rect_clipped(rect, 6.0, badge.background, header);
-
-    let group = (app.editor.workspace.as_ref()).is_some_and(|ws| !ws.extra_folders().is_empty());
-    if group {
-        // 图标 15×12，在徽章中居中。
-        let at = (
-            (rect.x + (rect.w - 15.0) / 2.0).round(),
-            (rect.y + (rect.h - 12.0) / 2.0).round(),
-        );
-        icons::folders(frame, at, badge.text, header);
-    } else {
-        let w = frame.measure(Font::ui(app.fonts.initials), &badge.initials);
-        caps_label(
-            frame,
-            app,
-            app.fonts.initials,
-            (rect.x + (rect.w - w) / 2.0, rect),
-            &badge.initials,
-            badge.text,
-            header,
-        );
-    }
-    if main.is_some() {
-        let colors = (app.palette.sidebar_bg, badge.background, badge.text);
-        icons::worktree_mark(
-            frame,
-            (rect.right() - 1.0, rect.bottom() - 1.0),
-            colors,
-            header,
-        );
-    }
 }
 
 /// 绘制项目名右侧的文件树工具栏：新建文件、新建目录、刷新、全部折叠、定位当前文件；

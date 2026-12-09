@@ -75,7 +75,7 @@ pub(super) fn context_widths(app: &App, frame: &mut Frame<'_>, row: Rect) -> (f3
     let right = row.right() - if sync > 0.0 { sync + BUTTON_GAP } else { 0.0 };
     let head = frame.measure(Font::ui(size), &head_label(app));
     let branch = LOCATION_LEAD.1 + head + CONTEXT_PICK_TAIL;
-    let button = |text: f32| LOCATION_PICK_LEAD.1 + text + CONTEXT_PICK_PAD;
+    let button = |text: f32| LOCATION_LEAD.1 + text + CONTEXT_PICK_PAD;
     let full = button(frame.measure(Font::ui(size), &app.git_current_repository_name()));
     let kept = full
         .min((right - row.x) * LOCATION_SHARE)
@@ -88,14 +88,12 @@ pub(super) fn context_widths(app: &App, frame: &mut Frame<'_>, row: Rect) -> (f3
 
 /// 绘制 Git 上下文一行左边的按钮：图标、名字，宽度贴合文字；`chevron` 为真时名字后面有下拉箭头。
 ///
-/// `(center, room)` 是图标中心离按钮左边的距离和文字的左边距。`names` 是名字的各段和各自的颜色；
-/// 不超过 `right`，放不下时从末尾截短。返回按钮的右边缘。
+/// `names` 是名字的各段和各自的颜色；不超过 `right`，放不下时从末尾截短。返回按钮的右边缘。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_context_pick(
     app: &App,
     frame: &mut Frame<'_>,
     row: Rect,
-    (icon_at, room_left): (f32, f32),
     (right, chevron): (f32, bool),
     target: CommitTarget,
     open: bool,
@@ -106,6 +104,7 @@ pub(super) fn draw_context_pick(
 ) -> f32 {
     let p = &*app.palette;
     let size = app.fonts.ui_small;
+    let (icon_at, room_left) = LOCATION_LEAD;
     let tail = if chevron {
         CONTEXT_PICK_TAIL
     } else {
@@ -148,9 +147,6 @@ pub(super) fn draw_context_pick(
 const PATH_SEPARATOR: f32 = 8.0;
 /// 没有下拉箭头的上下文按钮里文字右边到按钮右边的留白（逻辑像素）。
 const CONTEXT_PICK_PAD: f32 = 6.0;
-/// 仓库按钮里图标中心和文字左边离按钮左边的距离（逻辑像素）：图标与项目徽章的中心对齐，文字
-/// 紧跟图标，相隔 6。
-const LOCATION_PICK_LEAD: (f32, f32) = (BADGE_CENTER, BADGE_CENTER + 12.0);
 /// 上下文一行放不下时仓库名至少保留的宽度（逻辑像素）：约三个字符。
 const LOCATION_MIN_TEXT: f32 = 24.0;
 /// 上下文一行放不下时仓库按钮最多占的份额（0 到 1），其余留给分支。
@@ -182,13 +178,12 @@ pub(super) fn draw_branch_row(
     let names = vec![(head.as_str(), p.text)];
     let size = app.fonts.ui_small;
     let name = app.git_current_repository_name();
-    let (mut row, mut lead) = (row, (BADGE_CENTER, BADGE_ROOM));
+    let mut row = row;
     if app.git.repositories.len() >= 2 {
         draw_context_pick(
             app,
             frame,
             row,
-            LOCATION_PICK_LEAD,
             ((row.x + location).min(right), false),
             CommitTarget::Location,
             app.picker_lists_repositories(),
@@ -204,13 +199,11 @@ pub(super) fn draw_branch_row(
         label(frame, app, size, (at, row), "/", p.text_dim, clip);
         let left = end + PATH_SEPARATOR;
         row = Rect::new(left, row.y, (row.right() - left).max(0.0), row.h);
-        lead = LOCATION_LEAD;
     }
     draw_context_pick(
         app,
         frame,
         row,
-        lead,
         (right, true),
         CommitTarget::Branch,
         app.branch_picker_from(crate::app::GitAnchor::Branch),
