@@ -406,24 +406,96 @@ pub(super) fn build_preview_html(icons: &[ParsedIcon], file_icons_dir: &Path) ->
         );
     }
 
-    let mut doc_cards = String::new();
-    for (stem, title, desc) in [
+    let docs = [
         (
-            "rust",
-            "Rust 文档 (rust.svg / rust-small.svg)",
-            "暖米宣纸面 + 深炭墨底带；RS 由 <text> 转为圆润纯 <path>，小图通过 <clipPath> 消除右缝",
+            "c",
+            "C/C++ 文档 (c.svg / c-small.svg)",
+            "暖纸炭墨底带 + 纯 <path> 圆弧 C 字标 + <clipPath> 消除小图右缝",
+        ),
+        (
+            "code",
+            "源代码文档 (code.svg / code-small.svg)",
+            "暖纸炭墨底带 + 居中 <> 尖括号徽标，对齐软件内 AngleBrackets",
         ),
         (
             "config",
             "配置文档 (config.svg / config-small.svg)",
-            "隐喻从旧滑块统一为齿轮（对齐软件内 FileGlyph::Config），小图通过 <clipPath> 消除右缝",
+            "暖纸炭墨底带 + 齿轮徽标，对齐软件内 FileGlyph::Config",
+        ),
+        (
+            "file",
+            "通用文件 (file.svg / file-small.svg)",
+            "暖米宣纸面 + 深炭墨底带，纯白纸留白隐喻",
+        ),
+        (
+            "go",
+            "Go 文档 (go.svg / go-small.svg)",
+            "暖纸炭墨底带 + 纯 <path> 圆弧 GO 字标，消除字体依赖",
+        ),
+        (
+            "javascript",
+            "JavaScript 文档 (javascript.svg / javascript-small.svg)",
+            "暖纸炭墨底带 + 纯 <path> 圆润 JS 字标，保留暖金语义色",
+        ),
+        (
+            "json",
+            "JSON 文档 (json.svg / json-small.svg)",
+            "暖纸炭墨底带 + 平滑圆弧 {} 花括号徽标",
+        ),
+        (
+            "markdown",
+            "Markdown 文档 (markdown.svg / markdown-small.svg)",
+            "暖纸炭墨底带 + 微倾 # 井号徽标，对齐软件内 Hash",
+        ),
+        (
+            "markup",
+            "标记语言文档 (markup.svg / markup-small.svg)",
+            "暖纸炭墨底带 + </> 徽标，保留陶土橙语义色",
         ),
         (
             "project",
             "项目文档 (project.svg / project-small.svg)",
-            "隐喻对齐软件内 folders.svg 叠放带标签目录，小图通过 <clipPath> 消除右缝",
+            "暖纸炭墨底带 + 双层带标签目录，对齐软件内 folders.svg",
         ),
-    ] {
+        (
+            "python",
+            "Python 文档 (python.svg / python-small.svg)",
+            "暖纸炭墨底带 + 纯 <path> 圆弧 PY 字标，消除字体依赖",
+        ),
+        (
+            "rust",
+            "Rust 文档 (rust.svg / rust-small.svg)",
+            "暖纸炭墨底带 + 纯 <path> 圆润 RS 字标，保留陶土橙语义色",
+        ),
+        (
+            "script",
+            "脚本文档 (script.svg / script-small.svg)",
+            "暖纸炭墨底带 + >_ 终端提示符徽标，对齐软件内 Prompt",
+        ),
+        (
+            "style",
+            "样式表文档 (style.svg / style-small.svg)",
+            "暖纸炭墨底带 + 纯 <path> 圆润 CSS 字标，消除字体依赖",
+        ),
+        (
+            "table",
+            "表格文档 (table.svg / table-small.svg)",
+            "暖纸炭墨底带 + 表头微填充格网徽标，对齐软件内 table.svg",
+        ),
+        (
+            "text",
+            "纯文本文档 (text.svg / text-small.svg)",
+            "暖纸炭墨底带 + 三道对齐文本行徽标，对齐软件内 file-text.svg",
+        ),
+        (
+            "typescript",
+            "TypeScript 文档 (typescript.svg / typescript-small.svg)",
+            "暖纸炭墨底带 + 纯 <path> 圆润 TS 字标，消除字体依赖",
+        ),
+    ];
+    let doc_count = docs.len();
+    let mut doc_cards = String::new();
+    for (stem, title, desc) in docs {
         let large =
             std::fs::read_to_string(file_icons_dir.join(format!("{stem}.svg"))).unwrap_or_default();
         let small = std::fs::read_to_string(file_icons_dir.join(format!("{stem}-small.svg")))
@@ -464,7 +536,7 @@ pub(super) fn build_preview_html(icons: &[ParsedIcon], file_icons_dir: &Path) ->
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Inlay 图标库验收预览（{ui_count} 个 UI SVG + 3 组系统文档 SVG）</title>
+<title>Inlay 图标库验收预览（{ui_count} 个 UI SVG + {doc_count} 组系统文档 SVG）</title>
 <style>
   :root {{
     --bg: #f6f3ee;
@@ -588,7 +660,7 @@ pub(super) fn build_preview_html(icons: &[ParsedIcon], file_icons_dir: &Path) ->
 <body data-theme="light">
 <header>
   <div class="title-wrap">
-    <h1>Inlay 图标库验收预览（{ui_count} 个 UI SVG + 3 组系统文档 SVG）</h1>
+    <h1>Inlay 图标库验收预览（{ui_count} 个 UI SVG + {doc_count} 组系统文档 SVG）</h1>
     <p>左列为原版（cpui-icons / 折线字母），右列为新版轻双色（Duotone）SVG；下方为暖纸炭墨系统文档图标多尺寸预览</p>
   </div>
   <div class="controls">
@@ -605,11 +677,11 @@ pub(super) fn build_preview_html(icons: &[ParsedIcon], file_icons_dir: &Path) ->
   </div>
 </header>
 <main>
-  <h2>一、产品内 UI 小图标（{ui_count} 个样板与同族全集）</h2>
+  <h2>一、产品内 UI 小图标（{ui_count} 个全集）</h2>
   <section class="grid">
     {ui_cards}
   </section>
-  <h2>二、系统级文档图标（3 组样板）</h2>
+  <h2>二、系统级文档图标（{doc_count} 组全集）</h2>
   <section class="grid">
     {doc_cards}
   </section>

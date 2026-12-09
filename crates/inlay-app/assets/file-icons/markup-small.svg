@@ -1,7 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
   <title>Inlay markup document, small</title>
-  <path d="M7.500 1.500h12.500l6.500 6.500v20a2.500 2.500 0 0 1-2.500 2.500h-16.500a2.500 2.500 0 0 1-2.500-2.500v-24a2.500 2.500 0 0 1 2.500-2.500z" fill="#FFFFFF" stroke="#AEB5C1" stroke-linejoin="round"/>
-  <path d="M5.500 23h20v5.500a2 2 0 0 1-2 2h-16a2 2 0 0 1-2-2z" fill="#1769FC"/>
-  <path d="M20 1.500v4.500a2 2 0 0 0 2 2h4.500" fill="#E6EAF0" stroke="#AEB5C1" stroke-linejoin="round"/>
-  <g transform="translate(16 13.2) scale(0.44) translate(-22 -38)" fill="none" stroke="#B04F24" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 32l-6 6l6 6M29 32l6 6l-6 6M25 29l-6 18"/></g>
+  <defs>
+    <clipPath id="page">
+      <path d="M8 1.5H20L26.5 8V28A2.5 2.5 0 0 1 24 30.5H8A2.5 2.5 0 0 1 5.5 28V4A2.5 2.5 0 0 1 8 1.5Z"/>
+    </clipPath>
+  </defs>
+  <path d="M8 1.5H20L26.5 8V28A2.5 2.5 0 0 1 24 30.5H8A2.5 2.5 0 0 1 5.5 28V4A2.5 2.5 0 0 1 8 1.5Z" fill="#FAF6F0"/>
+  <g clip-path="url(#page)">
+    <rect x="5" y="23" width="22" height="8" fill="#2C2620"/>
+  </g>
+  <path d="M20 1.5V6A2 2 0 0 0 22 8H26.5Z" fill="#E7DFD3"/>
+  <path d="M8 1.5H20L26.5 8V28A2.5 2.5 0 0 1 24 30.5H8A2.5 2.5 0 0 1 5.5 28V4A2.5 2.5 0 0 1 8 1.5ZM20 1.5V6A2 2 0 0 0 22 8H26.5" fill="none" stroke="#BEB4A6" stroke-linejoin="round"/>
+  <g transform="translate(16 13.2) scale(0.58) translate(-12 -12)" fill="none" stroke="#B04F24" stroke-width="2.85" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 7L3.5 12L8 17"/>
+    <path d="M16 7L20.5 12L16 17"/>
+    <line x1="13.5" y1="5.5" x2="10.5" y2="18.5"/>
+  </g>
 </svg>

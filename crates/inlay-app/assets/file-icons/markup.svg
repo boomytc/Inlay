@@ -1,14 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <title>Inlay markup document</title>
   <defs>
-    <linearGradient id="band" x1="48" y1="190" x2="208" y2="244" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#2F8CFC"/><stop offset="1" stop-color="#0A4FF0"/>
+    <linearGradient id="paper" x1="48" y1="12" x2="208" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FDFBF7"/>
+      <stop offset="1" stop-color="#F3ECE1"/>
     </linearGradient>
-    <clipPath id="page"><path d="M62 12h102l44 44v174a14 14 0 0 1-14 14H62a14 14 0 0 1-14-14V26a14 14 0 0 1 14-14z"/></clipPath>
+    <linearGradient id="band" x1="48" y1="190" x2="208" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3A322A"/>
+      <stop offset="1" stop-color="#241F1A"/>
+    </linearGradient>
+    <clipPath id="page">
+      <path d="M62 12h102l44 44v174a14 14 0 0 1-14 14H62a14 14 0 0 1-14-14V26a14 14 0 0 1 14-14z"/>
+    </clipPath>
   </defs>
-  <path d="M62 12h102l44 44v174a14 14 0 0 1-14 14H62a14 14 0 0 1-14-14V26a14 14 0 0 1 14-14z" fill="#FFFFFF"/>
-  <g clip-path="url(#page)"><rect x="48" y="190" width="160" height="54" fill="url(#band)"/></g>
-  <path d="M164 12v30a14 14 0 0 0 14 14h30z" fill="#E6EAF0"/>
-  <path d="M62 13.5h101.4l43.1 43.1V230a12.500 12.500 0 0 1-12.500 12.500H62A12.500 12.500 0 0 1 49.500 230V26A12.500 12.500 0 0 1 62 13.500zM164 13.500V42a14 14 0 0 0 14 14h28.500" fill="none" stroke="#B4BAC5" stroke-width="3" stroke-linejoin="round"/>
-  <g transform="translate(128 108) scale(3.7) translate(-22 -38)" fill="none" stroke="#B04F24" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 32l-6 6l6 6M29 32l6 6l-6 6M25 29l-6 18"/></g>
+  <path d="M62 12h102l44 44v174a14 14 0 0 1-14 14H62a14 14 0 0 1-14-14V26a14 14 0 0 1 14-14z" fill="url(#paper)"/>
+  <g clip-path="url(#page)">
+    <rect x="48" y="190" width="160" height="54" fill="url(#band)"/>
+  </g>
+  <path d="M164 12v30a14 14 0 0 0 14 14h30z" fill="#E7DFD3"/>
+  <path d="M62 13.5h101.4l43.1 43.1V230a12.5 12.5 0 0 1-12.5 12.5H62A12.5 12.5 0 0 1 49.5 230V26A12.5 12.5 0 0 1 62 13.5zM164 13.5V42a14 14 0 0 0 14 14h28.5" fill="none" stroke="#C7BDB0" stroke-width="3" stroke-linejoin="round"/>
+  <g transform="translate(128 114) scale(4.8) translate(-12 -12)" fill="none" stroke="#B04F24" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 7L3.5 12L8 17"/>
+    <path d="M16 7L20.5 12L16 17"/>
+    <line x1="13.5" y1="5.5" x2="10.5" y2="18.5"/>
+  </g>
 </svg>
