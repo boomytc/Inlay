@@ -316,14 +316,18 @@ pub(super) fn draw_sync(
         button.y + button.h / 2.0,
     );
     let faded = ink.alpha(ink.a * (1.0 - check));
-    // 图标与要做的事一致：只推送时是上传，只拉取时是下载，两边都有或没有事可做时是同步。
+    // 图标与要做的事一致：只推送/发布时是向上提交节点，只拉取时是向下提交节点，两边都有是双向同步，
+    // 其余状态点击即获取远程更新，显示点线向下的获取提交节点。
     if leaving {
         icons::sync_turned(frame, icon, icons::spin_turn(), faded, clip);
     } else {
         match state {
-            SyncState::Publish | SyncState::Push(_) => icons::upload(frame, icon, faded, clip),
-            SyncState::Pull(_) => icons::download(frame, icon, faded, clip),
-            _ => icons::sync(frame, icon, faded, clip),
+            SyncState::Publish | SyncState::Push(_) => icons::git_push(frame, icon, faded, clip),
+            SyncState::Pull(_) => icons::git_pull(frame, icon, faded, clip),
+            SyncState::Both { .. } => icons::sync(frame, icon, faded, clip),
+            SyncState::InSync | SyncState::NoRemote | SyncState::Hidden => {
+                icons::git_fetch(frame, icon, faded, clip)
+            }
         }
     }
     if check > 0.0 {

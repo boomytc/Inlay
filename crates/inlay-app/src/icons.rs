@@ -333,9 +333,9 @@ fn build_path(span: generated::Span, (cx, cy): (f32, f32), size: f32, angle: f32
         (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
     };
     let mut path = Path::new();
-    let v_start = usize::from(span.verb_start);
-    let v_end = v_start + usize::from(span.verb_len);
-    let mut ci = usize::from(span.coord_start);
+    let v_start = usize::from(span.0);
+    let v_end = v_start + usize::from(span.1);
+    let mut ci = usize::from(span.2);
     let coords = generated::COORDS;
     for &verb in &generated::VERBS[v_start..v_end] {
         match verb {
@@ -397,7 +397,7 @@ fn draw_ui_turned(
 ) {
     let data = icon.data();
     let size = grid(extent);
-    if data.tint.verb_len > 0 {
+    if data.tint.1 > 0 {
         let tint = build_path(data.tint, center, size, angle);
         frame.fill_path(
             &tint,
@@ -406,11 +406,11 @@ fn draw_ui_turned(
             clip,
         );
     }
-    if data.solid.verb_len > 0 {
+    if data.solid.1 > 0 {
         let solid = build_path(data.solid, center, size, angle);
         frame.fill_path(&solid, FillRule::NonZero, color, clip);
     }
-    if data.stroke.verb_len > 0 {
+    if data.stroke.1 > 0 {
         let stroke = build_path(data.stroke, center, size, angle);
         let style = StrokeStyle::new(width)
             .cap(LineCap::Round)
@@ -494,13 +494,46 @@ pub fn return_key(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip:
     draw(frame, icon, center, extent, RING_STROKE, color, clip);
 }
 
-/// 绘制「发布」图标，约 10×11，和「刷新」图标等高：向上的箭头，下面是托盘。
-pub fn upload(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let (icon, extent) = (Icon::UploadLine, fit(2.0 * RING, 16.0));
-    draw(frame, icon, center, extent, RING_STROKE, color, clip);
+/// 绘制 Git「获取（Fetch）」图标，约 12×12：点线向下箭头指向底部的提交节点。
+pub fn git_fetch(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw_ui(
+        frame,
+        generated::UiIcon::GitFetch,
+        center,
+        12.5,
+        RING_STROKE,
+        color,
+        clip,
+    );
 }
 
-/// 绘制「下载」图标，约 10×11，和「发布」图标上下对称：向下的箭头，下面是托盘。
+/// 绘制 Git「推送 / 发布」图标，约 12×12：向上的箭头与底部的提交节点。
+pub fn git_push(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw_ui(
+        frame,
+        generated::UiIcon::GitPush,
+        center,
+        12.5,
+        RING_STROKE,
+        color,
+        clip,
+    );
+}
+
+/// 绘制 Git「拉取」图标，约 12×12：向下的箭头指向底部的提交节点。
+pub fn git_pull(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw_ui(
+        frame,
+        generated::UiIcon::GitPull,
+        center,
+        12.5,
+        RING_STROKE,
+        color,
+        clip,
+    );
+}
+
+/// 绘制「下载」图标，约 10×11：向下的箭头，下面是托盘（用于应用更新与引导页下载）。
 pub fn download(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     let (icon, extent) = (Icon::DownloadLine, fit(2.0 * RING, 16.0));
     draw(frame, icon, center, extent, RING_STROKE, color, clip);
@@ -592,11 +625,18 @@ pub fn sync_turned(frame: &mut Frame<'_>, center: (f32, f32), turn: f32, color: 
     draw_turned(frame, icon, center, extent, angle, RING_STROKE, color, clip);
 }
 
-/// 绘制「全部折叠」图标，11×12：圆角卡片内一道横线，卡片上方露出后面一张较窄卡片的上沿，表示
-/// 卡片叠放。
+/// 绘制「全部折叠」图标，约 12×12：圆角卡片内一道横线，卡片上方露出后面一张卡片的上沿，尺寸与
+/// [`expand_all`] 完全一致。
 pub fn collapse_all(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let (icon, extent) = (Icon::CollapseAll, fit(12.0, 16.0));
-    draw(frame, icon, center, extent, RING_STROKE, color, clip);
+    draw(
+        frame,
+        Icon::CollapseAll,
+        center,
+        12.5,
+        RING_STROKE,
+        color,
+        clip,
+    );
 }
 
 /// 绘制「定位当前文件」图标，13×13：一个圆加四条由圆周向内伸出的刻度，中心留空。
@@ -643,18 +683,17 @@ pub fn search(frame: &mut Frame<'_>, center: (f32, f32), scale: f32, color: Colo
     draw(frame, Icon::Search, center, extent, STROKE, color, clip);
 }
 
-/// 绘制 Git 图标，约 14×14：线条风格，一条主干、两个提交、一道四分之一圆弧，笔宽 `STROKE`，
-/// 提交圆环内不铺底色，与 `files`、`search` 等顶栏图标风格一致。
+/// 绘制 Git 图标，约 14×14：轻双色风格，主干两节点加分支弧线与节点，笔宽 `STROKE`。
 ///
-/// `scale` 是相对原大小的缩放倍数，笔宽不变。
+/// `scale` 是相对原大小的缩放倍数（视图切换中的小号图标传入小于 1 的值），笔宽不变。
 pub fn git(frame: &mut Frame<'_>, center: (f32, f32), scale: f32, color: Color, clip: Rect) {
     let (icon, extent) = (Icon::GitBranch, 12.6 * scale);
     draw(frame, icon, center, extent, STROKE, color, clip);
 }
 
-/// 绘制「回滚」图标，12×10：一道折返后指向左侧的箭头，表示撤回改动。
+/// 绘制「回滚」图标，12×10：平滑 U 形折返箭头，表示撤回改动。
 pub fn rollback(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let (icon, extent) = (Icon::Rollback, fit(10.0, 16.0));
+    let (icon, extent) = (Icon::Rollback, fit(10.5, 15.0));
     draw(frame, icon, center, extent, STROKE, color, clip);
 }
 
@@ -669,21 +708,21 @@ pub fn check(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color,
     draw(frame, icon, center, extent, STROKE, color, clip);
 }
 
-/// 绘制「历史」图标，约 13×13：与 `refresh` 同样大小的圆，箭头方向相反（逆时针），圆内有时针
-/// 与分针，表示查看提交记录。
+/// 绘制「历史」图标，约 13×13：与 `refresh` 同样半径（`r=8`）的逆时针圆弧箭头，内有时针与分针，
+/// 表示查看提交记录。
 ///
 /// 视觉重量与标题行的 `refresh`、`collapse_all` 等按钮一致。
 pub fn history(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let (icon, extent) = (Icon::History, fit(2.0 * RING, 17.0));
+    let (icon, extent) = (Icon::History, fit(2.0 * RING, 16.0));
     draw(frame, icon, center, extent, RING_STROKE, color, clip);
 }
 
-/// 绘制「生成」图标，约 13×13：左下一个大的四角星，右上一个小的；星的四条边向内凹。
+/// 绘制「生成」图标，约 13×13：左下一个带微填充的大四角星，右上一个实心小四角星。
 pub fn sparkle(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(frame, Icon::Sparkle, center, 13.0, STROKE, color, clip);
 }
 
-/// 绘制「并排比较」图标，约 12×11：一个圆角框，中央一道竖线分成左右两栏，两栏内各一道短横。
+/// 绘制「并排比较」图标，约 12×11：圆角分栏框，左栏微填充与减号、右栏加号。
 pub fn compare(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(frame, Icon::Compare, center, 12.0, STROKE, color, clip);
 }
@@ -752,16 +791,43 @@ pub fn ref_mark(
     draw(frame, mark.icon(), center, extent, 1.0, color, clip);
 }
 
-/// 绘制小号「拉取」图标，约 10×10，笔宽 1.25：指向左下的箭头，提交从远程落到本地。
-pub fn pull_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let (icon, extent) = (Icon::ArrowDownLeft, fit(9.0, 12.0));
-    draw(frame, icon, center, extent, 1.25, color, clip);
+/// 绘制小号「获取（Fetch）」图标，约 12×12：点线向下箭头指向提交节点。
+pub fn fetch_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw_ui(
+        frame,
+        generated::UiIcon::GitFetch,
+        center,
+        12.0,
+        1.25,
+        color,
+        clip,
+    );
 }
 
-/// 绘制小号「推送」图标，约 10×10，笔宽 1.25：指向右上的箭头，与 [`pull_small`] 方向相反。
+/// 绘制小号「拉取（Pull）」图标，约 12×12：实线向下箭头指向提交节点。
+pub fn pull_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw_ui(
+        frame,
+        generated::UiIcon::GitPull,
+        center,
+        12.0,
+        1.25,
+        color,
+        clip,
+    );
+}
+
+/// 绘制小号「推送（Push）」图标，约 12×12：实线向上箭头从提交节点升起。
 pub fn push_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let (icon, extent) = (Icon::ArrowUpRight, fit(9.0, 12.0));
-    draw(frame, icon, center, extent, 1.25, color, clip);
+    draw_ui(
+        frame,
+        generated::UiIcon::GitPush,
+        center,
+        12.0,
+        1.25,
+        color,
+        clip,
+    );
 }
 
 /// 绘制列表各行名字前面的引用图标，约 12×10，笔宽 1.25 逻辑像素：与 [`branch_small`] 同样粗细，

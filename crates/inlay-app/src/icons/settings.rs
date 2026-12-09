@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// 绘制锁图标，9×12：线条风格，锁梁加圆角的锁身，锁身中间一道短竖线是锁孔。
+/// 绘制锁图标，9×12：轻双色风格，锁梁加圆角锁身，锁身中央带锁孔。
 pub fn lock(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(
         frame,

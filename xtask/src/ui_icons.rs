@@ -87,7 +87,7 @@ fn fmt_span(span: Span) -> String {
         "Span::EMPTY".to_owned()
     } else {
         format!(
-            "Span {{ verb_start: {}, verb_len: {}, coord_start: {} }}",
+            "Span({}, {}, {})",
             span.verb_start, span.verb_len, span.coord_start
         )
     }
@@ -107,15 +107,11 @@ fn generate_rust(icons: &[ParsedIcon]) -> Result<String, String> {
 
     let mut s = String::from(
         "//! 由 `cargo xtask ui-icons` 根据 `assets/ui-icons/` 生成，不要手动修改。\n\n\
-         /// 单个图层的矢量指令区间（指向 [`VERBS`] 与 [`COORDS`]）。\n\
+         /// 单个图层的矢量指令区间：`(verb_start, verb_len, coord_start)`，指向 [`VERBS`] 与 [`COORDS`]。\n\
          #[derive(Debug, Clone, Copy)]\n\
-         pub(super) struct Span {\n\
-         pub(super) verb_start: u16,\n\
-         pub(super) verb_len: u16,\n\
-         pub(super) coord_start: u16,\n\
-         }\n\n\
+         pub(super) struct Span(pub(super) u16, pub(super) u16, pub(super) u16);\n\n\
          impl Span {\n\
-         const EMPTY: Self = Self { verb_start: 0, verb_len: 0, coord_start: 0 };\n\
+         const EMPTY: Self = Self(0, 0, 0);\n\
          }\n\n\
          /// 单个图标的轻双色分层矢量区间。\n\
          #[derive(Debug, Clone, Copy)]\n\

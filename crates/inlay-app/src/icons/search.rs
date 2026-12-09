@@ -229,13 +229,13 @@ pub fn open_files(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip:
     );
 }
 
-/// 绘制「全部展开」图标，约 12×12，与「全部折叠」成对：卡片相同，卡片内是加号。
+/// 绘制「全部展开」图标，约 12×12，与「全部折叠」成对同尺寸：卡片相同，卡片内是加号。
 pub fn expand_all(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(
         frame,
         Icon::ExpandAll,
         center,
-        12.0,
+        12.5,
         RING_STROKE,
         color,
         clip,
