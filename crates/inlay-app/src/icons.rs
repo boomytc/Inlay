@@ -228,40 +228,6 @@ pub fn minus(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color,
     draw(frame, icon, center, extent, STROKE, color, clip);
 }
 
-/// 至多 `N` 个笔画的定长缓冲，用于在栈上拼接一个图标的笔画。
-///
-/// 图标每帧都绘制，因此不为笔画在堆上分配内存。超出容量的笔画被丢弃；容量按各图标实际用到的
-/// 笔画数取，超出容量只在调试构建中由断言检查。
-struct Strokes<const N: usize> {
-    items: [Stroke; N],
-    len: usize,
-}
-
-impl<const N: usize> Strokes<N> {
-    fn new() -> Self {
-        Self {
-            items: [Stroke::Line(0.0, 0.0, 0.0, 0.0); N],
-            len: 0,
-        }
-    }
-
-    fn push(&mut self, stroke: Stroke) {
-        debug_assert!(self.len < N, "图标的笔画超过 {N} 个");
-        if let Some(slot) = self.items.get_mut(self.len) {
-            *slot = stroke;
-            self.len += 1;
-        }
-    }
-
-    fn extend(&mut self, strokes: impl IntoIterator<Item = Stroke>) {
-        strokes.into_iter().for_each(|s| self.push(s));
-    }
-
-    fn as_slice(&self) -> &[Stroke] {
-        &self.items[..self.len]
-    }
-}
-
 /// 仓库内 SVG 图标库（`assets/ui-icons/` 编译生成）中的图标变体，各绘制函数只决定位置和大小。
 use generated::UiIcon as Icon;
 
@@ -489,8 +455,8 @@ pub fn spin_turn() -> f32 {
 
 /// 运行（实心三角形，宽 7、高 8）：行号栏这类窄处的运行按钮，描边的 [`play`] 在其中显得拥挤。
 ///
-/// 图标集只有描边，实心的三角形在这里直接填充。三角形的重心在宽度的三分之一处，整体右移宽度的
-/// 六分之一，看起来位于 `(cx, cy)` 的正中。
+/// 专用于极窄行号栏的小号实心三角形，直接填充多边形。三角形的重心在宽度的三分之一处，整体右移
+/// 宽度的六分之一，看起来位于 `(cx, cy)` 的正中。
 pub fn play_solid(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
     let (w, h) = (7.0, 8.0);
     let left = cx - w / 2.0 + w / 6.0;
@@ -556,7 +522,7 @@ pub fn collapse_all(frame: &mut Frame<'_>, center: (f32, f32), color: Color, cli
     );
 }
 
-/// 绘制「定位当前文件」图标，13×13：一个圆加四条由圆周向内伸出的刻度，中心留空。
+/// 绘制「定位当前文件」图标，13×13：一个带微填充的圆加四条由圆周向内伸出的刻度与中心实心靶点。
 pub fn locate(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     let (icon, extent) = (Icon::Locate, fit(2.0 * RING, 16.0));
     draw(frame, icon, center, extent, RING_STROKE, color, clip);
@@ -577,13 +543,21 @@ pub fn tree_view(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: 
 
 /// 绘制「更多操作」图标，12×2：横排三个圆点，相邻圆心间距 4.5 逻辑像素，点径约 2 逻辑像素。
 pub fn more(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    // 圆心在网格上相距 7 格；点按 2 逻辑像素描成实心点。
-    draw(frame, Icon::More, center, fit(9.0, 14.0), 2.0, color, clip);
+    // 圆心在网格上相距 7 格；实心点半径 1.55 格，按该比例缩放后点径约 2 逻辑像素。
+    draw(
+        frame,
+        Icon::More,
+        center,
+        fit(9.0, 14.0),
+        STROKE,
+        color,
+        clip,
+    );
 }
 
-/// 绘制侧栏「文件」视图图标，约 13×14：线条风格（笔宽 `STROKE`，与顶栏其他图标一致），图形为前后叠
-/// 放的两张纸。前面一张是完整的圆角框，内部两道较短的水平线表示文字行；后面一张错开在左上方，只露出
-/// 上边和左边一段。
+/// 绘制侧栏「文件」视图图标，约 13×14：轻双色风格（笔宽 `STROKE`，与顶栏其他图标一致），图形为前后叠
+/// 放的两张纸。前面一张是带微填充的完整圆角框，内部两道较短的水平线表示文字行；后面一张错开在左上方，
+/// 只露出上边和左边一段。
 ///
 /// `scale` 是相对原大小的缩放倍数（视图切换中的小号图标传入小于 1 的值），笔宽不变。
 pub fn files(frame: &mut Frame<'_>, center: (f32, f32), scale: f32, color: Color, clip: Rect) {
@@ -591,7 +565,7 @@ pub fn files(frame: &mut Frame<'_>, center: (f32, f32), scale: f32, color: Color
     draw(frame, icon, center, extent, STROKE, color, clip);
 }
 
-/// 绘制放大镜图标，约 13×13：线条风格，一个圆框加右下的手柄，笔宽 `STROKE`。
+/// 绘制放大镜图标，约 13×13：轻双色风格，带微填充的圆框加右下的手柄，笔宽 `STROKE`。
 ///
 /// 顶栏的查找按钮、空编辑区的「在文件中查找」与侧栏的「搜索」切换都使用该图标。`scale` 是相对
 /// 原大小的缩放倍数，笔宽不变。
@@ -676,7 +650,7 @@ pub enum RefMark {
 }
 
 impl RefMark {
-    /// 该种引用在图标集中的图标。
+    /// 该种引用在图标库中对应的图标。
     fn icon(self) -> Icon {
         match self {
             RefMark::Branch => Icon::GitBranch,
@@ -750,7 +724,7 @@ fn frame_center((cx, cy): (f32, f32)) -> (f32, f32) {
     ((cx - half).round() + half, (cy - 7.0).round() + 7.0)
 }
 
-/// 绘制侧栏开关图标，16×14：线条风格，一个圆角窗框，左侧一道短竖线表示侧栏。
+/// 绘制侧栏开关图标，16×14：轻双色风格，一个圆角窗框，左侧一道短竖线表示侧栏。
 ///
 /// `open` 为 `true`（侧栏显示）时竖线自上而下贯通，把窗框分成左右两栏；为 `false` 时竖线只剩中
 /// 间一段。
@@ -862,7 +836,7 @@ pub fn remote(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
 ///
 /// 绘制在行号栏左侧，标记设置了书签的行。
 pub fn bookmark(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    // 实心的标记，行号栏里要比描边的图标醒目，因此不用图标集。
+    // 行号栏内的实心书签标记，直接绘制圆角矩形避免像素对齐漂移。
     let (w, h, notch) = (7.0, 11.0, 3.0);
     let (x, y) = (cx - w / 2.0, cy - h / 2.0);
     let tail = (w - 2.0) / 2.0;
@@ -885,7 +859,7 @@ pub fn bookmark(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip:
 ///
 /// 用于钉住 Markdown 预览左侧的标题列表。
 pub fn pin(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    // 实心的图钉，和行号栏的书签一致，因此不用图标集。
+    // 实心图钉，与行号栏书签保持同一几何绘制方式。
     let head = Rect::new(cx - 2.5, cy - 6.0, 5.0, 5.0);
     frame.rect_corners(head, [1.5, 1.5, 0.0, 0.0], color, clip);
     frame.rect_clipped(Rect::new(cx - 4.5, cy - 1.0, 9.0, 1.5), 0.75, color, clip);

@@ -141,21 +141,6 @@ fn checkbox_outline(rect: Rect) -> [Stroke; 8] {
     )
 }
 
-/// 12×12 勾选框里的记号：勾上（`full`）时是一个勾，只勾了一部分时是一道横线。
-fn checkbox_mark(rect: Rect, full: bool) -> Strokes<2> {
-    let (x, y) = (rect.x, rect.y);
-    let mut mark = Strokes::new();
-    if full {
-        mark.extend([
-            Stroke::Line(x + 3.0, y + 6.2, x + 5.2, y + 8.4),
-            Stroke::Line(x + 5.2, y + 8.4, x + 9.2, y + 3.8),
-        ]);
-    } else {
-        mark.push(Stroke::Line(x + 3.0, y + 6.0, x + 9.0, y + 6.0));
-    }
-    mark
-}
-
 /// 绘制勾选框，12×12，圆角方框：勾上时铺强调色、画白色的勾；`partial` 时（一组里只勾了一部分）
 /// 铺强调色、画一道横线；没勾时只有一圈边框。
 pub fn checkbox(
@@ -172,8 +157,17 @@ pub fn checkbox(
         None => frame.stroke(&checkbox_outline(rect), 1.0, border, clip),
         Some(full) => {
             frame.rect_clipped(rect, 3.0, accent, clip);
-            let mark = checkbox_mark(rect, full);
-            frame.stroke(mark.as_slice(), MARK_STROKE, on_accent, clip);
+            let (x, y) = (rect.x, rect.y);
+            if full {
+                let mark = [
+                    Stroke::Line(x + 3.0, y + 6.2, x + 5.2, y + 8.4),
+                    Stroke::Line(x + 5.2, y + 8.4, x + 9.2, y + 3.8),
+                ];
+                frame.stroke(&mark, MARK_STROKE, on_accent, clip);
+            } else {
+                let mark = [Stroke::Line(x + 3.0, y + 6.0, x + 9.0, y + 6.0)];
+                frame.stroke(&mark, MARK_STROKE, on_accent, clip);
+            }
         }
     }
 }

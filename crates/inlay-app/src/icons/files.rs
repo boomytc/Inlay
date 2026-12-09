@@ -106,7 +106,7 @@ impl FileGlyph {
     ];
 }
 
-/// 绘制目录图标，15×12，左上角在 `(x, y)`：线条风格，笔宽 `STROKE`，与顶栏图标一致。
+/// 绘制目录图标，15×12，左上角在 `(x, y)`：轻双色风格，笔宽 `STROKE`，与顶栏图标一致。
 ///
 /// 打开时前片向前倾倒。
 pub fn folder(frame: &mut Frame<'_>, (x, y): (f32, f32), open: bool, color: Color, clip: Rect) {
@@ -122,8 +122,8 @@ pub fn folder(frame: &mut Frame<'_>, (x, y): (f32, f32), open: bool, color: Colo
     );
 }
 
-/// 绘制一组目录的图标，15×12，左上角在 `(x, y)`：下面一个圆角矩形，上面两道逐渐变短的横线，
-/// 表示叠在一起的多个目录。
+/// 绘制一组目录的图标，15×12，左上角在 `(x, y)`：前后错叠的两个带标签目录，前层铺微填充，
+/// 表示项目或多目录工作区。
 pub fn folders(frame: &mut Frame<'_>, (x, y): (f32, f32), color: Color, clip: Rect) {
     draw(
         frame,
@@ -188,7 +188,7 @@ pub fn new_file(frame: &mut Frame<'_>, (x, y): (f32, f32), color: Color, clip: R
 
 /// 绘制描边的文档图标，大小为 `w`×`h`：右上角折起，其余三个角是小圆角。
 ///
-/// 用于无法预览的文件的占位页。圆角不随大小缩放，因此不用图标集里按比例缩放的 [`Icon::File`]。
+/// 用于无法预览的文件的占位页。圆角不随大小缩放，因此不用图标库里按比例缩放的 [`Icon::File`]。
 pub fn document(
     frame: &mut Frame<'_>,
     (x, y): (f32, f32),
@@ -224,7 +224,7 @@ pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: 
     // 记号居中在 12×15 这块位置里。
     let (cx, cy) = (x + FILE_WIDTH / 2.0, y + 7.5);
     let k = MARK_SCALE;
-    // 记号的设计稿是 ±3.5 的格子，在图标集里占 18 格。
+    // 记号的设计稿是 ±3.5 的格子，在 24×24 网格上占 18 格。
     let mark = 7.0 * k;
     // 文档类的纸和侧栏开关一样高（12），一行里的图标上下沿齐平。
     let page = 12.0;
@@ -254,11 +254,11 @@ pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: 
         FileGlyph::Binary => (Icon::FileBinary, (cx, cy), page),
         FileGlyph::Lock => (Icon::Lock, (cx, cy), fit(6.0 * k, 16.0)),
         FileGlyph::Json => (Icon::Braces, (cx, cy), SYMBOL),
-        // 齿顶半径 5.7，在图标集里是 9 格。
+        // 齿顶半径 5.7，在 24×24 网格上是 9 格。
         FileGlyph::Config => (Icon::Gear, (cx, cy), fit(5.7, 9.0)),
         FileGlyph::Markdown => (Icon::Hash, (cx, cy), fit(6.5 * k, 16.0)),
         FileGlyph::Docker => (Icon::Containers, (cx, cy), mark),
-        // 两个提交相距 4.5，在图标集里是 12 格。
+        // 两个提交相距 4.5，在 24×24 网格上是 12 格。
         FileGlyph::Git => (Icon::GitBranch, (cx, cy), fit(4.5 * k, 12.0)),
         FileGlyph::License => (Icon::Award, (cx, cy), mark),
         FileGlyph::Info => (Icon::InfoLetter, (cx, cy), mark),

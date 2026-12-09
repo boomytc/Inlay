@@ -203,11 +203,11 @@ pub fn keyboard(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: R
     );
 }
 
-/// 绘制「设置」图标（齿轮），约 14×14：线条风格，一圈齿和中间的轴孔，笔宽 `STROKE`。
+/// 绘制「设置」图标（齿轮），约 14×14：轻双色风格，一圈齿和中间的轴孔，笔宽 `STROKE`。
 ///
 /// 欢迎页的「设置」一行使用它。
 pub fn gear(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    // 齿顶半径 6.4，在图标集里是 9 格。
+    // 齿顶半径 6.4，在 24×24 网格上是 9 格。
     draw(
         frame,
         Icon::Gear,

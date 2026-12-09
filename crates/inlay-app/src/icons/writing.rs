@@ -1,4 +1,4 @@
-//! Markdown 写作命令的图标：格式工具栏与 `/` 命令列表使用，线条风格同其他图标，约 12×12，
+//! Markdown 写作命令的图标：格式工具栏与 `/` 命令列表使用，与全局轻双色图标体系一致，约 12×12，
 //! 以中心点定位。
 
 use super::*;
@@ -49,7 +49,7 @@ pub fn writing(
         WritingGlyph::Link => Icon::Link,
         WritingGlyph::Heading(0 | 1) => Icon::Heading1,
         WritingGlyph::Heading(2) => Icon::Heading2,
-        // 图标集只到三级标题，更深的级别共用三级的图标。
+        // 图标库只到三级标题，更深的级别共用三级的图标。
         WritingGlyph::Heading(_) => Icon::Heading3,
         WritingGlyph::Bullet => Icon::List,
         WritingGlyph::Ordered => Icon::ListOrdered,
