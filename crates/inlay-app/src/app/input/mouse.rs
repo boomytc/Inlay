@@ -101,6 +101,7 @@ impl App {
         }
         let was_scrollbar = matches!(self.pointer.drag, Drag::Scrollbar { .. });
         let was_diff_split = matches!(self.pointer.drag, Drag::DiffSplit { .. });
+        let was_history_divider = matches!(self.pointer.drag, Drag::HistoryDivider { .. });
         let was_divider = matches!(
             self.pointer.drag,
             Drag::Splitter { .. }
@@ -111,12 +112,16 @@ impl App {
                 | Drag::TerminalSplit { .. }
                 | Drag::TerminalGroupSplit { .. }
                 | Drag::OutlineDivider { .. }
+                | Drag::HistoryDivider { .. }
         );
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {
             self.terminal_dragging(false);
         }
         if matches!(self.pointer.drag, Drag::Splitter { .. }) {
             self.remember_panel_width();
+        }
+        if was_history_divider {
+            self.remember_history_height();
         }
         if matches!(self.pointer.drag, Drag::ImageResize) {
             self.finish_image_resize();
@@ -143,7 +148,7 @@ impl App {
         if was_diff_split {
             self.request_redraw();
         }
-        if was_scrollbar || was_tab || was_block || was_diff_split {
+        if was_scrollbar || was_tab || was_block || was_diff_split || was_history_divider {
             self.refresh_pointer_hover();
         }
         self.update_cursor_icon();

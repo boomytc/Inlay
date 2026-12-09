@@ -1,6 +1,7 @@
 //! 提交视图中提交历史一组的测试。
 
 use super::*;
+use crate::app::git::commit::{HISTORY_LIST_KEEP, HISTORY_MIN};
 use crate::app::{CardState, HistoryTarget};
 use inlay_editor::git::recent::Side;
 
@@ -348,4 +349,153 @@ fn history_follows_new_commits_and_hides_without_any() {
     assert!(app.commit_parts().history.is_none());
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&empty);
+}
+
+/// 拖动提交历史顶部的分隔线可调整高度（不设内容上限，下限三行，保留上方改动列表四行），
+/// 松手后记入全局状态；双击分隔线恢复默认高度，收起时不显示分隔线，换仓库保留自定义高度。
+#[test]
+fn history_divider_resizes_persists_and_resets_height() {
+    let Some((mut app, root)) = commit_history_app("git-commit-history-resize", false) else {
+        return;
+    };
+    app.config.git_commit_history = Some(true);
+    std::fs::write(root.join("notes.txt"), "draft\n").unwrap();
+    app.git_refresh();
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    paint(&mut app);
+
+    let default_rows_h = app.history_rows_area().unwrap().h;
+    let total_lines = app.history_line_count();
+    assert_eq!(default_rows_h, total_lines as f32 * crate::app::COMMIT_ROW);
+
+    // 悬停在分隔线上：变为行高调整光标，悬停目标为 HistoryDivider。
+    let div = app.history_divider();
+    assert!(div.w > 0.0 && div.h > 0.0);
+    let cx = div.x + div.w / 2.0;
+    let cy = div.y + div.h / 2.0;
+    app.on_mouse_move(cx, cy);
+    assert_eq!(app.pointer.hover, Hover::HistoryDivider);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::RowResize);
+
+    // 默认状态下仅单击而不拖动，不会锁定高度或写入全局状态。
+    click(&mut app, (cx, cy));
+    assert_eq!(app.git.commit.history.height, None);
+    assert_eq!(app.state.commit_history_height, None);
+    app.pointer.last_click = None;
+
+    // 向上拖动：即使超过仓库实际提交总行数也允许拉高并留空，松手后持久化到全局状态。
+    let grow = 72.0;
+    app.on_mouse_move(cx, cy);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(cx, cy - grow);
+    assert_eq!(app.pointer.hover, Hover::HistoryDivider);
+    let raised_h = app.history_rows_area().unwrap().h;
+    assert!((raised_h - (default_rows_h + grow)).abs() < 0.5);
+    assert!(raised_h > total_lines as f32 * crate::app::COMMIT_ROW);
+    assert_eq!(app.history_max_scroll(), 0.0);
+    app.on_mouse_up(MouseButton::Left);
+    paint(&mut app);
+    assert_eq!(app.state.commit_history_height, Some(raised_h.round()));
+
+    // 换一个仓库仍保留自定义高度。
+    let other = search_folder("git-commit-history-resize-other");
+    git_in(&other, &["init", "-q", "-b", "main"]);
+    app.git_set_root(Some(other.clone()));
+    assert_eq!(app.git.commit.history.height, Some(raised_h));
+    app.git_set_root(Some(root.clone()));
+    app.git_refresh();
+    paint(&mut app);
+
+    // 拖到极高：上方改动列表至少保留 HISTORY_LIST_KEEP，且记录的高度被钳制到实际绘制高度。
+    let div = app.history_divider();
+    let (cx, cy) = (div.x + div.w / 2.0, div.y + div.h / 2.0);
+    app.on_mouse_move(cx, cy);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(cx, 0.0);
+    app.on_mouse_up(MouseButton::Left);
+    paint(&mut app);
+    let parts = app.commit_parts();
+    assert!(parts.list.h >= HISTORY_LIST_KEEP - 0.5);
+    let max_rows_h = app.history_rows_area().unwrap().h;
+    assert_eq!(app.git.commit.history.height, Some(max_rows_h));
+
+    // 拖到极矮：钳制在 HISTORY_MIN（三行），不会自动收起。
+    let div = app.history_divider();
+    let (cx, cy) = (div.x + div.w / 2.0, div.y + div.h / 2.0);
+    app.on_mouse_move(cx, cy);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(cx, app.layout.window.bottom());
+    app.on_mouse_up(MouseButton::Left);
+    paint(&mut app);
+    assert!(app.git.commit.history.drawer.open);
+    assert!((app.history_rows_area().unwrap().h - HISTORY_MIN).abs() < 0.5);
+    assert_eq!(app.state.commit_history_height, Some(HISTORY_MIN.round()));
+
+    // 双击分隔线恢复默认紧凑高度、清除全局持久化值并即时刷新悬停与光标。
+    let div = app.history_divider();
+    let (cx, cy) = (div.x + div.w / 2.0, div.y + div.h / 2.0);
+    double_click(&mut app, (cx, cy));
+    assert_ne!(app.pointer.hover, Hover::HistoryDivider);
+    assert_ne!(app.pointer.cursor_icon, winit::window::CursorIcon::RowResize);
+    paint(&mut app);
+    assert_eq!(app.git.commit.history.height, None);
+    assert_eq!(app.state.commit_history_height, None);
+    assert!((app.history_rows_area().unwrap().h - default_rows_h).abs() < 0.5);
+
+    // 收起提交历史时不再提供拖动分隔线。
+    app.press_commit(CommitTarget::History(HistoryTarget::Title));
+    paint(&mut app);
+    assert!(!app.git.commit.history.drawer.open);
+    assert_eq!(app.history_divider(), Rect::default());
+
+    // 从状态恢复时过小的值按一行保底，且在常规仓库中展开高度仍受 HISTORY_MIN 约束。
+    app.state.commit_history_height = Some(10.0);
+    app.restore_commit_history_height();
+    assert_eq!(app.git.commit.history.height, Some(crate::app::COMMIT_ROW));
+    app.press_commit(CommitTarget::History(HistoryTarget::Title));
+    paint(&mut app);
+    assert!((app.history_rows_area().unwrap().h - HISTORY_MIN).abs() < 0.5);
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&other);
+}
+
+/// 提交少于三行时，拖动分隔线以实际行数为下限，不会在轻微拖动时突然跳高到三行。
+#[test]
+fn short_history_drag_does_not_jump_upward() {
+    let Some((mut app, root)) = git_app("git-commit-history-short", false) else {
+        return;
+    };
+    app.config.git_commit_history = Some(true);
+    app.git_refresh();
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    paint(&mut app);
+
+    assert_eq!(app.history_line_count(), 1);
+    assert_eq!(app.history_rows_area().unwrap().h, crate::app::COMMIT_ROW);
+
+    // 向下拖动仍保持一行高度，不跳高到 HISTORY_MIN。
+    let div = app.history_divider();
+    let (cx, cy) = (div.x + div.w / 2.0, div.y + div.h / 2.0);
+    app.on_mouse_move(cx, cy);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(cx, cy + 20.0);
+    app.on_mouse_up(MouseButton::Left);
+    paint(&mut app);
+    assert!((app.history_rows_area().unwrap().h - crate::app::COMMIT_ROW).abs() < 0.5);
+    app.pointer.last_click = None;
+
+    // 向上轻微拖动 12 像素平滑增长到 36 像素，也不跳高到 HISTORY_MIN。
+    let div = app.history_divider();
+    let (cx, cy) = (div.x + div.w / 2.0, div.y + div.h / 2.0);
+    app.on_mouse_move(cx, cy);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(cx, cy - 12.0);
+    app.on_mouse_up(MouseButton::Left);
+    paint(&mut app);
+    assert!((app.history_rows_area().unwrap().h - (crate::app::COMMIT_ROW + 12.0)).abs() < 0.5);
+
+    let _ = std::fs::remove_dir_all(&root);
 }

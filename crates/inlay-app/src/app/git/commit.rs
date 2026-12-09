@@ -20,7 +20,7 @@ pub(crate) use compose::{AUTHOR_COMMITS, OWN_MESSAGES};
 pub use ignore::IgnoreKind;
 mod history;
 mod list;
-pub(crate) use history::HISTORY_LIST_KEEP;
+pub(crate) use history::{HISTORY_LIST_KEEP, HISTORY_MIN};
 pub use history::HistoryTarget;
 pub(crate) use history::{CardState, HistoryLine};
 pub(crate) use list::CommitOverflow;

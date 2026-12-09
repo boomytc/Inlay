@@ -258,6 +258,7 @@ fn sample() -> State {
         vim_keys_noticed: true,
         stay_outside_applications: true,
         panel_width: Some(360.0),
+        commit_history_height: Some(288.0),
         preview_modes: [
             ("markdown".into(), "preview".into()),
             ("svg".into(), "split".into()),

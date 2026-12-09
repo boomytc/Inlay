@@ -156,9 +156,13 @@ impl App {
             } else {
                 CursorIcon::Default
             }
-        } else if matches!(self.pointer.drag, Drag::OutlineDivider { .. })
-            || self.pointer.hover == Hover::OutlineDivider
-        {
+        } else if matches!(
+            self.pointer.drag,
+            Drag::OutlineDivider { .. } | Drag::HistoryDivider { .. }
+        ) || matches!(
+            self.pointer.hover,
+            Hover::OutlineDivider | Hover::HistoryDivider
+        ) {
             CursorIcon::RowResize
         } else if let Some(axis) = self.pane_divider_axis() {
             match axis {

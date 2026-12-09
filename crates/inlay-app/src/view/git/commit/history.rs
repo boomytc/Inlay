@@ -44,12 +44,13 @@ pub(super) fn draw_history(
     };
     let p = &*app.palette;
     let clip = app.layout.sidebar.intersect(area);
-    frame.rect_clipped(
-        Rect::new(area.x, area.y, area.w, 1.0),
-        0.0,
-        p.separator,
-        clip,
-    );
+    let active = app.history_dividing() || app.pointer.hover == Hover::HistoryDivider;
+    let (line, color) = if active {
+        (Rect::new(area.x, area.y, area.w, 2.0), p.accent)
+    } else {
+        (Rect::new(area.x, area.y, area.w, 1.0), p.separator)
+    };
+    frame.rect_clipped(line, 0.0, color, clip);
     let band = |y: f32| Rect::new(area.x + 8.0, y, area.w - 16.0, COMMIT_ROW);
     let shade = |band: Rect| Rect::new(band.x, band.y + 1.0, band.w, band.h - 2.0);
 

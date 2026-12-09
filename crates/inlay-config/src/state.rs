@@ -132,6 +132,9 @@ pub struct State {
     pub recent_languages: Vec<String>,
     /// 侧栏宽度（逻辑像素）；`None` 表示没有调整过。所有视图、窗口和仓库共用，下次启动沿用。
     pub panel_width: Option<f32>,
+    /// 提交视图中提交历史一组展开时各行区域的高度（逻辑像素）；`None` 表示尚未调整过，按默认
+    /// 行数显示。所有窗口和仓库共用，下次启动沿用。
+    pub commit_history_height: Option<f32>,
     /// 各类能预览的文件打开时的显示方式：键为种类（`markdown`、`svg`、`table`），值为
     /// `"split"`（分栏）或 `"preview"`（只看预览），没有记录的种类显示源代码。记录用户最近一次
     /// 在标签栏右端为该类文件选择的方式，下次启动沿用。
@@ -559,6 +562,10 @@ impl State {
             .get("panelWidth")
             .and_then(Json::as_number)
             .map(|width| width as f32);
+        state.commit_history_height = root
+            .get("commitHistoryHeight")
+            .and_then(Json::as_number)
+            .map(|height| height as f32);
         state.window = root
             .get("window")
             .and_then(Json::as_object)
@@ -771,6 +778,9 @@ impl State {
         }
         if let Some(width) = self.panel_width {
             fields.push(("panelWidth", Json::Number(f64::from(width))));
+        }
+        if let Some(height) = self.commit_history_height {
+            fields.push(("commitHistoryHeight", Json::Number(f64::from(height))));
         }
         if !self.preview_modes.is_empty() {
             let modes = self.preview_modes.iter();

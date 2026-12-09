@@ -1,9 +1,9 @@
 //! 提交视图中的提交历史：改动列表下面一组可以收起的行，列出当前分支与上游最近的提交和提交图。
 //!
 //! 尚未推送、尚未拉取的提交带有标记。悬停显示提交的详情卡片，点击在预览标签中依次显示该提交的
-//! 全部更改，双击在日志中选中该提交，右键弹出提交菜单。行数多于 [`HISTORY_ROWS`] 时在组内滚动；更早
-//! 的提交在日志中查看。提交在后台读取，`HEAD`、上游或引用变化后重新读取，提交视图不可见时推迟到
-//! 下次显示。
+//! 全部更改，双击在日志中选中该提交，右键弹出提交菜单。拖动上沿分隔线可调整高度（双击恢复
+//! 默认），内容超出可见高度时在组内滚动；更早的提交在日志中查看。提交在后台读取，`HEAD`、上游
+//! 或引用变化后重新读取，提交视图不可见时推迟到下次显示。
 
 use inlay_editor::git::Commit;
 use inlay_editor::git::recent::{Recent, Side};
@@ -28,6 +28,9 @@ pub(crate) const HISTORY_ROWS: usize = 8;
 /// 侧栏较矮（窗口矮、下方有 Git 面板、改动和储藏多）时提交历史先让出高度，组内露出的行变少；
 /// 改动是提交视图的主要内容，取自调参：四行足够看出有哪些改动并滚动查看。
 pub(crate) const HISTORY_LIST_KEEP: f32 = 4.0 * COMMIT_ROW;
+
+/// 拖动调整提交历史高度时，各行区域至少保留的高度（逻辑像素）：三行，与大纲面板一致。
+pub(crate) const HISTORY_MIN: f32 = 3.0 * COMMIT_ROW;
 
 /// 提交历史一组中可点击的位置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +118,8 @@ pub(crate) struct History {
     refs: u64,
     /// 展开状态和高度的过渡，默认展开。
     pub(crate) drawer: Drawer,
+    /// 用户拖动调整后的各行区域高度（逻辑像素，不含标题与上下留白）；`None` 表示使用默认高度。
+    pub(crate) height: Option<f32>,
     /// 组内滚动的距离（逻辑像素）。
     pub(crate) scroll: f32,
     /// 这一组是因为显示了 Git 面板才收起的：面板隐藏时重新展开；期间手动展开、收起后清除。
@@ -138,6 +143,7 @@ impl Default for History {
             running: false,
             refs: 0,
             drawer: Drawer::new(true),
+            height: None,
             scroll: 0.0,
             folded_for_panel: false,
             version: 0,
@@ -157,6 +163,7 @@ impl History {
                 motion: None,
                 ..self.drawer
             },
+            height: self.height,
             folded_for_panel: self.folded_for_panel,
             ..History::default()
         }
@@ -332,13 +339,32 @@ impl App {
         recent.commits.len() + usize::from(recent.more)
     }
 
+    /// 返回提交历史一组展开时，拖动允许的最小各行区域高度（逻辑像素）。
+    ///
+    /// 常规仓库（不少于 3 行）为 [`HISTORY_MIN`]（三行）；提交少于 3 行时取实际内容高度，避免
+    /// 从默认紧凑高度轻微拖动时突然向上跳高。
+    fn history_min_height(&self) -> f32 {
+        HISTORY_MIN.min(self.history_line_count() as f32 * COMMIT_ROW)
+    }
+
+    /// 返回提交历史一组展开时标题下面各行区域的目标高度（逻辑像素）。
+    ///
+    /// 未手动调整时按实际行数（不多于 [`HISTORY_ROWS`]）计算；拖动调整后采用用户设定的高度。
+    fn history_open_height(&self) -> f32 {
+        let min = self.history_min_height();
+        self.git.commit.history.height.map_or_else(
+            || self.history_open_rows() as f32 * COMMIT_ROW,
+            |h| h.max(min),
+        )
+    }
+
     /// 返回提交历史一组不在过渡中时的高度（逻辑像素）。
     fn history_settled_height(&self) -> f32 {
         if self.git.commit.history.recent.is_none() {
             return 0.0;
         }
         if self.git.commit.history.drawer.open {
-            DRAWER_CLOSED + self.history_open_rows() as f32 * COMMIT_ROW
+            DRAWER_CLOSED + self.history_open_height()
         } else {
             DRAWER_CLOSED
         }
@@ -346,18 +372,18 @@ impl App {
 
     /// 返回提交历史一组标题上箭头的角度比例，见 [`Drawer::chevron`]。
     pub(crate) fn history_chevron(&self) -> f32 {
-        let span = self.history_open_rows() as f32 * COMMIT_ROW;
+        let span = self.history_open_height();
         let history = &self.git.commit.history;
         history.drawer.chevron(self.history_settled_height(), span)
     }
 
     /// 返回组内最大的滚动距离（逻辑像素）：各行的总高度减去露出的高度，露出的行数受
-    /// [`HISTORY_ROWS`] 和侧栏的高度限制。
+    /// 用户设定的高度（未调整时为 [`HISTORY_ROWS`]）和侧栏的高度限制。
     ///
-    /// 收起和过渡中按展开时露出的行数算：收起的过渡中各行不跳回顶部，再展开时停在原来的位置。
+    /// 收起和过渡中按展开时露出的高度算：收起的过渡中各行不跳回顶部，再展开时停在原来的位置。
     pub(crate) fn history_max_scroll(&self) -> f32 {
         let lines = self.history_line_count();
-        let mut shown = lines.min(HISTORY_ROWS) as f32 * COMMIT_ROW;
+        let mut shown = self.history_open_height();
         let history = &self.git.commit.history;
         if history.drawer.open && history.drawer.motion.is_none() {
             shown = shown.min(self.history_rows_area().map_or(shown, |rows| rows.h));
@@ -371,6 +397,87 @@ impl App {
         let top = area.y + DRAWER_TOP + COMMIT_ROW;
         let h = (area.bottom() - STASH_GAP - top).max(0.0);
         Some(Rect::new(area.x, top, area.w, h))
+    }
+
+    /// 拖动调整提交历史高度的一条：上沿分隔线上下各 3 逻辑像素；未显示、收起或内容区放不下时为空。
+    pub(crate) fn history_divider(&self) -> Rect {
+        if !self.commit_shown() || !self.git.commit.history.drawer.open {
+            return Rect::default();
+        }
+        let Some(area) = self.commit_parts().history else {
+            return Rect::default();
+        };
+        if area.w <= 0.0 || area.h <= DRAWER_CLOSED {
+            return Rect::default();
+        }
+        Rect::new(area.x, area.y - 3.0, area.w, 6.0)
+    }
+
+    /// 开始拖动 [`Self::history_divider`]：返回鼠标的纵坐标和各行区域现在的高度。
+    pub(in crate::app) fn history_drag_start(&self, y: f32) -> (f32, f32) {
+        (y, self.history_rows_area().map_or(0.0, |rows| rows.h))
+    }
+
+    /// 是否正在拖动提交历史上沿的分隔线。
+    pub(crate) fn history_dividing(&self) -> bool {
+        matches!(self.pointer.drag, crate::app::Drag::HistoryDivider { .. })
+    }
+
+    /// 拖动 [`Self::history_divider`]：按下时鼠标的纵坐标为 `start`、各行区域高度为 `size`，鼠标移到
+    /// 纵坐标 `y`。向上拖动使提交历史变高。
+    pub(in crate::app) fn drag_history_divider(&mut self, start: f32, size: f32, y: f32) {
+        let min = self.history_min_height();
+        let wanted = (size - (y - start)).max(min);
+        self.git.commit.history.height = Some(wanted);
+        self.git.commit.history.drawer.motion = None;
+        if let Some(rows) = self.history_rows_area() {
+            self.git.commit.history.height = Some(rows.h.max(min));
+        }
+        self.git.commit.history.drawer.settled = self.history_settled_height();
+        self.git.commit.history.scroll = self
+            .git
+            .commit
+            .history
+            .scroll
+            .min(self.history_max_scroll());
+        self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
+        self.request_redraw();
+    }
+
+    /// 双击分隔线恢复默认高度（最多显示 [`HISTORY_ROWS`] 行）。
+    pub(in crate::app) fn reset_history_height(&mut self) {
+        if self.git.commit.history.height.is_none() {
+            return;
+        }
+        self.git.commit.history.height = None;
+        self.remember_history_height();
+        self.git.commit.history.scroll = self
+            .git
+            .commit
+            .history
+            .scroll
+            .min(self.history_max_scroll());
+        self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
+        self.refresh_pointer_hover();
+        self.update_cursor_icon();
+        self.request_redraw();
+    }
+
+    /// 用状态文件里记下的提交历史高度（启动、新开窗口时）。
+    pub(crate) fn restore_commit_history_height(&mut self) {
+        if let Some(height) = self.state.commit_history_height
+            && height.is_finite()
+        {
+            self.git.commit.history.height = Some(height.max(COMMIT_ROW));
+        }
+    }
+
+    /// 把提交历史一组的高度记进状态文件：以后打开的窗口、下次启动都用这个高度。
+    pub(in crate::app) fn remember_history_height(&mut self) {
+        let height = self.git.commit.history.height.map(f32::round);
+        if self.state.commit_history_height != height {
+            self.update_state(move |state| state.commit_history_height = height);
+        }
     }
 
     /// Git 面板显示（`open`）或隐藏了：显示时展开着的提交历史收起（完整的日志已在眼前），隐藏
