@@ -84,7 +84,7 @@ fn push_cmds(cmds: &[Cmd], verbs: &mut Vec<u8>, coords: &mut Vec<f32>) -> Result
 
 fn fmt_span(span: Span) -> String {
     if span.verb_len == 0 {
-        "Span::EMPTY".to_owned()
+        "E".to_owned()
     } else {
         format!(
             "Span({}, {}, {})",
@@ -105,14 +105,13 @@ fn generate_rust(icons: &[ParsedIcon]) -> Result<String, String> {
         entries.push((&icon.variant, tint, solid, stroke));
     }
 
+    let count = icons.len();
     let mut s = String::from(
         "//! 由 `cargo xtask ui-icons` 根据 `assets/ui-icons/` 生成，不要手动修改。\n\n\
          /// 单个图层的矢量指令区间：`(verb_start, verb_len, coord_start)`，指向 [`VERBS`] 与 [`COORDS`]。\n\
          #[derive(Debug, Clone, Copy)]\n\
          pub(super) struct Span(pub(super) u16, pub(super) u16, pub(super) u16);\n\n\
-         impl Span {\n\
-         const EMPTY: Self = Self(0, 0, 0);\n\
-         }\n\n\
+         const E: Span = Span(0, 0, 0);\n\n\
          /// 单个图标的轻双色分层矢量区间。\n\
          #[derive(Debug, Clone, Copy)]\n\
          pub(super) struct VectorIcon {\n\
@@ -123,15 +122,19 @@ fn generate_rust(icons: &[ParsedIcon]) -> Result<String, String> {
          /// 统一圆头描边层。\n\
          pub(super) stroke: Span,\n\
          }\n\n\
+         const fn vi(tint: Span, solid: Span, stroke: Span) -> VectorIcon {\n\
+         VectorIcon { tint, solid, stroke }\n\
+         }\n\n\
          /// 全部图标共享的扁平指令码：`0=Move(2)`、`1=Line(2)`、`2=Quad(4)`、`3=Cubic(6)`、`4=Close(0)`。\n\
+         #[rustfmt::skip]\n\
          pub(super) static VERBS: &[u8] = &[\n",
     );
-    for chunk in verbs.chunks(24) {
+    for chunk in verbs.chunks(36) {
         let line: Vec<String> = chunk.iter().map(u8::to_string).collect();
         let _ = writeln!(s, "    {},", line.join(", "));
     }
     s.push_str(
-        "];\n\n/// 全部图标共享的 24×24 网格坐标表。\npub(super) static COORDS: &[f32] = &[\n",
+        "];\n\n/// 全部图标共享的 24×24 网格坐标表。\n#[rustfmt::skip]\npub(super) static COORDS: &[f32] = &[\n",
     );
     for chunk in coords.chunks(16) {
         let line: Vec<String> = chunk.iter().map(|&c| fmt_f32(c)).collect();
@@ -141,29 +144,31 @@ fn generate_rust(icons: &[ParsedIcon]) -> Result<String, String> {
         "];\n\n\
          /// 已迁移到自有 SVG 库的 UI 图标。\n\
          #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n\
+         #[repr(u16)]\n\
          pub(super) enum UiIcon {\n",
     );
     for icon in icons {
         let _ = writeln!(s, "    {},", icon.variant);
     }
-    s.push_str(
-        "}\n\n\
-         impl UiIcon {\n\
-         /// 返回该图标的静态分层矢量区间。\n\
-         pub(super) const fn data(self) -> VectorIcon {\n\
-         match self {\n",
+    let _ = writeln!(
+        s,
+        "}}\n\n#[rustfmt::skip]\nstatic ICONS: [VectorIcon; {count}] = ["
     );
     for (variant, tint, solid, stroke) in entries {
         let _ = writeln!(
             s,
-            "UiIcon::{variant} => VectorIcon {{ tint: {}, solid: {}, stroke: {} }},",
+            "    vi({}, {}, {}), // {variant}",
             fmt_span(tint),
             fmt_span(solid),
             fmt_span(stroke),
         );
     }
     s.push_str(
-        "        }\n\
+        "];\n\n\
+         impl UiIcon {\n\
+         /// 返回该图标的静态分层矢量区间。\n\
+         pub(super) const fn data(self) -> VectorIcon {\n\
+         ICONS[self as usize]\n\
          }\n\
          }\n\n\
          /// 若 `cpui-icons` 中的图标已有新版 SVG 替代，返回对应的 [`UiIcon`]。\n\
