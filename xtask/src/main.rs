@@ -22,6 +22,8 @@
 //! cargo xtask tidy             删除 target/debug/deps 中没有程序引用的 .rcgu.o
 //! cargo xtask syntax [--check] [--bless]
 //!                              生成语言元数据，`--check` 只检查，`--bless` 同时重写高亮快照
+//! cargo xtask ui-icons [--check] [--preview [路径]]
+//!                              从 UI 图标 SVG 生成静态矢量路径，`--check` 只检查，`--preview` 生成对比页
 //! cargo xtask vim-fixtures     用本机的 vim 9.1 执行 Vim 模式的对照用例，写入录制文件
 //!     [--check] [--full]        --check 只比较不写入；--full 把全部组合录制到 target 下
 //!     [--vim 路径]              默认使用 /usr/bin/vim
@@ -44,6 +46,7 @@ mod samples;
 mod server;
 mod sparkle;
 mod syntax;
+mod ui_icons;
 mod vim;
 
 fn main() -> ExitCode {
@@ -77,6 +80,7 @@ fn main() -> ExitCode {
         Some("tidy") => dev::tidy().map(|()| true),
         Some("vim-fixtures") => vim::fixtures(&args[1..]),
         Some("syntax") => syntax::run(&args[1..]),
+        Some("ui-icons") => ui_icons::run(&args[1..]),
         Some("bench") => {
             // 至少测一次，否则没有样本可排序、无法取出中位数。
             let runs = args
@@ -88,7 +92,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "用法：cargo xtask samples | bench [次数] | app [--target 目标] [--no-build] | icons 目录 | server [目标…] | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | test [--all] [--base 提交] [-- 参数] | tidy | syntax [--check] [--bless] | vim-fixtures [--check] [--full] [--vim 路径]"
+                "用法：cargo xtask samples | bench [次数] | app [--target 目标] [--no-build] | icons 目录 | server [目标…] | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | test [--all] [--base 提交] [-- 参数] | tidy | syntax [--check] [--bless] | ui-icons [--check] [--preview [路径]] | vim-fixtures [--check] [--full] [--vim 路径]"
             );
             return ExitCode::from(2);
         }

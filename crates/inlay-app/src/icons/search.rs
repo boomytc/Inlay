@@ -216,13 +216,13 @@ pub fn ignored_files(frame: &mut Frame<'_>, center: (f32, f32), color: Color, cl
     );
 }
 
-/// 绘制「仅在打开的文件中搜索」图标，约 12×12：打开的文件。
+/// 绘制「仅在打开的文件中搜索」图标，约 12×12：多标签页窗口轮廓。
 pub fn open_files(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw(
+    draw_ui(
         frame,
-        Icon::FileOpen,
+        generated::UiIcon::OpenFiles,
         center,
-        12.0,
+        12.5,
         RING_STROKE,
         color,
         clip,

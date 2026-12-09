@@ -43,6 +43,12 @@ cargo xtask syntax
 cargo xtask syntax --check
 # 重新生成语法元数据，并同步重写高亮测试快照。
 cargo xtask syntax --bless
+# 从 UI 图标 SVG 重新生成静态矢量路径。
+cargo xtask ui-icons
+# 只检查 UI 图标生成文件是否需要重新生成，不修改文件。
+cargo xtask ui-icons --check
+# 生成 UI 与桌面文档图标的交互式验收预览页（默认输出到 target/ui-icons-preview.html）。
+cargo xtask ui-icons --preview
 # 使用本机 Vim 9.1 录制 Vim 兼容对照用例。
 cargo xtask vim-fixtures
 # 使用本机 Vim 9.1 校验已录制的 Vim 兼容对照用例，不写入文件。

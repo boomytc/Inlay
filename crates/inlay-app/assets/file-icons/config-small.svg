@@ -1,7 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
   <title>Inlay config document, small</title>
-  <path d="M7.500 1.500h12.500l6.500 6.500v20a2.500 2.500 0 0 1-2.500 2.500h-16.500a2.500 2.500 0 0 1-2.500-2.500v-24a2.500 2.500 0 0 1 2.500-2.500z" fill="#FFFFFF" stroke="#AEB5C1" stroke-linejoin="round"/>
-  <path d="M5.500 23h20v5.500a2 2 0 0 1-2 2h-16a2 2 0 0 1-2-2z" fill="#1769FC"/>
-  <path d="M20 1.500v4.500a2 2 0 0 0 2 2h4.500" fill="#E6EAF0" stroke="#AEB5C1" stroke-linejoin="round"/>
-  <g transform="translate(16 13.2) scale(0.44) translate(-22 -38)" fill="none" stroke="#B23A3A" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11 32h22M11 44h22M17 29v6M27 41v6"/></g>
+  <defs>
+    <clipPath id="page">
+      <path d="M8 1.5H20L26.5 8V28A2.5 2.5 0 0 1 24 30.5H8A2.5 2.5 0 0 1 5.5 28V4A2.5 2.5 0 0 1 8 1.5Z"/>
+    </clipPath>
+  </defs>
+  <path d="M8 1.5H20L26.5 8V28A2.5 2.5 0 0 1 24 30.5H8A2.5 2.5 0 0 1 5.5 28V4A2.5 2.5 0 0 1 8 1.5Z" fill="#FAF6F0"/>
+  <g clip-path="url(#page)">
+    <rect x="5" y="23" width="22" height="8" fill="#2C2620"/>
+  </g>
+  <path d="M20 1.5V6A2 2 0 0 0 22 8H26.5Z" fill="#E7DFD3"/>
+  <path d="M8 1.5H20L26.5 8V28A2.5 2.5 0 0 1 24 30.5H8A2.5 2.5 0 0 1 5.5 28V4A2.5 2.5 0 0 1 8 1.5ZM20 1.5V6A2 2 0 0 0 22 8H26.5" fill="none" stroke="#BEB4A6" stroke-linejoin="round"/>
+  <g transform="translate(16 13.2) scale(0.58) translate(-12 -12)" fill="none" stroke="#B23A3A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M18.54 10.54L20.92 10.83V13.17L18.54 13.46L17.66 15.59L19.14 17.49L17.49 19.14L15.59 17.66L13.46 18.54L13.17 20.92H10.83L10.54 18.54L8.41 17.66L6.51 19.14L4.86 17.49L6.34 15.59L5.46 13.46L3.08 13.17V10.83L5.46 10.54L6.34 8.41L4.86 6.51L6.51 4.86L8.41 6.34L10.54 5.46L10.83 3.08H13.17L13.46 5.46L15.59 6.34L17.49 4.86L19.14 6.51L17.66 8.41Z" fill="#B23A3A" fill-opacity="0.14"/>
+    <circle cx="12" cy="12" r="2.8" fill="#FAF6F0"/>
+  </g>
 </svg>

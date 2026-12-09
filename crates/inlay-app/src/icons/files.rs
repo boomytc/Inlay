@@ -229,6 +229,42 @@ pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: 
     // 文档类的纸和侧栏开关一样高（12），一行里的图标上下沿齐平。
     let page = 12.0;
     let (icon, center, extent) = match glyph {
+        FileGlyph::Letters("RS") => {
+            draw_ui(
+                frame,
+                generated::UiIcon::LangRs,
+                (cx, cy),
+                11.5,
+                STROKE,
+                color,
+                clip,
+            );
+            return;
+        }
+        FileGlyph::Letters("TS") => {
+            draw_ui(
+                frame,
+                generated::UiIcon::LangTs,
+                (cx, cy),
+                11.5,
+                STROKE,
+                color,
+                clip,
+            );
+            return;
+        }
+        FileGlyph::Letters("C++") => {
+            draw_ui(
+                frame,
+                generated::UiIcon::LangCpp,
+                (cx, cy),
+                11.0,
+                STROKE,
+                color,
+                clip,
+            );
+            return;
+        }
         FileGlyph::Letters(text) => {
             frame.stroke(monogram(text, (cx, cy)).as_slice(), STROKE, color, clip);
             return;

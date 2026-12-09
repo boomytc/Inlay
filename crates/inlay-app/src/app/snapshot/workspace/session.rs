@@ -403,8 +403,8 @@ fn switching_folders_keeps_each_folders_tabs() {
     let full = inlay_editor::display_path(&root_b, None);
     assert_eq!(label.tooltip.as_deref(), Some(full.as_str()));
 
-    // 图标与文件树中的目录图标相同，颜色也相同：线条风格，底边是实色的线，中间空着，右上角
-    // （标签右边）透明。
+    // 图标与文件树中的目录图标相同，颜色也相同：轻双色线条风格，底边是实色的线，主体内部带低透明度
+    // 微填充，右上角（标签右边）透明。
     let folder = app.menu_icon(MenuCommand::OpenRecent(b_index)).unwrap();
     let (w, h) = (folder.width as usize, folder.height as usize);
     assert_eq!((w, h), (30, 24));
@@ -412,7 +412,8 @@ fn switching_folders_keeps_each_folders_tabs() {
     let p = app.palette.folder;
     let solid = 0xff00_0000 | channel(p.r) << 16 | channel(p.g) << 8 | channel(p.b);
     assert_eq!(folder.pixels[(h - 2) * w + w / 2], solid);
-    assert_eq!(folder.pixels[(h * 2 / 3) * w + w / 2] >> 24, 0);
+    let inner_alpha = folder.pixels[(h * 2 / 3) * w + w / 2] >> 24;
+    assert!((20..64).contains(&inner_alpha));
     assert_eq!(folder.pixels[w - 1] >> 24, 0);
     // 没有系统菜单时窗口内的菜单同样带图标，只有最近的目录一项有，画出来是目录的颜色。
     paint(&mut app);

@@ -43,7 +43,19 @@ pub fn writing(
         WritingGlyph::Bold => Icon::Bold,
         WritingGlyph::Italic => Icon::Italic,
         WritingGlyph::Strike => Icon::Strikethrough,
-        WritingGlyph::Code | WritingGlyph::CodeBlock => Icon::Code,
+        WritingGlyph::Code => Icon::Code,
+        WritingGlyph::CodeBlock => {
+            draw_ui(
+                frame,
+                generated::UiIcon::CodeBlock,
+                center,
+                13.0,
+                STROKE,
+                color,
+                clip,
+            );
+            return;
+        }
         WritingGlyph::Highlight => Icon::Highlight,
         WritingGlyph::Link => Icon::Link,
         WritingGlyph::Heading(0 | 1) => Icon::Heading1,

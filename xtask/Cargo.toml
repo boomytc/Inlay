@@ -18,6 +18,10 @@ png.workspace = true
 inlay-vim.workspace = true
 # 读取语言定义，生成文件类型和编辑元数据。
 inlay-syntax.workspace = true
+# 解析 UI 图标 SVG 并生成静态矢量路径。
+roxmltree.workspace = true
+# 对比预览页中导出旧版线性图标参考。
+cpui-icons.workspace = true
 
 [lints]
 workspace = true

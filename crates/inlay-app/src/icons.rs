@@ -1,13 +1,15 @@
-//! 界面图标：外形来自 CPUI 的图标集（`cpui-icons`），在运行时描边绘制，不依赖图片资源。
+//! 界面图标：由仓库内 SVG 图标库（`assets/ui-icons/` 编译到 `icons/generated.rs`）与 CPUI 图标集
+//! （`cpui-icons`）在运行时共同绘制，不依赖位图资源。
 //!
-//! 所有图标共用一套线条风格，与顶栏的分段控件、文件树的折叠箭头相同：圆头描边，笔宽
-//! `STROKE`，小图标里的记号用 `GLYPH_STROKE`。加载、进度这类动画与勾选框等控件仍由各函数
-//! 自行绘制。
+//! 已迁移图标采用轻双色（Duotone）分层矢量，未迁移图标回退 `cpui-icons` 描边。所有图标共用一套
+//! 线条风格：圆头描边，笔宽 `STROKE`，小图标里的记号用 `GLYPH_STROKE`。加载、进度这类动画与勾选框
+//! 等控件仍由各函数自行绘制。
 //!
 //! 图标尺寸以「宽×高」标注，单位为逻辑像素。多数图标以中心点定位；文件、目录、新建文件与文档
 //! 图标以左上角定位，具体见各函数的参数说明。
 
 mod files;
+mod generated;
 mod search;
 mod settings;
 mod symbols;
@@ -21,7 +23,10 @@ pub use writing::*;
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use cpui_render::{Color, Frame, Rect, Stroke};
+use cpui_render::{Color, FillRule, Frame, LineCap, LineJoin, Path, Rect, Stroke, StrokeStyle};
+
+/// 轻双色（Duotone）微填充层相对于主前景色的不透明度。
+const DUOTONE_ALPHA: f32 = 0.14;
 
 /// 线条图标的笔宽（逻辑像素）。
 ///
@@ -145,10 +150,17 @@ pub fn fold_files(frame: &mut Frame<'_>, center: (f32, f32), fold: bool, color: 
     chevron(frame, (center.0, center.1 + 4.0), 8.0, bottom, color, clip);
 }
 
-/// 绘制外链箭头，9×9：指向右上方的箭头，表示在浏览器中打开。
+/// 绘制外链箭头，9×9：圆角方框加上指向右上方的出角箭头，表示在浏览器或外部打开。
 pub fn external(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let (icon, extent) = (Icon::ArrowUpRight, fit(7.0, 12.0));
-    draw(frame, icon, center, extent, CHEVRON_STROKE, color, clip);
+    draw_ui(
+        frame,
+        generated::UiIcon::ExternalLink,
+        center,
+        fit(9.0, 16.0),
+        CHEVRON_STROKE,
+        color,
+        clip,
+    );
 }
 
 /// 绘制提醒图标，12×11：三角形内一个感叹号。
@@ -311,6 +323,102 @@ fn draw(
     draw_turned(frame, icon, center, extent, 0.0, width, color, clip);
 }
 
+/// 按缩放和旋转把 24×24 网格上的指令区间构建成 [`Path`]。
+fn build_path(span: generated::Span, (cx, cy): (f32, f32), size: f32, angle: f32) -> Path {
+    let unit = size / cpui_icons::GRID;
+    let half = cpui_icons::GRID / 2.0;
+    let (sin, cos) = angle.sin_cos();
+    let at = |x: f32, y: f32| {
+        let (dx, dy) = ((x - half) * unit, (y - half) * unit);
+        (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+    };
+    let mut path = Path::new();
+    let v_start = usize::from(span.verb_start);
+    let v_end = v_start + usize::from(span.verb_len);
+    let mut ci = usize::from(span.coord_start);
+    let coords = generated::COORDS;
+    for &verb in &generated::VERBS[v_start..v_end] {
+        match verb {
+            0 => {
+                let (px, py) = at(coords[ci], coords[ci + 1]);
+                path.move_to(px, py);
+                ci += 2;
+            }
+            1 => {
+                let (px, py) = at(coords[ci], coords[ci + 1]);
+                path.line_to(px, py);
+                ci += 2;
+            }
+            2 => {
+                let (qcx, qcy) = at(coords[ci], coords[ci + 1]);
+                let (px, py) = at(coords[ci + 2], coords[ci + 3]);
+                path.quad_to(qcx, qcy, px, py);
+                ci += 4;
+            }
+            3 => {
+                let (p1x, p1y) = at(coords[ci], coords[ci + 1]);
+                let (p2x, p2y) = at(coords[ci + 2], coords[ci + 3]);
+                let (px, py) = at(coords[ci + 4], coords[ci + 5]);
+                path.cubic_to(p1x, p1y, p2x, p2y, px, py);
+                ci += 6;
+            }
+            _ => {
+                path.close();
+            }
+        }
+    }
+    path
+}
+
+/// 绘制自有 SVG 库图标：外形约 `extent` 逻辑像素见方，中心在 `center`，描边宽 `width`。
+fn draw_ui(
+    frame: &mut Frame<'_>,
+    icon: generated::UiIcon,
+    center: (f32, f32),
+    extent: f32,
+    width: f32,
+    color: Color,
+    clip: Rect,
+) {
+    draw_ui_turned(frame, icon, center, extent, 0.0, width, color, clip);
+}
+
+/// 绘制绕中心顺时针转过 `angle` 弧度的自有 SVG 库图标，依次绘制微填充、实心填充与圆头描边层。
+#[allow(clippy::too_many_arguments)]
+fn draw_ui_turned(
+    frame: &mut Frame<'_>,
+    icon: generated::UiIcon,
+    center: (f32, f32),
+    extent: f32,
+    angle: f32,
+    width: f32,
+    color: Color,
+    clip: Rect,
+) {
+    let data = icon.data();
+    let size = grid(extent);
+    if data.tint.verb_len > 0 {
+        let tint = build_path(data.tint, center, size, angle);
+        frame.fill_path(
+            &tint,
+            FillRule::NonZero,
+            color.alpha(color.a * DUOTONE_ALPHA),
+            clip,
+        );
+    }
+    if data.solid.verb_len > 0 {
+        let solid = build_path(data.solid, center, size, angle);
+        frame.fill_path(&solid, FillRule::NonZero, color, clip);
+    }
+    if data.stroke.verb_len > 0 {
+        let stroke = build_path(data.stroke, center, size, angle);
+        let style = StrokeStyle::new(width)
+            .cap(LineCap::Round)
+            .join(LineJoin::Round);
+        frame.stroke_path(&stroke, style, color, clip);
+    }
+}
+
 /// 绘制绕中心顺时针转过 `angle` 弧度的图标 `icon`，其余参数同 [`draw`]。
 #[allow(clippy::too_many_arguments)]
 fn draw_turned(
@@ -323,6 +431,10 @@ fn draw_turned(
     color: Color,
     clip: Rect,
 ) {
+    if let Some(ui) = generated::from_cpui(icon) {
+        draw_ui_turned(frame, ui, center, extent, angle, width, color, clip);
+        return;
+    }
     let strokes = shape(icon, center, grid(extent), angle);
     frame.stroke(strokes.as_slice(), width, color, clip);
 }
