@@ -670,6 +670,9 @@ impl App {
             }
             // 目录菜单没有命令，选中的文件直接打开（`PopupRow::Entry`）。
             MenuTarget::Folder => {}
+            MenuTarget::BreadcrumbSymbols { doc, items, .. } => {
+                self.run_breadcrumb_symbol_command(doc, &items, command);
+            }
         }
 
         self.request_redraw();

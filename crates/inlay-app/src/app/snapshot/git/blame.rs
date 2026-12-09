@@ -195,6 +195,7 @@ fn saving_reblames_only_files_git_can_blame() {
     let Some((mut app, root)) = git_app("git-blame-saved", false) else {
         return;
     };
+    app.config.git_inline_blame = Some(true);
     blame_repo(&root);
     std::fs::write(root.join(".gitignore"), "*.log\n").unwrap();
     std::fs::write(root.join("run.log"), "x\n").unwrap();
@@ -297,6 +298,14 @@ fn inline_blame_hover_shows_full_commit_and_click_opens_log() {
 
     let line_start = app.editor.active().unwrap().text().line_start(1);
     app.select(line_start, line_start);
+    paint(&mut app);
+    // 默认关闭当前行追溯。
+    assert!(!app.switch_on(crate::layout::Setting::GitInlineBlame));
+    assert_eq!(app.hits.inline_blame, None);
+
+    // 手动开启「设置 → Git → 当前行追溯」后生效。
+    app.settings_toggle(crate::layout::Setting::GitInlineBlame);
+    assert!(app.switch_on(crate::layout::Setting::GitInlineBlame));
     paint(&mut app);
     let (rect, hit_line) = app.hits.inline_blame.expect("行尾追溯标注已记录命中区");
     assert_eq!(hit_line, 1);

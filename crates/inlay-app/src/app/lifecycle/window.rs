@@ -212,6 +212,111 @@ impl App {
         self.config.status_bar != Some(false)
     }
 
+    /// 设置中是否开启了路径导航栏（`editor.breadcrumbs`），默认开启。
+    pub(crate) fn breadcrumbs_enabled(&self) -> bool {
+        self.config.breadcrumbs != Some(false)
+    }
+
+    /// 文档 `doc` 是否属于应显示顶部路径导航栏的标签类型。
+    ///
+    /// 代码/文本（含未命名文件）、十六进制及各类文件预览显示；终端、Git 日志、差异、合并汇总、
+    /// 合并审查以及无文件路径的阅读/输出页不显示。
+    pub(in crate::app) fn doc_shows_breadcrumbs(&self, doc: &inlay_editor::Document) -> bool {
+        !(doc.terminal
+            || doc.log.is_some()
+            || doc.diff.is_some()
+            || doc.reading.is_some()
+            || (doc.path.is_none() && doc.title.is_some())
+            || self.combined_tab().is_some_and(|tab| tab.doc == doc.id)
+            || self.review_panes(doc.id).is_some())
+    }
+
+    /// 当前窗格的当前标签是否应显示顶部路径导航栏。
+    ///
+    /// 代码/文本、十六进制及各类文件预览显示；启动页（无文件）、终端、Git 日志、差异、合并汇总、
+    /// 合并审查与无文件路径的阅读/输出页不显示。
+    pub(crate) fn show_breadcrumbs(&self) -> bool {
+        self.breadcrumbs_enabled()
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| self.doc_shows_breadcrumbs(doc))
+    }
+
+    /// 当前窗格顶部路径导航栏下沿应绘制极淡滚动阴影的横向范围 `(x, w)`；不需要阴影时为 `None`。
+    ///
+    /// 粘滞滚动固定行、十六进制列标题、表格固定表头与三栏合并标题栏本身紧贴编辑区顶部静止不动，
+    /// 不在其上方叠加路径栏滚动阴影；左右分栏时仅在已滚动且顶部无固定表头的那一侧绘制。
+    pub(crate) fn breadcrumb_shadow_range(&self) -> Option<(f32, f32)> {
+        use inlay_editor::{PreviewKind, PreviewMode, Unsupported};
+
+        let doc = self.editor.active()?;
+        if self.preview.markdown.diagram.is_some() || self.git.merge.pane_rects[0].w > 0.0 {
+            return None;
+        }
+        let bar = self.layout.breadcrumb;
+        let full = (bar.x, bar.w);
+        let source_scrolled = doc.scroll_line > 0.01 && self.hits.sticky.is_empty();
+        let md_scrolled =
+            self.preview.markdown.doc == Some(doc.id) && self.preview.markdown.scroll() > 0.5;
+        let pdf_scrolled = self.preview.pdf.scrolled_for(doc.id);
+        if doc.can_preview() {
+            let preview_scrolled = match doc.preview_kind() {
+                Some(PreviewKind::Latex) => {
+                    if self.latex_pdf().is_some() {
+                        pdf_scrolled
+                    } else if self.latex_waiting() {
+                        false
+                    } else {
+                        md_scrolled
+                    }
+                }
+                Some(PreviewKind::Markdown | PreviewKind::Mermaid) => md_scrolled,
+                // 表格顶部有固定列标题栏，SVG 无纵向滚动，不绘制路径栏下沿阴影。
+                Some(PreviewKind::Table | PreviewKind::Svg) | None => false,
+            };
+            return match doc.preview_mode() {
+                PreviewMode::Preview => preview_scrolled.then_some(full),
+                PreviewMode::Split => {
+                    if self.layout.split.w <= 0.0 {
+                        source_scrolled.then_some(full)
+                    } else if self.split_position().vertical() {
+                        let top_scrolled = if self.split_position().preview_first() {
+                            preview_scrolled
+                        } else {
+                            source_scrolled
+                        };
+                        top_scrolled.then_some(full)
+                    } else {
+                        match (source_scrolled, preview_scrolled) {
+                            (true, true) => Some(full),
+                            (true, false) => Some((self.layout.editor.x, self.layout.editor.w)),
+                            (false, true) => Some((self.layout.split.x, self.layout.split.w)),
+                            (false, false) => None,
+                        }
+                    }
+                }
+                PreviewMode::Source => source_scrolled.then_some(full),
+            };
+        }
+        if doc.shows_text() {
+            return source_scrolled.then_some(full);
+        }
+        if doc.unsupported == Some(Unsupported::Pdf) {
+            return pdf_scrolled.then_some(full);
+        }
+        if (doc.unsupported.as_ref()).is_some_and(Unsupported::reads_as_markdown) {
+            return md_scrolled.then_some(full);
+        }
+        None
+    }
+
+    /// 当前窗格的内容是否已向下滚动且顶部需要绘制路径栏过渡阴影。
+    #[cfg(test)]
+    pub(crate) fn breadcrumb_scrolled(&self) -> bool {
+        self.breadcrumb_shadow_range().is_some()
+    }
+
     /// 返回从本窗口打开的新窗口的位置（外框左上角，物理像素）和本窗口的缩放比例：比本窗口往
     /// 右下错开，形成层叠。
     ///
@@ -496,8 +601,10 @@ impl App {
         self.prepare_combined();
     }
 
-    /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
+    /// 在编辑区里放置随当前标签变化的部分：路径导航栏、标签栏右端的按钮、分栏预览、合并的两侧、
+    /// 缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
+        self.place_breadcrumb();
         self.place_terminal_return();
         self.place_preview_button();
         self.place_browser_button();
@@ -505,6 +612,28 @@ impl App {
         self.place_split();
         self.place_merge_panes();
         self.place_minimap();
+    }
+
+    /// 当前标签需要路径导航栏时，从编辑区顶部划出 [`BREADCRUMB_HEIGHT`] 逻辑像素；编辑区、行号栏、
+    /// 文本区与查找条随之整体下移。
+    fn place_breadcrumb(&mut self) {
+        let show = self.show_breadcrumbs();
+        let l = &mut self.layout;
+        l.breadcrumb = Rect::default();
+        if !show || l.editor.w <= 0.0 || l.editor.h <= BREADCRUMB_HEIGHT {
+            return;
+        }
+        let h = BREADCRUMB_HEIGHT;
+        l.breadcrumb = Rect::new(l.editor.x, l.editor.y, l.editor.w, h);
+        l.editor.y += h;
+        l.editor.h = (l.editor.h - h).max(0.0);
+        l.gutter.y = l.editor.y;
+        l.gutter.h = l.editor.h;
+        l.text.y = l.editor.y;
+        l.text.h = l.editor.h;
+        if l.search.h > 0.0 {
+            l.search.y = l.editor.y + 8.0;
+        }
     }
 
     /// 当前标签是终端或日志时，在标签栏右端留出「移至面板」按钮；终端自己的标签栏不绘制。

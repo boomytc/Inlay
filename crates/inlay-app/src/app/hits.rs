@@ -110,8 +110,10 @@ pub struct Hits {
     pub(crate) diff: Vec<(Rect, DiffTarget)>,
     /// 状态栏右侧各可点击项的区域。
     pub(crate) status: Vec<(Rect, StatusItem)>,
-    /// 状态栏路径中各段的可点击区域，以及段序号。
-    pub(crate) crumbs: Vec<(Rect, usize)>,
+    /// 顶部路径导航栏中各路径段与符号段的可点击区域。
+    pub(crate) crumbs: Vec<(Rect, BreadcrumbTarget)>,
+    /// 本帧路径导航栏符号命中对应的（文档编号，符号列表版本号），用于防范异步更新导致的旧下标点击。
+    pub(crate) crumb_symbols: Option<(DocumentId, u64)>,
     /// 文件树工具栏各按钮的位置，绘制时填入，点击时使用。
     pub(crate) tree_tools: Vec<(Rect, TreeTool)>,
     /// 工具栏收起后「⋯」按钮的位置；所有按钮都放得下时为 `None`。
@@ -249,6 +251,7 @@ impl Hits {
             diff,
             status,
             crumbs,
+            crumb_symbols,
             tree_tools,
             tree_more,
             tree_hovered,
@@ -326,6 +329,7 @@ impl Hits {
         diff.clear();
         status.clear();
         crumbs.clear();
+        *crumb_symbols = None;
         tree_tools.clear();
         *tree_more = None;
         *tree_hovered = None;

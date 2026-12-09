@@ -1073,7 +1073,7 @@ fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         };
         // 第一层的图标与其他列表的文件图标、输入框的放大镜在同一条竖直轴线上。
         let cy = icon_center_y(app, row, app.fonts.ui);
-        let (glyph, color) = workspace::outline::symbol_look(p, symbol.kind);
+        let (glyph, color) = p.symbol_icon(symbol.kind);
         let icon_x = row.x + PICKER_ICON_X + indent;
         icons::symbol(frame, (icon_x, cy - 7.5), glyph, color, clip);
 

@@ -42,6 +42,7 @@ impl App {
             Setting::DiffInline => self.config.diff_inline == Some(true),
             Setting::DiffCollapse => self.config.diff_collapse_unchanged != Some(false),
             Setting::StatusBar => self.config.status_bar != Some(false),
+            Setting::Breadcrumbs => self.config.breadcrumbs != Some(false),
             Setting::FullTabNames => self.config.full_tab_names != Some(false),
             Setting::CloseTabOnDoubleClick => self.close_tab_on_double_click(),
             Setting::NewFileOnDoubleClick => self.config.new_file_on_double_click == Some(true),
@@ -73,7 +74,7 @@ impl App {
             Setting::GitTrustAllRepositories => {
                 self.config.git_trust_all_repositories == Some(true)
             }
-            Setting::GitInlineBlame => self.config.git_inline_blame != Some(false),
+            Setting::GitInlineBlame => self.config.git_inline_blame == Some(true),
             Setting::GitCommitHistory => self.config.git_commit_history != Some(false),
             Setting::GitLineCounts => self.config.git_line_counts != Some(false),
             Setting::GitAutoFetch => self.config.git_auto_fetch == Some(true),
@@ -172,6 +173,7 @@ impl App {
             Setting::DiffInline => self.config.diff_inline = Some(on),
             Setting::DiffCollapse => self.config.diff_collapse_unchanged = Some(on),
             Setting::StatusBar => self.config.status_bar = Some(on),
+            Setting::Breadcrumbs => self.config.breadcrumbs = Some(on),
             Setting::FullTabNames => self.config.full_tab_names = Some(on),
             Setting::CloseTabOnDoubleClick => self.config.close_tab_on_double_click = Some(on),
             Setting::NewFileOnDoubleClick => self.config.new_file_on_double_click = Some(on),
@@ -262,9 +264,16 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::Minimap | Setting::LineNumbers | Setting::StatusBar | Setting::Outline
+            Setting::Minimap
+                | Setting::LineNumbers
+                | Setting::StatusBar
+                | Setting::Breadcrumbs
+                | Setting::Outline
         ) {
             self.relayout();
+        }
+        if setting == Setting::Breadcrumbs && on {
+            self.sync_breadcrumb_symbols(std::time::Instant::now());
         }
         // 关掉大纲时焦点在大纲上的，交给文件树（大纲在辅助栏中时交给编辑区）。
         if setting == Setting::Outline && !on && self.focus == Focus::Outline {

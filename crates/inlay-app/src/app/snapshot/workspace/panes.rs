@@ -6,6 +6,17 @@ use crate::app::workspace::panes::{DIVIDER, PANE_MIN, PaneRects, TabDrop};
 use crate::keymap::Action;
 use inlay_editor::panes::{Axis, PaneId};
 
+/// 返回当前窗格标签栏以下的完整内容区（路径导航栏与编辑区合在一起），用于与 [`PaneRects::editor`] 核对。
+fn pane_content(app: &App) -> Rect {
+    let e = app.layout.editor;
+    let b = app.layout.breadcrumb;
+    if b.h > 0.0 {
+        Rect::new(e.x, b.y, e.w, e.bottom() - b.y)
+    } else {
+        e
+    }
+}
+
 #[test]
 fn panes_take_focus_on_click_resize_and_close_with_their_last_tab() {
     let dir = sample_folder("panes-split");
@@ -19,7 +30,7 @@ fn panes_take_focus_on_click_resize_and_close_with_their_last_tab() {
         panic!("{:?}", app.panes.rects);
     };
     assert_eq!(app.editor.panes.focused, right.id);
-    assert_eq!(app.layout.editor, right.editor);
+    assert_eq!(pane_content(&app), right.editor);
     assert!(left.editor.right() < right.editor.x);
     assert_eq!(app.editor.tab_count(), 1);
     // 两个窗格的标签栏都在顶栏上，各占自己那一列。
@@ -29,7 +40,7 @@ fn panes_take_focus_on_click_resize_and_close_with_their_last_tab() {
     // 点另一个窗格：它换到前台。
     click(&mut app, (left.editor.x + 120.0, left.editor.y + 60.0));
     assert_eq!(app.editor.panes.focused, left.id);
-    assert_eq!(app.layout.editor, left.editor);
+    assert_eq!(pane_content(&app), left.editor);
 
     // 拖动分隔线：左边变窄。
     let line = app.panes.dividers[0].line;
@@ -371,7 +382,7 @@ fn expanding_gives_the_focused_pane_the_room_and_turning_it_off_restores_the_lay
     let front = pane_rect(&app, right);
     assert_eq!(front.whole.w, card.w - PANE_MIN - DIVIDER);
     assert_eq!(front.whole.right(), card.right());
-    assert_eq!(app.layout.editor, front.editor);
+    assert_eq!(pane_content(&app), front.editor);
     // 保存的比例不变。
     assert_eq!(app.editor.panes.tree, tree);
 
@@ -411,7 +422,7 @@ fn the_expanded_pane_follows_focus() {
     let grown = pane_rect(&app, left);
     assert_eq!(grown.whole.w, wide);
     assert_eq!(pane_rect(&app, right).whole.w, PANE_MIN);
-    assert_eq!(app.layout.editor, grown.editor);
+    assert_eq!(pane_content(&app), grown.editor);
 
     // 换到下一个窗格：展开的随之换。
     app.run_action(Action::NextPane);
@@ -561,15 +572,15 @@ fn working_in_another_pane_for_a_moment_keeps_the_expanded_layout() {
     assert_eq!(app.panes.rects, rects);
     assert_eq!(app.panes.dividers, dividers);
     assert_eq!(app.editor.panes.focused, front.id);
-    assert_eq!(app.layout.editor, front.editor);
+    assert_eq!(pane_content(&app), front.editor);
 
     // 即使在临时换到前台期间重新排版，展开的也不是临时换上来的窗格。
     app.with_pane(left.id, |app| {
         app.relayout();
-        assert_eq!(app.layout.editor, left.editor);
+        assert_eq!(pane_content(app), left.editor);
     });
     assert_eq!(app.panes.rects, rects);
-    assert_eq!(app.layout.editor, front.editor);
+    assert_eq!(pane_content(&app), front.editor);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

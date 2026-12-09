@@ -108,8 +108,8 @@ pub enum Hover {
     Result(usize),
     /// 悬停某一行搜索结果时出现的按钮，参数依次为行序号和按钮。
     RowAction(usize, RowAction),
-    /// 状态栏路径中的一段，参数是段序号。
-    Crumb(usize),
+    /// 顶部路径导航栏中的一段（路径段或代码符号段）。
+    Crumb(BreadcrumbTarget),
     /// 状态栏右侧可点击的一项（缩进、行尾）。
     Status(StatusItem),
     /// 状态栏中被截短的消息。

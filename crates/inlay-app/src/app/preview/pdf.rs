@@ -329,6 +329,11 @@ impl PdfPreview {
             .flatten()
     }
 
+    /// 当前预览的 PDF 是否属于文档 `id` 且已向下滚动。
+    pub(crate) fn scrolled_for(&self, id: DocumentId) -> bool {
+        self.doc.is_some_and(|(doc, _)| doc == id) && self.scroll > 0.5
+    }
+
     /// 各页在当前倍数下的位置；文档还没打开时为 `None`。
     fn current_rects(&self) -> Option<Vec<Rect>> {
         let Some(Ok(pages)) = self.pages.as_ref() else {

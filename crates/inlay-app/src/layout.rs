@@ -70,6 +70,8 @@ pub struct Layout {
     pub run_file: Rect,
     /// 终端或日志标签在标签栏右端的「移至面板」按钮；当前标签不是两者时为空矩形。
     pub terminal_return: Rect,
+    /// 编辑区顶部的路径导航栏（面包屑）；隐藏或当前标签不显示时为空矩形。
+    pub breadcrumb: Rect,
     /// 分栏模式下的预览区域，与源代码所在的编辑区分开。不分栏时为空矩形。
     pub split: Rect,
     /// 分栏预览时左右两半之间可拖动的范围，比分隔线两侧各宽出数个逻辑像素；不分栏时为空矩形。
@@ -236,6 +238,7 @@ impl Layout {
             browser: Rect::default(),
             run_file: Rect::default(),
             terminal_return: Rect::default(),
+            breadcrumb: Rect::default(),
             split: Rect::default(),
             split_divider: Rect::default(),
             editor,

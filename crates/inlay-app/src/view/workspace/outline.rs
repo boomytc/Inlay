@@ -6,17 +6,14 @@
 //! 线条图标和符号名；下级展开、收起的动画也与文件树相同。光标所在（或键盘选中）的符号铺选中的
 //! 底色。可点击的位置在绘制时记入 `OutlineState::hits`。
 
-use std::borrow::Cow;
 use std::f32::consts::FRAC_PI_2;
 
-use inlay_editor::symbols::SymbolKind;
 use inlay_i18n::t;
 
 use super::*;
 use crate::app::{
     Focus, OUTLINE_GAP, OUTLINE_TOP, OutlineEmpty, OutlineTarget, outline_has_children,
 };
-use crate::icons::SymbolGlyph;
 use crate::layout::tree_row_slot;
 use crate::theme::{BUTTON_SMALL, TREE_INDENT};
 
@@ -217,7 +214,7 @@ fn draw_rows(
             let arrow = Rect::new(x - 4.0, band.y, 16.0, band.h).intersect(band);
             hits.push((arrow, OutlineTarget::Arrow(i)));
         }
-        let (glyph, color) = symbol_look(p, symbol.kind);
+        let (glyph, color) = p.symbol_icon(symbol.kind);
         icons::symbol(frame, (x + 14.0 + 1.5, cy - 7.5), glyph, color, clip);
 
         let label_x = row.x + LABEL + symbol.depth as f32 * TREE_INDENT;
@@ -232,31 +229,11 @@ fn draw_rows(
         }
         let room = (right - label_x).max(0.0);
         // Markdown 标题照原文写出 `#`，一眼看出级别。
-        let marks = "#".repeat(usize::from(symbol.heading));
-        let label = if marks.is_empty() {
-            Cow::Borrowed(symbol.name.as_str())
-        } else {
-            Cow::Owned(format!("{marks} {}", symbol.name))
-        };
+        let label = crate::app::symbol_display_name(symbol);
         let name = ellipsize(frame, &label, app.fonts.ui, room);
         ui_text(frame, app, label_x, row, &name, p.text, clip);
         hits.push((band, OutlineTarget::Row(i)));
     }
     let scroll = app.panels.outline.scroll;
     draw_scrollbar(app, frame, ScrollArea::Outline, 0, list, scroll, content);
-}
-
-/// 返回符号种类的图标和颜色，大纲和符号列表共用。
-///
-/// 颜色取语法高亮的颜色（函数用函数色、类型用内建类型色……），与编辑区里同类名字的颜色一致；
-/// 标题和小节不是代码里的名字，用次要色。
-pub(in crate::view) fn symbol_look(p: &Palette, kind: SymbolKind) -> (SymbolGlyph, Color) {
-    match kind {
-        SymbolKind::Function | SymbolKind::Method => (SymbolGlyph::Cube, p.syntax_function),
-        SymbolKind::Type => (SymbolGlyph::Card, p.syntax_builtin),
-        SymbolKind::Module => (SymbolGlyph::Braces, p.syntax_keyword),
-        SymbolKind::Variable => (SymbolGlyph::Field, p.syntax_property),
-        SymbolKind::Heading => (SymbolGlyph::Text, p.text_muted),
-        SymbolKind::Section => (SymbolGlyph::Brackets, p.text_muted),
-    }
 }

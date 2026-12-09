@@ -199,6 +199,8 @@ define_settings! {
         HighlightActiveBracketPair => ("editor.highlightActiveBracketPair", t!("settings-highlight-active-bracket-pair"), (t!("settings-highlight-active-bracket-pair-desc"))),
         /// 显示状态栏。
         StatusBar => ("editor.statusBar", t!("settings-status-bar"), (t!("settings-status-bar-desc"))),
+        /// 在编辑区顶部显示路径导航栏（`editor.breadcrumbs`）。
+        Breadcrumbs => ("editor.breadcrumbs", t!("settings-breadcrumbs"), (t!("settings-breadcrumbs-desc"))),
         /// 编辑器的标签按文件名加宽，不截短文件名。
         FullTabNames => ("editor.fullTabNames", t!("settings-full-tab-names"), (t!("settings-full-tab-names-desc"))),
         /// 双击编辑器的标签时关闭该标签（`editor.closeTabOnDoubleClick`）。

@@ -545,6 +545,23 @@ impl Palette {
         let (glyph, [dark, light]) = language_kind(language);
         (glyph, Color::hex(if self.dark { dark } else { light }))
     }
+
+    /// 返回符号种类 `kind` 的图标与颜色，大纲、符号列表与路径导航栏菜单共用。
+    pub fn symbol_icon(
+        &self,
+        kind: inlay_editor::symbols::SymbolKind,
+    ) -> (crate::icons::SymbolGlyph, Color) {
+        use crate::icons::SymbolGlyph;
+        use inlay_editor::symbols::SymbolKind;
+        match kind {
+            SymbolKind::Function | SymbolKind::Method => (SymbolGlyph::Cube, self.syntax_function),
+            SymbolKind::Type => (SymbolGlyph::Card, self.syntax_builtin),
+            SymbolKind::Module => (SymbolGlyph::Braces, self.syntax_keyword),
+            SymbolKind::Variable => (SymbolGlyph::Field, self.syntax_property),
+            SymbolKind::Heading => (SymbolGlyph::Text, self.text_muted),
+            SymbolKind::Section => (SymbolGlyph::Brackets, self.text_muted),
+        }
+    }
 }
 
 // 字号与行高（逻辑像素，下同）。上方的常量是默认值；运行时以 `ViewFonts` 为准，
@@ -644,6 +661,8 @@ pub const ISLAND_MARGIN: f32 = 6.0;
 pub const ISLAND_GAP: f32 = 6.0;
 /// 顶栏下边缘的纵坐标：卡片上方的留白加顶栏高度。
 pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
+/// 编辑区顶部路径导航栏（面包屑）的高度。
+pub const BREADCRUMB_HEIGHT: f32 = 24.0;
 /// 状态栏高度。
 pub const STATUS_HEIGHT: f32 = 26.0;
 /// 侧栏第二行（项目、分支和当前视图的工具）的高度。

@@ -815,7 +815,7 @@ fn command_line_merges_resolve_into_the_result_file() {
 /// 建一个冲突合并后手工解决的仓库，并从日志打开合并提交里的那个文件（三栏审阅）。
 ///
 /// 返回界面与仓库目录；`git` 不可用时返回 `None`。
-fn merge_review_app(name: &str, dark: bool) -> Option<(App, PathBuf)> {
+pub(in crate::app::snapshot) fn merge_review_app(name: &str, dark: bool) -> Option<(App, PathBuf)> {
     use crate::app::git::log::LogTarget;
 
     let dir = search_folder(name);

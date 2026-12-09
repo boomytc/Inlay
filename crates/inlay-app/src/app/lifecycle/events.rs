@@ -593,7 +593,7 @@ impl App {
             | UserEvent::FilesCompared) => self.finished(done),
             UserEvent::Rediffed => self.poll_rediffs(),
             UserEvent::HexFetched => self.request_redraw(),
-            UserEvent::Outline => self.poll_outline(),
+            UserEvent::Outline => self.poll_document_symbols(),
             UserEvent::GitRollback(paths, to) => self.git_rollback(paths, to),
             UserEvent::GitDiscardChecked(paths) => self.git_discard_checked(paths),
             UserEvent::GitSkip => {
@@ -942,6 +942,8 @@ impl App {
         earliest(&mut wake, self.git_status_tick(now));
 
         earliest(&mut wake, self.sync_outline(now));
+
+        earliest(&mut wake, self.sync_breadcrumb_symbols(now));
 
         earliest(&mut wake, self.blame_tick(now));
 

@@ -49,7 +49,7 @@ mod workspace;
 pub(crate) use editor::{MinimapCache, RulerCache};
 use fields::*;
 use overlays::{draw_conflict, draw_goto, draw_notice_stack, draw_picker, draw_search};
-use status::draw_status;
+use status::{draw_breadcrumbs, draw_status};
 use workspace::sidebar::{
     draw_sidebar, draw_sidebar_button, draw_tree_overflow, draw_tree_overflow_closing,
     tree_overflow,
@@ -79,11 +79,25 @@ fn draw_product_logo(
 /// 侧栏收起时其矩形位于窗口之外。
 pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     let (l, p) = (&app.layout, &*app.palette);
+    let card = app.editor_card();
+    let body = if card.w > 0.0 && card.h > 0.0 {
+        let top = l.top_bar.bottom();
+        Rect::new(card.x, top, card.w, (card.bottom() - top).max(0.0))
+    } else if l.breadcrumb.h > 0.0 {
+        Rect::new(
+            l.breadcrumb.x,
+            l.breadcrumb.y,
+            l.breadcrumb.w,
+            (l.editor.bottom().max(l.split.bottom()) - l.breadcrumb.y).max(0.0),
+        )
+    } else {
+        l.editor
+    };
     [
         (l.sidebar, p.sidebar_bg),
         (l.top_bar, p.editor_bg),
         // 拆分后编辑区只是前台窗格的那一块：底色铺满整个卡片。
-        (app.panes.card.unwrap_or(l.editor), p.editor_bg),
+        (app.panes.card.unwrap_or(body), p.editor_bg),
     ]
 }
 
@@ -105,6 +119,7 @@ fn draw_editor(app: &mut App, frame: &mut Frame<'_>) {
 /// 绘制一个窗格：标签栏和编辑区，以及分栏预览、合并的两侧等随标签变化的部分。`front` 为假
 /// 时是前台以外的窗格：合并的冲突只由前台窗格折叠、展开。
 fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
+    app.hits.sticky.clear();
     draw_top_bar(app, frame);
     if front {
         app.sync_merge_panes();
@@ -113,6 +128,7 @@ fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
     editor::draw_split(app, frame);
     preview::markdown::draw_diagram_view(app, frame);
     git::merge::draw_side_panes(app, frame);
+    draw_breadcrumbs(app, frame);
 }
 
 /// 绘制窗格之间的分隔线；悬停或拖动时加深。
@@ -1175,7 +1191,7 @@ fn shorten_path<'a>(frame: &mut Frame<'_>, path: &'a str, size: f32, max: f32) -
     if frame.measure(Font::ui(size), path) <= max {
         return Cow::Borrowed(path);
     }
-    let Some(slash) = path.rfind('/') else {
+    let Some(slash) = path.rfind(['/', '\\']) else {
         return ellipsize(frame, path, size, max);
     };
     let (dir, file) = path.split_at(slash + 1);

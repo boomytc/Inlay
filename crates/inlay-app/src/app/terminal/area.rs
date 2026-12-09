@@ -72,8 +72,25 @@ impl App {
     }
 
     /// 返回当前窗格中新的编辑器终端的网格大小（见 [`App::grid_size`]）。
-    fn editor_terminal_size(&self) -> Size {
-        self.grid_size(lifted(self.layout.editor))
+    pub(in crate::app) fn editor_terminal_size(&self) -> Size {
+        // 终端标签不显示顶部路径导航栏、分栏预览或三栏合并：取当前窗格整个主体区域，
+        // 避免从带路径栏或分栏预览的标签新建终端时初始尺寸偏小。
+        let area = self
+            .panes
+            .rects
+            .iter()
+            .find(|pane| pane.id == self.editor.panes.focused)
+            .map(|pane| pane.editor)
+            .unwrap_or_else(|| {
+                let card = self.editor_card();
+                if card.w > 0.0 && card.h > 0.0 {
+                    let top = self.layout.top_bar.bottom();
+                    Rect::new(card.x, top, card.w, (card.bottom() - top).max(0.0))
+                } else {
+                    self.layout.editor
+                }
+            });
+        self.grid_size(lifted(area))
     }
 
     /// 鼠标位于某个可见终端的内容或面板标签栏上。

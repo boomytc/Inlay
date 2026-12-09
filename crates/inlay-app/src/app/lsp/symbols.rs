@@ -29,6 +29,8 @@ struct Block {
 struct Entry {
     /// 已请求或返回的版本。
     revision: u64,
+    /// 每次接收服务器符号时递增的序号（用于校验路径导航栏符号命中是否过期）。
+    generation: u64,
     /// 已返回且有效的符号。没有可用结果时由词法识别。
     symbols: Vec<Symbol>,
     /// 按起点排序的块。
@@ -42,14 +44,19 @@ pub(super) struct Symbols {
     source: Option<(DocumentId, u64)>,
     /// 重新查询的时间。
     due: Option<Instant>,
+    /// 递增版本号，避免路径导航栏在异步符号更新与下一帧重绘之间误用旧下标。
+    next_generation: u64,
     /// 当前版本或等待替换的旧版本缓存。
     cache: HashMap<DocumentId, Entry>,
 }
 
 impl App {
-    /// 粘滞滚动或大纲可见时，停稳后查询当前文档的符号。
+    /// 粘滞滚动、大纲或路径导航栏可见时，停稳后查询当前文档的符号。
     pub(super) fn lsp_symbols_tick(&mut self, now: Instant) -> Option<Instant> {
-        if self.config.sticky_scroll == Some(false) && !self.outline_shown() {
+        if self.config.sticky_scroll == Some(false)
+            && !self.outline_shown()
+            && !self.breadcrumbs_enabled()
+        {
             return None;
         }
         let doc = self.editor.active()?;
@@ -98,6 +105,7 @@ impl App {
                 id,
                 Entry {
                     revision,
+                    generation: 0,
                     symbols: Vec::new(),
                     blocks: Vec::new(),
                 },
@@ -105,18 +113,23 @@ impl App {
         }
     }
 
-    /// 返回当前版本中可用的服务器符号。
-    pub(in crate::app) fn lsp_symbols(&self, doc: &Document) -> Option<&[Symbol]> {
+    /// 返回当前版本中可用的服务器符号及其版本号（奇数编码，与本地词法缓存的偶数版本区分）。
+    pub(in crate::app) fn lsp_symbols_with_gen(&self, doc: &Document) -> Option<(&[Symbol], u64)> {
         if !doc.lsp_attached() {
             return None;
         }
         let entry = self.lsp.symbols.cache.get(&doc.id)?;
         (entry.revision == doc.revision && !entry.symbols.is_empty())
-            .then_some(entry.symbols.as_slice())
+            .then_some((entry.symbols.as_slice(), entry.generation * 2 + 1))
+    }
+
+    /// 返回当前版本中可用的服务器符号。
+    pub(in crate::app) fn lsp_symbols(&self, doc: &Document) -> Option<&[Symbol]> {
+        self.lsp_symbols_with_gen(doc).map(|(items, _)| items)
     }
 
     /// 接收与服务器及文档版本仍一致的符号，更新已打开的符号列表。
-    pub(super) fn accept_lsp_symbols(
+    pub(in crate::app) fn accept_lsp_symbols(
         &mut self,
         id: DocumentId,
         revision: u64,
@@ -131,8 +144,11 @@ impl App {
         else {
             return;
         };
+        self.lsp.symbols.next_generation += 1;
+        let generation = self.lsp.symbols.next_generation;
         let mut entry = Entry {
             revision,
+            generation,
             symbols: Vec::new(),
             blocks: Vec::new(),
         };
@@ -155,6 +171,14 @@ impl App {
             if self.overlays.picker.open && self.picker_lists_symbols() {
                 self.replace_lsp_symbols();
             }
+            self.request_redraw();
+        } else if self
+            .editor
+            .panes
+            .others
+            .iter()
+            .any(|pane| pane.active == Some(id))
+        {
             self.request_redraw();
         }
     }
@@ -290,6 +314,7 @@ fn symbols_beyond_the_text_are_skipped() {
     );
     let mut entry = Entry {
         revision: 0,
+        generation: 0,
         symbols: Vec::new(),
         blocks: Vec::new(),
     };

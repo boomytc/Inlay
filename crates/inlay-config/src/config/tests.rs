@@ -564,6 +564,7 @@ fn round_trips_through_json() {
         diff_collapse_unchanged: Some(false),
         line_numbers: Some(false),
         status_bar: Some(false),
+        breadcrumbs: Some(false),
         full_tab_names: Some(false),
         close_tab_on_double_click: Some(true),
         new_file_on_double_click: Some(true),
@@ -1290,4 +1291,26 @@ fn bracket_guides_read_their_values() {
     let (config, problems) = Config::parse(r#"{"editor":{"bracketPairGuides":"all"}}"#);
     assert_eq!(config.bracket_pair_guides, None);
     assert!(!problems.is_empty());
+}
+
+/// `editor.breadcrumbs` 默认为 `None`（界面默认开启，不写出），支持布尔往返，非布尔值报错并忽略。
+#[test]
+fn breadcrumbs_defaults_to_none_and_rejects_invalid_type() {
+    let (unset, problems) = Config::parse("{}");
+    assert!(problems.is_empty());
+    assert_eq!(unset.breadcrumbs, None);
+    assert!(!unset.to_json().contains("breadcrumbs"));
+
+    for value in [false, true] {
+        let json = format!(r#"{{"editor":{{"breadcrumbs":{value}}}}}"#);
+        let (config, problems) = Config::parse(&json);
+        assert!(problems.is_empty(), "{value}: {problems:?}");
+        assert_eq!(config.breadcrumbs, Some(value));
+        assert_eq!(Config::parse(&config.to_json()), (config, Vec::new()));
+    }
+
+    let (invalid, problems) = Config::parse(r#"{"editor":{"breadcrumbs":"yes"}}"#);
+    assert_eq!(invalid.breadcrumbs, None);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("editor.breadcrumbs"), "{problems:?}");
 }

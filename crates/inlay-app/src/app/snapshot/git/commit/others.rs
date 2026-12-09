@@ -273,6 +273,7 @@ fn inline_blame_follows_the_repository_of_the_file() {
     let Some((mut app, a, b)) = two_repositories("git-blame-other-repository", false) else {
         return;
     };
+    app.config.git_inline_blame = Some(true);
     // `b` 的 main.rs 恢复成提交里的样子：各行都有提交可以点。
     git_in(&b, &["checkout", "-q", "--", "src/main.rs"]);
     app.run_action(Action::ShowCommit);

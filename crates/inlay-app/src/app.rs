@@ -80,6 +80,10 @@ pub(crate) use settings::about::UpdateAction;
 pub(crate) use settings::shortcuts::KeyEdit;
 pub use settings::{DialogCache, SettingsState};
 pub(crate) use settings::{exclude_text, rulers_text};
+pub use status::BreadcrumbTarget;
+pub(crate) use status::breadcrumb::{
+    CRUMB_PAD, Crumb, FILE_ICON_SLOT, SYMBOL_ICON_SLOT, symbol_display_name,
+};
 pub(crate) use status::install_extension_languages;
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};

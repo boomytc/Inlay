@@ -210,7 +210,7 @@ impl App {
 
     /// 当前行追溯是否作用于文档 `id`：设置开着、Git 模块开着，并且它是当前文档。
     fn inline_blame_on(&self, id: DocumentId) -> bool {
-        self.config.git_inline_blame != Some(false)
+        self.config.git_inline_blame == Some(true)
             && self.git_enabled()
             && self.editor.active().is_some_and(|doc| doc.id == id)
     }

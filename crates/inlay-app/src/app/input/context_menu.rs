@@ -85,8 +85,8 @@ pub enum MenuButton {
     RunConfigs,
     /// 终端面板标签栏上「+」右边选 shell 的按钮。
     TerminalShells,
-    /// 状态栏路径中的第几段（从 0 起）。
-    Crumb(usize),
+    /// 顶部路径导航栏中的一段（路径段或代码符号段）。
+    Crumb(BreadcrumbTarget),
     /// 状态栏右侧的缩进、行尾等项。
     Status(StatusItem),
 }
@@ -186,6 +186,8 @@ pub enum MenuCommand {
     RevealInTree,
     /// 标签列表：切换到指定标签，参数为 `documents` 的下标。
     ShowTab(usize),
+    /// 顶部路径导航栏符号下拉菜单：跳转到同级符号列表中的第几项。
+    JumpToBreadcrumbSymbol(usize),
     /// LaTeX 编译的错误列表：打开出错的文件并跳到那一行，参数为第几个错误。
     LatexProblem(usize),
     /// 启动当前文档的语言服务器。
@@ -799,6 +801,7 @@ impl MenuCommand {
             | MenuCommand::OpenRecent(_)
             | MenuCommand::ImportKeymap(_)
             | MenuCommand::ShowTab(_)
+            | MenuCommand::JumpToBreadcrumbSymbol(_)
             | MenuCommand::CompareWithTab(_)
             | MenuCommand::LatexProblem(_)
             | MenuCommand::RunSelect(_)
@@ -1434,8 +1437,14 @@ pub enum MenuTarget {
     /// 全局搜索结果里的一行：文件的路径和该文件中第几处匹配（`None` 是文件行），和
     /// `GlobalSearch::selected` 的记法相同。
     SearchResult(PathBuf, Option<usize>),
-    /// 状态栏路径一段的目录菜单（没有系统菜单时，各行是文件和目录，见 `PopupRow::Entry`）。
+    /// 顶部路径导航栏路径段的目录菜单（没有系统菜单时，各行是文件和目录，见 `PopupRow::Entry`）。
     Folder,
+    /// 顶部路径导航栏符号段的同级符号菜单：所属文档、当前符号下标以及同级符号快照。
+    BreadcrumbSymbols {
+        doc: DocumentId,
+        current: usize,
+        items: Vec<inlay_editor::symbols::Symbol>,
+    },
 }
 
 /// 当前弹出的菜单：作用的目标和菜单项。

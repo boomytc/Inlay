@@ -328,7 +328,7 @@ impl App {
                 hover @ Hover::LspDiagnostic(_) if self.lsp_tip_holds(TipCard::Diagnostic) => hover,
                 _ => Hover::None,
             },
-            Target::Crumb(index) => Hover::Crumb(index),
+            Target::Crumb(target) => Hover::Crumb(target),
             Target::Status(item) => Hover::Status(item),
             Target::StatusMessage => Hover::StatusMessage,
             Target::Tree(row) => row.map_or(Hover::None, Hover::TreeRow),
@@ -633,8 +633,8 @@ impl App {
         if l.minimap.contains(x, y) {
             return Target::Minimap;
         }
-        if let Some(index) = hit(&self.hits.crumbs, x, y) {
-            return Target::Crumb(index);
+        if let Some(target) = hit(&self.hits.crumbs, x, y) {
+            return Target::Crumb(target);
         }
         if let Some(item) = hit(&self.hits.status, x, y) {
             return Target::Status(item);
@@ -1198,8 +1198,8 @@ pub(super) enum Target {
     LspFix,
     /// 语言提示卡片及其与所附一行之间的空隙，参数为卡片在本帧命中范围中的序号。
     LspTip(usize),
-    /// 状态栏路径中的一段，参数为段号（从 0 起）。
-    Crumb(usize),
+    /// 顶部路径导航栏中的一段（路径段或代码符号段）。
+    Crumb(crate::app::BreadcrumbTarget),
     /// 状态栏右侧的一项。
     Status(crate::app::StatusItem),
     /// 状态栏中被截短的消息：悬停时提示全文，点击时不做任何操作。

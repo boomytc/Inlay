@@ -1180,6 +1180,9 @@ impl App {
             }
             // 目录菜单不经过这里（`App::open_crumb_menu`）。
             MenuTarget::Folder => return,
+            MenuTarget::BreadcrumbSymbols { items, .. } => (0..items.len())
+                .map(|i| MenuEntry::Item(MenuCommand::JumpToBreadcrumbSymbol(i), true))
+                .collect(),
             MenuTarget::Location(path, worktree) => self.location_row_menu(path, *worktree),
             MenuTarget::BranchOps(index) => crate::app::git::branch::branch_ops(
                 *index,

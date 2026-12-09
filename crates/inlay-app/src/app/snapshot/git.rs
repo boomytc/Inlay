@@ -30,7 +30,7 @@ mod diff;
 mod log;
 mod log_details;
 mod log_filters;
-mod merge;
+pub(super) mod merge;
 mod module;
 mod panel;
 mod question;
@@ -474,7 +474,7 @@ pub(super) fn git_in(dir: &Path, args: &[&str]) {
 }
 
 /// 创建测试仓库、打开工作区并开启 Git 模块；git 不可用时返回 `None`（测试跳过）。
-fn git_app(name: &str, long: bool) -> Option<(App, PathBuf)> {
+pub(super) fn git_app(name: &str, long: bool) -> Option<(App, PathBuf)> {
     git_app_in(name, long, false)
 }
 

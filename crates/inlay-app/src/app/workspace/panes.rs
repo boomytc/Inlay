@@ -129,6 +129,8 @@ struct ParkedPane {
     id: PaneId,
     bar: TabBar,
     hits: Vec<TabHit>,
+    crumbs: Vec<(Rect, BreadcrumbTarget)>,
+    crumb_symbols: Option<(DocumentId, u64)>,
     /// 只用其中 [`PANE_AREAS`] 的部分。
     scrollbars: Scrollbars,
     preview: PanePreview,
@@ -146,6 +148,8 @@ impl ParkedPane {
             id,
             bar: TabBar::default(),
             hits: Vec::new(),
+            crumbs: Vec::new(),
+            crumb_symbols: None,
             scrollbars: Scrollbars::default(),
             preview: PanePreview::default(),
             log: Default::default(),
@@ -339,6 +343,8 @@ impl App {
     fn exchange_pane_ui(&mut self, parked: &mut ParkedPane) {
         std::mem::swap(&mut self.tabs, &mut parked.bar);
         std::mem::swap(&mut self.hits.tabs, &mut parked.hits);
+        std::mem::swap(&mut self.hits.crumbs, &mut parked.crumbs);
+        std::mem::swap(&mut self.hits.crumb_symbols, &mut parked.crumb_symbols);
         (self.scroll.bars).exchange(&mut parked.scrollbars, &PANE_AREAS);
         self.preview.exchange(&mut parked.preview);
         self.git.log.exchange_frame(&mut parked.log);
@@ -373,6 +379,9 @@ impl App {
         let alive = self.editor.panes.tree.panes();
         self.panes.parked.retain(|p| alive.contains(&p.id));
         self.caches.minimap.get_mut().retain_panes(&alive);
+        self.key_path
+            .cache
+            .retain(|&(pane, _), _| alive.contains(&pane));
     }
 
     /// 把前台换成窗格 `pane`（点击、快捷键）：换完重新排版，焦点回到编辑区。

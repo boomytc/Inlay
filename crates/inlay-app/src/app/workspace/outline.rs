@@ -11,7 +11,6 @@
 //! 收起的符号按名字记录，已保存的文件按路径区分，状态随目录的现场（`Session::outline`）保存。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use inlay_editor::DocumentId;
@@ -21,6 +20,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use super::*;
 use crate::app::animation::{Spring, SpringPreset};
+use crate::app::status::breadcrumb::SymbolSync;
 use crate::layout::SidebarView;
 
 /// 大纲标题行上下各留的空隙（逻辑像素）：列表间隔（`SIDEBAR_LIST_GAP`）的一半，与提交视图中
@@ -117,16 +117,10 @@ pub struct OutlineState {
     pub motion: Option<(f32, Spring)>,
     /// 一个符号的下级正在展开或收起；没有时为 `None`。
     pub fold: Option<OutlineFold>,
-    /// 最近一次开始提取的文档及其版本号（`revision`）；尚未提取时为 `None`。
+    /// 最近一次已应用到大纲的文档及其版本号（`revision`）；尚未同步时为 `None`。
     source: Option<(DocumentId, u64)>,
     /// 当前列出的符号属于哪个文档；换成另一个文档的符号时重置滚动和选中。
     shown: Option<DocumentId>,
-    /// 后台正在提取的结果：（文档，版本号，符号）；没有进行中的提取时为 `None`。
-    pending: Option<Receiver<(DocumentId, u64, Vec<Symbol>)>>,
-    /// 最近一次看到的文档及其版本号，用于判断内容是否仍在变化。
-    seen: Option<(DocumentId, u64)>,
-    /// 内容变化后应当重新提取的时刻；没有等待中的提取时为 `None`。
-    due: Option<Instant>,
     /// 当前文档的符号，按在文件中出现的顺序排列。
     pub items: Vec<Symbol>,
     /// 列出的内容的种类：决定点击一项时转到哪里、当前项怎样确定。
@@ -163,9 +157,6 @@ impl Default for OutlineState {
             fold: None,
             source: None,
             shown: None,
-            pending: None,
-            seen: None,
-            due: None,
             items: Vec::new(),
             paths: Vec::new(),
             empty: Some(OutlineEmpty::NoFile),
@@ -393,7 +384,7 @@ impl App {
     /// 按当前文档更新符号，返回下次需要检查的时刻。
     ///
     /// 文档切换后立即提取；同一文档的版本号变化后，等 [`OUTLINE_DELAY`] 内不再变化时提取。大纲
-    /// 不显示时不提取，再次显示时按当时的文档更新。
+    /// 不显示时不提取，再次显示时按当时的文档更新。文本词法符号与顶部路径导航栏共用后台缓存。
     pub(crate) fn sync_outline(&mut self, now: Instant) -> Option<Instant> {
         if !self.outline_shown() {
             return None;
@@ -402,24 +393,109 @@ impl App {
         if self.editor.active().is_some_and(|doc| doc.is_pending()) {
             return None;
         }
-        let current = self.editor.active().map(|doc| (doc.id, doc.revision));
-        let o = &mut self.panels.outline;
-        if current == o.source {
-            o.due = None;
+        let Some(doc) = self.editor.active() else {
+            let o = &mut self.panels.outline;
+            if o.source.is_some() || o.shown.is_some() {
+                o.source = None;
+                self.apply_outline(None, Vec::new(), Some(OutlineEmpty::NoFile));
+            }
+            return None;
+        };
+        let (id, revision) = (doc.id, doc.revision);
+        if self.panels.outline.source == Some((id, revision)) {
             return None;
         }
-        let switched = current.map(|c| c.0) != o.source.map(|s| s.0);
-        if !switched {
-            if current != o.seen {
-                o.seen = current;
-                o.due = Some(now + OUTLINE_DELAY);
+        let pdf = doc.unsupported == Some(inlay_editor::Unsupported::Pdf);
+        if pdf && inlay_preview::pdf::supported() {
+            let path = doc.path.clone();
+            let o = &mut self.panels.outline;
+            o.source = Some((id, revision));
+            o.anchor_tops.replace(None);
+            let outline = self.preview.pdf.outline_of(path.as_deref());
+            let empty = match outline.as_deref() {
+                Some([]) => Some(OutlineEmpty::NoBookmarks),
+                Some(_) => None,
+                None => Some(OutlineEmpty::Reading),
+            };
+            let items = outline.as_deref().unwrap_or_default();
+            let tops = items.iter().map(|i| i.top.unwrap_or(0.0)).collect();
+            self.panels.outline.kind = OutlineKind::Pages(tops);
+            let entries = items.iter().map(|i| (i.title.as_str(), i.level, i.page));
+            self.apply_outline(Some(id), contents_symbols(entries), empty);
+            return None;
+        }
+        if doc.unsupported == Some(inlay_editor::Unsupported::Epub) {
+            let o = &mut self.panels.outline;
+            o.source = Some((id, revision));
+            o.anchor_tops.replace(None);
+            let md = &self.preview.markdown;
+            let current = md.doc == Some(id);
+            let contents = current.then(|| md.contents.clone()).flatten();
+            // 转换失败的书没有目录可读。
+            let empty = match contents.as_deref() {
+                Some([]) => Some(OutlineEmpty::NoContents),
+                Some(_) => None,
+                None if current && md.failed.is_some() => Some(OutlineEmpty::NotText),
+                None => Some(OutlineEmpty::Reading),
+            };
+            let entries = contents.as_deref().unwrap_or_default();
+            let anchors = entries.iter().map(|e| e.anchor.clone()).collect();
+            self.panels.outline.kind = OutlineKind::Anchors(anchors);
+            let rows =
+                (entries.iter()).map(|e| (e.title.as_str(), e.level, e.anchor.as_ref().map(|_| 0)));
+            self.apply_outline(Some(id), contents_symbols(rows), empty);
+            return None;
+        }
+        if let Some(items) = self.lsp_symbols(doc).map(<[Symbol]>::to_vec) {
+            let language = doc.highlighter.language().id;
+            self.note_lsp_symbols(id, revision, language);
+            let o = &mut self.panels.outline;
+            o.source = Some((id, revision));
+            o.anchor_tops.replace(None);
+            o.kind = OutlineKind::Symbols;
+            self.apply_outline(Some(id), items, None);
+            return None;
+        }
+        // Markdown 的预览也是可以编辑的文本，同样列出标题。
+        let empty = if !doc.edits_text() {
+            Some(OutlineEmpty::NotText)
+        } else if doc.is_large() || doc.text().rope().is_none() {
+            Some(OutlineEmpty::TooLarge)
+        } else {
+            None
+        };
+        if let Some(empty) = empty {
+            let o = &mut self.panels.outline;
+            o.source = Some((id, revision));
+            o.anchor_tops.replace(None);
+            o.kind = OutlineKind::Symbols;
+            self.apply_outline(Some(id), Vec::new(), Some(empty));
+            return None;
+        }
+        let language = doc.highlighter.language().id;
+        match self.sync_document_symbols(id, now) {
+            SymbolSync::Ready => {
+                let items = self
+                    .cached_document_symbols(id, revision, language)
+                    .map(<[Symbol]>::to_vec)
+                    .unwrap_or_default();
+                let o = &mut self.panels.outline;
+                o.source = Some((id, revision));
+                o.anchor_tops.replace(None);
+                o.kind = OutlineKind::Symbols;
+                self.apply_outline(Some(id), items, None);
+                None
             }
-            if let Some(due) = o.due.filter(|&due| now < due) {
-                return Some(due);
+            SymbolSync::Pending(wake) => wake,
+            SymbolSync::Unavailable => {
+                let o = &mut self.panels.outline;
+                o.source = Some((id, revision));
+                o.anchor_tops.replace(None);
+                o.kind = OutlineKind::Symbols;
+                self.apply_outline(Some(id), Vec::new(), Some(OutlineEmpty::TooLarge));
+                None
             }
         }
-        self.refresh_outline();
-        None
     }
 
     /// EPUB 目录各项 `anchors` 中已经读到的最后一项的序号：锚点不低于视口上沿。滚到底时预览中
@@ -460,108 +536,6 @@ impl App {
     pub(in crate::app) fn outline_source_changed(&mut self) {
         self.panels.outline.source = None;
         self.request_redraw();
-    }
-
-    /// 重新提取当前文档的符号：文本在后台线程提取（没有事件循环的测试里直接提取），不是文本、
-    /// 文件过大时直接换上说明；预览的 PDF 列出它的目录。
-    fn refresh_outline(&mut self) {
-        let Some(doc) = self.editor.active() else {
-            let o = &mut self.panels.outline;
-            o.source = None;
-            o.seen = None;
-            o.due = None;
-            o.pending = None;
-            self.apply_outline(None, Vec::new(), Some(OutlineEmpty::NoFile));
-            return;
-        };
-        let (id, revision) = (doc.id, doc.revision);
-        let o = &mut self.panels.outline;
-        o.source = Some((id, revision));
-        o.seen = o.source;
-        o.due = None;
-        o.pending = None;
-        o.anchor_tops.replace(None);
-        o.kind = OutlineKind::Symbols;
-        let pdf = doc.unsupported == Some(inlay_editor::Unsupported::Pdf);
-        if pdf && inlay_preview::pdf::supported() {
-            let path = doc.path.clone();
-            let outline = self.preview.pdf.outline_of(path.as_deref());
-            let empty = match outline.as_deref() {
-                Some([]) => Some(OutlineEmpty::NoBookmarks),
-                Some(_) => None,
-                None => Some(OutlineEmpty::Reading),
-            };
-            let items = outline.as_deref().unwrap_or_default();
-            let tops = items.iter().map(|i| i.top.unwrap_or(0.0)).collect();
-            self.panels.outline.kind = OutlineKind::Pages(tops);
-            let entries = items.iter().map(|i| (i.title.as_str(), i.level, i.page));
-            self.apply_outline(Some(id), contents_symbols(entries), empty);
-            return;
-        }
-        if doc.unsupported == Some(inlay_editor::Unsupported::Epub) {
-            let md = &self.preview.markdown;
-            let current = md.doc == Some(id);
-            let contents = current.then(|| md.contents.clone()).flatten();
-            // 转换失败的书没有目录可读。
-            let empty = match contents.as_deref() {
-                Some([]) => Some(OutlineEmpty::NoContents),
-                Some(_) => None,
-                None if current && md.failed.is_some() => Some(OutlineEmpty::NotText),
-                None => Some(OutlineEmpty::Reading),
-            };
-            let entries = contents.as_deref().unwrap_or_default();
-            let anchors = entries.iter().map(|e| e.anchor.clone()).collect();
-            self.panels.outline.kind = OutlineKind::Anchors(anchors);
-            let rows =
-                (entries.iter()).map(|e| (e.title.as_str(), e.level, e.anchor.as_ref().map(|_| 0)));
-            self.apply_outline(Some(id), contents_symbols(rows), empty);
-            return;
-        }
-        if let Some(items) = self.lsp_symbols(doc).map(<[Symbol]>::to_vec) {
-            self.apply_outline(Some(id), items, None);
-            return;
-        }
-        // Markdown 的预览也是可以编辑的文本，同样列出标题。
-        let empty = if !doc.edits_text() {
-            Some(OutlineEmpty::NotText)
-        } else if doc.is_large() {
-            Some(OutlineEmpty::TooLarge)
-        } else {
-            None
-        };
-        let rope = doc.text().rope().filter(|_| empty.is_none());
-        let Some(rope) = rope.cloned() else {
-            self.apply_outline(Some(id), Vec::new(), empty.or(Some(OutlineEmpty::TooLarge)));
-            return;
-        };
-        let language = doc.highlighter.language();
-        let Some(proxy) = self.link.proxy.clone() else {
-            let items = symbols::symbols(&rope, language);
-            self.apply_outline(Some(id), items, None);
-            return;
-        };
-        // `Rope` 的克隆只复制根节点的引用，代价与文件长度无关。
-        let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let items = symbols::symbols(&rope, language);
-            let _ = sender.send((id, revision, items));
-            let _ = proxy.send_event(UserEvent::Outline);
-        });
-        self.panels.outline.pending = Some(receiver);
-    }
-
-    /// 收下后台提取好的符号；不是最近一次开始的提取（期间又切换了文档或修改了内容）时丢弃。
-    pub(in crate::app) fn poll_outline(&mut self) {
-        let Some(receiver) = self.panels.outline.pending.take() else {
-            return;
-        };
-        match receiver.try_recv() {
-            Ok((id, revision, items)) if self.panels.outline.source == Some((id, revision)) => {
-                self.apply_outline(Some(id), items, None);
-            }
-            Ok(_) | Err(TryRecvError::Disconnected) => {}
-            Err(TryRecvError::Empty) => self.panels.outline.pending = Some(receiver),
-        }
     }
 
     /// 换上文档 `id` 的符号 `items`；`empty` 为没有符号时的原因，为 `None` 时按 `items` 是否为空

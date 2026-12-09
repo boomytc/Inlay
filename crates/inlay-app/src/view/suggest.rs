@@ -119,7 +119,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
             // 候选类别使用大纲中同类符号的图标和颜色；选中的一行与文字同色。
             Hit::LanguageServer(row) => {
                 let kind = crate::app::lsp::symbol_kind(row.kind);
-                let (glyph, color) = super::workspace::outline::symbol_look(p, kind);
+                let (glyph, color) = p.symbol_icon(kind);
                 let color = if i == selected { dim } else { color };
                 icons::symbol(frame, (column, cy - 7.5), glyph, color, clip);
             }

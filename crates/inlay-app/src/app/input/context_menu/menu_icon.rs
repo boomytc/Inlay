@@ -5,7 +5,7 @@ use super::*;
 /// 标签列表菜单的图标边长（逻辑像素）。
 ///
 /// 文件图标为 12 × 15，无法放入其他菜单 15 × 12 的图标位，因此改用 16 × 16 的图标位，
-/// 状态栏路径的目录菜单也使用该尺寸。
+/// 顶部路径导航栏的目录菜单也使用该尺寸。
 const TAB_LIST_ICON: f32 = 16.0;
 
 /// 菜单项左边的图标。
@@ -22,13 +22,17 @@ pub(crate) enum MenuIcon {
     /// 目录菜单中的文件、语言菜单中的语言：文件类型的记号和它在深色、浅色配色下的颜色（同
     /// 文件树）。
     File(icons::FileGlyph, [u32; 2]),
+    /// 顶部路径导航栏符号下拉菜单中的符号种类图标。
+    Symbol(inlay_editor::symbols::SymbolKind),
 }
 
 impl MenuIcon {
     /// 图标位的逻辑尺寸（宽，高）。
     pub(crate) fn size(self) -> (f32, f32) {
         match self {
-            MenuIcon::Tab(_) | MenuIcon::File(..) => (TAB_LIST_ICON, TAB_LIST_ICON),
+            MenuIcon::Tab(_) | MenuIcon::File(..) | MenuIcon::Symbol(_) => {
+                (TAB_LIST_ICON, TAB_LIST_ICON)
+            }
             MenuIcon::Folder | MenuIcon::Folders | MenuIcon::Server => MENU_ICON,
         }
     }
@@ -54,6 +58,13 @@ impl App {
             MenuCommand::ShowTab(i) | MenuCommand::CompareWithTab(i) => {
                 self.editor.documents.get(i).map(|_| MenuIcon::Tab(i))
             }
+            MenuCommand::JumpToBreadcrumbSymbol(i) => match self.overlays.context_menu.as_ref() {
+                Some(ContextMenu {
+                    target: MenuTarget::BreadcrumbSymbols { items, .. },
+                    ..
+                }) => items.get(i).map(|s| MenuIcon::Symbol(s.kind)),
+                _ => None,
+            },
             MenuCommand::UseLanguage(_) | MenuCommand::UsePlainText => {
                 let language = match command {
                     MenuCommand::UseLanguage(i) => inlay_syntax::languages().get(i).copied()?,
@@ -101,6 +112,11 @@ impl App {
                 let color = cpui_render::Color::hex(if self.palette.dark { dark } else { light });
                 // 文件图标 12 × 15。
                 icons::file(frame, (x + 2.0, y + 0.5), glyph, color, clip);
+            }
+            MenuIcon::Symbol(kind) => {
+                let (glyph, color) = self.palette.symbol_icon(kind);
+                // 符号图标与文件图标同为 12 × 15。
+                icons::symbol(frame, (x + 2.0, y + 0.5), glyph, color, clip);
             }
             MenuIcon::Tab(i) => {
                 let Some(doc) = self.editor.documents.get(i) else {

@@ -1,7 +1,7 @@
-//! 状态栏绘制。
+//! 状态栏与顶部路径导航栏绘制。
 //!
-//! 左侧是当前文档的路径和临时消息；右侧依次是光标位置、行尾、编码、缩进和语言。行尾、编码、
-//! 缩进可点击，点击后弹出菜单修改；语言可点击，点击后列出所有语言。
+//! 底部状态栏左侧仅保留 Vim 模式状态与临时提示消息；右侧依次是光标位置、行尾、编码、缩进、
+//! 语言、分支和工具开关。文件路径、配置键路径和代码符号路径由 `crumbs` 子模块绘制在各窗格顶部。
 
 use inlay_core::Lines;
 use inlay_i18n::t;
@@ -11,9 +11,7 @@ use crate::app::{StatusEntry, StatusItem, StatusKey, StatusMotion, indent_label}
 use crate::icons::Direction;
 
 mod crumbs;
-
-/// 路径中相邻两段文字之间的距离（逻辑像素），箭头绘制在正中。
-const CRUMB_GAP: f32 = 22.0;
+pub(super) use crumbs::draw_breadcrumbs;
 
 /// 状态栏右侧相邻两项之间的距离（逻辑像素）。
 const STATUS_GAP: f32 = 15.0;
@@ -32,11 +30,8 @@ const BOX_INK: f32 = 16.0;
 /// 提示种类图标的墨迹宽度（逻辑像素），与图标的绘制大小 11×11 相同。
 const MARK_INK: f32 = 11.0;
 
-/// 路径中一段的底色在文字两侧各超出的宽度（逻辑像素）。
-///
-/// 箭头半宽约 2.4 逻辑像素（`6.5 / 4 + 1.5 / 2`：箭头尺寸 6.5 的四分之一加半个笔宽），因此
-/// 底色与相邻箭头之间还留有约 3.6 逻辑像素的间隙（`CRUMB_GAP / 2 - CRUMB_PAD - 2.4`）。
-const CRUMB_PAD: f32 = 5.0;
+/// 按钮底色在文字两侧各超出的宽度（逻辑像素）。
+const BUTTON_PAD: f32 = 5.0;
 
 /// 状态栏左侧一段文字截短后仍然显示的最小宽度（逻辑像素）。
 ///
@@ -152,9 +147,9 @@ fn draw_group(
         let w = row.width;
         *right -= w;
         let pill = Rect::new(
-            *right - CRUMB_PAD,
+            *right - BUTTON_PAD,
             bar.y + 4.0,
-            w + 2.0 * CRUMB_PAD,
+            w + 2.0 * BUTTON_PAD,
             bar.h - 8.0,
         );
         // 更新按钮一直铺着底色，出现、消失时随宽度伸缩、随文字淡入淡出；图标在左端。
@@ -405,8 +400,7 @@ pub(in crate::view) fn update_tooltip(app: &App) -> Option<String> {
     Some(tip)
 }
 
-/// 绘制状态栏，并更新路径段和右侧可点击项的命中区域（`StatusState::crumb_hits`、
-/// `StatusState::hits`）。
+/// 绘制底部状态栏，并更新右侧可点击项的命中区域（`Hits::status`）。
 pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
@@ -819,91 +813,11 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
     let left = Rect::new(bar.x, bar.y, (right - 16.0 - bar.x).max(0.0), bar.h);
     let mut x = bar.x + 14.0;
-    let mut hits = Vec::new();
 
-    // 消息和 Vim 模式的状态先占位，消息最多占左侧的一半；路径和键路径排在余下的宽度内。
-    let size = app.fonts.ui_small;
-    let half = left.w / 2.0;
+    // 底部状态栏左侧仅保留 Vim 模式状态和临时提示消息；文件路径已移至各窗格顶部的路径导航栏。
     let vim = app.vim_status();
     let message = app.status_text().map(std::borrow::Cow::into_owned);
     let message = message.as_deref();
-    let mut reserved = 0.0;
-    if let Some(vim) = &vim {
-        reserved += frame.measure(Font::ui(size), vim) + 16.0;
-    }
-    if let Some(message) = message {
-        reserved += frame.measure(Font::ui(size), message).min(half);
-    }
-
-    if doc.is_some() {
-        let crumbs = app.crumbs();
-        let budget = (left.right() - x - 24.0 - reserved).max(0.0);
-        // 工作区以外的文件只有一段完整路径，最多占左侧的一半。
-        let max = if crumbs.len() == 1 {
-            budget.min(half)
-        } else {
-            budget
-        };
-        let names: Vec<&str> = crumbs.iter().map(|crumb| crumb.name.as_str()).collect();
-        let path = crumbs.first().is_some_and(|crumb| crumb.path.is_some());
-        let shown = crumbs::fit(frame, &names, path, size, max);
-        let used = crumbs::width(frame, &shown, size);
-
-        for (at, part) in shown.iter().enumerate() {
-            let (i, name) = (part.index, &part.name);
-            let crumb = i.map(|i| &crumbs[i]);
-            if at > 0 {
-                let arrow = (
-                    x + CRUMB_GAP / 2.0,
-                    icon_center_y(app, bar, app.fonts.ui_small),
-                );
-                icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, left);
-                x += CRUMB_GAP;
-            }
-
-            // 有路径的段可点击：悬停时铺按钮底色，其目录菜单打开时显示为按下状态。
-            if let Some(i) = i.filter(|_| crumb.is_some_and(|crumb| crumb.path.is_some())) {
-                let w = frame.measure(Font::ui(app.fonts.ui_small), name);
-                let pill = Rect::new(x - CRUMB_PAD, bar.y + 4.0, w + 2.0 * CRUMB_PAD, bar.h - 8.0);
-                let hovered = app.pointer.hover == Hover::Crumb(i);
-                draw_button(
-                    frame,
-                    p,
-                    pill,
-                    left,
-                    hovered,
-                    app.overlays.menu_button == Some(MenuButton::Crumb(i)),
-                );
-                if pill.x < left.right() {
-                    let visible = pill.w.min(left.right() - pill.x);
-                    hits.push((Rect::new(pill.x, pill.y, visible, pill.h), i));
-                }
-            }
-
-            let color = if i.is_some_and(|i| i + 1 == crumbs.len()) {
-                p.text
-            } else {
-                p.text_muted
-            };
-            x = ui_text_small(frame, app, x, bar, name, color, left);
-        }
-
-        // 配置文件中光标所在的键路径：接在文件名之后，颜色较淡，放不下时从中间截短，余下的
-        // 宽度不超过 `MIN_TEXT` 时不显示。
-        let room = budget - used - CRUMB_GAP;
-        if let Some(path) = app.key_path().filter(|_| room > MIN_TEXT) {
-            let arrow = (
-                x + CRUMB_GAP / 2.0,
-                icon_center_y(app, bar, app.fonts.ui_small),
-            );
-            icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, left);
-            x += CRUMB_GAP;
-            let path = ellipsize(frame, &path, app.fonts.ui_small, room);
-            x = ui_text_small(frame, app, x, bar, &path, p.text_muted, left);
-        }
-
-        x += 24.0;
-    }
 
     // Vim 模式的状态（模式、未完成的按键）排在消息之前。
     if let Some(vim) = vim {
@@ -924,7 +838,6 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     app.status.motion = motion;
-    app.hits.crumbs = hits;
     app.hits.status = status_hits;
 }
 
@@ -949,7 +862,6 @@ fn draw_command_line(app: &mut App, frame: &mut Frame<'_>) {
         app.ime.cursor = caret;
     }
     // 状态栏的各项没有绘制，不可点击。
-    app.hits.crumbs = Vec::new();
     app.hits.status = Vec::new();
 }
 
@@ -995,7 +907,7 @@ fn branch_parts(text: &str) -> (&str, Vec<git::track::Count>, &str) {
 fn icon_slot(bar: Rect, right: &mut f32, ink: f32, share: f32) -> (Rect, (f32, f32)) {
     let cx = *right - ink / 2.0;
     *right -= (ink + ICON_GAP) * share;
-    let w = icons::SIDEBAR_WIDTH + 2.0 * CRUMB_PAD;
+    let w = icons::SIDEBAR_WIDTH + 2.0 * BUTTON_PAD;
     let pill = Rect::new(cx - w / 2.0, bar.y + 4.0, w, bar.h - 8.0);
     (pill, (cx, bar.y + bar.h / 2.0))
 }

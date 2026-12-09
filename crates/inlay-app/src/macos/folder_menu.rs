@@ -1,4 +1,4 @@
-//! 目录菜单：点击状态栏路径时弹出的菜单。
+//! 目录菜单：点击顶部路径导航栏路径段时弹出的菜单。
 //!
 //! 子目录显示为子菜单，在 `AppKit` 即将显示子菜单时才读取其内容（见 [`menu_needs_update`]）。
 
@@ -69,7 +69,8 @@ pub fn on_folder_menu(list: ListFolder, chosen: impl Fn(PathBuf) + Send + Sync +
     }
 }
 
-/// 在窗口的 `at`（逻辑坐标）处弹出 `dir` 的目录菜单，使打勾的那一项对准 `at`；菜单关闭后才返回。
+/// 在窗口的 `at`（逻辑坐标）处向下弹出 `dir` 的目录菜单，菜单左上角对准 `at`，当前路径所在项
+/// 显示勾选标记；菜单关闭后才返回。
 ///
 /// `current` 是当前文件，用于勾选。
 ///
@@ -83,30 +84,35 @@ pub fn popup_folder_menu(window: &Window, dir: &Path, current: &Path, at: (f64, 
     };
 
     CURRENT.set(Some(current.to_path_buf()));
-    // SAFETY: `menu` 是刚创建的有效 NSMenu，`fill` 返回的打勾项由它持有；调用方在主线程上
-    // 调用（winit 只在主线程派发事件）。
+    // SAFETY: `menu` 是刚创建的有效 NSMenu；调用方在主线程上调用（winit 只在主线程派发事件）。
+    // 传入 `None` 使菜单从 `at` 向下弹出，不覆盖顶部的路径导航栏。
     let shown = unsafe {
-        let checked = fill(&menu, dir);
-        pop_up(window, &menu, checked.as_deref(), at)
+        fill(&menu, dir);
+        pop_up(window, &menu, None, at)
     };
     CURRENT.set(None);
     shown
 }
 
-/// 把 `dir` 中的各项加进 `menu`，返回第一个打勾的项。
+/// 把 `dir` 中的各项加进 `menu`。
 ///
 /// 子目录先放一个只含占位项的子菜单，显示之前由 [`menu_needs_update`] 读取其内容。
 ///
 /// # Safety
 ///
 /// `menu` 必须指向有效的 NSMenu，并在主线程上调用。
-unsafe fn fill(menu: &AnyObject, dir: &Path) -> Option<Retained<AnyObject>> {
-    let handlers = HANDLERS.get()?;
-    let current = CURRENT.with_borrow(Clone::clone)?;
-    let delegate = app_delegate()?;
+unsafe fn fill(menu: &AnyObject, dir: &Path) {
+    let Some(handlers) = HANDLERS.get() else {
+        return;
+    };
+    let Some(current) = CURRENT.with_borrow(Clone::clone) else {
+        return;
+    };
+    let Some(delegate) = app_delegate() else {
+        return;
+    };
     let target: &AnyObject = &delegate;
     let open = Sel::register(OPEN_ACTION);
-    let mut checked = None;
 
     // SAFETY: 由调用方保证 `menu` 有效；其余都是 NSMenu、NSMenuItem 的公开 API。新建的菜单项、
     // 子菜单加进去以后由菜单持有。子菜单的委托是应用委托，其存活时间长于任何菜单（整个事件
@@ -152,12 +158,10 @@ unsafe fn fill(menu: &AnyObject, dir: &Path) -> Option<Retained<AnyObject>> {
             if item.checked {
                 // NSControlStateValueOn = 1。
                 let () = msg_send![&*entry, setState: 1isize];
-                checked.get_or_insert_with(|| entry.clone());
             }
             let () = msg_send![menu, addItem: &*entry];
         }
     }
-    checked
 }
 
 /// 创建尚未读取的子菜单：只含一个占位项，委托设为 `delegate`。

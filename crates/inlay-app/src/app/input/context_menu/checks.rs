@@ -39,6 +39,12 @@ impl App {
         if let MenuCommand::ShowTab(i) = command {
             return Some(self.editor.active == Some(i));
         }
+        if let MenuCommand::JumpToBreadcrumbSymbol(i) = command {
+            return Some(matches!(
+                target,
+                Some(MenuTarget::BreadcrumbSymbols { current, .. }) if *current == i
+            ));
+        }
         if let MenuCommand::RunSelect(i) = command {
             let current = self.run.current();
             return Some(current.is_some_and(|c| self.run.list.get(i) == Some(c)));

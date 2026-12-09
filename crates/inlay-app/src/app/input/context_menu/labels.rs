@@ -11,6 +11,25 @@ impl App {
             MenuCommand::OpenRecent(i) | MenuCommand::RemoveRecentFolder(i) => self.recent_label(i),
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
             MenuCommand::ShowTab(i) | MenuCommand::CompareWithTab(i) => self.tab_list_label(i),
+            MenuCommand::JumpToBreadcrumbSymbol(i) => {
+                let title = match self.overlays.context_menu.as_ref() {
+                    Some(ContextMenu {
+                        target: MenuTarget::BreadcrumbSymbols { items, .. },
+                        ..
+                    }) => items
+                        .get(i)
+                        .map(|s| {
+                            crate::app::status::breadcrumb::symbol_display_name(s).into_owned()
+                        })
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
+                MenuLabel {
+                    title,
+                    subtitle: None,
+                    tooltip: None,
+                }
+            }
             MenuCommand::CompareWithActive => {
                 let name = self.editor.active().map(|doc| doc.name().into_owned());
                 let name = name.unwrap_or_default();
