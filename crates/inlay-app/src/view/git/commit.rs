@@ -71,8 +71,7 @@ const COUNT_PILL: f32 = 14.0;
 
 /// 绘制提交视图，返回提交信息里光标的矩形（窗口坐标，逻辑像素），供输入法定位候选框。
 pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
-    // 提交信息框随内容长高：先按框的宽度折好行（框的宽度和高度无关，卡片和分支行同宽，卡片
-    // 收起时也仍然折），框的高度按行数定，绘制时继续使用折好的行。
+    // 提交信息框随内容长高：先按内容区宽度折好行（宽与高无关），框高按行数决定，绘制时沿用折好的行。
     app.track_history();
     app.track_stash_height();
     app.track_worktree_height();
@@ -741,8 +740,8 @@ const ACTION: f32 = 20.0;
 
 /// 行右端那一列的中心离行底色右边的距离（逻辑像素）：悬停的按钮、状态字母都以它为中心。
 ///
-/// 行底色离侧栏右边 8，加上 12 正好是 20：标题行的工具按钮、分支行的同步图标（离侧栏右边 8，
-/// 宽 24）的中心也在这里，从上到下是一列。
+/// 行底色离侧栏右边 8，加上 12 正好是 20：标题行右端的工具按钮（离侧栏右边 8，宽 24）
+/// 的中心也在这里，从上到下是一列。
 const END_CENTER: f32 = 12.0;
 /// 行右端靠右排的东西（数量徽标、储藏的时间）离行底色右边的距离（逻辑像素）：和悬停按钮的右边缘
 /// 对齐。
@@ -1132,7 +1131,7 @@ fn draw_generate_button(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
 /// 提交按钮上的文字。
 ///
 /// 合并、变基暂停时按钮用于完成当前操作；刚提交成功时短暂显示新提交的提交号；平时写明提交几个
-/// 文件，分支写在上方的分支行里。
+/// 文件，当前分支写在输入框占位提示与底部状态栏里。
 fn commit_button_text(app: &App) -> String {
     let busy = app.git.commit.busy;
     let done = app.git.commit.committed.as_ref().filter(|_| !busy);
@@ -1160,7 +1159,7 @@ fn commit_button_text(app: &App) -> String {
     }
 }
 
-/// 提交信息上方那一行勾选项的文字：「修改上次提交」，修正、压缩到历史提交时写明到哪个提交。
+/// 提交按钮下方辅助行勾选项的文字：「修改上次提交」，修正、压缩到历史提交时写明到哪个提交。
 fn amend_text(app: &App) -> String {
     match &app.git.commit.into {
         Some(into) => {

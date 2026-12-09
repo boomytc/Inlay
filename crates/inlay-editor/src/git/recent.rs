@@ -23,7 +23,12 @@ pub enum RecentScope {
     /// 所有远程分支。
     Remote,
     /// 指定的单个分支或标签引用。
-    Ref(String),
+    Ref {
+        /// 完整引用名（如 `refs/heads/main`、`refs/tags/v1`），避免同名分支与标签冲突。
+        rev: String,
+        /// 界面展示的短名称。
+        label: String,
+    },
 }
 
 impl RecentScope {
@@ -34,7 +39,7 @@ impl RecentScope {
             RecentScope::All => Some("all"),
             RecentScope::Local => Some("local"),
             RecentScope::Remote => Some("remote"),
-            RecentScope::Ref(_) => None,
+            RecentScope::Ref { .. } => None,
         }
     }
 
@@ -132,8 +137,8 @@ impl Git {
                 branch_scope: BranchScope::Remote,
                 ..LogQuery::default()
             },
-            RecentScope::Ref(name) => LogQuery {
-                branches: vec![name.clone()],
+            RecentScope::Ref { rev, .. } => LogQuery {
+                branches: vec![rev.clone()],
                 ..LogQuery::default()
             },
         };
@@ -153,7 +158,7 @@ impl Git {
                     .any(|c| c.refs.iter().any(|r| matches!(r, Ref::Remote(name) if name == u)));
                 has_head && has_remote
             }),
-            RecentScope::Local | RecentScope::Remote | RecentScope::Ref(_) => None,
+            RecentScope::Local | RecentScope::Remote | RecentScope::Ref { .. } => None,
         };
         Ok(Recent::new(commits, side_upstream, more))
     }

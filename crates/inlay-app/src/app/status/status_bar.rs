@@ -88,7 +88,7 @@ impl App {
             return self.open_branch_picker(crate::app::GitAnchor::Status);
         }
         if item == StatusItem::GitSync {
-            if self.git.branch.running.is_none() {
+            if self.git.branch.running.is_none() && !self.git.remotes.is_empty() {
                 self.git_sync();
             }
             return;

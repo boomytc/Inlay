@@ -352,13 +352,16 @@ impl App {
                         // 自动范围为空说明仓库尚无提交，隐藏这一组；处于其他筛选范围时仍保留
                         // 标题栏与空状态行，避免选了无提交的范围（如无远程分支时选「远程」）后
                         // 整个提交历史消失、无法切回。
-                        let keep =
-                            !recent.commits.is_empty() || history.scope != RecentScope::Auto;
+                        let keep = !recent.commits.is_empty() || key.scope != RecentScope::Auto;
                         history.recent = keep.then_some(recent);
                         history.version += 1;
                     }
-                    // 指定分支或标签已不存在时回退为持久化的范围模式，避免提交历史卡在失效筛选上。
-                    Err(_) if matches!(history.scope, RecentScope::Ref(_)) => {
+                    // 指定分支或标签已不存在时回退为持久化的范围模式，避免提交历史卡在失效筛选上；
+                    // 仅在本次失败的请求正是当前生效的引用筛选时回退，不误伤并发切换的新筛选。
+                    Err(_)
+                        if matches!(key.scope, RecentScope::Ref { .. })
+                            && history.scope == key.scope =>
+                    {
                         history.scope =
                             RecentScope::from_persist_key(&self.state.commit_history_scope);
                         history.asked = None;
@@ -722,5 +725,53 @@ impl App {
             let message = git.and_then(|git| git.commit_message(root, &oid, &cancel));
             let _ = sender.send(Outcome::History(HistoryOutcome::Message(message)));
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_history_error_does_not_reset_newly_selected_ref_scope() {
+        let mut app = App::for_test(Default::default(), Default::default());
+        let old_key = HistoryKey {
+            root: PathBuf::from("/tmp/repo"),
+            head: "deadbeef".into(),
+            upstream: None,
+            scope: RecentScope::Auto,
+            refs: 0,
+        };
+        let chosen = RecentScope::Ref {
+            rev: "refs/heads/feature".into(),
+            label: "feature".into(),
+        };
+        app.git.commit.history.asked = Some(old_key.clone());
+        app.git.commit.history.running = true;
+        app.git.commit.history.scope = chosen.clone();
+
+        // 之前发出的 Auto 读取失败时，不应覆盖用户并发切到的具体分支筛选。
+        app.history_arrived(HistoryOutcome::Loaded(
+            Box::new(old_key),
+            Err("transient error".into()),
+        ));
+        assert_eq!(app.git.commit.history.scope, chosen);
+
+        // 当针对该引用本身的读取失败时，则回退到持久化的全局范围模式。
+        app.state.commit_history_scope = "local".into();
+        let ref_key = HistoryKey {
+            root: PathBuf::from("/tmp/repo"),
+            head: "deadbeef".into(),
+            upstream: None,
+            scope: chosen,
+            refs: 0,
+        };
+        app.git.commit.history.asked = Some(ref_key.clone());
+        app.git.commit.history.running = true;
+        app.history_arrived(HistoryOutcome::Loaded(
+            Box::new(ref_key),
+            Err("unknown revision".into()),
+        ));
+        assert_eq!(app.git.commit.history.scope, RecentScope::Local);
     }
 }

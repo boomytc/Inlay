@@ -1,4 +1,4 @@
-//! 分支选择器：从提交视图的分支行就地展开，或者从状态栏的分支名往上展开，两处是同一个面板。
+//! 分支选择器：从状态栏的分支名往上展开，或从多仓库标题行、提交历史筛选与表单起点展开。
 //!
 //! 搜索框下面是一排拉取、推送、获取（按住 ⌥ 时拉取换成拉取并变基），其下依次是最近使用、本地分支和
 //! 可以展开的远程分支，分支名按 `/` 分层，只展开当前分支所在的目录。同一个分支只列一次：本地分支一
@@ -28,7 +28,7 @@ const SCATTERED: u32 = 1000;
 /// 分支、位置选择器从哪里展开。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitAnchor {
-    /// 提交视图的分支行或顶部锚点下方。
+    /// 提交视图的仓库分支入口或顶部锚点下方。
     Branch,
     /// 提交视图的多仓库切换条下方。
     Location,
@@ -95,8 +95,7 @@ pub const GIT_PICKER_ACTIONS_TOP: f32 = 4.0;
 /// 操作一段下方分隔线占的高度（逻辑像素）：线在正中，上下各留 2；加上各行底色上下各缩的 1，
 /// 线到两边底色的距离相等。
 pub const GIT_PICKER_ACTIONS_END: f32 = 5.0;
-/// 从状态栏展开时面板的宽度（逻辑像素）：和默认宽度的侧栏里从分支行展开时一样宽（侧栏 300
-/// 减去两边各 8 的边距）。
+/// 从状态栏展开时面板的宽度（逻辑像素）：与默认宽度的侧栏内容区同宽（侧栏 300 减去两边各 8 的边距）。
 const STATUS_PICKER_W: f32 = crate::theme::DEFAULT_PANEL_WIDTH - 16.0;
 
 /// 分支选择器的一行。
@@ -252,11 +251,15 @@ pub struct BranchList<'a> {
 
 /// 排出分支选择器的各行。
 pub fn branch_rows(list: &BranchList<'_>) -> Vec<BranchRow> {
-    branch_rows_for_base(list, None)
+    branch_rows_for_base(list, None, false)
 }
 
-/// 排列分支行，提供表单起点时默认展开包含该分支的分组和目录。
-fn branch_rows_for_base(list: &BranchList<'_>, base: Option<usize>) -> Vec<BranchRow> {
+/// 排列分支行，提供选中分支或标签时默认展开包含该项的分组和目录。
+fn branch_rows_for_base(
+    list: &BranchList<'_>,
+    base: Option<usize>,
+    open_tags: bool,
+) -> Vec<BranchRow> {
     let (branches, query) = (list.branches, list.query);
     let searching = !query.is_empty();
     let hit = branch_hit(branches, query);
@@ -335,7 +338,7 @@ fn branch_rows_for_base(list: &BranchList<'_>, base: Option<usize>) -> Vec<Branc
         .map(|(index, _)| index)
         .collect();
     if !tags.is_empty() {
-        let open = searching || list.toggled.contains(&(false, String::new()));
+        let open = searching || (open_tags != list.toggled.contains(&(false, String::new())));
         rows.push(BranchRow::Tags {
             count: tags.len(),
             open,
@@ -953,8 +956,10 @@ impl App {
             self.overlays.picker.compare_file = None;
         }
         self.overlays.picker.anchor = anchor;
-        if anchor == GitAnchor::FormBase {
+        if matches!(anchor, GitAnchor::FormBase | GitAnchor::History) {
             self.overlays.picker.form_branch_folders.clear();
+        }
+        if anchor == GitAnchor::FormBase {
             self.ime.field_preedit.clear();
         }
         self.overlays.picker.open = true;
@@ -964,7 +969,7 @@ impl App {
         self.focus = Focus::Picker;
         self.picker_refresh();
         self.relayout();
-        if anchor == GitAnchor::FormBase {
+        if matches!(anchor, GitAnchor::FormBase | GitAnchor::History) {
             self.picker_reveal();
         }
         self.reset_blink();
@@ -1054,6 +1059,36 @@ impl App {
         applied.or_else(|| rows.iter().position(|row| *row == BranchRow::All))
     }
 
+    /// 解析当前提交历史引用筛选命中的分支下标或是否为标签，供重开浮层时自动展开对应分组和目录。
+    fn history_filter_target(&self) -> (Option<usize>, bool) {
+        let RecentScope::Ref { rev, .. } = &self.git.commit.history.scope else {
+            return (None, false);
+        };
+        if let Some(name) = rev.strip_prefix("refs/heads/") {
+            let index = self
+                .git
+                .branches
+                .iter()
+                .position(|b| !b.remote && b.name == name);
+            return (index, false);
+        }
+        if let Some(name) = rev.strip_prefix("refs/remotes/") {
+            let index = self
+                .git
+                .branches
+                .iter()
+                .position(|b| b.remote && b.name == name);
+            return (index, false);
+        }
+        if let Some(tag) = rev.strip_prefix("refs/tags/") {
+            let has_tag = self.git.tags.iter().any(|t| t == tag);
+            return (None, has_tag);
+        }
+        let index = self.git.branches.iter().position(|b| b.name == *rev);
+        let has_tag = index.is_none() && self.git.tags.iter().any(|t| t == rev);
+        (index, has_tag)
+    }
+
     /// 查找当前提交历史筛选范围在 `rows` 中的下标，作为默认选中与打勾行。
     pub(crate) fn applied_history_filter_row(&self, rows: &[BranchRow]) -> Option<usize> {
         match &self.git.commit.history.scope {
@@ -1061,15 +1096,20 @@ impl App {
             RecentScope::All => rows.iter().position(|row| *row == BranchRow::All),
             RecentScope::Local => rows.iter().position(|row| *row == BranchRow::LocalAll),
             RecentScope::Remote => rows.iter().position(|row| *row == BranchRow::RemoteAll),
-            RecentScope::Ref(name) => rows
+            RecentScope::Ref { rev, .. } => rows
                 .iter()
                 .position(|row| match row {
-                    BranchRow::Branch { index, .. } => {
-                        self.git.branches.get(*index).is_some_and(|b| b.name == *name)
-                    }
-                    BranchRow::Tag(index) => {
-                        self.git.tags.get(*index).is_some_and(|tag| tag == name)
-                    }
+                    BranchRow::Branch { index, .. } => self.git.branches.get(*index).is_some_and(|b| {
+                        let kind = if b.remote { "remotes" } else { "heads" };
+                        rev.strip_prefix(&format!("refs/{kind}/"))
+                            .is_some_and(|name| name == b.name)
+                            || rev == &b.name
+                    }),
+                    BranchRow::Tag(index) => self.git.tags.get(*index).is_some_and(|tag| {
+                        rev.strip_prefix("refs/tags/")
+                            .is_some_and(|name| name == tag)
+                            || rev == tag
+                    }),
                     _ => false,
                 })
                 .or_else(|| rows.iter().position(|row| *row == BranchRow::Auto)),
@@ -1121,12 +1161,17 @@ impl App {
     fn current_branch_rows(&self) -> Vec<BranchRow> {
         let query = needle(self.overlays.picker.input.text());
         let form = self.picker_chooses_form_base();
+        let history = self.picker_filters_history();
         let list = BranchList {
             branches: &self.git.branches,
-            recent: if form { &[] } else { &self.git.recent_branches },
+            recent: if form || history {
+                &[]
+            } else {
+                &self.git.recent_branches
+            },
             query: &query,
             text: self.overlays.picker.input.text(),
-            toggled: if form {
+            toggled: if form || history {
                 &self.overlays.picker.form_branch_folders
             } else {
                 &self.git.branch_folders
@@ -1134,7 +1179,7 @@ impl App {
             tags: if form { &[] } else { &self.git.tags },
         };
         if form {
-            let mut rows = branch_rows_for_base(&list, self.form_base_index());
+            let mut rows = branch_rows_for_base(&list, self.form_base_index(), false);
             rows.retain(|r| !matches!(r, BranchRow::Create(_)));
             if !self.git.branches.iter().any(|branch| branch.current) {
                 let oid = self
@@ -1155,14 +1200,8 @@ impl App {
             }
             return rows;
         }
-        let rows = branch_rows(&list);
-        if self.picker_compares_branch() {
-            return without_recent(rows)
-                .into_iter()
-                .filter(|r| !matches!(r, BranchRow::Create(_)))
-                .collect();
-        }
-        if self.picker_filters_history() {
+        if history {
+            let (base, open_tags) = self.history_filter_target();
             let scopes: &[BranchRow] = if query.is_empty() {
                 &[
                     BranchRow::Auto,
@@ -1173,10 +1212,17 @@ impl App {
             } else {
                 &[]
             };
-            let rows = without_recent(rows)
+            let rows = without_recent(branch_rows_for_base(&list, base, open_tags))
                 .into_iter()
                 .filter(|r| !matches!(r, BranchRow::Create(_)));
             return scopes.iter().cloned().chain(rows).collect();
+        }
+        let rows = branch_rows(&list);
+        if self.picker_compares_branch() {
+            return without_recent(rows)
+                .into_iter()
+                .filter(|r| !matches!(r, BranchRow::Create(_)))
+                .collect();
         }
         if !self.picker_filters_log() {
             return rows;
@@ -1276,22 +1322,26 @@ impl App {
             }
         }
         // 提交历史的分支范围筛选：选范围行或分支/标签后更新提交历史筛选，分组、目录仍展开或收起。
+        // 传入完整引用路径（refs/heads、refs/remotes、refs/tags），避免分支与标签同名时解析歧义。
         if self.picker_filters_history() {
             let chosen = match &row {
                 Some(BranchRow::Auto) => Some(RecentScope::Auto),
                 Some(BranchRow::All) => Some(RecentScope::All),
                 Some(BranchRow::LocalAll) => Some(RecentScope::Local),
                 Some(BranchRow::RemoteAll) => Some(RecentScope::Remote),
-                Some(BranchRow::Branch { index, .. }) => self
-                    .git
-                    .branches
-                    .get(*index)
-                    .map(|b| RecentScope::Ref(b.name.clone())),
-                Some(BranchRow::Tag(index)) => self
-                    .git
-                    .tags
-                    .get(*index)
-                    .map(|tag| RecentScope::Ref(tag.clone())),
+                Some(BranchRow::Branch { index, .. }) => self.git.branches.get(*index).map(|b| {
+                    let kind = if b.remote { "remotes" } else { "heads" };
+                    RecentScope::Ref {
+                        rev: format!("refs/{kind}/{}", b.name),
+                        label: b.name.clone(),
+                    }
+                }),
+                Some(BranchRow::Tag(index)) => self.git.tags.get(*index).map(|tag| {
+                    RecentScope::Ref {
+                        rev: format!("refs/tags/{tag}"),
+                        label: tag.clone(),
+                    }
+                }),
                 _ => None,
             };
             if let Some(scope) = chosen {
@@ -1415,7 +1465,7 @@ impl App {
     fn toggle_branch_folder(&mut self, remote: bool, path: String) {
         let before = self.picker_fold_before();
         let key = (remote, path);
-        let folders = if self.picker_chooses_form_base() {
+        let folders = if self.picker_chooses_form_base() || self.picker_filters_history() {
             &mut self.overlays.picker.form_branch_folders
         } else {
             &mut self.git.branch_folders

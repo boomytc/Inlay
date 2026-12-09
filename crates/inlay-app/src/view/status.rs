@@ -1061,7 +1061,7 @@ fn draw_other_terminal_toggle(
     }
 }
 
-/// 绘制状态栏上分支旁的一键同步按钮：有远程或正在同步时显示，点击执行同步、发布或获取；
+/// 绘制状态栏上分支旁的一键同步按钮：仓库配置了远程时显示，点击执行同步、发布或获取；
 /// 有领先/落后/未发布时强调色高亮，运行中旋转，成功后短暂显示对勾。
 fn draw_git_sync_button(
     app: &App,
@@ -1072,9 +1072,8 @@ fn draw_git_sync_button(
     hits: &mut Vec<(Rect, StatusItem)>,
 ) {
     use crate::app::SyncState;
-    let active = app.git.branch.running.is_some() || app.git.branch.finished.is_some();
     let state = app.git_sync_state();
-    if app.git.status.is_none() || (!active && state == SyncState::NoRemote) {
+    if app.git.status.is_none() || state == SyncState::NoRemote {
         return;
     }
     let p = &*app.palette;

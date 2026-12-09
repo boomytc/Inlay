@@ -164,7 +164,7 @@ fn history_scope_label(app: &App) -> Cow<'_, str> {
         RecentScope::All => Cow::Borrowed(t!("git-history-scope-all")),
         RecentScope::Local => Cow::Borrowed(t!("git-history-scope-local")),
         RecentScope::Remote => Cow::Borrowed(t!("git-history-scope-remote")),
-        RecentScope::Ref(name) => Cow::Borrowed(name.as_str()),
+        RecentScope::Ref { label, .. } => Cow::Borrowed(label.as_str()),
     }
 }
 
@@ -216,8 +216,8 @@ fn draw_history_tools(
     let all_icons_w = ALL_ICONS.len() as f32 * ACTION + (ALL_ICONS.len() - 1) as f32 * HISTORY_TOOL_GAP;
 
     let raw_label = history_scope_label(app);
-    let max_label_w = SCOPE_TEXT_MAX
-        .min(avail - HISTORY_TOOL_GAP - all_icons_w - SCOPE_TEXT_X - SCOPE_TEXT_PAD);
+    let scope_room = avail - HISTORY_TOOL_GAP - all_icons_w;
+    let max_label_w = SCOPE_TEXT_MAX.min((scope_room - SCOPE_TEXT_X - SCOPE_TEXT_PAD).floor());
     let (show_scope_text, shown_label, scope_full_w, icons): (
         bool,
         Cow<'_, str>,
@@ -227,8 +227,12 @@ fn draw_history_tools(
         let shown = fit(frame, &raw_label, size, max_label_w, false);
         let label_w = frame.measure(Font::ui(size), &shown);
         let full_w = (SCOPE_TEXT_X + label_w + SCOPE_TEXT_PAD).ceil();
-        (true, shown, full_w, ALL_ICONS.to_vec())
-    } else if avail >= ACTION + HISTORY_TOOL_GAP + all_icons_w {
+        if full_w <= scope_room {
+            (true, shown, full_w, ALL_ICONS.to_vec())
+        } else {
+            (false, Cow::Borrowed(""), ACTION, ALL_ICONS.to_vec())
+        }
+    } else if scope_room >= ACTION {
         (false, Cow::Borrowed(""), ACTION, ALL_ICONS.to_vec())
     } else {
         // 降级顺序保留核心项：优先保留 Pull、Push、Fetch、LocateHead、Refresh。

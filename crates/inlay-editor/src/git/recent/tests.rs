@@ -129,11 +129,48 @@ fn recent_reads_the_branch_and_its_upstream_with_a_graph() {
     assert!(remote.sides.iter().all(|s| *s == Side::Both));
 
     let single = git
-        .recent(&root, &RecentScope::Ref("side".into()), Some("origin/main"))
+        .recent(
+            &root,
+            &RecentScope::Ref {
+                rev: "refs/heads/side".into(),
+                label: "side".into(),
+            },
+            Some("origin/main"),
+        )
         .unwrap();
     assert!(single.commits.iter().any(|c| c.subject == "side-only"));
     assert!(!single.commits.iter().any(|c| c.subject == "theirs"));
     assert!(single.sides.iter().all(|s| *s == Side::Both));
+
+    // 同名本地分支与标签指向不同提交时，通过完整引用路径精确区分而不产生 Git 歧义。
+    sh(&["tag", "v1.0", "HEAD~1"]);
+    sh(&["switch", "-q", "-c", "v1.0"]);
+    sh(&["commit", "-q", "--allow-empty", "-m", "branch-v1"]);
+    sh(&["switch", "-q", "main"]);
+    let by_branch = git
+        .recent(
+            &root,
+            &RecentScope::Ref {
+                rev: "refs/heads/v1.0".into(),
+                label: "v1.0".into(),
+            },
+            Some("origin/main"),
+        )
+        .unwrap();
+    assert!(by_branch.commits.iter().any(|c| c.subject == "branch-v1"));
+    let by_tag = git
+        .recent(
+            &root,
+            &RecentScope::Ref {
+                rev: "refs/tags/v1.0".into(),
+                label: "v1.0".into(),
+            },
+            Some("origin/main"),
+        )
+        .unwrap();
+    assert!(!by_tag.commits.iter().any(|c| c.subject == "branch-v1"));
+    assert!(!by_tag.commits.iter().any(|c| c.subject == "local"));
+    assert!(by_tag.commits.iter().any(|c| c.subject == "two"));
 
     let _ = remove_repo(&dir);
 }
@@ -149,6 +186,13 @@ fn recent_scope_persist_keys_round_trip_and_skip_specific_refs() {
         let key = scope.persist_key().unwrap();
         assert_eq!(RecentScope::from_persist_key(key), scope);
     }
-    assert_eq!(RecentScope::Ref("feature/x".into()).persist_key(), None);
+    assert_eq!(
+        RecentScope::Ref {
+            rev: "refs/heads/feature/x".into(),
+            label: "feature/x".into(),
+        }
+        .persist_key(),
+        None
+    );
     assert_eq!(RecentScope::from_persist_key("unknown"), RecentScope::Auto);
 }

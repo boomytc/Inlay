@@ -371,7 +371,7 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
                 RecentScope::All => t!("menu-log-all-branches"),
                 RecentScope::Local => t!("git-log-local-branches"),
                 RecentScope::Remote => t!("git-log-remote-branches"),
-                RecentScope::Ref(name) => name.as_str(),
+                RecentScope::Ref { label, .. } => label.as_str(),
             };
             Some((
                 commit_hit(target)?,
@@ -391,19 +391,23 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
                 op @ (HistoryTarget::Fetch | HistoryTarget::Pull | HistoryTarget::Push),
             ),
         ) => {
-            let tip = if let Some(task) = app.git.branch.running.as_deref() {
-                t!("workspace-status-branch-running", task = task)
+            let part = match op {
+                HistoryTarget::Fetch => crate::app::PickerPart::Fetch,
+                HistoryTarget::Pull => crate::app::PickerPart::Pull,
+                _ => crate::app::PickerPart::Push,
+            };
+            let command = app.picker_action_command(part);
+            let label = app.menu_label(command);
+            let detail = if let Some(task) = app.git.branch.running.as_deref() {
+                Some(t!("workspace-status-branch-running", task = task))
             } else if app.git.remotes.is_empty() {
-                t!("git-push-no-remote").to_owned()
+                Some(t!("git-push-no-remote").to_owned())
             } else {
-                let part = match op {
-                    HistoryTarget::Fetch => crate::app::PickerPart::Fetch,
-                    HistoryTarget::Pull => crate::app::PickerPart::Pull,
-                    _ => crate::app::PickerPart::Push,
-                };
-                let command = app.picker_action_command(part);
-                let label = app.menu_label(command);
-                label.subtitle.unwrap_or(label.title)
+                label.subtitle
+            };
+            let tip = match detail {
+                Some(detail) => format!("{}\n{detail}", label.title),
+                None => label.title,
             };
             Some((commit_hit(target)?, tip))
         }

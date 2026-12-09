@@ -715,6 +715,10 @@ fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
         .as_ref()
         .map(|(_, text, _)| text.clone())
         .unwrap();
+    assert!(
+        pull_tip.starts_with("拉取并变基\n"),
+        "pull tip missing action title: {pull_tip}"
+    );
     assert!(pull_tip.contains("2"), "pull tip missing count: {pull_tip}");
     assert!(
         pull_tip.contains("origin/main"),
@@ -723,7 +727,7 @@ fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
     assert!(pull_tip.contains("变基"), "pull tip missing rebase: {pull_tip}");
     app.pointer.modifiers = ModifiersState::empty();
 
-    // 游离 HEAD 时推送不可用，悬停真实提示明确说明分离 HEAD 无法推送而非设置上游。
+    // 游离 HEAD 时推送不可用，悬停真实提示包含操作名与分离 HEAD 原因。
     git_in(&root, &["checkout", "-q", "--detach", "HEAD"]);
     app.git_refresh();
     app.git.remotes = vec!["origin".into()];
@@ -748,7 +752,188 @@ fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
         .as_ref()
         .map(|(_, text, _)| text.clone())
         .unwrap();
-    assert_eq!(push_tip, "分离 HEAD 状态无法推送");
+    assert_eq!(push_tip, "推送\n分离 HEAD 状态无法推送");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 同名本地分支与标签通过完整引用路径精确区分，重开提交历史筛选浮层时自动展开对应分组/目录并选中当前项；
+/// 窄侧栏遍历各种小数宽度时筛选按钮始终保留、不因向上取整溢出而消失；无远程仓库运行时也不在状态栏误显示同步按钮。
+#[test]
+fn history_scope_disambiguates_refs_reopens_nested_groups_and_survives_narrow_widths() {
+    use crate::app::git::branch::picker::BranchRow;
+    use inlay_editor::git::recent::RecentScope;
+
+    let Some((mut app, root)) = commit_history_app("git-commit-history-disambiguate", false) else {
+        return;
+    };
+    app.config.git_commit_history = Some(true);
+    // 创建与已有标签 `v0.1` 同名的本地分支并多提交一次，以及嵌套目录下的本地分支 `feature/auth`。
+    git_in(&root, &["switch", "-q", "-c", "v0.1"]);
+    git_in(
+        &root,
+        &["commit", "-q", "--allow-empty", "-m", "Branch v0.1 tip"],
+    );
+    git_in(&root, &["switch", "-q", "-c", "feature/auth"]);
+    git_in(
+        &root,
+        &["commit", "-q", "--allow-empty", "-m", "Feature auth tip"],
+    );
+    git_in(&root, &["switch", "-q", "main"]);
+    app.git_refresh();
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    paint(&mut app);
+
+    // 1. 选中标签 `v0.1`：写入完整引用 `refs/tags/v0.1`，提交列表不包含同名本地分支的新提交。
+    app.press_commit(CommitTarget::History(HistoryTarget::Scope));
+    let tags_header = app
+        .overlays
+        .picker
+        .branch_rows
+        .as_ref()
+        .unwrap()
+        .iter()
+        .position(|r| matches!(r, BranchRow::Tags { .. }))
+        .unwrap();
+    app.overlays.picker.selected = tags_header;
+    app.branch_picker_accept();
+    let tag_row = app
+        .overlays
+        .picker
+        .branch_rows
+        .as_ref()
+        .unwrap()
+        .iter()
+        .position(|r| matches!(r, BranchRow::Tag(i) if app.git.tags.get(*i).map(String::as_str) == Some("v0.1")))
+        .unwrap();
+    app.overlays.picker.selected = tag_row;
+    app.branch_picker_accept();
+    paint(&mut app);
+    paint(&mut app);
+    assert_eq!(
+        app.git.commit.history.scope,
+        RecentScope::Ref {
+            rev: "refs/tags/v0.1".into(),
+            label: "v0.1".into(),
+        }
+    );
+    assert!(
+        !app.git
+            .commit
+            .history
+            .recent
+            .as_ref()
+            .unwrap()
+            .commits
+            .iter()
+            .any(|c| c.subject == "Branch v0.1 tip")
+    );
+
+    // 重开提交历史筛选浮层：自动展开标签分组，默认选中且仅在标签行打勾，不误选同名本地分支或回退自动。
+    app.press_commit(CommitTarget::History(HistoryTarget::Scope));
+    let rows = app.overlays.picker.branch_rows.as_ref().unwrap();
+    let selected = &rows[app.overlays.picker.selected];
+    assert!(
+        matches!(selected, BranchRow::Tag(i) if app.git.tags.get(*i).map(String::as_str) == Some("v0.1")),
+        "expected tag v0.1 selected on reopen, got {selected:?}"
+    );
+    // 改选同名本地分支 `v0.1`：应切到 `refs/heads/v0.1` 并看到 `Branch v0.1 tip`。
+    let branch_v01 = rows
+        .iter()
+        .position(|r| {
+            matches!(r, BranchRow::Branch { index, .. }
+                if app.git.branches.get(*index).is_some_and(|b| !b.remote && b.name == "v0.1"))
+        })
+        .unwrap();
+    app.overlays.picker.selected = branch_v01;
+    app.branch_picker_accept();
+    paint(&mut app);
+    paint(&mut app);
+    assert_eq!(
+        app.git.commit.history.scope,
+        RecentScope::Ref {
+            rev: "refs/heads/v0.1".into(),
+            label: "v0.1".into(),
+        }
+    );
+    assert!(
+        app.git
+            .commit
+            .history
+            .recent
+            .as_ref()
+            .unwrap()
+            .commits
+            .iter()
+            .any(|c| c.subject == "Branch v0.1 tip")
+    );
+
+    // 2. 选中嵌套目录下的分支 `feature/auth` 后重开浮层：自动展开 `feature` 目录并选中该分支。
+    app.set_history_scope(RecentScope::Ref {
+        rev: "refs/heads/feature/auth".into(),
+        label: "feature/auth".into(),
+    });
+    paint(&mut app);
+    paint(&mut app);
+    app.press_commit(CommitTarget::History(HistoryTarget::Scope));
+    let rows = app.overlays.picker.branch_rows.as_ref().unwrap();
+    let selected = &rows[app.overlays.picker.selected];
+    assert!(
+        matches!(selected, BranchRow::Branch { index, .. }
+            if app.git.branches.get(*index).is_some_and(|b| !b.remote && b.name == "feature/auth")),
+        "expected nested branch feature/auth selected on reopen, got {selected:?}"
+    );
+    app.close_picker();
+
+    // 3. 窄侧栏连续宽度（含小数）扫描：筛选按钮始终存在且不与右侧图标按钮重叠。
+    for step in 0..=400 {
+        let width = 180.0 + step as f32 * 0.35;
+        app.layout.sidebar.w = width;
+        paint(&mut app);
+        let scope = app
+            .hits
+            .commit
+            .iter()
+            .find(|(_, t)| *t == CommitTarget::History(HistoryTarget::Scope))
+            .map(|(r, _)| *r);
+        assert!(
+            scope.is_some(),
+            "scope button vanished at sidebar width {width}"
+        );
+        let scope = scope.unwrap();
+        for tool in [
+            HistoryTarget::LocateHead,
+            HistoryTarget::Fetch,
+            HistoryTarget::Pull,
+            HistoryTarget::Push,
+            HistoryTarget::Refresh,
+        ] {
+            if let Some((rect, _)) = app
+                .hits
+                .commit
+                .iter()
+                .find(|(_, t)| *t == CommitTarget::History(tool))
+            {
+                assert!(
+                    scope.right() <= rect.x + 0.5,
+                    "scope button overlaps {tool:?} at sidebar width {width}: {scope:?} vs {rect:?}"
+                );
+            }
+        }
+    }
+
+    // 4. 无远程仓库即便有本地分支操作正在进行或刚完成，状态栏也不应误显示同步按钮。
+    app.git.remotes.clear();
+    app.git.branch.running = Some("切换分支".into());
+    paint(&mut app);
+    assert!(
+        !app.hits
+            .status
+            .iter()
+            .any(|(_, item)| *item == crate::app::StatusItem::GitSync)
+    );
+    app.git.branch.running = None;
 
     let _ = std::fs::remove_dir_all(&root);
 }
