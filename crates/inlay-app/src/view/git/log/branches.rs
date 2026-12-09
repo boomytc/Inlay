@@ -212,7 +212,7 @@ fn draw_branch_row(
         }
     };
     match row {
-        BranchRow::All | BranchRow::LocalAll | BranchRow::RemoteAll => {
+        BranchRow::Auto | BranchRow::All | BranchRow::LocalAll | BranchRow::RemoteAll => {
             plain(frame, 0);
             let text = arrow_x(x, 0) + 10.0;
             let title = match row {

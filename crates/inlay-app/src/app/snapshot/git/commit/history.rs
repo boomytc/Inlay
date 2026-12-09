@@ -198,14 +198,22 @@ fn history_lists_the_branch_and_its_upstream_below_the_changes() {
     paint(&mut app);
     assert_eq!(app.history_card(i), Some(&CardState::Failed));
 
-    // 悬停标题时右端是「在日志中显示」。
-    let title = CommitTarget::History(HistoryTarget::Title);
-    let (head, _) = *(app.hits.commit.iter()).find(|(_, t)| *t == title).unwrap();
-    app.on_mouse_move(head.x + 20.0, head.y + head.h / 2.0);
-    paint(&mut app);
-    let log = CommitTarget::History(HistoryTarget::Log);
-    assert!((app.hits.commit.iter()).any(|(_, t)| *t == log));
-    app.press_commit(log);
+    // 提交历史标题行常驻筛选、定位 HEAD、获取、拉取、推送与刷新按钮；完整日志仍可从顶部按钮打开。
+    for tool in [
+        HistoryTarget::Scope,
+        HistoryTarget::LocateHead,
+        HistoryTarget::Fetch,
+        HistoryTarget::Pull,
+        HistoryTarget::Push,
+        HistoryTarget::Refresh,
+    ] {
+        let hit = CommitTarget::History(tool);
+        assert!(
+            (app.hits.commit.iter()).any(|(_, t)| *t == hit),
+            "missing history toolbar button {tool:?}"
+        );
+    }
+    app.press_commit(CommitTarget::Log);
     assert!(app.editor.active().unwrap().log.is_some());
     app.run_action(Action::ShowCommit);
     paint(&mut app);
@@ -502,6 +510,245 @@ fn short_history_drag_does_not_jump_upward() {
     app.on_mouse_up(MouseButton::Left);
     paint(&mut app);
     assert!((app.history_rows_area().unwrap().h - (crate::app::COMMIT_ROW + 12.0)).abs() < 0.5);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 提交历史标题行的分支范围筛选、持久化与定位 HEAD，以及顶部树形/列表切换。
+#[test]
+fn history_scope_filter_persists_and_locate_head_scrolls_to_head() {
+    use inlay_editor::git::recent::RecentScope;
+
+    let Some((mut app, root)) = commit_history_app("git-commit-history-scope", false) else {
+        return;
+    };
+    app.config.git_commit_history = Some(true);
+    // 另建一个分支提交，与 main 区分。
+    git_in(&root, &["switch", "-q", "-c", "feature"]);
+    git_in(&root, &["commit", "-q", "--allow-empty", "-m", "Feature tip"]);
+    git_in(&root, &["switch", "-q", "main"]);
+    for n in 1..=12 {
+        git_in(
+            &root,
+            &["commit", "-q", "--allow-empty", "-m", &format!("Main {n}")],
+        );
+    }
+    app.git_refresh();
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    paint(&mut app);
+
+    // 默认自动范围只包含当前分支（main），不含未合并的 feature 分支提交。
+    assert_eq!(app.git.commit.history.scope, RecentScope::Auto);
+    assert!(
+        !app.git
+            .commit
+            .history
+            .recent
+            .as_ref()
+            .unwrap()
+            .commits
+            .iter()
+            .any(|c| c.subject == "Feature tip")
+    );
+
+    // 点击范围按钮展开筛选浮层，选中「全部分支」后可见 feature 提交且写入持久化状态。
+    app.press_commit(CommitTarget::History(HistoryTarget::Scope));
+    assert!(app.picker_filters_history());
+    let all_row = app
+        .overlays
+        .picker
+        .branch_rows
+        .as_ref()
+        .unwrap()
+        .iter()
+        .position(|r| *r == crate::app::git::branch::picker::BranchRow::All)
+        .unwrap();
+    app.overlays.picker.selected = all_row;
+    app.branch_picker_accept();
+    paint(&mut app);
+    paint(&mut app);
+    assert_eq!(app.git.commit.history.scope, RecentScope::All);
+    assert_eq!(app.state.commit_history_scope, "all");
+    assert!(
+        app.git
+            .commit
+            .history
+            .recent
+            .as_ref()
+            .unwrap()
+            .commits
+            .iter()
+            .any(|c| c.subject == "Feature tip")
+    );
+
+    // 向下滚动历史后点击「定位 HEAD」应滚回 HEAD 所在行。
+    app.git.commit.history.scroll = app.history_max_scroll();
+    assert!(app.git.commit.history.scroll > 0.0);
+    app.press_commit(CommitTarget::History(HistoryTarget::LocateHead));
+    let expected = (app.history_head_index().unwrap() as f32 * crate::app::COMMIT_ROW)
+        .min(app.history_max_scroll());
+    assert!((app.git.commit.history.scroll - expected).abs() < 0.5);
+
+    // 顶部「树形/列表切换」按钮即时切换视图模式。
+    let before_flat = app.git.commit.flat();
+    app.press_commit(CommitTarget::ToggleLayout);
+    assert_eq!(app.git.commit.flat(), !before_flat);
+
+    // 恢复持久化范围时能够还原「all」。
+    app.git.commit.history.scope = RecentScope::Auto;
+    app.restore_commit_history_scope();
+    assert_eq!(app.git.commit.history.scope, RecentScope::All);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 空筛选结果（如无远程分支时选「远程」）仍保留提交历史标题栏与筛选入口，且收起时切换范围会自动展开；
+/// 同时校验拉取（含 ⌥ 变基）、游离 HEAD 推送及筛选按钮的悬停提示与去重。
+#[test]
+fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
+    use inlay_editor::git::recent::RecentScope;
+    use winit::keyboard::ModifiersState;
+
+    let Some((mut app, root)) = git_app("git-commit-history-edge", false) else {
+        return;
+    };
+    app.config.git_commit_history = Some(true);
+    // 准备超过一屏数量的本地分支并写入最近分支，确认历史筛选浮层不重复列出「最近」分组。
+    for n in 1..=18 {
+        git_in(&root, &["branch", "-q", &format!("topic-{n:02}")]);
+    }
+    app.git.recent_branches = vec!["topic-01".into(), "topic-02".into()];
+    app.git_refresh();
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    paint(&mut app);
+
+    // 打开提交历史筛选浮层：顶部包含 Auto/All/Local/Remote，不含重复的 Recent 分组。
+    app.press_commit(CommitTarget::History(HistoryTarget::Scope));
+    assert!(app.picker_filters_history());
+    let rows = app.overlays.picker.branch_rows.as_ref().unwrap();
+    assert!(!rows.iter().any(|r| matches!(
+        r,
+        crate::app::git::branch::picker::BranchRow::Locals { recent: true, .. }
+    )));
+    let remote_row = rows
+        .iter()
+        .position(|r| *r == crate::app::git::branch::picker::BranchRow::RemoteAll)
+        .unwrap();
+    app.close_picker();
+
+    // 先收起提交历史，再切换为「远程」（本地仓库尚无远程分支）：应自动展开并保留标题栏与空状态行。
+    app.press_commit(CommitTarget::History(HistoryTarget::Title));
+    assert!(!app.git.commit.history.drawer.open);
+    app.press_commit(CommitTarget::History(HistoryTarget::Scope));
+    app.overlays.picker.selected = remote_row;
+    app.branch_picker_accept();
+    paint(&mut app);
+    paint(&mut app);
+    assert!(app.git.commit.history.drawer.open);
+    assert_eq!(app.git.commit.history.scope, RecentScope::Remote);
+    assert!(app.commit_parts().history.is_some());
+    assert_eq!(app.history_lines(), vec![crate::app::HistoryLine::Empty]);
+    assert!(
+        app.hits
+            .commit
+            .iter()
+            .any(|(_, t)| *t == CommitTarget::History(HistoryTarget::Scope))
+    );
+
+    // 切回「自动」后恢复正常提交列表。
+    app.set_history_scope(RecentScope::Auto);
+    paint(&mut app);
+    paint(&mut app);
+    assert!(
+        matches!(app.history_lines().first(), Some(crate::app::HistoryLine::Commit(0)))
+    );
+
+    // 筛选按钮的悬停提示通过真实绘制链路展示，包含当前范围名称（窄侧栏仅留图标时也能看清当前筛选）。
+    let scope_rect = app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, t)| *t == CommitTarget::History(HistoryTarget::Scope))
+        .unwrap()
+        .0;
+    app.on_mouse_move(scope_rect.x + 4.0, scope_rect.y + 4.0);
+    app.overlays.tooltip.since =
+        Some(std::time::Instant::now() - crate::theme::TOOLTIP_DELAY - std::time::Duration::from_secs(1));
+    paint(&mut app);
+    let scope_tip = app
+        .overlays
+        .tooltip
+        .last
+        .borrow()
+        .as_ref()
+        .map(|(_, text, _)| text.clone())
+        .unwrap();
+    assert!(scope_tip.contains("自动"), "scope tip missing active scope: {scope_tip}");
+
+    // 模拟当前分支落后上游 2 个提交：按住 ⌥ 时悬停「拉取」按钮的真实提示包含提交数、上游名与变基说明。
+    app.git.remotes = vec!["origin".into()];
+    if let Some(branch) = app.git.branches.iter_mut().find(|b| b.current) {
+        branch.upstream = Some("origin/main".into());
+    }
+    if let Some(status) = app.git.status.as_mut() {
+        status.behind = 2;
+    }
+    app.pointer.modifiers = ModifiersState::ALT;
+    let pull_rect = app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, t)| *t == CommitTarget::History(HistoryTarget::Pull))
+        .unwrap()
+        .0;
+    app.on_mouse_move(pull_rect.x + 4.0, pull_rect.y + 4.0);
+    app.overlays.tooltip.since =
+        Some(std::time::Instant::now() - crate::theme::TOOLTIP_DELAY - std::time::Duration::from_secs(1));
+    paint(&mut app);
+    let pull_tip = app
+        .overlays
+        .tooltip
+        .last
+        .borrow()
+        .as_ref()
+        .map(|(_, text, _)| text.clone())
+        .unwrap();
+    assert!(pull_tip.contains("2"), "pull tip missing count: {pull_tip}");
+    assert!(
+        pull_tip.contains("origin/main"),
+        "pull tip missing upstream: {pull_tip}"
+    );
+    assert!(pull_tip.contains("变基"), "pull tip missing rebase: {pull_tip}");
+    app.pointer.modifiers = ModifiersState::empty();
+
+    // 游离 HEAD 时推送不可用，悬停真实提示明确说明分离 HEAD 无法推送而非设置上游。
+    git_in(&root, &["checkout", "-q", "--detach", "HEAD"]);
+    app.git_refresh();
+    app.git.remotes = vec!["origin".into()];
+    paint(&mut app);
+    assert!(!app.picker_action_enabled(crate::app::PickerPart::Push));
+    let push_rect = app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, t)| *t == CommitTarget::History(HistoryTarget::Push))
+        .unwrap()
+        .0;
+    app.on_mouse_move(push_rect.x + 4.0, push_rect.y + 4.0);
+    app.overlays.tooltip.since =
+        Some(std::time::Instant::now() - crate::theme::TOOLTIP_DELAY - std::time::Duration::from_secs(1));
+    paint(&mut app);
+    let push_tip = app
+        .overlays
+        .tooltip
+        .last
+        .borrow()
+        .as_ref()
+        .map(|(_, text, _)| text.clone())
+        .unwrap();
+    assert_eq!(push_tip, "分离 HEAD 状态无法推送");
 
     let _ = std::fs::remove_dir_all(&root);
 }

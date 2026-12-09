@@ -1,4 +1,4 @@
-//! 侧栏的提交视图：标题行与工具按钮、Git 上下文（位置、分支和同步）、说明条（合并、变基暂停时）、
+//! 侧栏的提交视图：标题行与工具按钮、多仓库按需切换条、说明条（合并、变基暂停时）、
 //! 置顶的提交区（多行提交信息、右上角 AI 生成图标、全宽「✓ 提交 | ⌄」拆分按钮及按需显示的辅助行）、
 //! 分组并按目录排成树的改动列表、提交历史、工作树、储藏，以及底部的上一次提交（未推送时可撤销）。
 //!
@@ -59,8 +59,6 @@ const CONTEXT_PICK_TAIL: f32 = 18.0;
 /// Git 上下文按钮里，图标中心和文字左边离按钮左边的距离（逻辑像素）：
 /// 图标 12 宽，左右各留 6，左边缘与上方工作区标题对齐。
 const LOCATION_LEAD: (f32, f32) = (12.0, 24.0);
-/// 同步控件里提交数左边的留白（逻辑像素）。
-const SYNC_TEXT_LEFT: f32 = 8.0;
 /// 「修改上次提交」的勾选框中心离那一段左边的距离（逻辑像素）：边长 12 的勾选框左边留 1。
 const AMEND_CHECK: f32 = 7.0;
 /// 「修改上次提交」的文字离该区域左边的距离（逻辑像素）：勾选框右边再隔 8，与设置里勾选项中
@@ -79,7 +77,7 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
     app.track_stash_height();
     app.track_worktree_height();
     app.sections_tracked();
-    let row = app.commit_parts().branch;
+    let row = app.commit_parts().inner;
     let width = message_area(app, Rect::new(row.x, 0.0, row.w, 0.0)).w;
     let focused = app.focus == Focus::CommitMessage;
     let mut field = std::mem::take(&mut app.git.commit.message);
@@ -145,9 +143,7 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
         scroll,
         content,
     );
-    let widths = context_widths(app, frame, parts.branch);
-    let widths = app.track_context_row(widths);
-    draw_context(app, frame, &parts, widths, &mut hits);
+    draw_context(app, frame, &parts, &mut hits);
     draw_banner(app, frame, &parts, &mut hits);
     draw_history(app, frame, &parts, &mut hits);
     // 提交历史一组的滚动条贴在组内各行的右边，放得下时没有。
@@ -188,7 +184,7 @@ const STASH_APPLY_PAD: f32 = 6.0;
 /// 关系（已同步、领先、落后、还没发布），有上游时再一行淡色写上游的名字（很长时截短，不和关系
 /// 挤在一行里折断）；有事可做时最下面是一个强调色的按钮（推送、拉取、同步或发布），只写动作。
 ///
-/// 正在获取、拉取、推送时按钮灰掉，进度在分支行右端的同步控件上。
+/// 正在获取、拉取、推送时按钮灰掉，进度在状态栏的同步按钮上。
 fn draw_empty(
     app: &App,
     frame: &mut Frame<'_>,
@@ -931,7 +927,7 @@ fn draw_card(
     let area = message_area(app, parts.message_settled);
     let total_lines = wrap.lines();
     let mut field = std::mem::take(&mut app.git.commit.message);
-    // 占位文字只写快捷键：分支就在上面一行，长分支名写进来会被截掉。
+    // 占位文字带上当前分支名；过长时截断分支名，游离 HEAD 或宽度不足时回退为简短版。
     let key = if cfg!(target_os = "macos") {
         "⌘↩"
     } else {
@@ -945,6 +941,29 @@ fn draw_card(
         ""
     } else if app.git.commit.amend {
         t!("git-commit-message-amend-placeholder")
+    } else if let Some(branch) = app
+        .git
+        .status
+        .as_ref()
+        .and_then(|s| match s.head.as_ref()? {
+            Head::Branch(name) => Some(name.as_str()),
+            Head::Detached(_) => None,
+        })
+    {
+        let base = t!("git-commit-message-placeholder-branch", key = key, branch = "");
+        let base_w = frame.measure(Font::ui(app.fonts.ui), &base);
+        let branch_room = area.w - base_w;
+        if branch_room >= 24.0 {
+            let shown = fit(frame, branch, app.fonts.ui, branch_room, false);
+            generated_placeholder = t!(
+                "git-commit-message-placeholder-branch",
+                key = key,
+                branch = shown.as_ref()
+            );
+        } else {
+            generated_placeholder = t!("git-commit-message-placeholder", key = key);
+        }
+        &generated_placeholder
     } else {
         generated_placeholder = t!("git-commit-message-placeholder", key = key);
         &generated_placeholder

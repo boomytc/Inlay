@@ -8,7 +8,46 @@ use std::path::Path;
 
 use inlay_core::graph::{Graph, GraphRow};
 
-use super::{Commit, Git, LogQuery, Ref};
+use super::{BranchScope, Commit, Git, LogQuery, Ref};
+
+/// 提交历史读取的引用范围。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RecentScope {
+    /// 自动：当前分支（`HEAD`）与它的上游分支（如果有）。
+    #[default]
+    Auto,
+    /// 所有分支、远程分支与标签（不含储藏）。
+    All,
+    /// 所有本地分支。
+    Local,
+    /// 所有远程分支。
+    Remote,
+    /// 指定的单个分支或标签引用。
+    Ref(String),
+}
+
+impl RecentScope {
+    /// 返回跨仓库持久化时使用的键；具体分支名不跨仓库持久化，返回 `None`。
+    pub fn persist_key(&self) -> Option<&'static str> {
+        match self {
+            RecentScope::Auto => Some(""),
+            RecentScope::All => Some("all"),
+            RecentScope::Local => Some("local"),
+            RecentScope::Remote => Some("remote"),
+            RecentScope::Ref(_) => None,
+        }
+    }
+
+    /// 由持久化键恢复引用范围；未知键回退为自动。
+    pub fn from_persist_key(key: &str) -> Self {
+        match key {
+            "all" => RecentScope::All,
+            "local" => RecentScope::Local,
+            "remote" => RecentScope::Remote,
+            _ => RecentScope::Auto,
+        }
+    }
+}
 
 /// 提交历史最多读取的提交数（个）。
 ///
@@ -60,24 +99,63 @@ impl Recent {
 }
 
 impl Git {
-    /// 读取 `HEAD` 与上游 `upstream`（`origin/main`；没有上游时为 `None`）最近的
-    /// [`RECENT_COMMITS`] 个提交。应在后台线程调用。
+    /// 按 `scope` 读取最近的 [`RECENT_COMMITS`] 个提交；`upstream` 是当前分支的上游（`origin/main`；
+    /// 没有上游时为 `None`），用于自动范围查询与标注尚未推送/拉取的提交。应在后台线程调用。
     ///
     /// # Errors
     ///
-    /// `git` 无法启动、报错（还没有提交、上游不存在）或超时时返回原因。
-    pub fn recent(&self, root: &Path, upstream: Option<&str>) -> Result<Recent, String> {
-        let mut branches = vec!["HEAD".to_owned()];
-        branches.extend(upstream.map(str::to_owned));
-        let query = LogQuery {
-            branches,
-            ..LogQuery::default()
+    /// `git` 无法启动、报错（还没有提交、上游或引用不存在）或超时时返回原因。
+    pub fn recent(
+        &self,
+        root: &Path,
+        scope: &RecentScope,
+        upstream: Option<&str>,
+    ) -> Result<Recent, String> {
+        let query = match scope {
+            RecentScope::Auto => {
+                let mut branches = vec!["HEAD".to_owned()];
+                branches.extend(upstream.map(str::to_owned));
+                LogQuery {
+                    branches,
+                    ..LogQuery::default()
+                }
+            }
+            RecentScope::All => LogQuery {
+                branch_scope: BranchScope::All,
+                ..LogQuery::default()
+            },
+            RecentScope::Local => LogQuery {
+                branch_scope: BranchScope::Local,
+                ..LogQuery::default()
+            },
+            RecentScope::Remote => LogQuery {
+                branch_scope: BranchScope::Remote,
+                ..LogQuery::default()
+            },
+            RecentScope::Ref(name) => LogQuery {
+                branches: vec![name.clone()],
+                ..LogQuery::default()
+            },
         };
         // 多读一个，据此判断是否还有更早的提交。
         let mut commits = self.log_stream(root, &query)?.next(RECENT_COMMITS + 1)?;
         let more = commits.len() > RECENT_COMMITS;
         commits.truncate(RECENT_COMMITS);
-        Ok(Recent::new(commits, upstream, more))
+        // 仅在包含当前分支与上游对照的范围下标注尚未推送/拉取：纯本地、纯远程或单个引用视图不混标。
+        let side_upstream = match scope {
+            RecentScope::Auto => upstream,
+            RecentScope::All => upstream.filter(|u| {
+                let has_head = commits
+                    .iter()
+                    .any(|c| c.refs.iter().any(|r| matches!(r, Ref::Head(_) | Ref::Detached)));
+                let has_remote = commits
+                    .iter()
+                    .any(|c| c.refs.iter().any(|r| matches!(r, Ref::Remote(name) if name == u)));
+                has_head && has_remote
+            }),
+            RecentScope::Local | RecentScope::Remote | RecentScope::Ref(_) => None,
+        };
+        Ok(Recent::new(commits, side_upstream, more))
     }
 }
 

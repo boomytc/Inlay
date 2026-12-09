@@ -1167,7 +1167,9 @@ impl App {
             motion: None,
             ..old.worktrees
         };
-        self.git.commit.history = old.history.switched();
+        let fallback =
+            inlay_editor::git::recent::RecentScope::from_persist_key(&self.state.commit_history_scope);
+        self.git.commit.history = old.history.switched(fallback);
         self.git.commit.undo = old.undo;
         self.git.commit.undo_drawn = old.undo_drawn;
         self.git.commit.sections_known = old.sections_known;

@@ -371,8 +371,6 @@ pub(crate) struct GitState {
     pub commit: commit::CommitState,
     /// 行号栏的改动标记和已展开的改动卡片。
     pub changes: changes::LineChanges,
-    /// 提交视图上下文一行中各控件宽度的过渡。
-    pub context_row: commit::ContextRow,
     /// 日志标签的后台通道和点击区域。
     pub log: log::LogState,
     /// 窗口底部的 Git 面板和其中的日志。
@@ -476,7 +474,6 @@ impl Default for GitState {
             receiver,
             commit: Default::default(),
             changes: Default::default(),
-            context_row: Default::default(),
             log: Default::default(),
             panel: Default::default(),
             blame: Default::default(),

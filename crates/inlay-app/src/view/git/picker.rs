@@ -11,6 +11,7 @@ use std::f32::consts::FRAC_PI_2;
 use std::ops::Range;
 
 use inlay_editor::git::BranchScope;
+use inlay_editor::git::recent::RecentScope;
 use inlay_i18n::t;
 
 use super::super::popup_menu::band_ink;
@@ -95,7 +96,10 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
         t!("git-location-picker-placeholder")
     } else if app.picker_compares_branch() {
         t!("git-compare-branch-picker-placeholder")
-    } else if app.picker_filters_log() || app.picker_chooses_form_base() {
+    } else if app.picker_filters_log()
+        || app.picker_filters_history()
+        || app.picker_chooses_form_base()
+    {
         t!("git-log-branch-picker-placeholder")
     } else {
         t!("git-branch-picker-placeholder")
@@ -576,11 +580,15 @@ fn draw_branch_rows(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    let form_base = app
-        .picker_chooses_form_base()
-        .then(|| app.applied_form_base_row(rows));
+    let filter_checked = if app.picker_chooses_form_base() {
+        Some(app.applied_form_base_row(rows))
+    } else if app.picker_filters_history() {
+        Some(app.applied_history_filter_row(rows))
+    } else {
+        None
+    };
     for i in drawn_rows(app, parts, rows.len()) {
-        let checked = form_base.map(|base| base == Some(i));
+        let checked = filter_checked.map(|base| base == Some(i));
         // 展开的远程分支一组和其他分组一样，上沿有分隔线；选中时底色遮住它。收起时只有这一行，
         let group = matches!(
             rows[i],
@@ -597,32 +605,38 @@ fn draw_branch_rows(
         // 分组里的各行比标题缩进一层（日志的分支筛选也分组，与平时相同）。
         let inner = 1;
         match &rows[i] {
-            BranchRow::All => {
-                draw_log_branch_row(
+            BranchRow::Auto => {
+                draw_scope_row(
                     app,
                     frame,
                     &line,
-                    t!("menu-log-all-branches"),
-                    BranchScope::All,
+                    t!("git-history-scope-auto-option"),
+                    app.git.commit.history.scope == RecentScope::Auto,
                 );
+            }
+            BranchRow::All => {
+                let on = if app.picker_filters_history() {
+                    app.git.commit.history.scope == RecentScope::All
+                } else {
+                    app.log_branch_scope() == Some(BranchScope::All)
+                };
+                draw_scope_row(app, frame, &line, t!("menu-log-all-branches"), on);
             }
             BranchRow::LocalAll => {
-                draw_log_branch_row(
-                    app,
-                    frame,
-                    &line,
-                    t!("git-log-local-branches"),
-                    BranchScope::Local,
-                );
+                let on = if app.picker_filters_history() {
+                    app.git.commit.history.scope == RecentScope::Local
+                } else {
+                    app.log_branch_scope() == Some(BranchScope::Local)
+                };
+                draw_scope_row(app, frame, &line, t!("git-log-local-branches"), on);
             }
             BranchRow::RemoteAll => {
-                draw_log_branch_row(
-                    app,
-                    frame,
-                    &line,
-                    t!("git-log-remote-branches"),
-                    BranchScope::Remote,
-                );
+                let on = if app.picker_filters_history() {
+                    app.git.commit.history.scope == RecentScope::Remote
+                } else {
+                    app.log_branch_scope() == Some(BranchScope::Remote)
+                };
+                draw_scope_row(app, frame, &line, t!("git-log-remote-branches"), on);
             }
             BranchRow::CurrentHead(label) => {
                 let (icon, text) = line.columns(inner);
@@ -672,11 +686,15 @@ fn draw_branch_rows(
                 let mut right = line.right();
                 line.draw_pill(app, frame, &mut right, *count);
             }
-            // 标签与分支同列：对勾的位置画标签图标，选中或悬停时行尾是「⋯」。
+            // 标签与分支同列：对勾的位置画标签图标（提交历史选中该标签时打勾），选中或悬停时行尾是「⋯」。
             BranchRow::Tag(index) => {
                 let (icon, text) = line.columns(inner);
-                let mark = crate::icons::RefMark::Tag;
-                icons::ref_icon(frame, mark, (icon, line.cy), line.dim, line.clip);
+                if checked == Some(true) {
+                    line.draw_check(frame, icon);
+                } else {
+                    let mark = crate::icons::RefMark::Tag;
+                    icons::ref_icon(frame, mark, (icon, line.cy), line.dim, line.clip);
+                }
                 let more = app
                     .picker_has_branch_menus()
                     .then(|| line.draw_more(app, frame, i, hits))
@@ -721,16 +739,10 @@ fn draw_branch_rows(
     }
 }
 
-/// 日志筛选的范围行：对勾表示当前生效的分支范围，名字用整行宽度显示。
-fn draw_log_branch_row(
-    app: &App,
-    frame: &mut Frame<'_>,
-    line: &Line,
-    label: &str,
-    scope: BranchScope,
-) {
+/// 日志或提交历史筛选的范围行：对勾表示当前生效的分支范围，名字用整行宽度显示。
+fn draw_scope_row(app: &App, frame: &mut Frame<'_>, line: &Line, label: &str, checked: bool) {
     let (check, text) = line.columns(0);
-    if app.log_branch_scope() == Some(scope) {
+    if checked {
         line.draw_check(frame, check);
     }
     line.draw_name(app, frame, (text, line.right()), label, line.text);

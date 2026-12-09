@@ -63,6 +63,7 @@ fn rows(
 fn outline(rows: &[BranchRow]) -> Vec<String> {
     rows.iter()
         .map(|row| match row {
+            BranchRow::Auto => "Auto".to_owned(),
             BranchRow::All => "All".to_owned(),
             BranchRow::LocalAll => "LocalAll".to_owned(),
             BranchRow::RemoteAll => "RemoteAll".to_owned(),

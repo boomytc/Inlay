@@ -913,6 +913,32 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let action = Some(Action::ToggleOtherTerminalPanel);
             Some((rect, with_key(label, action)))
         }
+        Hover::Status(item @ crate::app::StatusItem::GitSync) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            let upstream = (app.git.branches.iter())
+                .find(|b| b.current)
+                .and_then(|b| b.upstream.as_deref())
+                .unwrap_or_default();
+            let label = match (app.git.branch.running.as_deref(), app.git_sync_state()) {
+                (Some(task), _) => t!("workspace-status-branch-running", task = task),
+                (None, SyncState::Publish) => t!("git-tip-publish").to_owned(),
+                (None, SyncState::InSync) => t!("git-tip-in-sync", upstream = upstream),
+                (None, SyncState::Push(count)) => {
+                    t!("git-tip-push", count = count, upstream = upstream)
+                }
+                (None, SyncState::Pull(count)) => {
+                    t!("git-tip-pull", count = count, upstream = upstream)
+                }
+                (None, SyncState::Both { ahead, behind }) => t!(
+                    "git-tip-both",
+                    ahead = ahead,
+                    behind = behind,
+                    upstream = upstream
+                ),
+                (None, SyncState::NoRemote | SyncState::Hidden) => t!("git-tip-fetch").to_owned(),
+            };
+            Some((rect, label))
+        }
         Hover::Status(item @ crate::app::StatusItem::GitPanel) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             let label = if app.git_panel_shown() {
@@ -1066,33 +1092,6 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label.to_owned()))
         }
-        // 同步控件上没有文字，要做的事写在这里。
-        Hover::Commit(target @ CommitTarget::Sync) => {
-            let rect = app.hits.commit.iter().find(|(_, t)| *t == target)?.0;
-            let upstream = (app.git.branches.iter())
-                .find(|b| b.current)
-                .and_then(|b| b.upstream.as_deref())
-                .unwrap_or_default();
-            let label = match (app.git.branch.running.as_deref(), app.git_sync_state()) {
-                (Some(task), _) => t!("workspace-status-branch-running", task = task),
-                (None, SyncState::Publish) => t!("git-tip-publish").to_owned(),
-                (None, SyncState::InSync) => t!("git-tip-in-sync", upstream = upstream),
-                (None, SyncState::Push(count)) => {
-                    t!("git-tip-push", count = count, upstream = upstream)
-                }
-                (None, SyncState::Pull(count)) => {
-                    t!("git-tip-pull", count = count, upstream = upstream)
-                }
-                (None, SyncState::Both { ahead, behind }) => t!(
-                    "git-tip-both",
-                    ahead = ahead,
-                    behind = behind,
-                    upstream = upstream
-                ),
-                (None, SyncState::NoRemote | SyncState::Hidden) => t!("git-tip-fetch").to_owned(),
-            };
-            Some((rect, label))
-        }
         Hover::MarkdownToc(target @ crate::app::preview::markdown::TocTarget::Pin) => {
             let rect = app.hits.markdown_toc.iter().find(|(_, t)| *t == target)?.0;
             let label = match app.state.markdown_toc_pinned {
@@ -1137,6 +1136,14 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 .iter()
                 .find(|(_, t)| *t == target)?
                 .0;
+            if target == CommitTarget::ToggleLayout {
+                let label = if app.git.commit.flat() {
+                    t!("workspace-tip-show-as-tree")
+                } else {
+                    t!("workspace-tip-show-as-list")
+                };
+                return Some((rect, label.to_owned()));
+            }
             if target == CommitTarget::Log {
                 return Some((
                     rect,

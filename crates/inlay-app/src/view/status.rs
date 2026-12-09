@@ -794,6 +794,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         && share > 0.0
     {
         let start = right;
+        draw_git_sync_button(app, frame, bar, opacity, &mut right, &mut status_hits);
         let mut items = Vec::new();
         if app.git.status.is_some() && app.git_has_locations() {
             let (name, worktree) = app.git_location_label();
@@ -1056,6 +1057,67 @@ fn draw_other_terminal_toggle(
     let side = app.dock_right(Dock::Other);
     icons::panel(frame, center, side, color.alpha(opacity), bar);
     if enabled {
+        hits.push((pill, item));
+    }
+}
+
+/// 绘制状态栏上分支旁的一键同步按钮：有远程或正在同步时显示，点击执行同步、发布或获取；
+/// 有领先/落后/未发布时强调色高亮，运行中旋转，成功后短暂显示对勾。
+fn draw_git_sync_button(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    opacity: f32,
+    right: &mut f32,
+    hits: &mut Vec<(Rect, StatusItem)>,
+) {
+    use crate::app::SyncState;
+    let active = app.git.branch.running.is_some() || app.git.branch.finished.is_some();
+    let state = app.git_sync_state();
+    if app.git.status.is_none() || (!active && state == SyncState::NoRemote) {
+        return;
+    }
+    let p = &*app.palette;
+    let item = StatusItem::GitSync;
+    let (pill, center) = icon_slot(bar, right, HISTORY_INK, 1.0);
+    let running = app.git.branch.running.is_some();
+    let hovered = opacity >= 1.0 && !running && app.pointer.hover == Hover::Status(item);
+    frame.with_opacity(opacity, |frame| {
+        draw_button(frame, p, pill, bar, hovered, false);
+    });
+    let done = app.git.branch.finished.filter(|_| !running);
+    let leaving = running || done.is_some_and(|clock| clock.linear() < 0.5);
+    let check = if running { 0.0 } else { app.sync_check() };
+    let busy = matches!(
+        state,
+        SyncState::Publish | SyncState::Push(_) | SyncState::Pull(_) | SyncState::Both { .. }
+    );
+    let ink = if leaving {
+        p.text_muted
+    } else if busy {
+        p.accent
+    } else if hovered {
+        p.text
+    } else {
+        p.text_muted
+    };
+    let faded = ink.alpha(ink.a * (1.0 - check) * opacity);
+    if leaving {
+        icons::sync_turned(frame, center, icons::spin_turn(), faded, bar);
+    } else {
+        match state {
+            SyncState::Publish | SyncState::Push(_) => icons::git_push(frame, center, faded, bar),
+            SyncState::Pull(_) => icons::git_pull(frame, center, faded, bar),
+            SyncState::Both { .. } => icons::sync(frame, center, faded, bar),
+            SyncState::InSync | SyncState::NoRemote | SyncState::Hidden => {
+                icons::git_fetch(frame, center, faded, bar)
+            }
+        }
+    }
+    if check > 0.0 {
+        icons::check(frame, center, 11.0, p.git_added.alpha(check * opacity), bar);
+    }
+    if opacity >= 1.0 {
         hits.push((pill, item));
     }
 }

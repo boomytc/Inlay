@@ -104,9 +104,11 @@ impl App {
     /// 处理提交视图中按钮类的目标：工具按钮、位置与分支、同步、提交和上一次提交。
     fn press_commit_button(&mut self, target: CommitTarget) {
         match target {
+            CommitTarget::ToggleLayout => self.toggle_commit_layout(),
             CommitTarget::Log => self.git_show_log(),
             CommitTarget::Refresh => {
                 self.git.commit.refreshed = Some(Instant::now());
+                self.git.commit.history.outdate();
                 self.git_refresh();
             }
             CommitTarget::CollapseAll => self.set_all_commit_collapsed(true),
@@ -121,10 +123,9 @@ impl App {
                 );
             }
             CommitTarget::Location => self.open_places(true),
-            CommitTarget::Branch | CommitTarget::CurrentBranch => {
+            CommitTarget::CurrentBranch => {
                 self.open_branch_picker(GitAnchor::Branch);
             }
-            CommitTarget::Sync => self.git_sync(),
             // 按住 ⌥ 时按钮写的是「提交并推送」（见 `App::commit_pushes`）。
             CommitTarget::Commit if self.commit_pushes() => self.confirm_commit_and_push(),
             CommitTarget::Commit => self.git_commit(),

@@ -503,7 +503,7 @@ impl App {
         self.pull_mode().unwrap_or(self.git.pull_rebase)
     }
 
-    pub(in crate::app) fn has_upstream(&self) -> bool {
+    pub(crate) fn has_upstream(&self) -> bool {
         self.git
             .branches
             .iter()

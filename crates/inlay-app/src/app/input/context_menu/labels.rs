@@ -293,14 +293,25 @@ impl App {
                 Some(t!("menu-git-push-ahead", count = ahead, upstream = up))
             }
             (MenuCommand::GitPush, Some(up)) => Some(t!("menu-git-push-up-to-date", upstream = up)),
+            (MenuCommand::GitPush, None) if !self.on_branch() => {
+                Some(t!("git-push-detached").to_owned())
+            }
             (MenuCommand::GitPush, None) => Some(t!("menu-git-push-set-upstream", branch = here)),
-            // 平时的拉取写明这次是合并还是变基（设置 `git.pull`）。
-            (MenuCommand::GitPull, Some(up)) => {
+            // 拉取写明与上游的提交差和本次方式（合并或变基；按住 ⌥ 时切到另一种方式）。
+            (
+                MenuCommand::GitPull | MenuCommand::GitPullRebase | MenuCommand::GitPullMerge,
+                Some(up),
+            ) => {
                 let detail = match behind {
                     0 => t!("menu-git-pull-from", upstream = up),
                     _ => t!("menu-git-pull-behind", count = behind, upstream = up),
                 };
-                let mode = match self.pulls_with_rebase() {
+                let rebase = match command {
+                    MenuCommand::GitPullRebase => true,
+                    MenuCommand::GitPullMerge => false,
+                    _ => self.pulls_with_rebase(),
+                };
+                let mode = match rebase {
                     true => t!("menu-git-pull-mode-rebase"),
                     false => t!("menu-git-pull-mode-merge"),
                 };

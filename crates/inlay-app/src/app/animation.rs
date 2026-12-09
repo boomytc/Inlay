@@ -421,14 +421,6 @@ impl App {
         self.git.commit.names.settle();
         self.panels.global.names.settle();
         settle_spring(&mut self.git.commit.shift, |s| s.spring);
-        if self
-            .git
-            .context_row
-            .motion
-            .is_some_and(|(a, b)| a.done() && b.done())
-        {
-            self.git.context_row.motion = None;
-        }
         settle_spring(&mut self.git.commit.motion, |m| m.spring);
         settle_spring(&mut self.git.log.branches_motion, |m| *m);
         settle_spring(&mut self.git.log.details_motion, |m| *m);
@@ -599,7 +591,6 @@ impl App {
             || self.git.log.pills.moving()
             || self.git.commit.fold_motion.is_some()
             || self.git.commit.message_motion.is_some()
-            || self.git.context_row.motion.is_some()
             || self.git.commit.stashes.motion.is_some()
             || self.git.commit.worktrees.motion.is_some()
             || self.git.commit.history.drawer.motion.is_some()
@@ -671,10 +662,9 @@ impl App {
             || (self.disk.loads.bar).is_some_and(|b| b.clock.is_some())
             || self.http_animating()
             || (self.overlays.picker.open && self.picker_indexing())
-            || ((self.git.branch.running.is_some()
-                || self.git.branch.finished.is_some()
-                || self.commit_refreshing()
-                || self.git.commit.generating.running())
+            || ((self.git.branch.running.is_some() || self.git.branch.finished.is_some())
+                && (self.commit_shown() || self.status_bar_shown()))
+            || ((self.commit_refreshing() || self.git.commit.generating.running())
                 && self.commit_shown())
     }
 }

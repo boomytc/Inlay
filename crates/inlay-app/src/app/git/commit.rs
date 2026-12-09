@@ -1,11 +1,11 @@
 //! Git 的提交视图（侧栏）：置顶的提交输入区与全宽提交按钮、改动列表、提交历史、储藏与
 //! 上一次提交。
 //!
-//! 视图自上而下是标题行、分支行、说明条（合并、变基暂停时才有）、提交区（提交信息 1 至 10 行、
-//! 全宽「✓ 提交 | ⌄」拆分按钮及按需出现的辅助行）、改动列表、提交历史、工作树、储藏，以及最底部
-//! 的上一次提交（未推送时可撤销）。勾选式（默认）分「冲突」「更改」「未跟踪的文件」三组，提交勾
-//! 选的文件；暂存区视图分「冲突」「暂存的更改」「更改」三组，提交暂存区的内容。冲突未解决时拒绝
-//! 提交；选中文件时在预览标签中打开差异。
+//! 视图自上而下是标题行、多仓库按需切换条（仅多仓库且未展开全部仓库时）、说明条（合并、
+//! 变基暂停时才有）、提交区（提交信息 1 至 10 行、全宽「✓ 提交 | ⌄」拆分按钮及按需出现的辅助行）、
+//! 改动列表、提交历史、工作树、储藏，以及最底部的上一次提交（未推送时可撤销）。勾选式（默认）分
+//! 「冲突」「更改」「未跟踪的文件」三组，提交勾选的文件；暂存区视图分「冲突」「暂存的更改」「更改」
+//! 三组，提交暂存区的内容。冲突未解决时拒绝提交；选中文件时在预览标签中打开差异。
 //! 绘制在 `view/git/commit.rs`，点击区域见 `commit_hits`。
 
 mod actions;
@@ -75,7 +75,9 @@ use super::unusable;
 use crate::app::input::context_menu::{MenuButton, MenuCommand, MenuTarget, menu_below};
 use crate::app::{AlertButton, App, Focus, GitAnchor, UserEvent};
 use crate::field::TextField;
-use crate::theme::{BUTTON_GAP, SIDEBAR_GAP, SIDEBAR_HEADER, SIDEBAR_LIST_GAP, TOP_BAR_END};
+use crate::theme::{
+    BUTTON_GAP, SIDEBAR_FIRST, SIDEBAR_GAP, SIDEBAR_HEADER, SIDEBAR_LIST_GAP, TOP_BAR_END,
+};
 
 /// 列表一行的高度（逻辑像素），取侧栏列表统一的行高。
 pub(crate) const COMMIT_ROW: f32 = 24.0;
@@ -463,6 +465,8 @@ impl FoldMotion {
 /// 提交视图里可以点的地方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitTarget {
+    /// 标题行的「树形/列表切换」：在按目录排成树和平铺之间切换更改列表。
+    ToggleLayout,
     /// 标题行的「Git 日志」：打开日志标签。
     Log,
     /// 标题行的「刷新」：重新读取状态和分支，读取期间图标旋转。
@@ -579,12 +583,8 @@ pub enum CommitTarget {
     /// 其他仓库更改树的目录行右端的「＋」（第二项为真）或「−」：暂存或取消暂存目录下的全部
     /// 文件；第一项同 [`CommitTarget::OtherDir`]。
     OtherDirStage(usize, bool),
-    /// Git 上下文一行的仓库按钮（打开的目录中有多个仓库时才有）：展开仓库选择器。
+    /// 多仓库仓库切换条（打开的目录中有多个仓库且未开启「显示全部仓库」时才有）：展开仓库选择器。
     Location,
-    /// Git 上下文的分支行：展开分支选择器。
-    Branch,
-    /// 分支行右端的同步控件：同步、发布或获取，见 [`App::git_sync`]。
-    Sync,
     /// 输入框右上角的「生成提交信息」：用设置的模型生成；生成期间再次点击即取消。
     Generate,
     /// 拆分按钮左边的「提交」。
@@ -643,10 +643,10 @@ impl CommitSort {
 /// 提交视图的几何。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct CommitParts {
-    /// 标题行（左边是项目和分支的上下文栏，右端是工具按钮）。
+    /// 标题行（左边是共用的项目栏，右端是工具按钮）。
     pub header: Rect,
-    /// 标题行右端的「Git 日志」「刷新」「全部折叠」「⋯」四个按钮。
-    pub tools: [(Rect, CommitTarget); 4],
+    /// 标题行右端的「树形/列表」「全部折叠」「Git 日志」「刷新」「⋯」五个按钮。
+    pub tools: [(Rect, CommitTarget); 5],
     /// 合并、变基等操作暂停时改动列表上方的说明条及其右端的「中止」按钮。
     ///
     /// 没有进行中的操作时为 `None`。
@@ -667,10 +667,10 @@ pub(crate) struct CommitParts {
     pub commit_menu: Rect,
     /// 输入框右上角的「生成提交信息」；未开启「AI 生成提交信息」或宽度不足时为 `None`。
     pub generate: Option<Rect>,
-    /// 位置选择面板对着的区域：标题行里内容的范围；只有一个位置时没有。
+    /// 多仓库按需仓库切换条：打开的目录中有多个仓库且未开启「显示全部仓库」时显示。
     pub location: Option<Rect>,
-    /// 分支行。
-    pub branch: Rect,
+    /// 侧栏内边距对应的水平范围（宽与提交框、列表项一致），供输入框排版与底栏左对齐使用。
+    pub inner: Rect,
     /// 「上一次提交」那一栏（整个侧栏宽，在视图底部或提交卡片上面）及其右端的「撤销」「⋯」两个
     /// 按钮。
     ///
@@ -1224,7 +1224,7 @@ impl App {
         })
     }
 
-    /// 提交按钮要写明的范围；分支就写在上方的分支行里。
+    /// 提交按钮要写明的范围。
     ///
     /// 修改提交、合并或变基暂停时按钮另有说法，没有可以提交的内容时也不写范围，都返回 `None`。
     pub(crate) fn commit_scope(&self) -> Option<CommitScope> {
@@ -1403,59 +1403,4 @@ impl App {
     }
 }
 
-/// 上下文一行中仓库按钮和同步控件的宽度：切换仓库、分支或同步状态变化后从原来的宽度过渡到
-/// 新的宽度，两者之间的分支按钮随之移动。
-#[derive(Debug, Default)]
-pub(crate) struct ContextRow {
-    /// 上一次要求的宽度（仓库按钮，同步控件；逻辑像素）；还没有绘制过时为 `None`。
-    target: Option<(f32, f32)>,
-    /// 过渡的两段弹簧（仓库按钮宽度，同步控件宽度）；不在过渡中时为 `None`。
-    pub(crate) motion: Option<(crate::app::animation::Spring, crate::app::animation::Spring)>,
-}
 
-impl ContextRow {
-    /// 返回此刻显示的宽度：过渡中按弹簧取值。
-    fn shown(&self, target: (f32, f32)) -> (f32, f32) {
-        match self.motion {
-            Some((a, b)) => (a.value(), b.value()),
-            None => target,
-        }
-    }
-}
-
-impl App {
-    /// 记下上下文一行这一帧要求的宽度 `target`（仓库按钮，同步控件），返回此刻显示的宽度。
-    ///
-    /// 与上一帧要求的不同时开始过渡；第一次绘制、提交视图不显示时不过渡。
-    pub(crate) fn track_context_row(&mut self, target: (f32, f32)) -> (f32, f32) {
-        let row = &self.git.context_row;
-        let Some(before) = row.target.filter(|before| *before != target) else {
-            self.git.context_row.target = Some(target);
-            return self.git.context_row.shown(target);
-        };
-        let from = row.shown(before);
-        let prev = row.motion;
-        let animate = self.animate_ready();
-        self.git.context_row = ContextRow {
-            target: Some(target),
-            motion: animate.then(|| match prev {
-                Some((a, b)) => (a.retarget(target.0), b.retarget(target.1)),
-                None => (
-                    crate::app::animation::Spring::new(
-                        from.0,
-                        target.0,
-                        0.0,
-                        crate::app::animation::SpringPreset::Layout,
-                    ),
-                    crate::app::animation::Spring::new(
-                        from.1,
-                        target.1,
-                        0.0,
-                        crate::app::animation::SpringPreset::Layout,
-                    ),
-                ),
-            }),
-        };
-        self.git.context_row.shown(target)
-    }
-}

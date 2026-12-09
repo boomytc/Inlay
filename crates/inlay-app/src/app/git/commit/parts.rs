@@ -1,4 +1,4 @@
-//! 提交视图的布局：标题行、分支行、提交区、更改列表、提交历史、工作树、储藏与上一次提交。
+//! 提交视图的布局：标题行、多仓库按需切换条、提交区、更改列表、提交历史、工作树、储藏与上一次提交。
 
 use super::*;
 
@@ -8,7 +8,7 @@ type CardButtons = (Rect, Rect, Option<Rect>);
 impl App {
     /// 计算提交视图的布局。
     ///
-    /// 自上而下依次为标题行、分支行、说明条（有进行中的操作时）、置顶的提交区（输入框、全宽
+    /// 自上而下依次为标题行、多仓库按需切换条（仅多仓库且未展开全部仓库时）、说明条（有进行中的操作时）、置顶的提交区（输入框、全宽
     /// 「✓ 提交 | ⌄」按钮及按需显示的辅助行）、改动列表、提交历史、工作树、储藏和尚未推送的
     /// 上一次提交。
     pub(crate) fn commit_parts(&self) -> CommitParts {
@@ -16,30 +16,35 @@ impl App {
         let panel = Rect::new(s.x, TOP_BAR_END, s.w, (s.bottom() - TOP_BAR_END).max(0.0));
         let header = Rect::new(panel.x, panel.y, panel.w, SIDEBAR_HEADER);
         let tool = |i: usize| {
-            let x = header.right() - 8.0 - (4 - i) as f32 * TOOL;
+            let x = header.right() - 8.0 - (5 - i) as f32 * TOOL;
             Rect::new(x, header.y + (header.h - TOOL) / 2.0, TOOL, TOOL)
         };
         let tools = [
-            (tool(0), CommitTarget::Log),
-            (tool(1), CommitTarget::Refresh),
-            (tool(2), CommitTarget::CollapseAll),
-            (tool(3), CommitTarget::More),
+            (tool(0), CommitTarget::ToggleLayout),
+            (tool(1), CommitTarget::CollapseAll),
+            (tool(2), CommitTarget::Log),
+            (tool(3), CommitTarget::Refresh),
+            (tool(4), CommitTarget::More),
         ];
         let inner_x = panel.x + MARGIN;
         let inner_w = (panel.w - 2.0 * MARGIN).max(0.0);
+        let inner = Rect::new(inner_x, header.bottom(), inner_w, 0.0);
 
-        // Git 上下文：写在哪、在哪个分支、和上游差多少，提交前一眼能看到。
-        let context_y = header.bottom();
-        let branch = Rect::new(inner_x, context_y, inner_w, CONTEXT_ROW);
-        // 仓库按钮在上下文一行的左端，选择面板从这一行下面展开，和各行同宽。
-        let location = (self.git.repositories.len() >= 2).then_some(branch);
+        // 仅在工作区包含多个仓库且未开启「显示全部仓库」时按需显示仓库切换条；单仓库不占高度。
+        let location = (self.git.root.is_some()
+            && self.git.repositories.len() >= 2
+            && !self.commit_shows_others())
+        .then(|| Rect::new(inner_x, header.bottom(), inner_w, CONTEXT_ROW));
+        let top_after_header = location.map_or(header.bottom() + SIDEBAR_FIRST, |loc| {
+            loc.bottom() + SIDEBAR_GAP
+        });
         let banner = (self.commit_banner_height() > 0.0).then(|| {
-            let rect = Rect::new(inner_x, branch.bottom() + SIDEBAR_GAP, inner_w, BANNER_H);
+            let rect = Rect::new(inner_x, top_after_header, inner_w, BANNER_H);
             let w = BANNER_ABORT_W.min(rect.w);
             let abort = Rect::new(rect.right() - 2.0 - w, rect.y + 2.0, w, rect.h - 4.0);
             (rect, abort)
         });
-        let after_context = banner.map_or(branch.bottom(), |(rect, _)| rect.bottom());
+        let compose_top = banner.map_or(top_after_header, |(rect, _)| rect.bottom() + SIDEBAR_GAP);
 
         // 「上一次提交」在视图的最底部，栏内上下各留 4；显示、隐藏的过渡中按露出的高度计算。
         let undo_share = self.git.commit.undo.share(self.commit_undoable().is_some());
@@ -55,9 +60,8 @@ impl App {
         });
         let bottom_edge = undo.map_or(panel.bottom(), |(bar, ..)| bar.y);
 
-        // 提交区置顶：紧接在分支行（或说明条）下方。
+        // 提交区置顶：紧接在标题行（或按需出现的多仓库切换条、说明条）下方。
         let (card, message, message_settled, amend, buttons) = if self.commit_compose_shown() {
-            let compose_top = after_context + SIDEBAR_GAP;
             let avail_h = (bottom_edge - compose_top).max(0.0);
             self.commit_card_parts(compose_top, avail_h, inner_x, inner_w)
         } else {
@@ -65,9 +69,15 @@ impl App {
         };
         let (commit, commit_menu, generate) = buttons;
 
-        let list_y = card.map_or(after_context + SIDEBAR_LIST_GAP, |c| {
-            c.bottom() + SIDEBAR_GAP
-        });
+        let list_y = card.map_or(
+            banner.map_or(
+                location.map_or(header.bottom() + SIDEBAR_LIST_GAP, |loc| {
+                    loc.bottom() + SIDEBAR_LIST_GAP
+                }),
+                |(rect, _)| rect.bottom() + SIDEBAR_LIST_GAP,
+            ),
+            |c| c.bottom() + SIDEBAR_GAP,
+        );
         // 储藏、工作树、提交历史依次贴在底边（或「上一次提交」栏）上方，中间没有间隔。
         let h = self.stash_section_height();
         let stashes = (h > 0.0).then(|| Rect::new(panel.x, bottom_edge - h, panel.w, h));
@@ -87,7 +97,7 @@ impl App {
             header,
             tools,
             location,
-            branch,
+            inner,
             banner,
             card,
             message,

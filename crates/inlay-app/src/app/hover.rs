@@ -172,6 +172,7 @@ impl Hover {
                 )
                 | Hover::Status(
                     StatusItem::Position
+                        | StatusItem::GitSync
                         | StatusItem::Terminal
                         | StatusItem::OtherTerminal
                         | StatusItem::GitPanel
@@ -257,10 +258,17 @@ impl Hover {
                         | git::combined::CombinedHit::View
                 )
                 | Hover::Commit(
-                    CommitTarget::Log
-                        | CommitTarget::History(HistoryTarget::Log | HistoryTarget::Commit(_))
-                        | CommitTarget::Sync
-                        | CommitTarget::Location
+                    CommitTarget::ToggleLayout
+                        | CommitTarget::Log
+                        | CommitTarget::History(
+                            HistoryTarget::Scope
+                                | HistoryTarget::LocateHead
+                                | HistoryTarget::Fetch
+                                | HistoryTarget::Pull
+                                | HistoryTarget::Push
+                                | HistoryTarget::Refresh
+                                | HistoryTarget::Commit(_),
+                        )
                         | CommitTarget::StashDropAll
                         | CommitTarget::WorktreeNew
                         | CommitTarget::WorktreeMenu(_)

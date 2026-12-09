@@ -79,7 +79,7 @@ fn recent_reads_the_branch_and_its_upstream_with_a_graph() {
     sh(&["commit", "-q", "--allow-empty", "-m", "local"]);
 
     let root = inlay_config::files::canonicalize(&dir).unwrap();
-    let recent = git.recent(&root, Some("origin/main")).unwrap();
+    let recent = git.recent(&root, &RecentScope::Auto, Some("origin/main")).unwrap();
     let mut subjects: Vec<_> = recent.commits.iter().map(|c| c.subject.as_str()).collect();
     // 「local」与「theirs」的提交时间可能相同，先后不定。
     subjects[..2].sort_unstable();
@@ -94,5 +94,61 @@ fn recent_reads_the_branch_and_its_upstream_with_a_graph() {
     assert_eq!(recent.graph.len(), 4);
     assert!(recent.graph.iter().any(|row| row.lane == 1));
     assert!(!recent.more);
+
+    // 另建一个未合并的本地分支，验证各范围模式的筛选与推送/拉取标注规则。
+    sh(&["switch", "-q", "-c", "side"]);
+    sh(&["commit", "-q", "--allow-empty", "-m", "side-only"]);
+    sh(&["switch", "-q", "main"]);
+
+    let all = git
+        .recent(&root, &RecentScope::All, Some("origin/main"))
+        .unwrap();
+    let all_subjects: Vec<_> = all.commits.iter().map(|c| c.subject.as_str()).collect();
+    assert!(all_subjects.contains(&"side-only"));
+    assert!(all_subjects.contains(&"theirs"));
+    let all_side = |subject: &str| {
+        let i = all.commits.iter().position(|c| c.subject == subject).unwrap();
+        all.sides[i]
+    };
+    assert_eq!(all_side("local"), Side::Outgoing);
+    assert_eq!(all_side("theirs"), Side::Incoming);
+    assert_eq!(all_side("side-only"), Side::Both);
+
+    let local = git
+        .recent(&root, &RecentScope::Local, Some("origin/main"))
+        .unwrap();
+    assert!(local.commits.iter().any(|c| c.subject == "side-only"));
+    assert!(!local.commits.iter().any(|c| c.subject == "theirs"));
+    assert!(local.sides.iter().all(|s| *s == Side::Both));
+
+    let remote = git
+        .recent(&root, &RecentScope::Remote, Some("origin/main"))
+        .unwrap();
+    assert!(remote.commits.iter().any(|c| c.subject == "theirs"));
+    assert!(!remote.commits.iter().any(|c| c.subject == "local"));
+    assert!(remote.sides.iter().all(|s| *s == Side::Both));
+
+    let single = git
+        .recent(&root, &RecentScope::Ref("side".into()), Some("origin/main"))
+        .unwrap();
+    assert!(single.commits.iter().any(|c| c.subject == "side-only"));
+    assert!(!single.commits.iter().any(|c| c.subject == "theirs"));
+    assert!(single.sides.iter().all(|s| *s == Side::Both));
+
     let _ = remove_repo(&dir);
+}
+
+#[test]
+fn recent_scope_persist_keys_round_trip_and_skip_specific_refs() {
+    for scope in [
+        RecentScope::Auto,
+        RecentScope::All,
+        RecentScope::Local,
+        RecentScope::Remote,
+    ] {
+        let key = scope.persist_key().unwrap();
+        assert_eq!(RecentScope::from_persist_key(key), scope);
+    }
+    assert_eq!(RecentScope::Ref("feature/x".into()).persist_key(), None);
+    assert_eq!(RecentScope::from_persist_key("unknown"), RecentScope::Auto);
 }

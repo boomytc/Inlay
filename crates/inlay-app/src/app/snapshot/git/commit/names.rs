@@ -93,10 +93,11 @@ fn top_compose_layout_and_line_height_limits() {
     app.run_action(Action::ShowCommit);
     paint(&mut app);
 
-    // 顶部布局顺序：分支行 -> 提交信息框 -> 提交按钮 -> 改动列表。
+    // 顶部布局顺序：单仓库无独立分支行，标题行 -> 提交信息框 -> 提交按钮 -> 改动列表。
     let parts = app.commit_parts();
     let card = parts.card.unwrap();
-    assert!(parts.branch.bottom() < parts.message.y);
+    assert!(parts.location.is_none());
+    assert!(parts.header.bottom() < parts.message.y);
     assert!(parts.message.bottom() < parts.commit.y);
     assert!(card.bottom() < parts.list.y);
     assert_eq!(parts.commit.x, parts.message.x);

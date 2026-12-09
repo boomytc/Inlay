@@ -178,7 +178,7 @@ fn a_deleted_upstream_keeps_its_commits_and_its_remote() {
     app.git.commit.last = None;
 
     assert_eq!(app.git_sync_state(), SyncState::Publish);
-    app.press_commit(CommitTarget::Sync);
+    app.open_status_menu(crate::app::StatusItem::GitSync);
     press_alert(&mut app, 0);
     let remote_has = |dir: &Path| {
         Command::new("git")
@@ -220,8 +220,8 @@ fn the_sync_control_fetches_when_in_sync() {
     app.run_action(Action::ShowCommit);
     paint(&mut app);
     assert_eq!(app.git_sync_state(), SyncState::InSync);
-    let rect = (app.hits.commit.iter())
-        .find(|(_, t)| *t == CommitTarget::Sync)
+    let rect = (app.hits.status.iter())
+        .find(|(_, item)| *item == crate::app::StatusItem::GitSync)
         .unwrap()
         .0;
     app.on_mouse_move(rect.x + 4.0, rect.y + 4.0);
@@ -231,7 +231,7 @@ fn the_sync_control_fetches_when_in_sync() {
         Some("获取远程更新（已与 origin/main 同步）")
     );
 
-    app.press_commit(CommitTarget::Sync);
+    app.open_status_menu(crate::app::StatusItem::GitSync);
     assert_eq!(app.git_sync_state(), SyncState::Pull(1));
 
     let _ = std::fs::remove_dir_all(&root);
@@ -271,14 +271,14 @@ fn a_rewritten_branch_is_not_force_pushed_without_confirmation() {
 
     // 同步发现需要强制推送：只用提示框询问，确认按钮标记为危险操作，上游不变。同步本身先确认
     // （见 `App::ask_push`）。
-    app.press_commit(CommitTarget::Sync);
+    app.open_status_menu(crate::app::StatusItem::GitSync);
     press_alert(&mut app, 0);
     assert_eq!(pushed(&root), before);
     assert!(app.overlays.alert.as_ref().unwrap().buttons[0].destructive);
     // 取消后还是不推送，可以再问一次。
     press_alert(&mut app, 1);
     assert_eq!(pushed(&root), before);
-    app.press_commit(CommitTarget::Sync);
+    app.open_status_menu(crate::app::StatusItem::GitSync);
     press_alert(&mut app, 0);
 
     // 确认后才替换上游。

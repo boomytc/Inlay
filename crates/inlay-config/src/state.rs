@@ -132,6 +132,9 @@ pub struct State {
     /// 提交视图中提交历史一组展开时各行区域的高度（逻辑像素）；`None` 表示尚未调整过，按默认
     /// 行数显示。所有窗口和仓库共用，下次启动沿用。
     pub commit_history_height: Option<f32>,
+    /// 提交视图中提交历史筛选的引用范围：`all` 全部分支、`local` 本地分支、`remote` 远程分支；
+    /// 为空（默认）时为自动（当前分支与上游）。所有窗口和仓库共用，下次启动沿用。
+    pub commit_history_scope: String,
     /// 各类能预览的文件打开时的显示方式：键为种类（`markdown`、`svg`、`table`），值为
     /// `"split"`（分栏）或 `"preview"`（只看预览），没有记录的种类显示源代码。记录用户最近一次
     /// 在标签栏右端为该类文件选择的方式，下次启动沿用。
@@ -543,6 +546,11 @@ impl State {
             .get("commitHistoryHeight")
             .and_then(Json::as_number)
             .map(|height| height as f32);
+        state.commit_history_scope = root
+            .get("commitHistoryScope")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned();
         state.window = root
             .get("window")
             .and_then(Json::as_object)
@@ -756,6 +764,12 @@ impl State {
         }
         if let Some(height) = self.commit_history_height {
             fields.push(("commitHistoryHeight", Json::Number(f64::from(height))));
+        }
+        if !self.commit_history_scope.is_empty() {
+            fields.push((
+                "commitHistoryScope",
+                Json::String(self.commit_history_scope.clone()),
+            ));
         }
         if !self.preview_modes.is_empty() {
             let modes = self.preview_modes.iter();

@@ -1,9 +1,9 @@
 //! 提交历史一组的绘制：提交图、说明、引用徽章、时间，以及尚未推送、尚未拉取的标记。
 
-use inlay_editor::git::recent::{Recent, Side};
+use inlay_editor::git::recent::{Recent, RecentScope, Side};
 
 use super::*;
-use crate::app::{HistoryLine, HistoryTarget};
+use crate::app::{HistoryLine, HistoryTarget, PickerPart};
 use crate::view::git::log::{
     BADGE_GAP, GraphStyle, badges, badges_width, draw_badges, draw_graph_row, fit_badges,
 };
@@ -30,9 +30,20 @@ const HISTORY_BADGE_SHARE: f32 = 0.3;
 /// 说明区窄于该宽度（逻辑像素）时不显示时间，先保证说明可读。取自调参：约六个汉字。
 const TIME_MIN_ROOM: f32 = 140.0;
 
-/// 绘制提交历史一组：上沿一条分隔线，标题是箭头和「提交历史」，悬停时右端是「在日志中显示」；
-/// 展开时每个提交一行，正在查看的提交铺选中的底色，还有更早的提交时最后一行在日志中查看。行多于
-/// 显示的行数时在组内滚动，上下两端有内容未显示时渐隐。
+/// 提交历史标题行内筛选按钮文字的最大宽度（逻辑像素）：长分支名截断，给右侧操作按钮留出空间。
+const SCOPE_TEXT_MAX: f32 = 56.0;
+/// 提交历史标题行内筛选按钮（带文字时）左侧图标中心离按钮左边缘的距离（逻辑像素）。
+const SCOPE_ICON_X: f32 = 9.0;
+/// 提交历史标题行内筛选按钮（带文字时）文字左边缘离按钮左边缘的距离（逻辑像素）。
+const SCOPE_TEXT_X: f32 = 17.0;
+/// 提交历史标题行内筛选按钮（带文字时）文字右边缘离按钮右边缘的留白（逻辑像素）。
+const SCOPE_TEXT_PAD: f32 = 5.0;
+/// 提交历史标题行内工具按钮之间的水平间距（逻辑像素）。
+const HISTORY_TOOL_GAP: f32 = 2.0;
+
+/// 绘制提交历史一组：上沿一条分隔线，标题是箭头和「提交历史」，右端常驻分支范围筛选、
+/// 定位 HEAD、获取、拉取、推送和刷新按钮；展开时每个提交一行，正在查看的提交铺选中的底色，
+/// 还有更早的提交时最后一行在日志中查看。行多于显示的行数时在组内滚动，上下两端有内容未显示时渐隐。
 pub(super) fn draw_history(
     app: &App,
     frame: &mut Frame<'_>,
@@ -56,12 +67,7 @@ pub(super) fn draw_history(
 
     let head = band(area.y + crate::app::DRAWER_TOP);
     let title_target = CommitTarget::History(HistoryTarget::Title);
-    let log_target = CommitTarget::History(HistoryTarget::Log);
-    let on_title = matches!(
-        app.pointer.hover,
-        Hover::Commit(t) if t == title_target || t == log_target
-    );
-    if on_title {
+    if app.pointer.hover == Hover::Commit(title_target) {
         frame.rect_clipped(shade(head), RADIUS_ROW, p.hover, clip);
     }
     let cy = head.y + head.h / 2.0;
@@ -69,7 +75,7 @@ pub(super) fn draw_history(
     icons::chevron_turned(frame, (head.x + ARROW, cy), 6.0, turned, p.text_dim, clip);
     let size = app.fonts.ui_small;
     let at = (head.x + STASH_TITLE, head);
-    label(
+    let title_end = label(
         frame,
         app,
         size,
@@ -78,14 +84,7 @@ pub(super) fn draw_history(
         p.text_muted,
         clip,
     );
-    if on_title {
-        let button = end_slot(head);
-        let on = app.pointer.hover == Hover::Commit(log_target);
-        draw_button(frame, p, button, clip, on, false);
-        let color = if on { p.text } else { p.text_muted };
-        icons::history(frame, center(button), color, clip);
-        hits.push((button, log_target));
-    }
+    draw_history_tools(app, frame, head, title_end + 6.0, clip, hits);
     hits.push((head, title_target));
     let moving = app.git.commit.history.drawer.motion.is_some();
     if !app.git.commit.history.drawer.open && !moving {
@@ -149,9 +148,214 @@ pub(super) fn draw_history(
                 ui_text_small(frame, app, text_x(1), row, text, p.text_muted, rows_clip);
                 hits.push((grab, target));
             }
+            HistoryLine::Empty => {
+                let text = t!("git-history-empty");
+                ui_text_small(frame, app, text_x(1), row, text, p.text_dim, rows_clip);
+            }
         }
     }
     draw_history_fades(app, frame, rows_clip);
+}
+
+/// 返回提交历史标题栏筛选按钮上显示的短标签。
+fn history_scope_label(app: &App) -> Cow<'_, str> {
+    match &app.git.commit.history.scope {
+        RecentScope::Auto => Cow::Borrowed(t!("git-history-scope-auto")),
+        RecentScope::All => Cow::Borrowed(t!("git-history-scope-all")),
+        RecentScope::Local => Cow::Borrowed(t!("git-history-scope-local")),
+        RecentScope::Remote => Cow::Borrowed(t!("git-history-scope-remote")),
+        RecentScope::Ref(name) => Cow::Borrowed(name.as_str()),
+    }
+}
+
+/// 返回当前正在后台执行的远程操作是否对应 `target`（用于在标题栏原地旋转对应图标）。
+fn history_op_running(app: &App, target: HistoryTarget) -> bool {
+    let Some(running) = app.git.branch.running.as_deref() else {
+        return false;
+    };
+    match target {
+        HistoryTarget::Fetch => running == t!("git-op-fetch"),
+        HistoryTarget::Pull => {
+            running == t!("git-op-pull")
+                || running == t!("git-op-pull-rebase")
+                || running == t!("git-op-pull-merge")
+        }
+        HistoryTarget::Push => running == t!("git-op-push"),
+        _ => false,
+    }
+}
+
+/// 绘制提交历史标题行右端的常驻工具栏：`[⑂ 范围] [◎ 定位 HEAD] [Fetch] [Pull] [Push] [刷新]`。
+///
+/// 侧栏较窄时优先收起筛选文字仅留图标，再按优先级依次隐藏次要按钮，避免与左侧标题重叠。
+fn draw_history_tools(
+    app: &App,
+    frame: &mut Frame<'_>,
+    head: Rect,
+    left_limit: f32,
+    clip: Rect,
+    hits: &mut Vec<(Rect, CommitTarget)>,
+) {
+    let p = &*app.palette;
+    let size = app.fonts.ui_small;
+    let right_edge = end_slot(head).right();
+    let avail = (right_edge - left_limit).max(0.0);
+    if avail < ACTION {
+        return;
+    }
+
+    // 侧栏窄时按优先级逐级降级：先压缩筛选文字，再收起为纯图标，最后依次隐藏刷新、定位 HEAD、获取、推送、拉取。
+    const ALL_ICONS: [HistoryTarget; 5] = [
+        HistoryTarget::LocateHead,
+        HistoryTarget::Fetch,
+        HistoryTarget::Pull,
+        HistoryTarget::Push,
+        HistoryTarget::Refresh,
+    ];
+    let step = ACTION + HISTORY_TOOL_GAP;
+    let all_icons_w = ALL_ICONS.len() as f32 * ACTION + (ALL_ICONS.len() - 1) as f32 * HISTORY_TOOL_GAP;
+
+    let raw_label = history_scope_label(app);
+    let max_label_w = SCOPE_TEXT_MAX
+        .min(avail - HISTORY_TOOL_GAP - all_icons_w - SCOPE_TEXT_X - SCOPE_TEXT_PAD);
+    let (show_scope_text, shown_label, scope_full_w, icons): (
+        bool,
+        Cow<'_, str>,
+        f32,
+        Vec<HistoryTarget>,
+    ) = if max_label_w >= 20.0 {
+        let shown = fit(frame, &raw_label, size, max_label_w, false);
+        let label_w = frame.measure(Font::ui(size), &shown);
+        let full_w = (SCOPE_TEXT_X + label_w + SCOPE_TEXT_PAD).ceil();
+        (true, shown, full_w, ALL_ICONS.to_vec())
+    } else if avail >= ACTION + HISTORY_TOOL_GAP + all_icons_w {
+        (false, Cow::Borrowed(""), ACTION, ALL_ICONS.to_vec())
+    } else {
+        // 降级顺序保留核心项：优先保留 Pull、Push、Fetch、LocateHead、Refresh。
+        let drop_order = [
+            HistoryTarget::Refresh,
+            HistoryTarget::LocateHead,
+            HistoryTarget::Fetch,
+            HistoryTarget::Push,
+            HistoryTarget::Pull,
+        ];
+        let mut kept: Vec<HistoryTarget> = ALL_ICONS.to_vec();
+        for drop in drop_order {
+            let needed = ACTION + kept.len() as f32 * step;
+            if needed <= avail {
+                break;
+            }
+            kept.retain(|t| *t != drop);
+        }
+        (false, Cow::Borrowed(""), ACTION, kept)
+    };
+
+    let y = head.y + (head.h - ACTION) / 2.0;
+    let mut cursor = right_edge;
+    let status = app.git.status.as_ref();
+    let ahead = status.map_or(0, |s| s.ahead);
+    let behind = status.map_or(0, |s| s.behind);
+    let unpublished = app.on_branch() && !app.git.remotes.is_empty() && !app.has_upstream();
+
+    // 从右往左排布各个图标按钮，最右端与改动列表行尾按钮列对齐。
+    for &target in icons.iter().rev() {
+        let rect = Rect::new(cursor - ACTION, y, ACTION, ACTION);
+        cursor = rect.x - HISTORY_TOOL_GAP;
+        let hit = rect.intersect(clip);
+        let commit_target = CommitTarget::History(target);
+        let spinning = match target {
+            HistoryTarget::Refresh => app.commit_refreshing(),
+            _ => history_op_running(app, target),
+        };
+        let enabled = match target {
+            HistoryTarget::LocateHead => app.history_head_index().is_some(),
+            HistoryTarget::Fetch => app.picker_action_enabled(PickerPart::Fetch),
+            HistoryTarget::Pull => app.picker_action_enabled(PickerPart::Pull),
+            HistoryTarget::Push => app.picker_action_enabled(PickerPart::Push),
+            HistoryTarget::Refresh => true,
+            _ => false,
+        };
+        let accent = match target {
+            HistoryTarget::Pull => enabled && behind > 0,
+            HistoryTarget::Push => enabled && (ahead > 0 || unpublished),
+            _ => false,
+        };
+        let hovered = enabled && app.pointer.hover == Hover::Commit(commit_target);
+        draw_button(frame, p, rect, clip, hovered, false);
+        let color = if spinning {
+            p.text_muted
+        } else if accent {
+            p.accent
+        } else if !enabled {
+            p.text_dim
+        } else if hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        let c = center(rect);
+        match target {
+            HistoryTarget::LocateHead => icons::locate(frame, c, color, clip),
+            HistoryTarget::Fetch if spinning => {
+                icons::spinner(frame, c, 5.0, icons::spin_turn(), color, clip);
+            }
+            HistoryTarget::Fetch => icons::git_fetch(frame, c, color, clip),
+            HistoryTarget::Pull if spinning => {
+                icons::spinner(frame, c, 5.0, icons::spin_turn(), color, clip);
+            }
+            HistoryTarget::Pull => icons::git_pull(frame, c, color, clip),
+            HistoryTarget::Push if spinning => {
+                icons::spinner(frame, c, 5.0, icons::spin_turn(), color, clip);
+            }
+            HistoryTarget::Push => icons::git_push(frame, c, color, clip),
+            HistoryTarget::Refresh if spinning => {
+                icons::refresh_turned(frame, c, icons::spin_turn(), color, clip);
+            }
+            HistoryTarget::Refresh => icons::refresh(frame, c, color, clip),
+            _ => {}
+        }
+        // 不可用时也记下命中区，以便悬停提示写明原因，点击由 press_history 忽略。
+        if hit.w > 0.0 && hit.h > 0.0 {
+            hits.push((hit, commit_target));
+        }
+    }
+
+    // 最左端绘制分支范围筛选按钮（`⑂ 自动` 或纯图标 `⑂`）。
+    let scope_w = if show_scope_text { scope_full_w } else { ACTION };
+    if cursor - scope_w >= left_limit - 0.5 {
+        let rect = Rect::new(cursor - scope_w, y, scope_w, ACTION);
+        let hit = rect.intersect(clip);
+        let target = CommitTarget::History(HistoryTarget::Scope);
+        let open = app.picker_filters_history();
+        let hovered = app.pointer.hover == Hover::Commit(target);
+        let filtered = app.git.commit.history.scope != RecentScope::Auto;
+        draw_button(frame, p, rect, clip, hovered, open);
+        let color = if open || hovered {
+            p.text
+        } else if filtered {
+            p.accent
+        } else {
+            p.text_muted
+        };
+        let cy = rect.y + rect.h / 2.0;
+        if show_scope_text {
+            icons::branch_small(frame, (rect.x + SCOPE_ICON_X, cy), color, clip);
+            ui_text_small(
+                frame,
+                app,
+                rect.x + SCOPE_TEXT_X,
+                rect,
+                &shown_label,
+                color,
+                clip,
+            );
+        } else {
+            icons::branch_small(frame, center(rect), color, clip);
+        }
+        if hit.w > 0.0 && hit.h > 0.0 {
+            hits.push((hit, target));
+        }
+    }
 }
 
 /// 组内的行上下有内容未露出时，在 `rows` 的上沿、下沿画渐隐，表明可以滚动。

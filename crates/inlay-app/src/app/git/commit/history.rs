@@ -6,7 +6,7 @@
 //! 或引用变化后重新读取，提交视图不可见时推迟到下次显示。
 
 use inlay_editor::git::Commit;
-use inlay_editor::git::recent::{Recent, Side};
+use inlay_editor::git::recent::{Recent, RecentScope, Side};
 
 use std::collections::HashMap;
 
@@ -37,8 +37,18 @@ pub(crate) const HISTORY_MIN: f32 = 3.0 * COMMIT_ROW;
 pub enum HistoryTarget {
     /// 标题：收起或展开。
     Title,
-    /// 悬停标题时右端的「在日志中显示」：打开日志。
-    Log,
+    /// 标题栏的分支范围筛选器（「自动」「全部分支」等）：展开分支筛选浮层。
+    Scope,
+    /// 标题栏的「定位 HEAD」：滚到当前 HEAD 所在的提交。
+    LocateHead,
+    /// 标题栏的「获取」。
+    Fetch,
+    /// 标题栏的「拉取」（按住 ⌥ 切换变基或合并拉取）。
+    Pull,
+    /// 标题栏的「推送 / 发布」。
+    Push,
+    /// 标题栏的「刷新」。
+    Refresh,
     /// 第几个提交（`Recent::commits` 的下标）：查看该提交的全部更改，双击在日志中选中该提交。
     Commit(usize),
     /// 最后一行「在日志中查看更早的提交」。
@@ -52,6 +62,8 @@ pub(crate) enum HistoryLine {
     Commit(usize),
     /// 还有更早的提交：在日志中查看。
     More,
+    /// 当前筛选条件下没有可显示的提交。
+    Empty,
 }
 
 /// 读取提交历史的依据，任何一项变化时重新读取。
@@ -63,6 +75,8 @@ pub(super) struct HistoryKey {
     head: String,
     /// 当前分支的上游（`origin/main`）和它指向的提交号；没有上游时为 `None`。
     upstream: Option<(String, String)>,
+    /// 读取的引用范围。
+    scope: RecentScope,
     /// 引用的版本：分支、标签变化时加 1。
     refs: u64,
 }
@@ -73,6 +87,7 @@ struct Basis<'a> {
     root: &'a Path,
     head: &'a str,
     upstream: Option<(&'a str, &'a str)>,
+    scope: &'a RecentScope,
 }
 
 impl Basis<'_> {
@@ -82,6 +97,7 @@ impl Basis<'_> {
         key.root == self.root
             && key.head == self.head
             && upstream == self.upstream
+            && &key.scope == self.scope
             && key.refs == refs
     }
 
@@ -91,6 +107,7 @@ impl Basis<'_> {
             root: self.root.to_path_buf(),
             head: self.head.to_owned(),
             upstream: (self.upstream).map(|(name, oid)| (name.to_owned(), oid.to_owned())),
+            scope: self.scope.clone(),
             refs,
         }
     }
@@ -114,6 +131,8 @@ pub(crate) struct History {
     asked: Option<HistoryKey>,
     /// 是否有一次读取在后台进行；同一时刻只进行一次，结束后按最新的依据补读。
     running: bool,
+    /// 读取的引用范围，默认自动（当前分支与上游）。
+    pub(crate) scope: RecentScope,
     /// 引用的版本：分支、标签变化时加 1，提交上的引用随之重新读取。
     refs: u64,
     /// 展开状态和高度的过渡，默认展开。
@@ -140,6 +159,7 @@ impl Default for History {
             recent: None,
             asked: None,
             running: false,
+            scope: RecentScope::Auto,
             refs: 0,
             drawer: Drawer::new(true),
             height: None,
@@ -154,10 +174,17 @@ impl Default for History {
 }
 
 impl History {
-    /// 换了仓库时的新状态：只保留展开状态、高度和是否因 Git 面板而收起，提交按新仓库重新读取。
+    /// 换了仓库时的新状态：保留展开状态、高度、全局范围模式和是否因 Git 面板而收起，具体分支
+    /// 筛选回退为 `fallback`，提交按新仓库重新读取。
     /// 此前仓库仍在进行的读取结束时按依据不符丢弃（见 [`App::history_arrived`]）。
-    pub(super) fn switched(&self) -> History {
+    pub(super) fn switched(&self, fallback: RecentScope) -> History {
+        let scope = if self.scope.persist_key().is_some() {
+            self.scope.clone()
+        } else {
+            fallback
+        };
         History {
+            scope,
             drawer: Drawer {
                 motion: None,
                 ..self.drawer
@@ -192,11 +219,14 @@ impl History {
 
 impl App {
     /// 返回提交历史一组展开时标题下面的各行：各个提交，还有更早的提交时最后是「在日志中查看更早
-    /// 的提交」。
+    /// 的提交」；非自动筛选范围下没有提交时显示空状态提示。
     pub(crate) fn history_lines(&self) -> Vec<HistoryLine> {
         let Some(recent) = self.git.commit.history.recent.as_ref() else {
             return Vec::new();
         };
+        if recent.commits.is_empty() {
+            return vec![HistoryLine::Empty];
+        }
         let mut lines: Vec<HistoryLine> =
             (0..recent.commits.len()).map(HistoryLine::Commit).collect();
         if recent.more {
@@ -266,6 +296,7 @@ impl App {
             root,
             head,
             upstream,
+            scope: &self.git.commit.history.scope,
         })
     }
 
@@ -294,7 +325,7 @@ impl App {
         let sender = self.git.commit.results.0.clone();
         self.run_git_job(move |git, root| {
             let upstream = key.upstream.as_ref().map(|(name, _)| name.as_str());
-            let recent = git.and_then(|git| git.recent(root, upstream));
+            let recent = git.and_then(|git| git.recent(root, &key.scope, upstream));
             let _ = sender.send(Outcome::History(HistoryOutcome::Loaded(
                 Box::new(key),
                 recent,
@@ -313,13 +344,29 @@ impl App {
                     return;
                 }
                 history.running = false;
-                if let Ok(recent) = recent {
-                    // 只留仍在列出的提交的详情卡片。
-                    let listed = |oid: &String| recent.commits.iter().any(|c| &c.oid == oid);
-                    history.cards.retain(|oid, _| listed(oid));
-                    history.recent = Some(recent).filter(|r| !r.commits.is_empty());
-                    history.version += 1;
+                match recent {
+                    Ok(recent) => {
+                        // 只留仍在列出的提交的详情卡片。
+                        let listed = |oid: &String| recent.commits.iter().any(|c| &c.oid == oid);
+                        history.cards.retain(|oid, _| listed(oid));
+                        // 自动范围为空说明仓库尚无提交，隐藏这一组；处于其他筛选范围时仍保留
+                        // 标题栏与空状态行，避免选了无提交的范围（如无远程分支时选「远程」）后
+                        // 整个提交历史消失、无法切回。
+                        let keep =
+                            !recent.commits.is_empty() || history.scope != RecentScope::Auto;
+                        history.recent = keep.then_some(recent);
+                        history.version += 1;
+                    }
+                    // 指定分支或标签已不存在时回退为持久化的范围模式，避免提交历史卡在失效筛选上。
+                    Err(_) if matches!(history.scope, RecentScope::Ref(_)) => {
+                        history.scope =
+                            RecentScope::from_persist_key(&self.state.commit_history_scope);
+                        history.asked = None;
+                    }
+                    Err(_) => {}
                 }
+                // 读取期间依据可能又变过（如切换筛选范围或失效回退），立即按最新依据补读。
+                self.load_history();
             }
             HistoryOutcome::Message(Ok(message)) => {
                 self.flash(t!("git-log-copied-message"));
@@ -347,6 +394,9 @@ impl App {
         let Some(recent) = self.git.commit.history.recent.as_ref() else {
             return 0;
         };
+        if recent.commits.is_empty() {
+            return 1;
+        }
         recent.commits.len() + usize::from(recent.more)
     }
 
@@ -483,6 +533,60 @@ impl App {
         }
     }
 
+    /// 用状态文件里记下的提交历史引用范围（启动、新开窗口时）。
+    pub(crate) fn restore_commit_history_scope(&mut self) {
+        self.git.commit.history.scope =
+            RecentScope::from_persist_key(&self.state.commit_history_scope);
+    }
+
+    /// 切换提交历史的引用范围，并在属于全局模式时持久化到状态文件；提交历史收起时先展开。
+    pub(in crate::app) fn set_history_scope(&mut self, scope: RecentScope) {
+        if self.git.commit.history.scope == scope {
+            return;
+        }
+        if let Some(key) = scope.persist_key()
+            && self.state.commit_history_scope != key
+        {
+            let value = key.to_owned();
+            self.update_state(move |state| state.commit_history_scope = value);
+        }
+        self.git.commit.history.scope = scope;
+        self.git.commit.history.scroll = 0.0;
+        if !self.git.commit.history.drawer.open {
+            self.git.commit.history.folded_for_panel = false;
+            self.toggle_history();
+        }
+        self.load_history();
+        self.request_redraw();
+    }
+
+    /// 返回当前提交历史列表中 `HEAD` 所在提交的下标；当前筛选未包含 `HEAD` 时为 `None`。
+    pub(crate) fn history_head_index(&self) -> Option<usize> {
+        let recent = self.git.commit.history.recent.as_ref()?;
+        recent.commits.iter().position(|commit| {
+            commit.refs.iter().any(|r| {
+                matches!(
+                    r,
+                    inlay_editor::git::Ref::Head(_) | inlay_editor::git::Ref::Detached
+                )
+            })
+        })
+    }
+
+    /// 定位到当前 `HEAD` 所在的提交行；提交历史收起时先展开。
+    fn locate_history_head(&mut self) {
+        let Some(index) = self.history_head_index() else {
+            return;
+        };
+        if !self.git.commit.history.drawer.open {
+            self.git.commit.history.folded_for_panel = false;
+            self.toggle_history();
+        }
+        let target = (index as f32 * COMMIT_ROW).min(self.history_max_scroll());
+        self.git.commit.history.scroll = target;
+        self.set_pane_scroll(ScrollTarget::CommitHistory, target);
+    }
+
     /// 把提交历史一组的高度记进状态文件：以后打开的窗口、下次启动都用这个高度。
     pub(in crate::app) fn remember_history_height(&mut self) {
         let height = self.git.commit.history.height.map(f32::round);
@@ -534,7 +638,35 @@ impl App {
                 self.git.commit.history.folded_for_panel = false;
                 self.toggle_history();
             }
-            HistoryTarget::Log => self.git_show_log(),
+            HistoryTarget::Scope => {
+                if self.picker_filters_history() {
+                    self.close_picker();
+                } else {
+                    self.open_branch_picker(GitAnchor::History);
+                }
+            }
+            HistoryTarget::LocateHead => self.locate_history_head(),
+            HistoryTarget::Fetch => {
+                if self.picker_action_enabled(crate::app::PickerPart::Fetch) {
+                    self.run_branch_command(MenuCommand::GitFetch);
+                }
+            }
+            HistoryTarget::Pull => {
+                if self.picker_action_enabled(crate::app::PickerPart::Pull) {
+                    let command = self.picker_action_command(crate::app::PickerPart::Pull);
+                    self.run_branch_command(command);
+                }
+            }
+            HistoryTarget::Push => {
+                if self.picker_action_enabled(crate::app::PickerPart::Push) {
+                    self.run_branch_command(MenuCommand::GitPush);
+                }
+            }
+            HistoryTarget::Refresh => {
+                self.git.commit.refreshed = Some(Instant::now());
+                self.git.commit.history.outdate();
+                self.git_refresh();
+            }
             HistoryTarget::Commit(i) => {
                 let Some((commit, _)) = self.git.commit.history.commit(i) else {
                     return;

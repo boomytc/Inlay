@@ -364,10 +364,51 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, label))
         }
-        Hover::Commit(target @ CommitTarget::History(HistoryTarget::Log)) => {
-            let tip = t!("menu-log-show-in-log");
-            let label = crate::layout::with_key(tip, Some(Action::GitShowLog));
-            Some((commit_hit(target)?, label))
+        Hover::Commit(target @ CommitTarget::History(HistoryTarget::Scope)) => {
+            use inlay_editor::git::recent::RecentScope;
+            let current = match &app.git.commit.history.scope {
+                RecentScope::Auto => t!("git-history-scope-auto-option"),
+                RecentScope::All => t!("menu-log-all-branches"),
+                RecentScope::Local => t!("git-log-local-branches"),
+                RecentScope::Remote => t!("git-log-remote-branches"),
+                RecentScope::Ref(name) => name.as_str(),
+            };
+            Some((
+                commit_hit(target)?,
+                format!("{}\n{current}", t!("git-history-tip-scope")),
+            ))
+        }
+        Hover::Commit(target @ CommitTarget::History(HistoryTarget::LocateHead)) => {
+            let tip = if app.history_head_index().is_some() {
+                t!("git-history-tip-locate-head")
+            } else {
+                t!("git-history-tip-locate-head-missing")
+            };
+            Some((commit_hit(target)?, tip.to_owned()))
+        }
+        Hover::Commit(
+            target @ CommitTarget::History(
+                op @ (HistoryTarget::Fetch | HistoryTarget::Pull | HistoryTarget::Push),
+            ),
+        ) => {
+            let tip = if let Some(task) = app.git.branch.running.as_deref() {
+                t!("workspace-status-branch-running", task = task)
+            } else if app.git.remotes.is_empty() {
+                t!("git-push-no-remote").to_owned()
+            } else {
+                let part = match op {
+                    HistoryTarget::Fetch => crate::app::PickerPart::Fetch,
+                    HistoryTarget::Pull => crate::app::PickerPart::Pull,
+                    _ => crate::app::PickerPart::Push,
+                };
+                let command = app.picker_action_command(part);
+                let label = app.menu_label(command);
+                label.subtitle.unwrap_or(label.title)
+            };
+            Some((commit_hit(target)?, tip))
+        }
+        Hover::Commit(target @ CommitTarget::History(HistoryTarget::Refresh)) => {
+            Some((commit_hit(target)?, t!("workspace-tip-git-refresh").to_owned()))
         }
         Hover::Log(target @ crate::app::git::log::LogTarget::DetailsToggle) => {
             let rect = app.hits.log.iter().find(|(_, t)| *t == target)?.0;

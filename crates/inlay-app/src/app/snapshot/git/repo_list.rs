@@ -167,3 +167,46 @@ fn a_repository_removed_from_the_list_stays_out_until_added_again() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn repository_switcher_appears_only_for_multiple_repos_when_single_view() {
+    let dir = search_folder("git-repo-list-switcher");
+    let Some(a) = repo_at(&dir.join("a")) else {
+        return;
+    };
+    let Some(b) = repo_at(&dir.join("b")) else {
+        return;
+    };
+    let Some(mut app) = open_shallow(&dir) else {
+        return;
+    };
+    assert_eq!(app.git.repositories, [a, b]);
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+
+    // 默认开启「显示全部仓库」时隐藏仓库切换条，不再多占高度。
+    assert!(app.commit_shows_others());
+    assert!(app.commit_parts().location.is_none());
+    assert!(
+        !app.hits
+            .commit
+            .iter()
+            .any(|(_, t)| *t == CommitTarget::Location)
+    );
+
+    // 关闭「显示全部仓库」后，多仓库单一视图按需在提交框上方显示仓库切换条。
+    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    paint(&mut app);
+    assert!(!app.commit_shows_others());
+    let parts = app.commit_parts();
+    let loc = parts.location.expect("多仓库单一视图应显示仓库切换条");
+    assert!(loc.bottom() < parts.message.y);
+    assert!(
+        app.hits
+            .commit
+            .iter()
+            .any(|(_, t)| *t == CommitTarget::Location)
+    );
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

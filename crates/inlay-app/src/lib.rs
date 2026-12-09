@@ -352,6 +352,7 @@ pub fn run() {
     app.restore_text_places();
     app.restore_panel_width();
     app.restore_commit_history_height();
+    app.restore_commit_history_scope();
     app.load_at_launch(opened.jumps);
     if !args.targets.is_empty() {
         app.announce_new_file();

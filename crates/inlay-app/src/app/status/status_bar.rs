@@ -32,6 +32,8 @@ pub enum StatusItem {
     Worktree,
     /// Git 的当前分支：点击弹出系统菜单切换。
     Branch,
+    /// 状态栏上分支旁的一键同步按钮：同步、发布或获取。
+    GitSync,
     /// 终端面板的开关（终端模块开着时在设置按钮左边）。
     Terminal,
     /// 另一侧终端面板的开关（该面板中有终端时在终端面板的开关左边）。
@@ -85,6 +87,12 @@ impl App {
         if item == StatusItem::Branch {
             return self.open_branch_picker(crate::app::GitAnchor::Status);
         }
+        if item == StatusItem::GitSync {
+            if self.git.branch.running.is_none() {
+                self.git_sync();
+            }
+            return;
+        }
         if item == StatusItem::Settings {
             return self.open_settings();
         }
@@ -121,6 +129,7 @@ impl App {
             (
                 StatusItem::Position
                 | StatusItem::Branch
+                | StatusItem::GitSync
                 | StatusItem::Terminal
                 | StatusItem::OtherTerminal
                 | StatusItem::GitPanel
