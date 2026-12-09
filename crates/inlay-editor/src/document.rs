@@ -252,7 +252,7 @@ pub enum Unsupported {
     /// PDF（只在能预览 PDF 的平台上，见 `inlay_preview::pdf::supported`）：
     /// 编辑区逐页显示，由界面读取和渲染。
     Pdf,
-    /// 音视频文件（mp4、mov、webm、mkv、mp3、wav、m4a、flac、ogg 等），值为文件大小（字节）。
+    /// 音视频文件（mp4、m4v、mov、webm、mkv、avi、mp3、wav、m4a、flac、ogg 等），值为文件大小（字节）。
     Media(u64),
     /// 二进制文件或不支持的文本编码，值为文件大小（字节）。
     Binary(u64),

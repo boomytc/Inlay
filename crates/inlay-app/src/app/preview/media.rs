@@ -29,7 +29,9 @@ const DOWNLOAD_CHUNK: u32 = 1 << 20;
 /// 后台播放线程轮询帧与进度的间隔。
 const POLL_INTERVAL: Duration = Duration::from_millis(30);
 /// Seek 之后保持短时高频拉帧的窗口时长，保证暂停状态下拖进度条也能立即显示新帧。
-const SEEK_WINDOW: Duration = Duration::from_millis(240);
+const SEEK_WINDOW: Duration = Duration::from_millis(1200);
+/// Markdown 内嵌音视频首帧缓存上限。
+const MAX_THUMBS: usize = 64;
 /// 方向键快进/快退步长（秒）。
 const SEEK_STEP_SECS: f64 = 5.0;
 /// 方向键音量调节步长。
@@ -263,6 +265,7 @@ impl MediaSession {
                 let mut seek_until: Option<Instant> = None;
                 let mut last_report = Instant::now();
                 let mut last_playing = autoplay;
+                let mut last_position_secs = 0.0f64;
 
                 loop {
                     let keep_polling =
@@ -310,12 +313,18 @@ impl MediaSession {
 
                     let (snap, frame) = player.poll(target_w, target_h);
                     active = snap.playing;
+                    if !active && frame.is_some() {
+                        seek_until = None;
+                    }
                     if frame.is_some()
                         || snap.playing != last_playing
                         || need_emit
+                        || (!snap.playing
+                            && (snap.position_secs - last_position_secs).abs() >= 0.05)
                         || (snap.playing && last_report.elapsed() >= Duration::from_millis(80))
                     {
                         last_playing = snap.playing;
+                        last_position_secs = snap.position_secs;
                         last_report = Instant::now();
                         if events_tx
                             .send(SessionEvent::Update(generation, snap, frame))
@@ -499,9 +508,10 @@ impl App {
         if self.preview.media.doc == Some((id, revision)) {
             return;
         }
-        // 打开独立音视频标签时停止 Markdown 内嵌播放，保证全局单活。
+        // 打开独立音视频标签或文件重载时停止 Markdown 内嵌播放并清除旧缩略图。
         self.preview.media.stop_embedded();
         self.preview.media.reset();
+        self.preview.media.thumbs.remove(&path);
         self.preview.media.doc = Some((id, revision));
         self.preview.media.path = Some(path.clone());
 
@@ -623,6 +633,12 @@ impl App {
                 Err(_) => MediaThumbSlot::Failed,
             };
             self.preview.markdown.loaded.push(path.clone());
+            if self.preview.media.thumbs.len() >= MAX_THUMBS {
+                self.preview
+                    .media
+                    .thumbs
+                    .retain(|_, v| matches!(v, MediaThumbSlot::Loading));
+            }
             self.preview.media.thumbs.insert(path, slot);
             changed = true;
         }
@@ -999,6 +1015,7 @@ impl App {
         looping: bool,
         muted: bool,
     ) {
+        self.preview.markdown.focused = true;
         // 如果点的正是当前已激活的内嵌媒体，直接切换播放/暂停或重试。
         if let Some(emb) = &self.preview.media.embedded
             && emb.doc == doc
@@ -1082,6 +1099,9 @@ impl App {
         rect: Rect,
         x: f32,
     ) -> Option<crate::app::Drag> {
+        if hit.embedded {
+            self.preview.markdown.focused = true;
+        }
         match hit.control {
             MediaControl::TogglePlay | MediaControl::StageToggle => {
                 self.toggle_media_play(hit.embedded);
@@ -1158,6 +1178,7 @@ impl App {
             && matches!(self.preview.media.phase, MediaPhase::Ready);
         let embedded_ready = !standalone_ready
             && !self.markdown_live()
+            && self.markdown_focused()
             && self.preview.media.embedded.as_ref().is_some_and(|e| {
                 e.visible && !e.loading && e.downloading.is_none() && e.failed.is_none()
             });
@@ -1176,6 +1197,7 @@ impl App {
         let embedded = embedded_ready;
         match key {
             Key::Named(NamedKey::Space) if no_mods => self.toggle_media_play(embedded),
+            Key::Character(c) if c == " " && no_mods => self.toggle_media_play(embedded),
             Key::Named(NamedKey::ArrowLeft) if no_mods => {
                 self.seek_media_relative(embedded, -SEEK_STEP_SECS);
             }

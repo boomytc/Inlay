@@ -497,10 +497,10 @@ impl App {
             }
             return;
         }
-        if self.markdown_key(event.key, cmd)
+        if self.media_key(event.key)
+            || self.markdown_key(event.key, cmd)
             || self.table_key(event.key, cmd)
             || self.pdf_key(event.key)
-            || self.media_key(event.key)
         {
             return;
         }

@@ -9,6 +9,7 @@ use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use super::{MediaInfo, MediaKind, Pixels, PlaybackSnapshot, fit_size};
 
@@ -197,6 +198,7 @@ pub(super) struct Player {
     ended: bool,
     rate: f32,
     looping: bool,
+    seek_hold: Option<(f64, Instant)>,
 }
 
 impl Player {
@@ -283,6 +285,7 @@ impl Player {
                 ended: false,
                 rate,
                 looping,
+                seek_hold: None,
             };
 
             let state_rc = (gst.gst_element_set_state)(playbin, GST_STATE_PAUSED);
@@ -346,7 +349,15 @@ impl Player {
     }
 
     pub(super) fn play(&mut self) {
-        if self.ended {
+        // SAFETY: `playbin` 有效，查询当前时间。
+        let raw_pos = unsafe { self.query_pos_ns() as f64 / GST_SECOND as f64 };
+        let pos = self
+            .seek_hold
+            .filter(|&(_, until)| Instant::now() < until)
+            .map_or(raw_pos, |(target, _)| target);
+        let rewound = self.ended
+            || (self.info.duration_secs > 0.0 && pos >= (self.info.duration_secs - 0.05).max(0.0));
+        if rewound {
             self.seek(0.0);
         }
         self.playing = true;
@@ -354,7 +365,7 @@ impl Player {
         // SAFETY: `playbin` 有效。
         unsafe {
             (self.gst.gst_element_set_state)(self.playbin, GST_STATE_PLAYING);
-            if (self.rate - 1.0).abs() > f32::EPSILON {
+            if !rewound && (self.rate - 1.0).abs() > f32::EPSILON {
                 let pos = self.query_pos_ns();
                 (self.gst.gst_element_seek)(
                     self.playbin,
@@ -379,8 +390,14 @@ impl Player {
     }
 
     pub(super) fn seek(&mut self, secs: f64) {
-        let ns = (secs.max(0.0) * GST_SECOND as f64).round() as i64;
+        let clamped = if self.info.duration_secs > 0.0 {
+            secs.clamp(0.0, self.info.duration_secs)
+        } else {
+            secs.max(0.0)
+        };
+        let ns = (clamped * GST_SECOND as f64).round() as i64;
         self.ended = false;
+        self.seek_hold = Some((clamped, Instant::now() + Duration::from_millis(600)));
         // SAFETY: `playbin` 有效，使用精确刷新 seek。
         unsafe {
             (self.gst.gst_element_seek)(
@@ -489,7 +506,17 @@ impl Player {
                 }
             }
 
-            let pos_secs = self.query_pos_ns() as f64 / GST_SECOND as f64;
+            let raw_pos = self.query_pos_ns() as f64 / GST_SECOND as f64;
+            let pos_secs = if let Some((target, until)) = self.seek_hold {
+                if (raw_pos - target).abs() <= 0.25 || Instant::now() >= until {
+                    self.seek_hold = None;
+                    raw_pos
+                } else {
+                    target
+                }
+            } else {
+                raw_pos
+            };
             let frame = if !self.appsink.is_null() {
                 let mut sample = (self.gst.gst_app_sink_try_pull_sample)(self.appsink, 0);
                 if sample.is_null() && !self.playing {

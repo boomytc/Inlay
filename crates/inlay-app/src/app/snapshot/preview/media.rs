@@ -7,6 +7,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::*;
 use crate::app::Hover;
+use crate::app::input::keyboard::EditorKey;
 use crate::app::preview::media::{MediaControl, MediaControlHit, MediaPhase};
 use crate::app::snapshot::remote::{loopback, remote_test};
 use crate::keymap::Action;
@@ -51,8 +52,10 @@ fn standalone_local_audio_plays_persists_volume_and_releases_on_tab_switch() {
     let dir = sample_folder("media-local-audio");
     let wav = dir.join("clip.wav");
     let note = dir.join("note.txt");
-    std::fs::write(&wav, sample_wav(0.3)).unwrap();
+    let avi = dir.join("legacy.avi");
+    std::fs::write(&wav, sample_wav(2.0)).unwrap();
     std::fs::write(&note, "hello").unwrap();
+    std::fs::write(&avi, b"RIFF0000AVI ").unwrap();
 
     let mut app = app_with(&wav, false);
     app.advance_media();
@@ -74,14 +77,33 @@ fn standalone_local_audio_plays_persists_volume_and_releases_on_tab_switch() {
             .any(|(_, h)| !h.embedded && h.control == MediaControl::TogglePlay)
     );
 
-    // 快捷键播放/暂停与音量持久化。
+    // 快捷键播放/暂停与音量持久化，以及暂停态 Seek 不回跳。
     assert!(!app.preview.media.session.snapshot.playing);
+    app.seek_media_fraction(false, 0.5, true);
+    let seek_deadline = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < seek_deadline {
+        app.poll_media();
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(
+        app.preview.media.session.snapshot.position_secs > 0.2,
+        "paused seek snapped back: {}",
+        app.preview.media.session.snapshot.position_secs
+    );
     assert!(app.media_key(&Key::Named(NamedKey::Space)));
     assert!(app.preview.media.session.snapshot.playing);
     assert!(app.media_key(&Key::Named(NamedKey::ArrowDown)));
     assert!((app.media_volume() - 0.95).abs() < 0.01);
     assert!(app.media_key(&Key::Character("m".into())));
     assert!(app.media_muted());
+
+    // `.avi` 扩展名按音视频文件打开而非文本或普通二进制提示。
+    app.open_path(&avi);
+    app.advance_media();
+    assert!(matches!(
+        app.editor.active().and_then(|d| d.unsupported.clone()),
+        Some(inlay_editor::Unsupported::Media(_))
+    ));
 
     // 切到文本标签后自动停止并释放播放会话。
     app.open_path(&note);
@@ -127,7 +149,7 @@ fn remote_media_shows_prompt_without_auto_downloading() {
 fn markdown_embedded_media_activates_and_releases_when_scrolled_out() {
     let dir = sample_folder("media-markdown-embed");
     let wav = dir.join("voice.wav");
-    std::fs::write(&wav, sample_wav(0.3)).unwrap();
+    std::fs::write(&wav, sample_wav(2.0)).unwrap();
     let filler = "占位行\n\n".repeat(40);
     let md_text = format!(
         "<audio src=\"voice.wav\"></audio>\n\n![net](https://example.com/movie.mp4)\n\n{filler}"
@@ -157,8 +179,57 @@ fn markdown_embedded_media_activates_and_releases_when_scrolled_out() {
     // 点击激活本地内嵌音频。
     click(&mut app, (media_rect.x + 12.0, media_rect.y + 12.0));
     assert!(app.preview.media.embedded.is_some());
+    let emb_deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < emb_deadline {
+        app.poll_media();
+        if app
+            .preview
+            .media
+            .embedded
+            .as_ref()
+            .is_some_and(|e| !e.loading)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     paint(&mut app);
     assert!(app.preview.media.embedded.is_some());
+    assert!(app.preview.markdown.focused);
+
+    // 可编辑实时预览下不抢占输入键，只读预览下按空格优先控制内嵌媒体而不翻页滚动。
+    assert!(!app.media_key(&Key::Named(NamedKey::Space)));
+    app.editor.active_mut().unwrap().readonly = true;
+    app.on_key_editor(
+        &EditorKey {
+            key: &Key::Named(NamedKey::Space),
+            text: Some(" "),
+            repeat: false,
+        },
+        false,
+    );
+    assert!(
+        !app.preview
+            .media
+            .embedded
+            .as_ref()
+            .unwrap()
+            .session
+            .snapshot
+            .playing
+    );
+    assert_eq!(app.preview.markdown.scroll(), 0.0);
+
+    // 切到分栏且焦点不在右侧预览时，空格不抢占左侧编辑区输入；点中右侧预览时可控制。
+    app.editor.active_mut().unwrap().readonly = false;
+    app.set_preview_mode(PreviewMode::Split);
+    paint(&mut app);
+    app.preview.markdown.focused = false;
+    assert!(!app.media_key(&Key::Named(NamedKey::Space)));
+    app.preview.markdown.focused = true;
+    assert!(app.media_key(&Key::Named(NamedKey::Space)));
+    app.set_preview_mode(PreviewMode::Preview);
+    paint(&mut app);
 
     // 向下滚出视口后自动暂停并释放。
     app.preview.markdown.set_scroll(2000.0);

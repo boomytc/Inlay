@@ -66,6 +66,7 @@ pub(super) struct Player {
     ended: bool,
     rate: f32,
     looping: bool,
+    seek_hold: Option<(f64, Instant)>,
 }
 
 pub(super) fn first_frame(
@@ -255,6 +256,7 @@ impl Player {
             ended: false,
             rate,
             looping,
+            seek_hold: None,
         };
 
         let first = if has_video {
@@ -277,12 +279,16 @@ impl Player {
     }
 
     pub(super) fn play(&mut self) {
-        let pos = self
+        let raw_pos = self
             .player
             .PlaybackSession()
             .and_then(|s| s.Position())
             .map(|t| (t.Duration as f64 / TICKS_PER_SEC).max(0.0))
             .unwrap_or(0.0);
+        let pos = self
+            .seek_hold
+            .filter(|&(_, until)| Instant::now() < until)
+            .map_or(raw_pos, |(target, _)| target);
         if self.ended
             || (self.info.duration_secs > 0.0 && pos >= (self.info.duration_secs - 0.05).max(0.0))
         {
@@ -308,6 +314,7 @@ impl Player {
             secs.max(0.0)
         };
         self.ended = false;
+        self.seek_hold = Some((clamped, Instant::now() + Duration::from_millis(600)));
         if let Ok(session) = self.player.PlaybackSession() {
             let _ = session.SetPosition(TimeSpan {
                 Duration: (clamped * TICKS_PER_SEC).round() as i64,
@@ -350,12 +357,22 @@ impl Player {
             self.playing = false;
             self.ended = true;
         }
-        let pos = self
+        let raw_pos = self
             .player
             .PlaybackSession()
             .and_then(|s| s.Position())
             .map(|t| (t.Duration as f64 / TICKS_PER_SEC).max(0.0))
             .unwrap_or(0.0);
+        let pos = if let Some((target, until)) = self.seek_hold {
+            if (raw_pos - target).abs() <= 0.25 || Instant::now() >= until {
+                self.seek_hold = None;
+                raw_pos
+            } else {
+                target
+            }
+        } else {
+            raw_pos
+        };
 
         let frame = if self.info.has_video && frame_ready {
             let (w, h) = fit_size(self.info.width, self.info.height, max_width, max_height);

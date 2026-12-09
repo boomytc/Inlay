@@ -66,7 +66,7 @@ struct CGAffineTransform {
     ty: f64,
 }
 
-// SAFETY: 字段顺序和 ABI 与 `CGAffineTransform` 一致。
+// SAFETY: `CGAffineTransform` 字段顺序和 ABI 与 CoreGraphics 一致。
 unsafe impl Encode for CGAffineTransform {
     const ENCODING: Encoding = Encoding::Struct(
         "CGAffineTransform",
@@ -81,6 +81,28 @@ unsafe impl Encode for CGAffineTransform {
     );
 }
 
+/// `CoreVideo` `CVPixelBufferRef` (`^{__CVBuffer=}`) 的不透明指针类型，用于匹配 `objc2` 调试编码校验。
+#[repr(C)]
+struct CVBuffer {
+    _private: [u8; 0],
+}
+
+// SAFETY: `CVPixelBufferRef` 在 Objective-C 运行时方法签名中编码为 `^{__CVBuffer=}`。
+unsafe impl RefEncode for CVBuffer {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("__CVBuffer", &[]));
+}
+
+/// `CoreGraphics` `CGImageRef` (`^{CGImage=}`) 的不透明指针类型，用于匹配 `objc2` 调试编码校验。
+#[repr(C)]
+struct RawCGImage {
+    _private: [u8; 0],
+}
+
+// SAFETY: `CGImageRef` 在 Objective-C 运行时方法签名中编码为 `^{CGImage=}`。
+unsafe impl RefEncode for RawCGImage {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGImage", &[]));
+}
+
 #[link(name = "AVFoundation", kind = "framework")]
 unsafe extern "C" {}
 
@@ -92,6 +114,7 @@ unsafe extern "C" {
     fn CMTimeMakeWithSeconds(seconds: f64, preferred_timescale: i32) -> CMTime;
     fn CMTimeGetSeconds(time: CMTime) -> f64;
     static kCMTimeZero: CMTime;
+    static kCMTimePositiveInfinity: CMTime;
 }
 
 #[link(name = "QuartzCore", kind = "framework")]
@@ -150,6 +173,7 @@ pub(super) struct Player {
     looping: bool,
     pending_seek: Option<f64>,
     pending_seek_frame: bool,
+    seek_hold: Option<(f64, std::time::Instant)>,
     last_pts_key: Option<i64>,
 }
 
@@ -225,6 +249,7 @@ impl Player {
                     looping,
                     pending_seek: None,
                     pending_seek_frame: false,
+                    seek_hold: None,
                     last_pts_key: None,
                 },
                 info,
@@ -235,9 +260,13 @@ impl Player {
 
     pub(super) fn play(&mut self) {
         autoreleasepool(|_| {
+            let pos = self
+                .seek_hold
+                .filter(|&(_, until)| std::time::Instant::now() < until)
+                .map_or_else(|| self.current_seconds(), |(target, _)| target);
             if self.ended
                 || (self.info.duration_secs > 0.0
-                    && self.current_seconds() >= (self.info.duration_secs - 0.05).max(0.0))
+                    && pos >= (self.info.duration_secs - 0.05).max(0.0))
             {
                 self.seek(0.0);
             }
@@ -269,6 +298,10 @@ impl Player {
             };
             self.ended = false;
             self.pending_seek_frame = true;
+            self.seek_hold = Some((
+                clamped,
+                std::time::Instant::now() + std::time::Duration::from_millis(600),
+            ));
             self.last_pts_key = None;
             // SAFETY: 读取 `AVPlayerItem.status`，仅当已就绪（1）时才调用 `seekToTime:`，否则记下
             // 待执行位置并在就绪后补发。
@@ -345,7 +378,15 @@ impl Player {
             if item_duration > 0.0 {
                 self.info.duration_secs = item_duration;
             }
-            let mut pos = self.current_seconds();
+            let raw_pos = self.current_seconds();
+            let mut pos = raw_pos;
+            if let Some((target, until)) = self.seek_hold {
+                if (raw_pos - target).abs() <= 0.25 || std::time::Instant::now() >= until {
+                    self.seek_hold = None;
+                } else {
+                    pos = target;
+                }
+            }
             let duration = self.info.duration_secs;
             if self.playing && duration > 0.0 {
                 // SAFETY: 读取 `AVPlayer.rate` 判断是否已播放至末尾停住。
@@ -410,11 +451,12 @@ impl Player {
                 return None;
             }
             let mut display_time = kCMTimeZero;
-            let pb: *mut c_void = msg_send![
+            let raw_pb: *mut CVBuffer = msg_send![
                 &**output,
                 copyPixelBufferForItemTime: item_time,
                 itemTimeForDisplay: &mut display_time
             ];
+            let pb = raw_pb.cast::<c_void>();
             if pb.is_null() {
                 return None;
             }
@@ -646,11 +688,13 @@ fn capture_first_cgimage(
             }
         ];
         let () = msg_send![&*generator, setRequestedTimeToleranceBefore: kCMTimeZero];
-        let tol_after = CMTimeMakeWithSeconds(2.0, 600);
-        let () = msg_send![&*generator, setRequestedTimeToleranceAfter: tol_after];
+        let () = msg_send![
+            &*generator,
+            setRequestedTimeToleranceAfter: kCMTimePositiveInfinity
+        ];
         let mut actual = kCMTimeZero;
         let mut error: *mut AnyObject = std::ptr::null_mut();
-        let raw_img: *mut c_void = msg_send![
+        let raw_img: *mut RawCGImage = msg_send![
             &*generator,
             copyCGImageAtTime: kCMTimeZero,
             actualTime: &mut actual,

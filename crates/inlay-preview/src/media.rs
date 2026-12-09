@@ -82,7 +82,7 @@ pub fn is_media_url(url: &str) -> Option<MediaKind> {
 
 fn kind_of_ext(ext: &str) -> Option<MediaKind> {
     match ext.to_ascii_lowercase().as_str() {
-        "mp4" | "m4v" | "mov" | "webm" | "mkv" => Some(MediaKind::Video),
+        "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" => Some(MediaKind::Video),
         "mp3" | "wav" | "m4a" | "flac" | "ogg" => Some(MediaKind::Audio),
         _ => None,
     }
@@ -102,6 +102,7 @@ pub fn format_label(path: &Path) -> Option<&'static str> {
         "mov" => "MOV",
         "webm" => "WebM",
         "mkv" => "MKV",
+        "avi" => "AVI",
         "mp3" => "MP3",
         "wav" => "WAV",
         "m4a" => "M4A",
