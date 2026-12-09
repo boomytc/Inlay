@@ -182,7 +182,14 @@ fn collect_node(
                 let cx = attr_f32(child, "cx", 0.0)?;
                 let cy = attr_f32(child, "cy", 0.0)?;
                 let r = attr_f32(child, "r", 0.0)?;
-                circle_cmds(cx, cy, r)
+                ellipse_cmds(cx, cy, r, r)
+            }
+            "ellipse" => {
+                let cx = attr_f32(child, "cx", 0.0)?;
+                let cy = attr_f32(child, "cy", 0.0)?;
+                let rx = attr_f32(child, "rx", 0.0)?;
+                let ry = attr_f32(child, "ry", 0.0)?;
+                ellipse_cmds(cx, cy, rx, ry)
             }
             "polyline" | "polygon" => {
                 let points = child.attribute("points").ok_or("缺少 points 属性")?;
@@ -218,19 +225,19 @@ fn parse_f32(raw: &str, name: &str) -> Result<f32, String> {
         .map_err(|_| format!("属性 {name}={raw:?} 不是合法数字"))
 }
 
-/// 生成圆（用 4 段三次贝塞尔曲线逼近）。
-fn circle_cmds(cx: f32, cy: f32, r: f32) -> Vec<Cmd> {
-    if r <= 0.0 {
+/// 生成圆或椭圆（用 4 段三次贝塞尔曲线逼近）。
+fn ellipse_cmds(cx: f32, cy: f32, rx: f32, ry: f32) -> Vec<Cmd> {
+    if rx <= 0.0 || ry <= 0.0 {
         return Vec::new();
     }
     const K: f32 = 0.552_284_8;
-    let k = K * r;
+    let (kx, ky) = (K * rx, K * ry);
     vec![
-        Cmd::Move(cx + r, cy),
-        Cmd::Cubic(cx + r, cy + k, cx + k, cy + r, cx, cy + r),
-        Cmd::Cubic(cx - k, cy + r, cx - r, cy + k, cx - r, cy),
-        Cmd::Cubic(cx - r, cy - k, cx - k, cy - r, cx, cy - r),
-        Cmd::Cubic(cx + k, cy - r, cx + r, cy - k, cx + r, cy),
+        Cmd::Move(cx + rx, cy),
+        Cmd::Cubic(cx + rx, cy + ky, cx + kx, cy + ry, cx, cy + ry),
+        Cmd::Cubic(cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy),
+        Cmd::Cubic(cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry),
+        Cmd::Cubic(cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy),
         Cmd::Close,
     ]
 }

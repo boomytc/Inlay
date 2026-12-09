@@ -44,18 +44,7 @@ pub fn writing(
         WritingGlyph::Italic => Icon::Italic,
         WritingGlyph::Strike => Icon::Strikethrough,
         WritingGlyph::Code => Icon::Code,
-        WritingGlyph::CodeBlock => {
-            draw_ui(
-                frame,
-                generated::UiIcon::CodeBlock,
-                center,
-                13.0,
-                STROKE,
-                color,
-                clip,
-            );
-            return;
-        }
+        WritingGlyph::CodeBlock => Icon::CodeBlock,
         WritingGlyph::Highlight => Icon::Highlight,
         WritingGlyph::Link => Icon::Link,
         WritingGlyph::Heading(0 | 1) => Icon::Heading1,
@@ -79,6 +68,7 @@ pub fn writing(
     };
     // 与文件图标、列表视图共用的图形按各自的设计稿对齐，其余约 12 逻辑像素见方。
     let extent = match glyph {
+        WritingGlyph::CodeBlock => 13.0,
         WritingGlyph::Bullet => 13.5,
         WritingGlyph::Image => 12.5,
         WritingGlyph::Table => 12.9,

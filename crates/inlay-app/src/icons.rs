@@ -1,7 +1,7 @@
-//! 界面图标：由仓库内 SVG 图标库（`assets/ui-icons/` 编译到 `icons/generated.rs`）与 CPUI 图标集
-//! （`cpui-icons`）在运行时共同绘制，不依赖位图资源。
+//! 界面图标：全部由仓库内 SVG 图标库（`assets/ui-icons/` 编译到 `icons/generated.rs`）在运行时
+//! 绘制，不依赖位图资源与外部图标集。
 //!
-//! 已迁移图标采用轻双色（Duotone）分层矢量，未迁移图标回退 `cpui-icons` 描边。所有图标共用一套
+//! 具象与语义图标采用轻双色（Duotone）分层矢量，极简微符号保持纯圆头描边。所有图标共用一套
 //! 线条风格：圆头描边，笔宽 `STROKE`，小图标里的记号用 `GLYPH_STROKE`。加载、进度这类动画与勾选框
 //! 等控件仍由各函数自行绘制。
 //!
@@ -152,9 +152,9 @@ pub fn fold_files(frame: &mut Frame<'_>, center: (f32, f32), fold: bool, color: 
 
 /// 绘制外链箭头，9×9：圆角方框加上指向右上方的出角箭头，表示在浏览器或外部打开。
 pub fn external(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw_ui(
+    draw(
         frame,
-        generated::UiIcon::ExternalLink,
+        Icon::ExternalLink,
         center,
         fit(9.0, 16.0),
         CHEVRON_STROKE,
@@ -262,52 +262,18 @@ impl<const N: usize> Strokes<N> {
     }
 }
 
-/// 图标集里的图标。图标的外形来自 CPUI 的图标集（`cpui-icons`），各绘制函数只决定位置和大小。
-pub use cpui_icons::IconName as Icon;
+/// 仓库内 SVG 图标库（`assets/ui-icons/` 编译生成）中的图标变体，各绘制函数只决定位置和大小。
+use generated::UiIcon as Icon;
 
-/// 图标集的图标占网格的比例：图标的外形约占 24 格中的 18 格，按外形尺寸换算网格尺寸时用。
-const GRID_PER_EXTENT: f32 = cpui_icons::GRID / 18.0;
+/// SVG 图标源文件的设计网格边长（24×24）。
+const GRID: f32 = 24.0;
 
-/// 返回外形约 `extent` 逻辑像素见方的图标所用的网格边长，供 [`shape`] 和 [`draw`] 使用。
+/// 图标占网格的比例：图标的外形约占 24 格中的 18 格，按外形尺寸换算网格尺寸时用。
+const GRID_PER_EXTENT: f32 = GRID / 18.0;
+
+/// 返回外形约 `extent` 逻辑像素见方的图标所用的网格边长，供 [`draw_turned`] 使用。
 fn grid(extent: f32) -> f32 {
     extent * GRID_PER_EXTENT
-}
-
-/// 返回图标 `icon` 的笔画：网格中心在 `(cx, cy)`，网格边长为 `size` 逻辑像素，绕中心顺时针转过
-/// `angle` 弧度。
-fn shape(icon: Icon, (cx, cy): (f32, f32), size: f32, angle: f32) -> Strokes<40> {
-    let unit = size / cpui_icons::GRID;
-    let half = cpui_icons::GRID / 2.0;
-    let (sin, cos) = angle.sin_cos();
-    // 屏幕坐标的 `y` 轴向下，该旋转在屏幕上表现为顺时针。
-    let at = |(x, y): (f32, f32)| {
-        let (dx, dy) = ((x - half) * unit, (y - half) * unit);
-        (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
-    };
-    let mut out = Strokes::new();
-    for part in &icon.shapes() {
-        out.push(match *part {
-            cpui_icons::Shape::Line { from, to } => {
-                let ((x0, y0), (x1, y1)) = (at(from), at(to));
-                Stroke::Line(x0, y0, x1, y1)
-            }
-            cpui_icons::Shape::Circle { center, radius } => {
-                let (x, y) = at(center);
-                Stroke::Circle(x, y, radius * unit)
-            }
-            cpui_icons::Shape::Arc {
-                center,
-                radius,
-                start,
-                end,
-            } => {
-                let (x, y) = at(center);
-                let (start, end) = (start.to_radians() + angle, end.to_radians() + angle);
-                Stroke::Arc(x, y, radius * unit, start, end)
-            }
-        });
-    }
-    out
 }
 
 /// 绘制图标 `icon`：外形约 `extent` 逻辑像素见方，中心在 `center`，笔宽 `width`。
@@ -325,8 +291,8 @@ fn draw(
 
 /// 按缩放和旋转把 24×24 网格上的指令区间构建成 [`Path`]。
 fn build_path(span: generated::Span, (cx, cy): (f32, f32), size: f32, angle: f32) -> Path {
-    let unit = size / cpui_icons::GRID;
-    let half = cpui_icons::GRID / 2.0;
+    let unit = size / GRID;
+    let half = GRID / 2.0;
     let (sin, cos) = angle.sin_cos();
     let at = |x: f32, y: f32| {
         let (dx, dy) = ((x - half) * unit, (y - half) * unit);
@@ -370,24 +336,11 @@ fn build_path(span: generated::Span, (cx, cy): (f32, f32), size: f32, angle: f32
     path
 }
 
-/// 绘制自有 SVG 库图标：外形约 `extent` 逻辑像素见方，中心在 `center`，描边宽 `width`。
-fn draw_ui(
-    frame: &mut Frame<'_>,
-    icon: generated::UiIcon,
-    center: (f32, f32),
-    extent: f32,
-    width: f32,
-    color: Color,
-    clip: Rect,
-) {
-    draw_ui_turned(frame, icon, center, extent, 0.0, width, color, clip);
-}
-
-/// 绘制绕中心顺时针转过 `angle` 弧度的自有 SVG 库图标，依次绘制微填充、实心填充与圆头描边层。
+/// 绘制绕中心顺时针转过 `angle` 弧度的图标 `icon`，依次绘制微填充、实心填充与圆头描边层。
 #[allow(clippy::too_many_arguments)]
-fn draw_ui_turned(
+fn draw_turned(
     frame: &mut Frame<'_>,
-    icon: generated::UiIcon,
+    icon: Icon,
     center: (f32, f32),
     extent: f32,
     angle: f32,
@@ -419,29 +372,9 @@ fn draw_ui_turned(
     }
 }
 
-/// 绘制绕中心顺时针转过 `angle` 弧度的图标 `icon`，其余参数同 [`draw`]。
-#[allow(clippy::too_many_arguments)]
-fn draw_turned(
-    frame: &mut Frame<'_>,
-    icon: Icon,
-    center: (f32, f32),
-    extent: f32,
-    angle: f32,
-    width: f32,
-    color: Color,
-    clip: Rect,
-) {
-    if let Some(ui) = generated::from_cpui(icon) {
-        draw_ui_turned(frame, ui, center, extent, angle, width, color, clip);
-        return;
-    }
-    let strokes = shape(icon, center, grid(extent), angle);
-    frame.stroke(strokes.as_slice(), width, color, clip);
-}
-
 /// 返回图标在网格上占 `span` 格的一维画成 `size` 逻辑像素时，传给 [`draw`] 的外形尺寸。
 fn fit(size: f32, span: f32) -> f32 {
-    size * cpui_icons::GRID / (span * GRID_PER_EXTENT)
+    size * GRID / (span * GRID_PER_EXTENT)
 }
 
 /// 把转过的圈数 `turn`（任意实数）换成 -π 至 π 之间的弧度。
@@ -496,9 +429,9 @@ pub fn return_key(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip:
 
 /// 绘制 Git「获取（Fetch）」图标，约 12×12：点线向下箭头指向底部的提交节点。
 pub fn git_fetch(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw_ui(
+    draw(
         frame,
-        generated::UiIcon::GitFetch,
+        Icon::GitFetch,
         center,
         12.5,
         RING_STROKE,
@@ -509,28 +442,12 @@ pub fn git_fetch(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: 
 
 /// 绘制 Git「推送 / 发布」图标，约 12×12：向上的箭头与底部的提交节点。
 pub fn git_push(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw_ui(
-        frame,
-        generated::UiIcon::GitPush,
-        center,
-        12.5,
-        RING_STROKE,
-        color,
-        clip,
-    );
+    draw(frame, Icon::GitPush, center, 12.5, RING_STROKE, color, clip);
 }
 
 /// 绘制 Git「拉取」图标，约 12×12：向下的箭头指向底部的提交节点。
 pub fn git_pull(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw_ui(
-        frame,
-        generated::UiIcon::GitPull,
-        center,
-        12.5,
-        RING_STROKE,
-        color,
-        clip,
-    );
+    draw(frame, Icon::GitPull, center, 12.5, RING_STROKE, color, clip);
 }
 
 /// 绘制「下载」图标，约 10×11：向下的箭头，下面是托盘（用于应用更新与引导页下载）。
@@ -793,41 +710,17 @@ pub fn ref_mark(
 
 /// 绘制小号「获取（Fetch）」图标，约 12×12：点线向下箭头指向提交节点。
 pub fn fetch_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw_ui(
-        frame,
-        generated::UiIcon::GitFetch,
-        center,
-        12.0,
-        1.25,
-        color,
-        clip,
-    );
+    draw(frame, Icon::GitFetch, center, 12.0, 1.25, color, clip);
 }
 
 /// 绘制小号「拉取（Pull）」图标，约 12×12：实线向下箭头指向提交节点。
 pub fn pull_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw_ui(
-        frame,
-        generated::UiIcon::GitPull,
-        center,
-        12.0,
-        1.25,
-        color,
-        clip,
-    );
+    draw(frame, Icon::GitPull, center, 12.0, 1.25, color, clip);
 }
 
 /// 绘制小号「推送（Push）」图标，约 12×12：实线向上箭头从提交节点升起。
 pub fn push_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw_ui(
-        frame,
-        generated::UiIcon::GitPush,
-        center,
-        12.0,
-        1.25,
-        color,
-        clip,
-    );
+    draw(frame, Icon::GitPush, center, 12.0, 1.25, color, clip);
 }
 
 /// 绘制列表各行名字前面的引用图标，约 12×10，笔宽 1.25 逻辑像素：与 [`branch_small`] 同样粗细，

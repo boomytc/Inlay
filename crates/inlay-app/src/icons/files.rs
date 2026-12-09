@@ -49,8 +49,8 @@ pub enum FileGlyph {
     Table,
     /// 数据库和 SQL：一个圆柱。
     Database,
-    /// 编程语言的缩写，用线条画的两三个字母（TS、ETS、JS、PY、GO、RS、C、C++、C#、KT、RB、SW、
-    /// TEX），扫描一列文件时可直接分辨语言；没有缩写的语言画 `Code`。
+    /// 编程语言的缩写，由自有 SVG 图标库中的圆润矢量字标绘制（TS、ETS、JS、PY、GO、RS、C、
+    /// C++、C#、KT、RB、SW、TEX），扫描一列文件时可直接分辨语言；没有缩写的语言画 `Code`。
     Letters(&'static str),
     /// Java：一杯冒着热气的咖啡。
     Java,
@@ -215,11 +215,11 @@ pub fn document(
     frame.stroke(&outline, STROKE, color, clip);
 }
 
-/// 绘制文件图标，占 12×15 的位置：线条风格，只画表示类型的记号，约 11 像素见方，与目录图标
+/// 绘制文件图标，占 12×15 的位置：轻双色风格，只画表示类型的记号，约 11 像素见方，与目录图标
 /// 一样大，笔宽 `STROKE`；文档类（`Text`、`Binary`、`Plain`）在记号外加一张折角的纸。
 ///
 /// 记号就是这个图标的全部内容，不套纸的轮廓，否则一列文件里只剩一排相同的灰框，类型反而看不清。
-/// 除语言缩写外，记号都来自图标集。
+/// 全部记号与语言缩写均来自仓库内 SVG 图标库。
 pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: Color, clip: Rect) {
     // 记号居中在 12×15 这块位置里。
     let (cx, cy) = (x + FILE_WIDTH / 2.0, y + 7.5);
@@ -229,47 +229,20 @@ pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: 
     // 文档类的纸和侧栏开关一样高（12），一行里的图标上下沿齐平。
     let page = 12.0;
     let (icon, center, extent) = match glyph {
-        FileGlyph::Letters("RS") => {
-            draw_ui(
-                frame,
-                generated::UiIcon::LangRs,
-                (cx, cy),
-                11.5,
-                STROKE,
-                color,
-                clip,
-            );
-            return;
-        }
-        FileGlyph::Letters("TS") => {
-            draw_ui(
-                frame,
-                generated::UiIcon::LangTs,
-                (cx, cy),
-                11.5,
-                STROKE,
-                color,
-                clip,
-            );
-            return;
-        }
-        FileGlyph::Letters("C++") => {
-            draw_ui(
-                frame,
-                generated::UiIcon::LangCpp,
-                (cx, cy),
-                11.0,
-                STROKE,
-                color,
-                clip,
-            );
-            return;
-        }
-        FileGlyph::Letters(text) => {
-            frame.stroke(monogram(text, (cx, cy)).as_slice(), STROKE, color, clip);
-            return;
-        }
-        FileGlyph::Code => (Icon::AngleBrackets, (cx, cy), mark),
+        FileGlyph::Letters("RS") => (Icon::LangRs, (cx, cy), 11.5),
+        FileGlyph::Letters("TS") => (Icon::LangTs, (cx, cy), 11.5),
+        FileGlyph::Letters("JS") => (Icon::LangJs, (cx, cy), 11.5),
+        FileGlyph::Letters("PY") => (Icon::LangPy, (cx, cy), 11.5),
+        FileGlyph::Letters("GO") => (Icon::LangGo, (cx, cy), 11.5),
+        FileGlyph::Letters("C") => (Icon::LangC, (cx, cy), 11.5),
+        FileGlyph::Letters("C#") => (Icon::LangCsharp, (cx, cy), 11.5),
+        FileGlyph::Letters("KT") => (Icon::LangKt, (cx, cy), 11.5),
+        FileGlyph::Letters("RB") => (Icon::LangRb, (cx, cy), 11.5),
+        FileGlyph::Letters("SW") => (Icon::LangSw, (cx, cy), 11.5),
+        FileGlyph::Letters("C++") => (Icon::LangCpp, (cx, cy), 11.0),
+        FileGlyph::Letters("ETS") => (Icon::LangEts, (cx, cy), 11.0),
+        FileGlyph::Letters("TEX") => (Icon::LangTex, (cx, cy), 11.0),
+        FileGlyph::Letters(_) | FileGlyph::Code => (Icon::AngleBrackets, (cx, cy), mark),
         FileGlyph::Text => (Icon::FileText, (cx, cy), page),
         FileGlyph::Data => (Icon::KeyValue, (cx, cy), mark),
         FileGlyph::Shell => (Icon::Prompt, (cx, cy), mark),
@@ -299,160 +272,3 @@ pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: 
     };
     draw(frame, icon, center, extent, STROKE, color, clip);
 }
-
-/// 用线条画的编程语言缩写（`FileGlyph::Letters`），整体居中在 `(cx, cy)`。
-///
-/// 每个字母在 4×6 的格子里（左上角为原点）用折线画，字母间隔 1.5，整体再放大到约 11 像素宽；
-/// 「+」「#」窄一些、矮一些，跟在字母后面。没有字体的粗体可用、界面字体在这个字号下又太细，
-/// 所以自己画，笔宽与其他图标相同。
-fn monogram(text: &str, (cx, cy): (f32, f32)) -> Strokes<MONOGRAM_STROKES> {
-    /// 一个字的折线（每条是一串点）。
-    type Paths = &'static [&'static [(f32, f32)]];
-    // 一个字的折线和它占的宽度。
-    fn glyph(ch: char) -> (Paths, f32) {
-        let paths: Paths = match ch {
-            'T' => &[&[(0.0, 0.0), (4.0, 0.0)], &[(2.0, 0.0), (2.0, 6.0)]],
-            'S' => &[&[
-                (4.0, 0.9),
-                (3.1, 0.0),
-                (0.9, 0.0),
-                (0.0, 0.9),
-                (0.0, 2.1),
-                (0.9, 3.0),
-                (3.1, 3.0),
-                (4.0, 3.9),
-                (4.0, 5.1),
-                (3.1, 6.0),
-                (0.9, 6.0),
-                (0.0, 5.1),
-            ]],
-            'J' => &[&[(4.0, 0.0), (4.0, 4.8), (2.8, 6.0), (1.2, 6.0), (0.0, 4.8)]],
-            'P' => &[&[
-                (0.0, 6.0),
-                (0.0, 0.0),
-                (3.0, 0.0),
-                (4.0, 1.0),
-                (4.0, 2.0),
-                (3.0, 3.0),
-                (0.0, 3.0),
-            ]],
-            'Y' => &[
-                &[(0.0, 0.0), (2.0, 3.0), (4.0, 0.0)],
-                &[(2.0, 3.0), (2.0, 6.0)],
-            ],
-            'G' => &[&[
-                (4.0, 1.0),
-                (3.0, 0.0),
-                (1.0, 0.0),
-                (0.0, 1.0),
-                (0.0, 5.0),
-                (1.0, 6.0),
-                (3.0, 6.0),
-                (4.0, 5.0),
-                (4.0, 3.0),
-                (2.25, 3.0),
-            ]],
-            'O' => &[&[
-                (1.0, 0.0),
-                (3.0, 0.0),
-                (4.0, 1.0),
-                (4.0, 5.0),
-                (3.0, 6.0),
-                (1.0, 6.0),
-                (0.0, 5.0),
-                (0.0, 1.0),
-                (1.0, 0.0),
-            ]],
-            'R' => &[
-                &[
-                    (0.0, 6.0),
-                    (0.0, 0.0),
-                    (3.0, 0.0),
-                    (4.0, 1.0),
-                    (4.0, 2.0),
-                    (3.0, 3.0),
-                    (0.0, 3.0),
-                ],
-                &[(2.0, 3.0), (4.0, 6.0)],
-            ],
-            'C' => &[&[
-                (4.0, 1.0),
-                (3.0, 0.0),
-                (1.0, 0.0),
-                (0.0, 1.0),
-                (0.0, 5.0),
-                (1.0, 6.0),
-                (3.0, 6.0),
-                (4.0, 5.0),
-            ]],
-            'K' => &[
-                &[(0.0, 0.0), (0.0, 6.0)],
-                &[(4.0, 0.0), (0.0, 4.0)],
-                &[(1.5, 2.5), (4.0, 6.0)],
-            ],
-            'B' => &[
-                &[
-                    (0.0, 3.0),
-                    (0.0, 0.0),
-                    (2.8, 0.0),
-                    (3.7, 0.9),
-                    (3.7, 2.1),
-                    (2.8, 3.0),
-                    (0.0, 3.0),
-                ],
-                &[
-                    (0.0, 3.0),
-                    (0.0, 6.0),
-                    (3.1, 6.0),
-                    (4.0, 5.1),
-                    (4.0, 3.9),
-                    (3.1, 3.0),
-                ],
-            ],
-            'W' => &[&[(0.0, 0.0), (1.0, 6.0), (2.0, 2.5), (3.0, 6.0), (4.0, 0.0)]],
-            'E' => &[
-                &[(4.0, 0.0), (0.0, 0.0), (0.0, 6.0), (4.0, 6.0)],
-                &[(0.0, 3.0), (3.0, 3.0)],
-            ],
-            'X' => &[&[(0.0, 0.0), (4.0, 6.0)], &[(4.0, 0.0), (0.0, 6.0)]],
-            '+' => &[&[(0.0, 3.0), (2.5, 3.0)], &[(1.25, 1.75), (1.25, 4.25)]],
-            '#' => &[
-                &[(1.0, 1.25), (0.6, 5.25)],
-                &[(2.4, 1.25), (2.0, 5.25)],
-                &[(0.0, 2.5), (3.0, 2.5)],
-                &[(0.0, 4.0), (3.0, 4.0)],
-            ],
-            _ => &[],
-        };
-        let width = match ch {
-            '+' => 2.5,
-            '#' => 3.0,
-            _ => 4.0,
-        };
-        (paths, width)
-    }
-
-    const GAP: f32 = 1.5;
-    let count = text.chars().count();
-    let width: f32 =
-        text.chars().map(|c| glyph(c).1).sum::<f32>() + GAP * count.saturating_sub(1) as f32;
-    // 两个字母时放大到约 11 像素宽；三个（C++、ETS、TEX）时宽度一样，字小一点。
-    let scale = (11.0 / width).min(1.3);
-    let (left, top) = (cx - width * scale / 2.0, cy - 3.0 * scale);
-    let mut x = 0.0;
-    let mut out = Strokes::new();
-    for (paths, w) in text.chars().map(glyph) {
-        for path in paths {
-            for pair in path.windows(2) {
-                let p = |(px, py): (f32, f32)| (left + (x + px) * scale, top + py * scale);
-                let (a, b) = (p(pair[0]), p(pair[1]));
-                out.push(Stroke::Line(a.0, a.1, b.0, b.1));
-            }
-        }
-        x += w + GAP;
-    }
-    out
-}
-
-/// [`monogram`] 最多的笔画数：「RB」的 18 笔，留些余量。
-const MONOGRAM_STROKES: usize = 24;

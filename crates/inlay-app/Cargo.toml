@@ -15,7 +15,6 @@ inlay-config.workspace = true
 inlay-core.workspace = true
 inlay-syntax.workspace = true
 cpui-render.workspace = true
-cpui-icons.workspace = true
 inlay-editor.workspace = true
 inlay-lsp.workspace = true
 inlay-preview.workspace = true

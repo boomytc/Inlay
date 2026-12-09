@@ -4,11 +4,9 @@
 mod preview;
 mod svg;
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use cpui_icons::IconName;
 use svg::{Cmd, ParsedIcon};
 
 /// UI 图标 SVG 源文件所在目录。
@@ -170,25 +168,8 @@ fn generate_rust(icons: &[ParsedIcon]) -> Result<String, String> {
          pub(super) const fn data(self) -> VectorIcon {\n\
          ICONS[self as usize]\n\
          }\n\
-         }\n\n\
-         /// 若 `cpui-icons` 中的图标已有新版 SVG 替代，返回对应的 [`UiIcon`]。\n\
-         pub(super) fn from_cpui(icon: cpui_icons::IconName) -> Option<UiIcon> {\n\
-         match icon {\n",
+         }\n",
     );
-
-    let cpui_names: BTreeMap<&str, IconName> =
-        IconName::ALL.iter().map(|&n| (n.name(), n)).collect();
-    for icon in icons {
-        if let Some(cpui) = cpui_names.get(icon.variant.as_str()) {
-            let _ = writeln!(
-                s,
-                "cpui_icons::IconName::{} => Some(UiIcon::{}),",
-                cpui.name(),
-                icon.variant
-            );
-        }
-    }
-    s.push_str("_ => None,\n}\n}\n");
 
     Ok(rustfmt(s))
 }
