@@ -702,6 +702,36 @@ fn recent_files_move_to_front_and_are_capped() {
 }
 
 #[test]
+fn file_in_workspace_checks_recent_and_sessions_without_prefix_collisions() {
+    let mut state = State {
+        recent: vec![PathBuf::from("/a/proj")],
+        ..State::default()
+    };
+    state.set_session(Session {
+        folder: PathBuf::from("/b/main"),
+        folders: vec![PathBuf::from("/c/extra")],
+        ..Session::default()
+    });
+
+    assert!(state.file_in_workspace(Path::new("/a/proj/src/lib.rs")));
+    assert!(state.file_in_workspace(Path::new("/b/main/README.md")));
+    assert!(state.file_in_workspace(Path::new("/c/extra/sub/mod.rs")));
+    assert!(!state.file_in_workspace(Path::new("/a/proj")));
+    assert!(!state.file_in_workspace(Path::new("/a/proj2/x.rs")));
+    assert!(!state.file_in_workspace(Path::new("/tmp/standalone.txt")));
+
+    let mut files_only = State::default();
+    files_only.set_session(Session {
+        folder: PathBuf::from("/b/main"),
+        ..Session::default()
+    });
+    files_only.remember_file(Path::new("/b/main/README.md"), 1);
+    assert!(!files_only.has_visible_recent());
+    files_only.remember_file(Path::new("/tmp/standalone.txt"), 2);
+    assert!(files_only.has_visible_recent());
+}
+
+#[test]
 fn recent_times_and_names_round_trip_and_outlive_clearing() {
     let (plain, group, file) = (Path::new("/p"), Path::new("/g"), Path::new("/p/a.rs"));
     let moved = Path::new("/q");

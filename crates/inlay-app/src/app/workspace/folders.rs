@@ -305,7 +305,7 @@ impl App {
                 _ => None,
             })
             .collect();
-        if !self.state.recent.is_empty() || !self.state.recent_files.is_empty() {
+        if self.state.has_visible_recent() {
             let end = menu
                 .iter()
                 .position(|item| *item == MenuEntry::Separator)

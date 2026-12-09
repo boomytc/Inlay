@@ -1114,7 +1114,12 @@ fn draw_folder_rows(
     if app.overlays.picker.hits.is_empty() {
         let root = app.session_path();
         let other = app.state.recent.iter().any(|f| Some(f.as_path()) != root);
-        let message = if other || !app.state.recent_files.is_empty() {
+        let files = app
+            .state
+            .recent_files
+            .iter()
+            .any(|f| !app.state.file_in_workspace(f));
+        let message = if other || files {
             t!("workspace-picker-no-matching-folders")
         } else {
             t!("workspace-picker-no-recent-folders")
@@ -1128,7 +1133,7 @@ fn draw_folder_rows(
     let mut hits = Vec::new();
     let scroll = drawn_scroll(app.overlays.picker.scroll);
     let parents = app.recent_folder_parents();
-    let file_parents = crate::app::parents(&app.state.recent_files);
+    let file_parents = app.recent_file_parents();
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
         let index = app.overlays.picker.hits[i];
         let entry = app.recent_entry(index);

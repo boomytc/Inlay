@@ -27,10 +27,15 @@ fn click(app: &mut App, rect: Rect, button: MouseButton) {
 fn clear_and_delayed_menu_removal_preserve_open_sessions() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
+    let c = tempfile::tempdir().unwrap();
     let folder = inlay_config::files::canonicalize(a.path()).unwrap();
     let other = inlay_config::files::canonicalize(b.path()).unwrap();
     let file = folder.join("a.txt");
+    let external = inlay_config::files::canonicalize(c.path())
+        .unwrap()
+        .join("outside.txt");
     inlay_backend::fs::write(&file, b"open").unwrap();
+    inlay_backend::fs::write(&external, b"outside").unwrap();
 
     let mut inlay = Inlay::new(None, None);
     let opened = inlay.add_detached(app_with(&file, false));
@@ -61,8 +66,9 @@ fn clear_and_delayed_menu_removal_preserve_open_sessions() {
     inlay.settle_for_test();
     let app = inlay.app(opened);
     assert_eq!(app.state.recent, std::slice::from_ref(&other));
-    // 窗口内打开的文件先记在内存中，随现场写入。
-    app.open_path(&file);
+    // 窗口内打开的工作区外文件先记在内存中，随现场写入。
+    app.open_path(&external);
+    assert!(!app.history.pending_recent.is_empty());
     app.run_action(Action::OpenRecent);
 
     let app = inlay.app(start);

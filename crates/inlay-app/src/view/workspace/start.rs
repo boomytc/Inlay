@@ -2,6 +2,7 @@
 //! 只显示「首次设置」：语言、外观、主题和可选模块，点击后立即生效，点击「完成」后换回开始操作
 //! 和最近目录。
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use cpui_render::{Font, Frame, Rect};
@@ -10,14 +11,32 @@ use inlay_i18n::t;
 use super::*;
 use crate::app::{Recent, StartAction};
 
-/// 内容列的宽度（逻辑像素）。
+/// 首次设置内容列的宽度（逻辑像素）。
 const WIDTH: f32 = 420.0;
-/// 一行的高度（逻辑像素）。
-const ROW: f32 = 32.0;
+/// 开始页内容列的宽度（逻辑像素）。
+const START_WIDTH: f32 = 520.0;
+/// 顶部品牌栏的高度（逻辑像素）。
+const HEADER_H: f32 = 36.0;
+/// 顶部品牌栏中应用图标的边长（逻辑像素）。
+const HEADER_LOGO: f32 = 32.0;
+/// 开始页操作卡片的高度（逻辑像素）。
+const CARD_H: f32 = 74.0;
+/// 开始页操作卡片之间的间距（逻辑像素）。
+const CARD_GAP: f32 = 10.0;
+/// 开始页操作卡片内的水平留白（逻辑像素）。
+const CARD_PAD_X: f32 = 14.0;
+/// 开始页操作卡片内的垂直留白（逻辑像素）。
+const CARD_PAD_Y: f32 = 12.0;
 /// 小标题的高度（逻辑像素）。
 const SECTION_TITLE: f32 = 28.0;
 /// 两段之间的空隙（逻辑像素）。
 const GAP: f32 = 20.0;
+/// 开始页操作卡片与「最近」区块之间的空隙（逻辑像素）。
+const RECENT_GAP: f32 = 28.0;
+/// 「最近」小标题与第一行之间的空隙（逻辑像素）。
+const RECENT_HEAD_GAP: f32 = 4.0;
+/// 「最近」一行的高度（逻辑像素）。
+const RECENT_ROW: f32 = 30.0;
 /// 「首次设置」的行数：外观、主题、语言和四个模块。
 const SETUP_ROWS: f32 = 7.0;
 /// 「首次设置」中一行的高度（逻辑像素）：比开始操作的行高，容纳分段控件。
@@ -32,44 +51,36 @@ const DROPDOWN_H: f32 = 26.0;
 const SETUP_BUTTON_H: f32 = 28.0;
 /// 启动动画中窗口中央应用图标的边长（逻辑像素）。
 const SPLASH_LOGO: f32 = 96.0;
-/// 结束首次设置的过渡中，开始页淡入时自下而上移动的距离（逻辑像素）。
-const OUTRO_RISE: f32 = 10.0;
 /// 启动动画中内容淡入时自下而上移动的距离（逻辑像素）。
 const SETUP_RISE: f32 = 8.0;
 /// 最近列表最多显示的行数。
-const MAX_SHOWN: usize = 8;
+const MAX_SHOWN: usize = 5;
+/// 结束首次设置的过渡中，开始页淡入时自下而上移动的距离（逻辑像素）。
+const OUTRO_RISE: f32 = 10.0;
 
-/// 「开始」一段的操作：操作、用于显示快捷键的键位表动作；行上的文字见 [`action_label`]。
+/// 返回开始页操作卡片列表，包括已开启的可选模块所提供的入口。
 ///
-/// 只有 macOS 的选择器能同时选文件和目录，其他平台上打开文件和打开目录是两项。
-const ACTIONS: &[(StartAction, Action)] = if cfg!(target_os = "macos") {
-    &[
-        (StartAction::Settings, Action::Settings),
-        (StartAction::NewFile, Action::NewFile),
-        (StartAction::Open, Action::OpenFile),
-    ]
-} else {
-    &[
-        (StartAction::Settings, Action::Settings),
-        (StartAction::NewFile, Action::NewFile),
-        (StartAction::Open, Action::OpenFile),
-        (StartAction::OpenFolder, Action::OpenFolder),
-    ]
-};
-
-/// 返回「开始」一段要显示的操作，包括已开启的可选模块所提供的入口。
-fn actions(app: &App) -> Vec<(StartAction, Action)> {
-    let mut actions = ACTIONS.to_vec();
+/// 只有 macOS 的选择器能同时选文件和目录，其他平台上打开目录和打开文件是两张卡片。
+fn card_actions(app: &App) -> Vec<(StartAction, Action)> {
+    let mut actions = if cfg!(target_os = "macos") {
+        vec![(StartAction::Open, Action::OpenFile)]
+    } else {
+        vec![
+            (StartAction::OpenFolder, Action::OpenFolder),
+            (StartAction::Open, Action::OpenFile),
+        ]
+    };
     if app.git_enabled() {
         actions.push((StartAction::CloneRepository, Action::GitClone));
     }
     if app.remote_enabled() {
         actions.push((StartAction::Remote, Action::RemoteConnect));
     }
+    actions.push((StartAction::NewFile, Action::NewFile));
     actions
 }
 
-/// 返回「开始」一段中操作 `action` 所在行上的文字。
+/// 返回「开始」一段中操作 `action` 所在行或卡片上的文字。
 fn action_label(action: StartAction) -> &'static str {
     match action {
         StartAction::Settings => t!("workspace-start-settings"),
@@ -126,94 +137,242 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     frame.with_opacity(entering, |frame| draw_start(app, frame, rise));
 }
 
-/// 绘制开始操作和最近目录，整体下移 `rise`（逻辑像素），并登记各行的点击区域。
+/// 绘制开始页的品牌栏、操作卡片和最近目录，整体下移 `rise`（逻辑像素），并登记各点击区域。
 fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
-    let p = &*app.palette;
+    let palette = Arc::clone(&app.palette);
+    let p = &*palette;
     let editor = app.layout.editor;
 
-    // 先计算总高度，使整块内容在编辑区内垂直居中，并整体上移 24 逻辑像素
-    // （上边距至少 16 逻辑像素）。
-    // 标题块的高度（逻辑像素）：应用名 34、版本号 20，再留 2 的间隔。
-    let title_h = 56.0;
-    let actions = actions(app);
-    let actions_h = SECTION_TITLE + actions.len() as f32 * ROW;
-    let available = (editor.h - 16.0 - title_h - GAP - actions_h - GAP - SECTION_TITLE) / ROW;
-    let fits = available as usize;
-    let mut limit = fits.min(MAX_SHOWN);
-    // 列不全时末尾加一行「更多…」，打开「打开最近的项目」面板查找其余各项；它占用一行时少列
-    // 一项最近记录。
-    let more = limit > 0 && app.state.recent.len() + app.state.recent_files.len() > limit;
-    if more && limit == fits {
-        limit -= 1;
-    }
-    let rows = recent_rows(&app.state, limit);
-    let recent = rows.len() + usize::from(more);
-    let recent_h = if recent > 0 {
-        GAP + SECTION_TITLE + recent as f32 * ROW
+    let w = START_WIDTH.min(editor.w - 48.0).max(0.0);
+    let x = (editor.x + (editor.w - w) / 2.0).round();
+
+    let cards = card_actions(app);
+    let max_cols = ((w + CARD_GAP) / 140.0).floor().max(1.0) as usize;
+    let preferred = if cards.len() == 4 {
+        2
+    } else {
+        cards.len().min(3)
+    };
+    let cols = preferred.min(max_cols).max(1);
+    let card_rows = cards.len().div_ceil(cols);
+    let cards_h = card_rows as f32 * CARD_H + card_rows.saturating_sub(1) as f32 * CARD_GAP;
+
+    let visible_files = (app.state.recent_files.iter())
+        .filter(|path| !app.state.file_in_workspace(path))
+        .count();
+    let total_recent = app.state.recent.len() + visible_files;
+    let available =
+        (editor.h - 16.0 - HEADER_H - GAP - cards_h - RECENT_GAP - SECTION_TITLE - RECENT_HEAD_GAP)
+            / RECENT_ROW;
+    let limit = (available.max(0.0) as usize).min(MAX_SHOWN);
+    let more = limit > 0 && total_recent > limit;
+    let rows_len = total_recent.min(limit);
+    let recent_h = if rows_len > 0 {
+        RECENT_GAP + SECTION_TITLE + RECENT_HEAD_GAP + rows_len as f32 * RECENT_ROW
     } else {
         0.0
     };
-    let total = title_h + GAP + actions_h + recent_h;
-    let w = WIDTH.min(editor.w - 48.0).max(0.0);
-    let x = (editor.x + (editor.w - w) / 2.0).round();
+
+    let total = HEADER_H + GAP + cards_h + recent_h;
     let mut y = (editor.y + ((editor.h - total) / 2.0 - 24.0).max(16.0) + rise).round();
 
-    let title = Rect::new(x + 10.0, y, w, 34.0);
-    crate::view::label(
-        frame,
-        app,
-        app.fonts.ui + 13.0,
-        (title.x, title),
+    // 顶部品牌栏：应用图标、粗体应用名、淡色版本号，以及右对齐的设置入口。
+    let header = Rect::new(x, y, w, HEADER_H);
+    let logo = Rect::new(
+        x,
+        (y + (HEADER_H - HEADER_LOGO) / 2.0).round(),
+        HEADER_LOGO,
+        HEADER_LOGO,
+    );
+    crate::view::draw_product_logo(app, frame, logo, editor, 1.0, 1.0);
+
+    let title_size = app.fonts.ui + 11.0;
+    let title_x = logo.right() + 10.0;
+    let title_baseline = ui_baseline(app, header, title_size);
+    let title_end = frame.text(
+        Font::ui(title_size).bold(),
+        (title_x, title_baseline),
         crate::layout::PRODUCT_NAME,
         p.text,
         editor,
     );
-    let version = Rect::new(title.x, title.bottom(), w, 20.0);
-    let text = t!("workspace-start-version", version = inlay_version::VERSION);
-    ui_text_small(frame, app, version.x, version, &text, p.text_dim, editor);
-    y += title_h + GAP;
 
-    y = section_title(app, frame, t!("workspace-start-section-start"), x, y, w);
-    for (action, key) in actions {
-        let label = action_label(action);
-        let row = Rect::new(x, y, w, ROW);
-        draw_row_bg(app, frame, row, action);
-        action_icon(app, frame, action, row);
-        ui_text(frame, app, row.x + 36.0, row, label, p.text, editor);
-        if let Some(key) = keymap::shortcut(key) {
-            draw_keycap(app, frame, row.inset(6.0, 0.0), &key, editor);
-        }
-        app.hits.start.push((row, action));
-        y += ROW;
+    let settings_action = StartAction::Settings;
+    let settings_label = action_label(settings_action);
+    let settings_label_w = frame.measure(Font::ui(app.fonts.ui_small), settings_label);
+    let settings_h = 26.0;
+    let settings_y = (y + (HEADER_H - settings_h) / 2.0).round();
+    let full_x = x + w - settings_label_w - 26.0;
+    let settings_hovered = app.pointer.hover == Hover::Start(settings_action);
+    let settings_color = if settings_hovered {
+        p.text
+    } else {
+        p.text_muted
+    };
+    let settings_rect = if full_x >= title_end + 8.0 {
+        let rect = Rect::new(full_x, settings_y, settings_label_w + 32.0, settings_h);
+        draw_button(frame, p, rect, editor, settings_hovered, false);
+        let gear_cy = icon_center_y(app, rect, app.fonts.ui_small);
+        icons::gear(frame, (rect.x + 13.0, gear_cy), settings_color, editor);
+        ui_text_small(
+            frame,
+            app,
+            x + w - settings_label_w,
+            rect,
+            settings_label,
+            settings_color,
+            editor,
+        );
+        rect
+    } else {
+        let rect = Rect::new(x + w - settings_h, settings_y, settings_h, settings_h);
+        draw_button(frame, p, rect, editor, settings_hovered, false);
+        icons::gear(frame, center(rect), settings_color, editor);
+        rect
+    };
+    app.hits
+        .start
+        .push((settings_rect.intersect(editor), settings_action));
+
+    let version_text = t!("workspace-start-version", version = inlay_version::VERSION);
+    let version_w = frame.measure(Font::ui(app.fonts.ui_small), &version_text);
+    let version_x = title_end + 10.0;
+    if version_x + version_w + 12.0 <= settings_rect.x {
+        frame.text(
+            Font::ui(app.fonts.ui_small),
+            (version_x, title_baseline),
+            &version_text,
+            p.text_dim,
+            editor,
+        );
     }
 
-    if recent == 0 {
+    y += HEADER_H + GAP;
+
+    // 操作卡片区：按列数均分整行宽度。
+    for chunk in cards.chunks(cols) {
+        let n = chunk.len();
+        let card_w = (w - (n - 1) as f32 * CARD_GAP) / n as f32;
+        for (col_idx, &(action, key)) in chunk.iter().enumerate() {
+            let cx = (x + col_idx as f32 * (card_w + CARD_GAP)).round();
+            let cw = if col_idx + 1 == n {
+                (x + w - cx).max(0.0)
+            } else {
+                (card_w).round().max(0.0)
+            };
+            let card = Rect::new(cx, y, cw, CARD_H);
+            let hovered = app.pointer.hover == Hover::Start(action);
+            let border = if hovered { p.tab_edge } else { p.border };
+            frame.rect_clipped(card, RADIUS_TAB, border, editor);
+            frame.rect_clipped(card.inset(1.0, 1.0), RADIUS_TAB - 1.0, p.group_bg, editor);
+            if hovered {
+                frame.rect_clipped(card.inset(1.0, 1.0), RADIUS_TAB - 1.0, p.hover, editor);
+            }
+
+            let icon_color = if hovered { p.text } else { p.text_muted };
+            let icon_center = (card.x + CARD_PAD_X + 7.5, card.y + CARD_PAD_Y + 9.0);
+            card_icon(frame, action, icon_center, icon_color, editor);
+
+            if card.w >= 130.0
+                && let Some(shortcut) = keymap::shortcut(key)
+            {
+                let sw = frame.measure(Font::ui(app.fonts.ui_small), &shortcut);
+                let sy = Rect::new(card.x, card.y + CARD_PAD_Y, card.w, 18.0);
+                let sx = (card.right() - CARD_PAD_X - sw).max(card.x + CARD_PAD_X + 24.0);
+                ui_text_small(frame, app, sx, sy, &shortcut, p.text_dim, editor);
+            }
+
+            let label_rect = Rect::new(
+                card.x + CARD_PAD_X,
+                card.bottom() - CARD_PAD_Y - 20.0,
+                (card.w - 2.0 * CARD_PAD_X).max(0.0),
+                20.0,
+            );
+            let label = ellipsize(frame, action_label(action), app.fonts.ui, label_rect.w);
+            ui_text(frame, app, label_rect.x, label_rect, &label, p.text, editor);
+
+            app.hits.start.push((card, action));
+        }
+        y += CARD_H + CARD_GAP;
+    }
+    if !cards.is_empty() {
+        y -= CARD_GAP;
+    }
+
+    let rows = recent_rows(&app.state, limit);
+    if rows.is_empty() {
         return;
     }
 
-    y += GAP;
-    let clear = t!("workspace-recent-clear");
-    let clear_w = frame.measure(Font::ui(app.fonts.ui_small), clear) + 16.0;
-    let control = Rect::new(x + w - clear_w - 4.0, y, clear_w, SECTION_TITLE);
-    let action = StartAction::ClearRecent;
-    let hovered = app.pointer.hover == Hover::Start(action);
-    draw_button(frame, p, control, editor, hovered, false);
-    ui_text_small(
+    // 「最近」区块：左标题，右为「清空」和「查看全部 (N)」。
+    y += RECENT_GAP;
+    let heading_rect = Rect::new(x, y, w, SECTION_TITLE);
+    let heading_end = ui_text_small(
         frame,
         app,
-        control.x + 8.0,
-        control,
-        clear,
-        p.text_muted,
+        x,
+        heading_rect,
+        t!("workspace-start-section-recent"),
+        p.text_dim,
         editor,
     );
-    app.hits.start.push((control, action));
-    y = section_title(app, frame, t!("workspace-start-section-recent"), x, y, w);
+
+    let mut right = x + w;
+    if more {
+        let view_all = t!("workspace-recent-view-all", count = total_recent);
+        let text_w = frame.measure(Font::ui(app.fonts.ui_small), &view_all);
+        let action = StartAction::MoreRecent;
+        let hovered = app.pointer.hover == Hover::Start(action);
+        let draw_rect = Rect::new(right - text_w - 6.0, y, text_w + 12.0, SECTION_TITLE);
+        if draw_rect.x >= heading_end + 8.0 {
+            draw_button(frame, p, draw_rect, editor, hovered, false);
+            ui_text_small(
+                frame,
+                app,
+                right - text_w,
+                heading_rect,
+                &view_all,
+                if hovered { p.text } else { p.text_muted },
+                editor,
+            );
+            app.hits.start.push((draw_rect.intersect(editor), action));
+            right = right - text_w - 14.0;
+        }
+    }
+
+    let clear = t!("workspace-recent-clear");
+    let clear_w = frame.measure(Font::ui(app.fonts.ui_small), clear);
+    let clear_action = StartAction::ClearRecent;
+    let clear_hovered = app.pointer.hover == Hover::Start(clear_action);
+    let clear_rect = Rect::new(right - clear_w - 6.0, y, clear_w + 12.0, SECTION_TITLE);
+    if clear_rect.x >= heading_end + 8.0 {
+        draw_button(frame, p, clear_rect, editor, clear_hovered, false);
+        ui_text_small(
+            frame,
+            app,
+            right - clear_w,
+            heading_rect,
+            clear,
+            if clear_hovered { p.text } else { p.text_muted },
+            editor,
+        );
+        app.hits
+            .start
+            .push((clear_rect.intersect(editor), clear_action));
+    }
+
+    y += SECTION_TITLE + RECENT_HEAD_GAP;
 
     let parents = app.recent_folder_parents();
-    let file_parents = crate::app::parents(&app.state.recent_files);
+    let file_parents = app.recent_file_parents();
     for (entry, index) in rows {
-        let row = Rect::new(x, y, w, ROW);
+        let row = Rect::new(x, y, w, RECENT_ROW);
+        let band = Rect::new(
+            (x - 8.0).max(editor.x),
+            y,
+            (w + 16.0).min(editor.w),
+            RECENT_ROW,
+        );
         let (open, forget, parent) = match entry {
             Recent::Folder(_) => (
                 StartAction::Recent(index),
@@ -227,51 +386,75 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
             ),
         };
         let hovered = matches!(app.pointer.hover, Hover::Start(a) if a == open || a == forget);
-        draw_row_bg(app, frame, row, open);
+        if hovered {
+            frame.rounded(band, RADIUS_ROW, p.hover);
+        }
 
-        let cy = icon_center_y(app, row, app.fonts.ui);
         let (name, tag) = match entry {
-            Recent::Folder(folder) => {
-                if crate::app::recent_host(folder).is_some() {
-                    icons::server(frame, (row.x + 18.0, cy), p.text_muted, editor);
-                } else if app.recent_group(folder).is_some() {
-                    icons::folders(frame, (row.x + 11.0, cy - 6.0), p.folder, editor);
-                } else {
-                    icons::folder(frame, (row.x + 11.0, cy - 6.0), false, p.folder, editor);
-                }
-                (app.recent_title(folder), app.recent_tag(folder))
-            }
-            Recent::File(file) => {
-                let name = inlay_editor::display_name(file).into_owned();
-                draw_file_icon(frame, p, (row.x + 12.0, cy), &name, editor);
-                (name, None)
-            }
+            Recent::Folder(folder) => (app.recent_title(folder), app.recent_tag(folder)),
+            Recent::File(file) => (inlay_editor::display_name(file).into_owned(), None),
         };
 
-        // ✕ 只在悬停时显示，但其位置始终预留，名称和路径不会因 ✕ 出现而移动。
         let close = Rect::new(
-            row.right() - 4.0 - BUTTON_SMALL,
-            row.y + (ROW - BUTTON_SMALL) / 2.0,
+            x + w - BUTTON_SMALL,
+            y + (RECENT_ROW - BUTTON_SMALL) / 2.0,
             BUTTON_SMALL,
             BUTTON_SMALL,
         );
-        // 项目文件名称后加淡色标注，样式同侧栏的「未保存」。
+        let path_right = if hovered { close.x - 6.0 } else { x + w };
+        let avail = (path_right - x).max(0.0);
         let tag_w = tag.map_or(0.0, |tag| 6.0 + frame.measure(Font::ui(app.fonts.ui), tag));
-        let width = close.x - 8.0 - (row.x + 36.0);
-        let parent_w = recent_parent_space(frame, parent, app.fonts.ui_small, width);
-        let room = (width - tag_w - parent_w).max(0.0);
-        let name = ellipsize(frame, &name, app.fonts.ui, room);
-        let mut end = ui_text(frame, app, row.x + 36.0, row, &name, p.text, editor);
-        if let Some(tag) = tag {
-            end = ui_text(frame, app, end + 6.0, row, tag, p.text_muted, editor);
-        }
+        let name_full_w = frame.measure(Font::ui(app.fonts.ui), &name);
 
-        // 名称之后是淡色的上级目录（用户主目录缩写为 `~`），放不下时截短，同名目录保留区分
-        // 彼此的部分（见 `fit_parent`）。
-        let room = close.x - 8.0 - (end + 10.0);
-        if !parent.text.is_empty() && room > 40.0 {
-            let parent = fit_parent(frame, parent, app.fonts.ui_small, room);
-            ui_text_small(frame, app, end + 10.0, row, &parent, p.text_dim, editor);
+        let (shown_name, shown_parent) = if parent.text.is_empty() {
+            (
+                ellipsize(frame, &name, app.fonts.ui, (avail - tag_w).max(0.0)),
+                None,
+            )
+        } else {
+            let min_gap = 16.0;
+            let full_parent_w = frame.measure(Font::ui(app.fonts.ui_small), &parent.text);
+            if name_full_w + tag_w + min_gap + full_parent_w <= avail {
+                (
+                    Cow::Borrowed(name.as_str()),
+                    Some((Cow::Borrowed(parent.text.as_str()), full_parent_w)),
+                )
+            } else {
+                let min_name = (avail * 0.35).min(name_full_w) + tag_w;
+                let max_parent = (avail - min_name - min_gap).max(0.0);
+                let distinct = recent_parent_space(frame, parent, app.fonts.ui_small, avail);
+                let parent_budget = max_parent
+                    .max(distinct)
+                    .min((avail - tag_w - min_gap).max(0.0));
+                if parent_budget > 40.0 {
+                    let fitted = fit_parent(frame, parent, app.fonts.ui_small, parent_budget);
+                    let fitted_w = frame.measure(Font::ui(app.fonts.ui_small), &fitted);
+                    let name_room = (avail - tag_w - min_gap - fitted_w).max(0.0);
+                    let shown_name = ellipsize(frame, &name, app.fonts.ui, name_room);
+                    (shown_name, Some((fitted, fitted_w)))
+                } else {
+                    (
+                        ellipsize(frame, &name, app.fonts.ui, (avail - tag_w).max(0.0)),
+                        None,
+                    )
+                }
+            }
+        };
+
+        let end = ui_text(frame, app, x, row, &shown_name, p.text, editor);
+        if let Some(tag) = tag {
+            ui_text(frame, app, end + 6.0, row, tag, p.text_muted, editor);
+        }
+        if let Some((parent_text, parent_w)) = shown_parent {
+            ui_text_small(
+                frame,
+                app,
+                path_right - parent_w,
+                row,
+                &parent_text,
+                p.text_dim,
+                editor,
+            );
         }
 
         if hovered {
@@ -288,28 +471,13 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
 
         // ✕ 的命中区域排在整行之前：二者都包含鼠标时，先匹配到的是 ✕。
         app.hits.start.push((close, forget));
-        app.hits.start.push((row, open));
-        y += ROW;
-    }
-
-    if more {
-        let row = Rect::new(x, y, w, ROW);
-        let action = StartAction::MoreRecent;
-        draw_row_bg(app, frame, row, action);
-        // 放大镜同其他查找入口：面板中可按名称查找全部最近记录。
-        let cy = icon_center_y(app, row, app.fonts.ui);
-        icons::search(frame, (row.x + 18.0, cy), 1.0, p.text_muted, editor);
-        let label = t!("workspace-recent-more");
-        ui_text(frame, app, row.x + 36.0, row, label, p.text_muted, editor);
-        if let Some(key) = keymap::shortcut(Action::OpenRecent) {
-            draw_keycap(app, frame, row.inset(6.0, 0.0), &key, editor);
-        }
-        app.hits.start.push((row, action));
+        app.hits.start.push((band, open));
+        y += RECENT_ROW;
     }
 }
 
-/// 按打开时间选择最近的行。两类均有记录且能显示两行时，各保留至少一行。
-/// 未记录时间的条目排在末尾，目录在文件之前。
+/// 按打开时间选择最近的行，过滤掉已打开工作区内的文件。两类均有记录且能显示两行时，各保留
+/// 至少一行。未记录时间的条目排在末尾，目录在文件之前。
 fn recent_rows(state: &inlay_config::State, limit: usize) -> Vec<(Recent<'_>, usize)> {
     if limit == 0 {
         return Vec::new();
@@ -318,8 +486,9 @@ fn recent_rows(state: &inlay_config::State, limit: usize) -> Vec<(Recent<'_>, us
     let files = state
         .recent_files
         .iter()
-        .map(|p| Recent::File(p))
-        .enumerate();
+        .enumerate()
+        .filter(|(_, path)| !state.file_in_workspace(path))
+        .map(|(i, p)| (i, Recent::File(p)));
     let mut rows: Vec<_> = folders.chain(files).map(|(i, entry)| (entry, i)).collect();
     rows.sort_by_key(|(entry, _)| {
         let time = match entry {
@@ -754,45 +923,22 @@ fn draw_switch(
         .push((track.inset(-6.0, -6.0), StartAction::Module(module)));
 }
 
-/// 绘制一段的小标题，返回其下方内容起始位置的 y 坐标。
-fn section_title(app: &App, frame: &mut Frame<'_>, text: &str, x: f32, y: f32, w: f32) -> f32 {
-    let rect = Rect::new(x + 10.0, y, w, SECTION_TITLE);
-    let p = &*app.palette;
-    ui_text_small(
-        frame,
-        app,
-        rect.x,
-        rect,
-        text,
-        p.text_dim,
-        app.layout.editor,
-    );
-    y + SECTION_TITLE
-}
-
 /// 绘制悬停时的圆角底色，样式与文件树的行相同。
 fn draw_row_bg(app: &App, frame: &mut Frame<'_>, row: Rect, action: StartAction) {
-    let hovered = match app.pointer.hover {
-        Hover::Start(StartAction::Forget(i)) => action == StartAction::Recent(i),
-        Hover::Start(StartAction::ForgetFile(i)) => action == StartAction::RecentFile(i),
-        Hover::Start(a) => a == action,
-        _ => false,
-    };
-    if hovered {
+    if app.pointer.hover == Hover::Start(action) {
         frame.rounded(row, RADIUS_ROW, app.palette.hover);
     }
 }
 
-/// 绘制操作行前面的图标，与欢迎页上同一操作的图标相同。
-fn action_icon(app: &App, frame: &mut Frame<'_>, action: StartAction, row: Rect) {
-    let p = &*app.palette;
-    let (cx, cy) = (row.x + 18.0, icon_center_y(app, row, app.fonts.ui));
-    let clip = app.layout.editor;
-    let color = p.text_muted;
-
-    // 图标与空编辑区页上同一操作的图标相同。
+/// 绘制操作卡片左上角的图标，中心位于 `(cx, cy)`。
+fn card_icon(
+    frame: &mut Frame<'_>,
+    action: StartAction,
+    (cx, cy): (f32, f32),
+    color: Color,
+    clip: Rect,
+) {
     match action {
-        StartAction::Settings => icons::gear(frame, (cx, cy), color, clip),
         StartAction::NewFile => icons::new_file(frame, (cx - 6.0, cy - 7.5), color, clip),
         StartAction::Open if !cfg!(target_os = "macos") => {
             icons::files(frame, (cx, cy), 1.0, color, clip);
@@ -802,7 +948,8 @@ fn action_icon(app: &App, frame: &mut Frame<'_>, action: StartAction, row: Rect)
         }
         StartAction::CloneRepository => icons::git(frame, (cx, cy), 1.0, color, clip),
         StartAction::Remote => icons::server(frame, (cx, cy), color, clip),
-        StartAction::Recent(_)
+        StartAction::Settings
+        | StartAction::Recent(_)
         | StartAction::Forget(_)
         | StartAction::RecentFile(_)
         | StartAction::ForgetFile(_)

@@ -108,7 +108,6 @@ workspace-start-keymap-title = 快捷键
 workspace-start-keymap-intro = 选择快捷键方案，或从其他编辑器导入自己的快捷键
 workspace-start-keymap-import = 从本机的编辑器导入
 workspace-start-keymap-default = 默认
-workspace-start-section-start = 开始
 workspace-start-section-recent = 最近
 
 ## 全局搜索
@@ -534,4 +533,5 @@ workspace-recent-clear = 清空
 workspace-recent-clear-title = 清空最近列表？
 workspace-recent-clear-detail = 仅移除最近打开的记录，磁盘上的文件和目录不会更改。
 workspace-recent-more = 更多…
+workspace-recent-view-all = 查看全部 ({ $count })
 workspace-recent-remote = { $name }（{ $host }）

@@ -98,7 +98,7 @@ pub use workspace::picker::{
     PICKER_TEXT_X, PLACES_FOOTER, PlacesGhost,
 };
 pub use workspace::recent::RecentChange;
-pub(crate) use workspace::recent::{Parent, Recent, parents, recent_host};
+pub(crate) use workspace::recent::{Parent, Recent, recent_host};
 pub use workspace::session::StartAction;
 pub use workspace::tab_drag::{TabDrag, TabSlide};
 pub use workspace::tool_fold::ToolFold;

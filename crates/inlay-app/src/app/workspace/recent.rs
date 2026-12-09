@@ -152,9 +152,9 @@ pub(super) fn recent_time() -> u64 {
 }
 
 impl App {
-    /// 询问是否清空最近列表；列表已空时不做任何事。
+    /// 询问是否清空最近列表；没有可见的最近目录或工作区外文件时不做任何事。
     pub(in crate::app) fn ask_clear_recent(&mut self) {
-        if self.state.recent.is_empty() && self.state.recent_files.is_empty() {
+        if !self.state.has_visible_recent() {
             return;
         }
         self.show_confirm(
@@ -228,6 +228,31 @@ impl App {
         recent_parents(&self.state.recent, |path| self.recent_title(path))
     }
 
+    /// 返回最近文件的副标题，仅按可见的工作区外文件区分同名项。
+    pub(crate) fn recent_file_parents(&self) -> Vec<Parent> {
+        let visible: Vec<PathBuf> = (self.state.recent_files.iter())
+            .filter(|path| !self.state.file_in_workspace(path))
+            .cloned()
+            .collect();
+        let computed = parents(&visible);
+        let mut iter = computed.into_iter();
+        (self.state.recent_files.iter())
+            .map(|path| {
+                if self.state.file_in_workspace(path) {
+                    Parent {
+                        text: folder_label(path).1,
+                        keep: None,
+                    }
+                } else {
+                    iter.next().unwrap_or_else(|| Parent {
+                        text: folder_label(path).1,
+                        keep: None,
+                    })
+                }
+            })
+            .collect()
+    }
+
     /// 记下第 `index` 个标签的文件此刻打开，稍后随现场一并写入最近文件（见
     /// [`Self::take_recent_files`]），切换标签不必每次写状态文件。预览标签、比较和终端不记。
     pub(in crate::app) fn queue_recent_file(&mut self, index: usize) {
@@ -238,6 +263,15 @@ impl App {
         let Some(path) = &doc.path else {
             return;
         };
+        if self
+            .editor
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.folder_of(path).is_some())
+            || self.state.file_in_workspace(path)
+        {
+            return;
+        }
         let pending = &mut self.history.pending_recent;
         pending.retain(|(file, _)| file != path);
         pending.push((path.clone(), recent_time()));
@@ -254,11 +288,15 @@ impl App {
             return files;
         }
         let excluded = self.recent_file_exclusions();
+        let workspace = self.editor.workspace.as_ref();
+        let state = &self.state;
         files.retain(|(path, _)| {
-            inlay_backend::locate(path).is_some() || {
-                !excluded.iter().any(|root| path.starts_with(root))
-                    && inlay_backend::fs::is_file(path)
-            }
+            workspace.is_none_or(|ws| ws.folder_of(path).is_none())
+                && !state.file_in_workspace(path)
+                && (inlay_backend::locate(path).is_some() || {
+                    !excluded.iter().any(|root| path.starts_with(root))
+                        && inlay_backend::fs::is_file(path)
+                })
         });
         files
     }
@@ -357,9 +395,11 @@ impl App {
         let current = self.session_path();
         let count = self.state.recent.len() + self.state.recent_files.len();
         let mut ranked: Vec<(u8, usize)> = (0..count)
-            .filter(
-                |&i| !matches!(self.recent_entry(i), Some(Recent::Folder(f)) if Some(f) == current),
-            )
+            .filter(|&i| match self.recent_entry(i) {
+                Some(Recent::Folder(f)) => Some(f) != current,
+                Some(Recent::File(f)) => !self.state.file_in_workspace(f),
+                None => false,
+            })
             .filter_map(|i| {
                 if needle.is_empty() {
                     return Some((0, i));

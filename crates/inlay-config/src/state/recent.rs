@@ -23,6 +23,24 @@ impl State {
         self.prune_recent_details();
     }
 
+    /// `path` 是否位于最近打开过或保留有现场的任一工作区目录之内。
+    pub fn file_in_workspace(&self, path: &Path) -> bool {
+        let under = |folder: &Path| path != folder && path.starts_with(folder);
+        self.recent.iter().any(|folder| under(folder))
+            || self.sessions.iter().any(|session| {
+                under(&session.folder) || session.folders.iter().any(|folder| under(folder))
+            })
+    }
+
+    /// 是否存在可见的最近目录或工作区外最近文件。
+    pub fn has_visible_recent(&self) -> bool {
+        !self.recent.is_empty()
+            || self
+                .recent_files
+                .iter()
+                .any(|path| !self.file_in_workspace(path))
+    }
+
     /// 清空最近目录和最近文件；现场、上次的目录和别名都保留。
     pub fn clear_recent(&mut self) {
         self.recent.clear();

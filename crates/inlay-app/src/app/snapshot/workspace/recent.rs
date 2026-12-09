@@ -175,20 +175,26 @@ fn recent_folders_can_be_removed_and_opened_in_a_new_window() {
     let _ = std::fs::remove_dir_all(&charlie);
 }
 
-/// 从窗口外打开的文件记入最近列表，在文件树里打开的不记；面板里文件排在目录之后，可以筛选、
-/// 打开、移除，已不存在的打开时移除并提示。
+/// 从窗口外打开、且不在已知工作区内的文件记入最近列表，工作区内的文件不记也不显示；面板里
+/// 文件排在目录之后，可以筛选、打开、移除，已不存在的打开时移除并提示。
 #[test]
 fn recent_files_follow_the_folders_in_the_panel() {
     let alpha = search_folder("recent-files-alpha");
     let bravo = sample_folder("recent-files-bravo");
+    let gamma = sample_folder("recent-files-gamma");
     let mut app = app_with(&alpha, false);
     app.state.recent = vec![canonical(&alpha), canonical(&bravo)];
-    let outside = canonical(&bravo.join("short.rs"));
+    let outside = canonical(&gamma.join("short.rs"));
+    let in_bravo = canonical(&bravo.join("short.rs"));
     let target = crate::cli::Target::path(outside.clone());
-    app.open_files(&[target]);
+    app.open_files(&[target, crate::cli::Target::path(in_bravo.clone())]);
     app.open_path(&alpha.join("src/main.rs"));
+    app.remember_session();
     assert_eq!(app.state.recent_files, std::slice::from_ref(&outside));
 
+    // 手动写入已在工作区（`bravo`）中的历史文件记录，面板和开始页均不显示，且不触发同名区分。
+    app.state.remember_file(&in_bravo, 0);
+    assert_eq!(app.recent_file_parents()[0].keep, None);
     app.run_action(Action::OpenRecent);
     assert_eq!(app.overlays.picker.hits, [1, 2]);
     paint(&mut app);
@@ -201,11 +207,25 @@ fn recent_files_follow_the_folders_in_the_panel() {
     assert_eq!(active.as_deref(), Some(outside.as_path()));
     assert_eq!(app.editor.root(), Some(canonical(&alpha).as_path()));
 
+    // 开始页上的「最近」同样只显示独立文件，不显示已知工作区内的文件。
+    let mut start = blank_app(false);
+    start.state.recent = app.state.recent.clone();
+    start.state.recent_files = app.state.recent_files.clone();
+    paint(&mut start);
+    let shown_files: Vec<usize> = (start.hits.start.iter())
+        .filter_map(|(_, action)| match action {
+            crate::app::StartAction::RecentFile(i) => Some(*i),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown_files, [0]);
+
     app.run_action(Action::OpenRecent);
     app.forget_picker_folder(1);
-    assert!(app.state.recent_files.is_empty());
+    assert_eq!(app.state.recent_files, std::slice::from_ref(&in_bravo));
     app.close_picker();
 
+    app.state.forget_file(&in_bravo);
     let gone = std::env::temp_dir().join("inlay-recent-file-missing-zzz.rs");
     app.state.remember_file(&gone, 1);
     app.run_action(Action::OpenRecent);
@@ -215,6 +235,7 @@ fn recent_files_follow_the_folders_in_the_panel() {
     assert_eq!(app.notices.kind(), Some(crate::app::NoticeKind::Warning));
     let _ = std::fs::remove_dir_all(&alpha);
     let _ = std::fs::remove_dir_all(&bravo);
+    let _ = std::fs::remove_dir_all(&gamma);
 }
 
 /// 「打开最近的文件」只列本窗口在当前目录中打开过的其他文件，最近的在前；查询只在其中筛选。

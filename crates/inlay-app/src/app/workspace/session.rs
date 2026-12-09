@@ -781,7 +781,12 @@ impl App {
             local.cloned().collect()
         };
         #[cfg(any(target_os = "macos", windows))]
-        let (folders, files) = (local(&self.state.recent), local(&self.state.recent_files));
+        let folders = local(&self.state.recent);
+        #[cfg(any(target_os = "macos", windows))]
+        let files: Vec<PathBuf> = (self.state.recent_files.iter())
+            .filter(|path| !inlay_backend::is_remote(path) && !self.state.file_in_workspace(path))
+            .cloned()
+            .collect();
         #[cfg(target_os = "macos")]
         if self.store.state_path.is_some() {
             let exists = |path: &Path| inlay_backend::fs::exists(path);

@@ -174,6 +174,15 @@ impl App {
     /// `path`：立即记入最近打开的文件；目录不记。
     pub(in crate::app) fn note_opened_file(&mut self, path: &Path) {
         let path = self.editor.document_path(path);
+        if self
+            .editor
+            .workspace
+            .as_ref()
+            .is_some_and(|ws| ws.folder_of(&path).is_some())
+            || self.state.file_in_workspace(&path)
+        {
+            return;
+        }
         if self.is_folder(&path) || !self.may_be_file(&path) {
             return;
         }
