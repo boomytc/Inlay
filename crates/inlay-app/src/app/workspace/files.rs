@@ -48,6 +48,8 @@ pub enum PlaceholderAction {
     ShowSource,
     /// 阅读标签的内容未能取回时，在浏览器中查看。
     OpenInBrowser,
+    /// 缺少系统解码器时，按需下载内置 `ffmpeg` 到私有缓存目录并重试。
+    InstallFfmpeg,
 }
 
 /// 一个标签在标签栏上的位置，绘制时记录，点击时使用。
@@ -504,6 +506,7 @@ impl App {
             }
             PlaceholderAction::OpenWithDefaultApp => self.open_with_default_app(&path),
             PlaceholderAction::Reveal => self.reveal_in_file_manager(&path),
+            PlaceholderAction::InstallFfmpeg => self.install_ffmpeg(),
             PlaceholderAction::OpenInBrowser => {}
         }
 

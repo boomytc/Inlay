@@ -1,12 +1,15 @@
 //! 音视频预览与 Markdown 内嵌媒体的测试：本地音频标签打开/控制/切走释放、远端占位不自动
 //! 下载、Markdown 内嵌本地播放器激活与滚出视口自动释放。
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::*;
 use crate::app::Hover;
+use crate::app::PlaceholderAction;
 use crate::app::input::keyboard::EditorKey;
 use crate::app::preview::media::{MediaControl, MediaControlHit, MediaPhase};
 use crate::app::snapshot::remote::{loopback, remote_test};
@@ -39,7 +42,7 @@ fn wait_media_ready(app: &mut App) {
         app.poll_media();
         if matches!(
             app.preview.media.phase,
-            MediaPhase::Ready | MediaPhase::Failed(_)
+            MediaPhase::Ready | MediaPhase::Failed { .. }
         ) {
             break;
         }
@@ -292,6 +295,88 @@ fn split_pane_preserves_foreground_media_until_focused_away() {
     paint(&mut app);
     assert!(matches!(app.preview.media.phase, MediaPhase::Idle));
     assert!(app.preview.media.doc.is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn failed_media_placeholder_offers_install_ffmpeg_and_cancel_hits() {
+    let dir = sample_folder("media-ffmpeg-ui");
+    let avi = dir.join("clip.avi");
+    std::fs::write(&avi, b"RIFF0000AVI ").unwrap();
+
+    let mut app = app_with(&avi, false);
+    app.advance_media();
+
+    // 当底层提示可安装 FFmpeg 时，渲染「下载内置 FFmpeg」与重试按钮。
+    app.preview.media.phase = MediaPhase::Failed {
+        reason: "unsupported".into(),
+        offer_ffmpeg: true,
+    };
+    paint(&mut app);
+    assert!(
+        app.hits
+            .placeholder
+            .iter()
+            .any(|(_, action)| *action == PlaceholderAction::InstallFfmpeg)
+    );
+    assert!(
+        app.hits
+            .placeholder
+            .iter()
+            .any(|(_, action)| *action == PlaceholderAction::Retry)
+    );
+
+    // 不再提示安装 FFmpeg 时不显示下载按钮。
+    app.preview.media.phase = MediaPhase::Failed {
+        reason: "unsupported".into(),
+        offer_ffmpeg: false,
+    };
+    paint(&mut app);
+    assert!(
+        !app.hits
+            .placeholder
+            .iter()
+            .any(|(_, action)| *action == PlaceholderAction::InstallFfmpeg)
+    );
+
+    // 转码中与下载内置 FFmpeg 阶段均提供取消热区，并校验取消后状态与标记位。
+    let transcode_cancel = Arc::new(AtomicBool::new(false));
+    app.preview.media.phase = MediaPhase::Transcoding {
+        cancel: Arc::clone(&transcode_cancel),
+    };
+    paint(&mut app);
+    assert!(
+        app.hits
+            .media_controls
+            .iter()
+            .any(|(_, h)| !h.embedded && h.control == MediaControl::CancelDownload)
+    );
+    app.cancel_media_download();
+    assert!(transcode_cancel.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(matches!(
+        app.preview.media.phase,
+        MediaPhase::Failed {
+            offer_ffmpeg: false,
+            ..
+        }
+    ));
+
+    let install_cancel = Arc::new(AtomicBool::new(false));
+    app.preview.media.phase = MediaPhase::InstallingFfmpeg {
+        downloaded: 1024,
+        cancel: Arc::clone(&install_cancel),
+    };
+    paint(&mut app);
+    assert!(
+        app.hits
+            .media_controls
+            .iter()
+            .any(|(_, h)| !h.embedded && h.control == MediaControl::CancelDownload)
+    );
+    app.cancel_media_download();
+    assert!(install_cancel.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(matches!(app.preview.media.phase, MediaPhase::Failed { .. }));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

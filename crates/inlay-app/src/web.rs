@@ -9,13 +9,13 @@ use inlay_i18n::t;
 
 /// 构造运行 `program` 的命令。
 #[cfg(unix)]
-pub(crate) fn command(program: &str) -> Command {
+pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     Command::new(program)
 }
 
 /// 构造运行 `program` 的命令，不为它创建控制台窗口。
 #[cfg(windows)]
-pub(crate) fn command(program: &str) -> Command {
+pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     use std::os::windows::process::CommandExt;
     /// `CREATE_NO_WINDOW`：不为控制台程序创建窗口。
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;

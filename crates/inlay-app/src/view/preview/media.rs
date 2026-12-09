@@ -76,15 +76,43 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         } => {
             draw_downloading(app, frame, area, &name, downloaded, total);
         }
-        MediaPhase::Failed(reason) => {
+        MediaPhase::Transcoding { .. } => {
+            draw_status_with_cancel(
+                app,
+                frame,
+                area,
+                &t!("preview-media-transcoding", name = name),
+            );
+        }
+        MediaPhase::InstallingFfmpeg { downloaded, .. } => {
+            let msg = t!(
+                "preview-media-installing-ffmpeg",
+                done = size_text(downloaded)
+            );
+            draw_status_with_cancel(app, frame, area, &msg);
+        }
+        MediaPhase::Failed {
+            reason,
+            offer_ffmpeg,
+        } => {
             use PlaceholderAction::*;
             let message = t!("editor-preview-failed", reason = reason);
-            let actions = [
-                (Retry, t!("editor-retry")),
-                (OpenWithDefaultApp, t!("common-open-with-default-app")),
-                (Reveal, crate::system::reveal_label()),
-            ];
-            crate::view::editor::draw_placeholder(app, frame, message, &actions);
+            if offer_ffmpeg {
+                let actions = [
+                    (InstallFfmpeg, t!("preview-media-install-ffmpeg")),
+                    (Retry, t!("editor-retry")),
+                    (OpenWithDefaultApp, t!("common-open-with-default-app")),
+                    (Reveal, crate::system::reveal_label()),
+                ];
+                crate::view::editor::draw_placeholder(app, frame, message, &actions);
+            } else {
+                let actions = [
+                    (Retry, t!("editor-retry")),
+                    (OpenWithDefaultApp, t!("common-open-with-default-app")),
+                    (Reveal, crate::system::reveal_label()),
+                ];
+                crate::view::editor::draw_placeholder(app, frame, message, &actions);
+            }
         }
         MediaPhase::Ready => {
             let Some(info) = app.preview.media.session.info else {
@@ -402,6 +430,39 @@ fn draw_downloading(
     let cancel_label = t!("preview-media-cancel");
     let bw = (frame.measure(Font::ui(app.fonts.ui_small), cancel_label) + 24.0).round();
     let btn = Rect::new((cx - bw / 2.0).round(), y, bw, 28.0);
+    let hit = MediaControlHit {
+        embedded: false,
+        control: MediaControl::CancelDownload,
+    };
+    frame.rect_clipped(btn, RADIUS_ROW, p.selected_inactive, area);
+    if app.pointer.hover == Hover::MediaControl(hit) {
+        frame.rect_clipped(btn, RADIUS_ROW, p.hover, area);
+    }
+    ui_text_small(frame, app, btn.x + 12.0, btn, cancel_label, p.text, area);
+    push_control_hit(app, btn, area, hit);
+}
+
+fn draw_status_with_cancel(app: &mut App, frame: &mut Frame<'_>, area: Rect, msg: &str) {
+    let p = &*app.palette;
+    let cx = area.x + area.w / 2.0;
+    let y = (area.y + (area.h - 72.0) / 2.0).round();
+    let max = (area.w - 48.0).max(20.0);
+    let text = ellipsize(frame, msg, app.fonts.ui, max);
+    let mw = frame.measure(Font::ui(app.fonts.ui), &text);
+    let row = Rect::new(area.x + 24.0, y, max, 20.0);
+    ui_text(
+        frame,
+        app,
+        (cx - mw / 2.0).round(),
+        row,
+        &text,
+        p.text_muted,
+        area,
+    );
+
+    let cancel_label = t!("preview-media-cancel");
+    let bw = (frame.measure(Font::ui(app.fonts.ui_small), cancel_label) + 24.0).round();
+    let btn = Rect::new((cx - bw / 2.0).round(), row.bottom() + 16.0, bw, 28.0);
     let hit = MediaControlHit {
         embedded: false,
         control: MediaControl::CancelDownload,
@@ -838,7 +899,19 @@ fn draw_markdown_active(
     muted_attr: bool,
 ) {
     let scale = frame.scale();
-    let (downloading, loading, failed, path, info, snap, frame_px, rate, looping, eff_muted) = {
+    let (
+        downloading,
+        loading,
+        transcoding,
+        failed,
+        path,
+        info,
+        snap,
+        frame_px,
+        rate,
+        looping,
+        eff_muted,
+    ) = {
         let Some(emb) = &mut app.preview.media.embedded else {
             return;
         };
@@ -846,6 +919,7 @@ fn draw_markdown_active(
         (
             emb.downloading.as_ref().map(|(d, t, _)| (*d, *t)),
             emb.loading,
+            emb.transcoding,
             emb.failed.clone(),
             emb.path.clone(),
             emb.session.info,
@@ -938,7 +1012,11 @@ fn draw_markdown_active(
     }
 
     if loading && frame_px.is_none() {
-        let raw = t!("editor-reading", name = name);
+        let raw = if transcoding {
+            t!("preview-media-transcoding", name = name)
+        } else {
+            t!("editor-reading", name = name)
+        };
         let msg = ellipsize(frame, &raw, app.fonts.ui_small, (r.w - 24.0).max(20.0));
         let row = Rect::new(
             r.x + 12.0,
