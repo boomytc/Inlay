@@ -381,11 +381,14 @@ impl App {
             if self.on_sidebar_splitter(x, y) {
                 return false;
             }
-            if let Some(focus) = self.field_at(x, y) {
+            if let Some(target) = hit(&self.hits.commit, x, y) {
+                self.press_commit(target);
+            } else if let Some(focus) = self.field_at(x, y) {
                 self.focus = focus;
                 self.click_field(x, y);
-            } else if let Some(target) = hit(&self.hits.commit, x, y) {
-                self.press_commit(target);
+            } else if self.commit_compose_shown() && self.commit_parts().message.contains(x, y) {
+                self.focus = Focus::CommitMessage;
+                self.click_field(x, y);
             }
             self.request_redraw();
             return true;

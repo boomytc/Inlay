@@ -401,7 +401,6 @@ impl App {
         self.git.log.pills.settle();
         settle(&mut self.git.commit.fold_motion, |m| m.clock);
         settle(&mut self.git.commit.message_motion, |m| m.1);
-        settle(&mut self.git.commit.button_motion, |m| m.1);
         settle(&mut self.git.commit.stashes.motion, |m| m.1);
         settle(&mut self.git.commit.worktrees.motion, |m| m.1);
         settle(&mut self.git.commit.history.drawer.motion, |m| m.1);
@@ -415,7 +414,6 @@ impl App {
         settle(&mut self.preview.markdown.toc_pin, |p| p.1);
         settle(&mut self.preview.markdown.toc_flash, |f| f.1);
         settle(&mut self.preview.markdown.anchor_flash, |f| f.1);
-        settle(&mut self.git.commit.card.motion, |m| m.1);
         settle(&mut self.git.commit.undo.motion, |m| m.1);
         settle(&mut self.panels.global.field_motion, |m| m.2);
         settle(&mut self.panels.global.motion, |m| m.clock);
@@ -539,7 +537,6 @@ impl App {
             || self.git.log.pills.moving()
             || self.git.commit.fold_motion.is_some()
             || self.git.commit.message_motion.is_some()
-            || self.git.commit.button_motion.is_some()
             || self.git.context_row.motion.is_some()
             || self.git.commit.stashes.motion.is_some()
             || self.git.commit.worktrees.motion.is_some()
@@ -555,7 +552,6 @@ impl App {
             || self.preview.markdown.toc_pin.is_some()
             || self.preview.markdown.toc_flash.is_some()
             || self.preview.markdown.anchor_flash.is_some()
-            || self.git.commit.card.motion.is_some()
             || self.git.commit.undo.motion.is_some()
             || self.panels.global.field_motion.is_some()
             || self.panels.global.motion.is_some()

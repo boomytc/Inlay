@@ -74,7 +74,7 @@ impl App {
                 self.config.git_trust_all_repositories == Some(true)
             }
             Setting::GitInlineBlame => self.config.git_inline_blame != Some(false),
-            Setting::GitCommitHistory => self.config.git_commit_history == Some(true),
+            Setting::GitCommitHistory => self.config.git_commit_history != Some(false),
             Setting::GitLineCounts => self.config.git_line_counts != Some(false),
             Setting::GitAutoFetch => self.config.git_auto_fetch == Some(true),
             Setting::GitGenerateCommitMessage => {

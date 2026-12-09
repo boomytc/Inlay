@@ -1,10 +1,11 @@
-//! Git 的提交视图（侧栏）：改动列表、勾选、回滚、储藏、提交信息、提交和修改上一次提交。
+//! Git 的提交视图（侧栏）：置顶的提交输入区与全宽提交按钮、改动列表、提交历史、储藏与
+//! 上一次提交。
 //!
-//! 视图自上而下是标题行、分支行、说明条（合并、变基暂停时才有）、改动列表、储藏（有储藏时）、
-//! 上一次提交（未推送时可撤销），最下面是提交卡片（提交信息 2 至 8 行，「修改上次提交」和「提交
-//! ⌄」）。勾选式（默认）分「冲突」「更改」「未跟踪的文件」三组，提交勾选的文件；暂存区视图分
-//! 「冲突」「暂存的更改」「更改」三组，提交暂存区的内容。冲突未解决时拒绝提交；选中文件时在预览
-//! 标签中打开差异。
+//! 视图自上而下是标题行、分支行、说明条（合并、变基暂停时才有）、提交区（提交信息 1 至 10 行、
+//! 全宽「✓ 提交 | ⌄」拆分按钮及按需出现的辅助行）、改动列表、提交历史、工作树、储藏，以及最底部
+//! 的上一次提交（未推送时可撤销）。勾选式（默认）分「冲突」「更改」「未跟踪的文件」三组，提交勾
+//! 选的文件；暂存区视图分「冲突」「暂存的更改」「更改」三组，提交暂存区的内容。冲突未解决时拒绝
+//! 提交；选中文件时在预览标签中打开差异。
 //! 绘制在 `view/git/commit.rs`，点击区域见 `commit_hits`。
 
 mod actions;
@@ -82,25 +83,18 @@ const TOOL: f32 = 24.0;
 const FOOTER_H: f32 = 24.0;
 /// 提交卡片里「修改上次提交」一行的高度（逻辑像素）：边长 12 的勾选框上下各留 3。
 const AMEND_H: f32 = 18.0;
-/// 「修改上次提交」一行离卡片上沿的距离（逻辑像素）：勾选框到上沿、左沿的距离同为 7。
+/// 辅助行（勾选框、强制推送提醒）与上方提交按钮之间的距离（逻辑像素）。
 const AMEND_TOP: f32 = 4.0;
-/// 提交卡片里「修改上次提交」一行、按钮一行与卡片边缘的距离（逻辑像素）。
-///
-/// 取 6：按钮、勾选框的左边与信息文字的左边（`MESSAGE_PAD` 加行高里字形左右的空白，约 5.5）
-/// 对齐，按钮也不贴着卡片的边。
-const CARD_INSET: f32 = 6.0;
 /// 提交信息与下面按钮一行之间的距离（逻辑像素）。
 ///
 /// 取 6：文字最后一行到按钮的空隙约 11，按钮不贴着文字。
 const FOOTER_GAP: f32 = 6.0;
-/// 提交按钮文字两侧的留白（逻辑像素）。
-///
-/// 按钮 24 高，比对话框里 28 高的按钮（文字两侧留 14）小一号，留白随之取 10。
-const BUTTON_PAD: f32 = 10.0;
-/// 提交信息框最少显示的行数（行）。
-///
-/// 取 2：只有一行时底行的按钮比信息本身还高，看起来像一个按钮而不是写信息的地方。
-const MESSAGE_MIN_LINES: usize = 2;
+/// 提交信息框最少显示的行数（行），默认保持单行。
+const MESSAGE_MIN_LINES: usize = 1;
+/// 输入框右上角「AI 生成提交信息」图标按钮的边长（逻辑像素）。
+pub(crate) const GENERATE_SIZE: f32 = 20.0;
+/// 输入框右上角「AI 生成提交信息」图标按钮离右上边框的距离（逻辑像素）。
+pub(crate) const GENERATE_INSET: f32 = 2.0;
 /// 说明条的高度（逻辑像素）；说明条在合并、变基暂停时显示于提交信息上方。
 const BANNER_H: f32 = 28.0;
 /// 视图底部「上一次提交」那一栏的高度（逻辑像素），上沿是一条分隔线。
@@ -115,8 +109,6 @@ const CONTEXT_ROW: f32 = 24.0;
 const BANNER_ABORT_W: f32 = 40.0;
 /// 拆分按钮右边下拉箭头那一段的宽度（逻辑像素），与 `TOGGLE_W` 同宽：两个字符宽的图标。
 const BUTTON_MENU_W: f32 = 26.0;
-/// 并排的「提交」「提交并推送…」和下拉箭头之间的间隔（逻辑像素）。
-const PUSH_GAP: f32 = 4.0;
 
 /// 「上一次提交」那一栏里「撤销」文字两侧的留白（逻辑像素），与悬停底色的圆角相当。
 const UNDO_PAD: f32 = 6.0;
@@ -131,9 +123,7 @@ pub(crate) const MESSAGE_LINE: f32 = 20.0;
 /// 与边框的可见间距四边相等。
 pub(crate) const MESSAGE_PAD: f32 = 2.0;
 /// 提交信息框最多显示的行数（行），再多就在框内滚动。
-///
-/// 取 8：不再挤占下面列表的高度。
-const MESSAGE_MAX_LINES: usize = 8;
+const MESSAGE_MAX_LINES: usize = 10;
 /// 窗口很矮时，列表至少留下的高度（逻辑像素）。
 ///
 /// 72 为三行列表（每行 24）的高度，仍能看出列表里有几项。
@@ -146,12 +136,8 @@ const LIST_MIN: f32 = 72.0;
 pub(crate) struct CommitLabels {
     /// 「修改上次提交」：勾选框连同后面的文字。
     pub amend: f32,
-    /// 提交按钮上的文字，连同前面的对勾。
-    pub button: f32,
     /// 「上一次提交」那一栏的「撤销」。
     pub undo: f32,
-    /// 「提交并推送…」按钮上的文字。
-    pub push: f32,
 }
 
 /// 改动列表里一行名字的过渡状态的键（见 `TreeLabels`）：滚动、展开收起前后不变。
@@ -482,8 +468,6 @@ pub enum CommitTarget {
     CollapseAll,
     /// 标题行的「⋯」：弹出同步、储藏、远程仓库和显示方式的菜单。
     More,
-    /// 与提交按钮并排的「提交并推送…」：确认后提交并推送。
-    CommitPush,
     /// 暂存区视图中文件行行尾的「＋」（第二项为真）或「−」：暂存或取消暂存第几个文件。
     StageFile(usize, bool),
     /// 暂存区视图中组标题行尾的「＋」或「−」：暂存这一组的全部文件，「已暂存的更改」一组是
@@ -598,14 +582,13 @@ pub enum CommitTarget {
     Branch,
     /// 分支行右端的同步控件：同步、发布或获取，见 [`App::git_sync`]。
     Sync,
-    /// 提交卡片底行的「生成提交信息」：用设置的模型生成；生成期间再次点击即取消。
+    /// 输入框右上角的「生成提交信息」：用设置的模型生成；生成期间再次点击即取消。
     Generate,
     /// 拆分按钮左边的「提交」。
     Commit,
-    /// 拆分按钮右边的下拉箭头：弹「提交并推送」；卡片太窄、放不下勾选框时还有「修改上一次
-    /// 提交」。
+    /// 拆分按钮右边的下拉箭头：弹「提交并推送」「修改上次提交」等操作菜单。
     CommitMenu,
-    /// 提交卡片底行左边的「修改上次提交」勾选框和文字。
+    /// 提交按钮下方辅助行的「修改上次提交」勾选框和文字。
     Amend,
     /// 没有更改时空状态下面的按钮：推送、拉取或发布，见 [`App::git_sync`]。
     NextStep,
@@ -665,25 +648,22 @@ pub(crate) struct CommitParts {
     ///
     /// 没有进行中的操作时为 `None`。
     pub banner: Option<(Rect, Rect)>,
-    /// 视图底部的提交卡片：提交信息和底行的勾选框、按钮都在里面。
+    /// 视图顶部的提交区包围框：包含提交信息框、提交按钮与按需显示的辅助行。
     ///
     /// 不显示（见 [`App::commit_compose_shown`]）时为 `None`，下面几项都是空矩形。
     pub card: Option<Rect>,
-    /// 提交信息区的外框，在卡片的上部。
+    /// 提交信息区的外框。
     pub message: Rect,
     /// 框高过渡结束后提交信息区的外框；文字按它排版，过渡途中只绘制在 `message` 之内。
     pub message_settled: Rect,
-    /// 卡片底行左边的「修改上次提交」勾选框和文字；卡片太窄时收进按钮的菜单，为 `None`。
+    /// 提交按钮下方的「修改上次提交」勾选框和文字；未开启时为 `None`。
     pub amend: Option<Rect>,
     /// 拆分按钮左边的「提交」。
     pub commit: Rect,
     /// 拆分按钮右边的下拉箭头。
     pub commit_menu: Rect,
-    /// 下拉箭头左侧的「生成提交信息」；未开启「AI 生成提交信息」或底行空间不足时为 `None`。
+    /// 输入框右上角的「生成提交信息」；未开启「AI 生成提交信息」或宽度不足时为 `None`。
     pub generate: Option<Rect>,
-    /// 与提交按钮并排的「提交并推送…」按钮；底行放不下、或者这时不能推送时为 `None`，推送在
-    /// 下拉菜单中。
-    pub push: Option<Rect>,
     /// 位置选择面板对着的区域：标题行里内容的范围；只有一个位置时没有。
     pub location: Option<Rect>,
     /// 分支行。
@@ -789,11 +769,6 @@ pub(crate) struct CommitState {
     pub message_lines: usize,
     /// 行数变化后框高过渡的起始高度（逻辑像素）与时钟；不在过渡中时为 `None`。
     pub message_motion: Option<(f32, crate::app::animation::Clock)>,
-    /// 提交按钮宽度变化（文字变了，例如按住 ⌥ 换成「提交并推送」）时过渡的起始宽度（逻辑像素，
-    /// 连同下拉箭头）与时钟；不在过渡中时为 `None`。
-    pub button_motion: Option<(f32, crate::app::animation::Clock)>,
-    /// 提交卡片滑进、滑出（见 [`App::track_commit_bars`]）。
-    pub(crate) card: Slide,
     /// 「上一次提交」那一栏拉开、收起。
     pub(crate) undo: Slide,
     /// 最近一帧画的上一次提交：栏收起途中（已经推送、撤销）仍然显示它。
@@ -1018,8 +993,6 @@ impl Default for CommitState {
             message: TextField::multiline(),
             message_lines: 1,
             message_motion: None,
-            button_motion: None,
-            card: Slide::default(),
             undo: Slide::default(),
             undo_drawn: None,
             amend: false,
@@ -1162,37 +1135,24 @@ impl App {
             && self.layout.sidebar.right() > 0.0
     }
 
-    /// 是否显示提交卡片：有改动、有进行中的合并或变基、开着「修改上一次提交」或正在提交时显示。
-    ///
-    /// 没有可提交的东西时不显示：卡片里只会是一个灰掉的按钮，空状态下面改为写下一步（推送、
-    /// 拉取或发布）。
+    /// 是否显示提交区：只要已读取仓库状态即在顶部常驻显示。
     pub(crate) fn commit_compose_shown(&self) -> bool {
-        let Some(status) = self.git.status.as_ref() else {
-            return false;
-        };
-        // 多仓库时其他仓库有更改即显示：其中勾选的文件随当前仓库一并提交。
-        !status.entries.is_empty()
-            || status.operation.is_some()
-            || self.git.commit.amend
-            || self.git.commit.busy
-            || (self.commit_shows_others() && self.others_changed())
+        self.git.status.is_some()
+    }
+
+    /// 是否显示提交按钮下方的辅助行（修改上一次提交或并入历史提交）。
+    pub(crate) fn commit_aux_shown(&self) -> bool {
+        self.git.commit.amend || self.git.commit.into.is_some()
     }
 
     /// 提交按钮现在是不是「提交并推送」：按住 ⌥ 时是（和项目菜单里 ⌥ 换出备选项一样），合并、变基
-    /// 停着时、修改上一次提交时、正在提交时不是：前两种推送没有意义或要强制推送。旁边已经并排
-    /// 放着「提交并推送…」时也不是：两个按钮不写同一件事。
+    /// 停着时、修改上一次提交时、正在提交时不是：前两种推送没有意义或要强制推送。
     pub(crate) fn commit_pushes(&self) -> bool {
         self.pointer.modifiers.alt_key()
-            && self.commit_parts().push.is_none()
             && !self.git.commit.busy
             && !self.git.commit.amend
             && self.git.commit.into.is_none()
             && (self.git.status.as_ref()).is_some_and(|s| s.operation.is_none())
-    }
-
-    /// 提交卡片露出的比例：0 表示完全收在视图底部下面，1 表示完全露出；滑进、滑出途中跟着时钟。
-    pub(crate) fn commit_card_share(&self) -> f32 {
-        self.git.commit.card.share(self.commit_compose_shown())
     }
 
     /// 栏里写的上一次提交：能撤销时是它，收起途中是最近一帧画的那个。
@@ -1200,15 +1160,12 @@ impl App {
         (self.commit_undoable()).or(self.git.commit.undo_drawn.as_ref())
     }
 
-    /// 每帧绘制前调用：与上一帧比较是否显示提交卡片（见 [`App::commit_compose_shown`]）和
-    /// 「上一次提交」（见 [`App::commit_undoable`]）。
+    /// 每帧绘制前调用：与上一帧比较是否显示「上一次提交」（见 [`App::commit_undoable`]）。
     ///
-    /// 卡片出现时从视图底部滑上来，消失时（提交完、改动都没了）滑下去；上一次提交在提交以后拉开，
-    /// 推送、撤销以后收起。上面的改动列表和储藏跟着移动。刚读到仓库状态（启动、换仓库）时和提交
+    /// 上一次提交在提交以后拉开，推送、撤销以后收起。刚读到仓库状态（启动、换仓库）时和提交
     /// 视图不在屏幕上时直接到终态：它们原本就在那里，切到提交视图时也不补放动画。
     pub(in crate::app) fn track_commit_bars(&mut self) {
         let known = self.git.status.is_some();
-        let card = known.then(|| self.commit_compose_shown());
         let undoable = self.commit_undoable();
         let undo = known.then_some(undoable.is_some());
         if let Some(last) = undoable
@@ -1216,13 +1173,12 @@ impl App {
         {
             self.git.commit.undo_drawn = Some(last.clone());
         }
-        let changing = self.git.commit.card.changes(card) || self.git.commit.undo.changes(undo);
+        let changing = self.git.commit.undo.changes(undo);
         let clock = if changing && self.commit_shown() {
             self.clock(crate::app::animation::TREE_ANIMATION)
         } else {
             None
         };
-        self.git.commit.card.track(card, clock);
         self.git.commit.undo.track(undo, clock);
     }
 
@@ -1314,51 +1270,37 @@ impl App {
 
     /// 返回提交信息框按行数应有的高度（逻辑像素）：[`MESSAGE_MIN_LINES`] 行起，最多
     /// [`MESSAGE_MAX_LINES`] 行；窗口较矮时缩小，为列表留出 [`LIST_MIN`]，但不少于一行。
-    fn commit_message_target(&self, panel_h: f32) -> f32 {
+    fn commit_message_target(&self, avail_h: f32) -> f32 {
         let lines = (self.git.commit.message_lines).clamp(MESSAGE_MIN_LINES, MESSAGE_MAX_LINES);
         let want = lines as f32 * MESSAGE_LINE + 2.0 * MESSAGE_PAD;
-        let fixed = SIDEBAR_HEADER
-            + CONTEXT_ROW
-            + self.commit_banner_height()
-            + 2.0 * SIDEBAR_LIST_GAP
-            + FOOTER_GAP
-            + FOOTER_H
-            + CARD_INSET
-            + MARGIN;
+        let aux_h = if self.commit_aux_shown() {
+            AMEND_TOP + AMEND_H
+        } else {
+            0.0
+        };
+        let below = FOOTER_GAP + FOOTER_H + aux_h + SIDEBAR_GAP + LIST_MIN;
         let min = MESSAGE_LINE + 2.0 * MESSAGE_PAD;
-        want.min(panel_h - fixed - LIST_MIN).max(min)
+        want.min(avail_h - below).max(min)
     }
 
-    /// 记下提交信息折行后的行数 `lines`；行数变化时框高从当前高度过渡到新高度。
+    /// 记下提交信息折行后的行数 `lines`；框的目标高度变化时从当前高度过渡到新高度。
     pub(crate) fn set_commit_message_lines(&mut self, lines: usize) {
         if lines == self.git.commit.message_lines {
             return;
         }
         let from = self.commit_parts().message.h;
         self.git.commit.message_lines = lines;
+        let to = self.commit_parts().message_settled.h;
+        if (from - to).abs() < 0.5 {
+            return;
+        }
         let clock = self.clock(crate::app::animation::TREE_ANIMATION);
         self.git.commit.message_motion = clock.map(|c| (from, c));
     }
 
-    /// 记下绘制时量好的文字宽度（见 [`CommitLabels`]）。提交按钮因此变宽、变窄时宽度随之过渡。
-    ///
-    /// 第一次量出宽度时直接到位，不做过渡。
+    /// 记下绘制时量好的文字宽度（见 [`CommitLabels`]）。
     pub(crate) fn set_commit_labels(&mut self, labels: CommitLabels) {
-        if labels == self.git.commit.labels {
-            return;
-        }
-        let first = self.git.commit.labels == CommitLabels::default();
-        let before = self.commit_parts();
         self.git.commit.labels = labels;
-        if first {
-            return;
-        }
-        let after = self.commit_parts();
-        let from = before.commit.w;
-        if (from - after.commit.w).abs() >= 0.5 {
-            let clock = self.clock(crate::app::animation::TREE_ANIMATION);
-            self.git.commit.button_motion = clock.map(|c| (from, c));
-        }
     }
 
     /// 鼠标没在拖东西、侧栏也没在开合：可以在悬停的行上展开写不下的名字。

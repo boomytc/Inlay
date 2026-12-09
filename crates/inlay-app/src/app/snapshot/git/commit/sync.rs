@@ -12,8 +12,8 @@ fn the_commit_button_menu_pushes_after_committing_or_amends() {
     };
     app.run_action(Action::ShowCommit);
     paint(&mut app);
-    // 「修改上次提交」单独占信息上方的一行，不在菜单里；默认宽度下「提交」「提交并推送…」并排，
-    // 菜单里不再重复列出「提交并推送」。
+    // 菜单里始终列出「提交并推送」和「修改上次提交」，默认不显示辅助行的「修改上次提交」勾选框，
+    // 拆分按钮占满整行宽度。
     let amend = MenuEntry::Item(MenuCommand::CommitAmend, true);
     let pushes = |menu: &[MenuEntry]| {
         (menu.iter()).find_map(|entry| match entry {
@@ -22,35 +22,28 @@ fn the_commit_button_menu_pushes_after_committing_or_amends() {
         })
     };
     let menu = app.commit_button_menu();
-    assert_eq!(pushes(&menu), None);
+    assert_eq!(pushes(&menu), Some(true));
+    assert!(menu.contains(&amend));
     let parts = app.commit_parts();
-    assert!(parts.push.is_some() && parts.amend.is_some());
-    assert!(!menu.contains(&amend));
-    let pressed = |app: &App, target| app.hits.commit.iter().any(|(_, t)| *t == target);
-    assert!(pressed(&app, CommitTarget::CommitPush));
+    assert!(parts.amend.is_none());
+    assert!((parts.commit.right() - parts.commit_menu.x).abs() < 0.5);
+    assert_eq!(parts.commit.x, parts.message.x);
+    assert_eq!(parts.commit_menu.right(), parts.message.right());
     // 暂存区视图中卡片的排法相同。
     app.git.commit.set_staging(true);
     assert_eq!(app.commit_parts().amend, parts.amend);
     assert_eq!(app.commit_parts().commit.x, parts.commit.x);
     app.git.commit.set_staging(false);
 
-    // 修改上一次提交时没有并排的推送按钮，「提交并推送」回到菜单里，可以用；回归：主按钮显示
-    // 没有要提交的更改时，菜单不能提供「提交并推送」，修改上一次提交仍然可用。
+    // 修改上一次提交时「修改上次提交」勾选框出现在按钮下方，即使没有改动也可以「提交并推送」；
+    // 没有要提交的更改且不在修改上一次提交时，菜单里的「提交并推送」灰显。
     let entries = std::mem::take(&mut app.git.status.as_mut().unwrap().entries);
     app.git.commit.amend = true;
-    assert!(app.commit_parts().push.is_none());
+    assert!(app.commit_parts().amend.is_some());
     assert_eq!(pushes(&app.commit_button_menu()), Some(true));
     app.git.commit.amend = false;
-    let narrow = app.panels.sidebar.width;
-    app.panels.sidebar.width = crate::theme::MIN_PANEL_WIDTH;
-    app.relayout();
-    paint(&mut app);
-    if app.commit_parts().push.is_none() {
-        assert_eq!(pushes(&app.commit_button_menu()), Some(false));
-    }
-    app.panels.sidebar.width = narrow;
-    app.relayout();
-    paint(&mut app);
+    assert!(app.commit_parts().amend.is_none());
+    assert_eq!(pushes(&app.commit_button_menu()), Some(false));
     app.git.status.as_mut().unwrap().entries = entries;
 
     // 「修改上次提交」启用时打勾，按钮写「修改提交」。
@@ -83,14 +76,12 @@ fn the_last_local_commit_can_be_undone() {
     assert_ne!(second, first);
     assert_eq!(app.commit_undoable().unwrap().subject, "加上改动");
     paint(&mut app);
-    // 「上一次提交」在视图的最底部，提交卡片在它上面；没有卡片时改动列表到它的上沿为止。
+    // 「上一次提交」在视图的最底部，提交区在改动列表上方，改动列表在「上一次提交」之上。
     let parts = app.commit_parts();
     let (bar, undo, button) = parts.undo.unwrap();
     assert_eq!(bar.bottom(), app.layout.sidebar.bottom());
-    match parts.card {
-        Some(card) => assert!(parts.list.bottom() <= card.y && card.bottom() <= bar.y),
-        None => assert_eq!(parts.list.bottom(), bar.y),
-    }
+    let card = parts.card.unwrap();
+    assert!(card.bottom() < parts.list.y && parts.list.bottom() <= bar.y);
     assert!(undo.right() <= button.x);
     for (rect, target) in [
         (undo, CommitTarget::Undo),

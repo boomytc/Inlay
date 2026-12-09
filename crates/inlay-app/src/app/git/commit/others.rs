@@ -308,15 +308,6 @@ impl App {
         (self.git.repositories.len() - changed, changed > 0)
     }
 
-    /// 其他仓库中是否有仓库有更改。
-    pub(crate) fn others_changed(&self) -> bool {
-        let root = self.git.root.as_deref();
-        let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
-        (self.git.repositories.iter())
-            .filter(|repo| Some(repo.as_path()) != root)
-            .any(|repo| summaries.get(repo).is_some_and(|s| !s.entries.is_empty()))
-    }
-
     /// 展开或收起「没有更改的仓库」一组，并开始过渡。
     pub(super) fn toggle_quiet_repositories(&mut self) {
         let before = self.commit_other_rows();

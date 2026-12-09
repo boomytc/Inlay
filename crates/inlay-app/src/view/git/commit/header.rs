@@ -411,7 +411,7 @@ pub(super) fn draw_banner(
 
 /// 绘制「上一次提交」一栏：提交信息的第一行、提交时间，右端是「撤销」和「⋯」。
 ///
-/// 位于视图的最底部；没有提交卡片时上沿有一条分隔线。
+/// 位于视图的最底部，上沿有一条分隔线。
 ///
 /// 只在上一次提交还没推送时出现（见 `App::commit_undoable`）；拉开、收起的途中按栏露出的高度
 /// 裁掉。
@@ -433,9 +433,7 @@ pub(super) fn draw_undo(
     };
     let p = &*app.palette;
     let clip = app.layout.sidebar.intersect(bar);
-    if parts.card.is_none() {
-        frame.rect_clipped(Rect::new(bar.x, bar.y, bar.w, 1.0), 0.0, p.separator, clip);
-    }
+    frame.rect_clipped(Rect::new(bar.x, bar.y, bar.w, 1.0), 0.0, p.separator, clip);
     let left = parts.branch.x;
     let row = Rect::new(left, more.y, more.right() - left, more.h);
     let size = app.fonts.ui_small;

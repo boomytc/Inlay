@@ -395,8 +395,6 @@ git-commit-others-left = Committed. { $count ->
     [one] 1 checked file in other repositories was
    *[other] { $count } checked files in other repositories were
 } not committed: amending, or a merge or rebase in that repository, commits the current repository only
-git-commit-hint-subject = Subject { $count }/{ $limit }
-git-commit-hint-blank-line = Blank line after subject
 git-generate = Generate Commit Message
 git-generate-stop = Stop Generating
 git-generate-off = Turn on “Generate Commit Messages” on the AI page of Settings first
@@ -634,7 +632,6 @@ git-carry-kept = Finished { $what }, but the uncommitted changes couldn’t be r
 git-switch-failed-restored = { $error } (your uncommitted changes were restored)
 git-switch-failed-stashed = { $error } (your uncommitted changes are stashed and can be restored from the stash list)
 git-switch-stash-message = Changes on “{ $branch }” before switching branches
-git-commit-button-nothing = No Changes to Commit
 git-branch-picker-empty = No matching branches
 git-branch-picker-recent = Recent
 git-branch-picker-other = Local
@@ -645,7 +642,6 @@ git-commit-button-files = { $count ->
    *[other] Commit { $count } Files
 }
 git-commit-button-all = Commit All
-git-commit-push-button = Commit and Push…
 git-commit-amend = Amend Last Commit
 git-commit-into-fixup = Fixup into { $commit }
 git-commit-into-squash = Squash into { $commit }

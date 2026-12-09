@@ -545,7 +545,8 @@ impl TextField {
             return false;
         }
 
-        let typing = self.caret == self.anchor && filtered.graphemes(true).count() == 1;
+        let typing =
+            self.caret == self.anchor && filtered != "\n" && filtered.graphemes(true).count() == 1;
         self.replace_selection(&filtered, typing)
     }
 

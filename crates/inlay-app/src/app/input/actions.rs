@@ -24,6 +24,26 @@ impl App {
         if !self.action_available(action) {
             return false;
         }
+        // 焦点在任意输入框（提交信息框、查找框、过滤框等）里：剪贴板、全选、撤销、重做
+        // 优先作用于该输入框，避免编辑区的差异预览或菜单栏快捷键抢占焦点。
+        if self.focused_field().is_some()
+            && (matches!(action, Copy | Cut | Paste | SelectAll | Undo | Redo)
+                || matches!(self.focus, Focus::TerminalFind | Focus::TerminalRename)
+                    && matches!(action, TerminalCopy | TerminalPaste))
+        {
+            match action {
+                Copy | TerminalCopy => self.copy_field(false),
+                Cut => self.copy_field(true),
+                Paste | TerminalPaste => self.paste(),
+                SelectAll => self.edit_field(|field| {
+                    field.select_all();
+                    false
+                }),
+                Undo => self.edit_field(TextField::undo),
+                _ => self.edit_field(TextField::redo),
+            }
+            return true;
+        }
         // 就地重命名期间，编辑名称的命令由 `run` 限制在名称之内，其余命令先确认重命名。
         if self.lsp_renaming() && !renames_inline(action) {
             self.commit_lsp_rename();
@@ -48,27 +68,6 @@ impl App {
             }
         };
         let panel = self.key_context() == Context::Panel;
-        // 焦点在终端的输入框里：编辑用的快捷键作用于输入框。输入框沿用终端的键位，复制、粘贴键
-        // 对应终端的复制、粘贴命令，同样作用于输入框。
-        if matches!(self.focus, Focus::TerminalFind | Focus::TerminalRename)
-            && matches!(
-                action,
-                Copy | Cut | Paste | TerminalCopy | TerminalPaste | SelectAll | Undo | Redo
-            )
-        {
-            match action {
-                Copy | TerminalCopy => self.copy_field(false),
-                Cut => self.copy_field(true),
-                Paste | TerminalPaste => self.paste(),
-                SelectAll => self.edit_field(|field| {
-                    field.select_all();
-                    false
-                }),
-                Undo => self.edit_field(TextField::undo),
-                _ => self.edit_field(TextField::redo),
-            }
-            return true;
-        }
         // 焦点在终端里：复制、全选作用于终端的选区（粘贴见 `paste`）。
         if self.focus == Focus::Terminal {
             match action {

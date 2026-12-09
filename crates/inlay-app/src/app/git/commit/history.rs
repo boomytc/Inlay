@@ -233,7 +233,7 @@ impl App {
     /// 当前的读取依据；设置中关闭了提交历史、没有仓库、尚未读到状态或还没有提交时为 `None`。
     /// 每帧调用，只借用不复制。
     fn history_basis(&self) -> Option<Basis<'_>> {
-        if self.config.git_commit_history != Some(true) {
+        if self.config.git_commit_history == Some(false) {
             return None;
         }
         let root = self.git.root.as_deref()?;

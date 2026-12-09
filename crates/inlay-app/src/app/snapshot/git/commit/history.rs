@@ -105,8 +105,9 @@ fn history_lists_the_branch_and_its_upstream_below_the_changes() {
     assert_eq!(find(&app, "first").1, Side::Both);
     let parts = app.commit_parts();
     let history = parts.history.unwrap();
+    assert!(parts.card.unwrap().bottom() < parts.list.y);
     assert_eq!(parts.list.bottom(), history.y);
-    assert!(history.bottom() <= parts.card.unwrap().y);
+    assert!(history.bottom() <= app.layout.sidebar.bottom());
     let (i, _) = find(&app, "Write the readme");
     let target = CommitTarget::History(HistoryTarget::Commit(i));
     let (row, _) = *(app.hits.commit.iter())

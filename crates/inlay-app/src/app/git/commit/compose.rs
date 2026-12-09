@@ -1,15 +1,11 @@
-//! 写提交信息时的辅助：提交过的信息、首行的格式提示、提交前检查新增的 TODO、共同作者。
+//! 写提交信息时的辅助：提交过的信息、提交前检查新增的 TODO、共同作者。
 //!
 //! 提交过的信息记在状态文件里，提交信息框里按 `↑` 翻阅，提交按钮的菜单里列出最近的几条。
-//! 首行的格式提示不阻止提交，写在提交按钮一行的右侧。共同作者从仓库最近的提交中读出，选中后在
-//! 信息末尾加一行 `Co-authored-by`。
+//! 共同作者从仓库最近的提交中读出，选中后在信息末尾加一行 `Co-authored-by`。
 
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel};
 
-/// 首行的建议长度（显示列）：`git` 的惯例，也是常见编辑器提交信息检查的默认值。按终端里占的
-/// 列数计，汉字等全角字符占两列：这条惯例是为了在终端里一行写得下。
-const SUBJECT_LIMIT: usize = 72;
 /// 提交按钮的菜单里列出的最近的提交信息条数：子菜单一屏放得下。
 const MENU_MESSAGES: usize = 10;
 /// 提交按钮的菜单里列出的共同作者人数，理由同 [`MENU_MESSAGES`]。
@@ -65,23 +61,10 @@ impl App {
         self.update_state(move |state| state.remember_commit_message(&message));
     }
 
-    /// 首行的格式提示：首行过长（见 [`SUBJECT_LIMIT`]），或者首行后面紧接着正文、没有空一行；
-    /// 都没有问题时为 `None`。并入历史提交时是已推送的提醒。
+    /// 并入已推送的历史提交时返回强制推送提醒；其余情况为 `None`。
     pub(crate) fn commit_message_hint(&self) -> Option<String> {
-        // 并入历史提交时首行是 `fixup!` 加原来的说明，长度不用提醒；已推送的说明要强制推送。
-        if let Some(into) = &self.git.commit.into {
-            return (into.pushed > 0).then(|| t!("git-commit-into-pushed").to_owned());
-        }
-        let message = self.git.commit.message.text();
-        let mut lines = message.lines();
-        let subject = lines.next()?;
-        let length = inlay_core::text::text_cells(subject.chars(), 0, 4);
-        if length > SUBJECT_LIMIT {
-            let (length, limit) = (length.to_string(), SUBJECT_LIMIT.to_string());
-            return Some(t!("git-commit-hint-subject", count = length, limit = limit));
-        }
-        let second = lines.next().filter(|line| !line.trim().is_empty());
-        second.map(|_| t!("git-commit-hint-blank-line").to_owned())
+        let into = self.git.commit.into.as_ref()?;
+        (into.pushed > 0).then(|| t!("git-commit-into-pushed").to_owned())
     }
 
     /// 提交前检查新增的 TODO：开着检查、这次还没检查过时在后台检查，返回 `true`，提交等结果

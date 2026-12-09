@@ -88,17 +88,11 @@ impl App {
         let status = self.git.status.as_ref();
         let ready = status.is_some_and(|s| self.commit_blocker(s).is_none());
         let mut commits = vec![MenuEntry::Item(MenuCommand::CommitRun, ready && !busy)];
-        // 这里是完整的命令列表：卡片里有并排的推送按钮时也列出「提交并推送」。
-        commits.extend(self.commit_menu_items(true));
-        let amend = MenuEntry::Item(MenuCommand::CommitAmend, self.commit_amendable());
-        if !commits
-            .iter()
-            .any(|e| matches!(e, MenuEntry::Item(MenuCommand::CommitAmend, _)))
-        {
-            commits.extend([MenuEntry::Separator, amend]);
-        }
-        let undo = MenuCommand::CommitUndo;
-        commits.push(MenuEntry::Item(undo, self.commit_undoable().is_some()));
+        commits.extend(self.commit_button_menu());
+        commits.extend([
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::CommitUndo, self.commit_undoable().is_some()),
+        ]);
         // 更改：暂存视图中是全部暂存、全部取消暂存，变更列表中是全部勾选、全部取消勾选和放弃已勾选
         // 的更改；放弃所有更改两种视图都有。
         let changed = status.is_some_and(|s| !s.entries.is_empty());
@@ -166,17 +160,11 @@ impl App {
         entries
     }
 
-    /// 「提交 ⌄」拆分按钮右边箭头的菜单：提交并推送（只在卡片里没有并排的「提交并推送…」按钮时
-    /// 列出，不重复；合并、变基停着时没有推送这回事，没有要提交的更改时与主按钮一样不能提交，
-    /// 都灰显）；随后是签署和本次跳过钩子两个开关。
+    /// 「提交 ⌄」拆分按钮右边箭头的菜单：提交并推送、提交并同步、修改上次提交、签署、
+    /// 本次跳过钩子以及提交前检查和历史信息/共同作者。
     pub(in crate::app) fn commit_button_menu(
         &self,
     ) -> Vec<crate::app::input::context_menu::MenuEntry> {
-        self.commit_menu_items(self.commit_parts().push.is_none())
-    }
-
-    /// 提交按钮菜单的各项；`push` 为假时不列「提交并推送」。
-    fn commit_menu_items(&self, push: bool) -> Vec<crate::app::input::context_menu::MenuEntry> {
         use crate::app::input::context_menu::{MenuCommand, MenuEntry};
         let status = self.git.status.as_ref();
         let idle = !self.git.commit.busy && status.is_none_or(|s| s.operation.is_none());
@@ -185,14 +173,16 @@ impl App {
         let enabled = idle && (!clean || self.git.commit.amend);
         // 并入历史提交时提交以后要变基，不再推送、同步。
         let pushes = enabled && self.git.commit.into.is_none();
-        if push {
-            entries.push(MenuEntry::Item(MenuCommand::CommitPush, pushes));
-        }
         entries.extend([
+            MenuEntry::Item(MenuCommand::CommitPush, pushes),
             MenuEntry::Item(MenuCommand::CommitSync, pushes),
             MenuEntry::Separator,
         ]);
         entries.extend([
+            MenuEntry::Item(
+                MenuCommand::CommitAmend,
+                !self.git.commit.busy && self.commit_amendable(),
+            ),
             MenuEntry::Item(MenuCommand::CommitSignOff, true),
             MenuEntry::Item(MenuCommand::CommitNoVerify, idle),
         ]);

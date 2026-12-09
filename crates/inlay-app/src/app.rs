@@ -52,8 +52,8 @@ pub(crate) use git::changes::{ChangeTarget, MARK_W, mark_x, ruler_rows};
 pub(crate) use git::commit::{
     ActionStrip, COMMIT_ROW, CardState, CommitGroup, CommitLabels, CommitName, CommitOverflow,
     CommitParts, CommitRow, CommitRows, CommitScope, CommitSort, CommitTarget, DRAWER_TOP,
-    HistoryLine, HistoryTarget, MESSAGE_LINE, MESSAGE_PAD, OtherGroup, OtherRow, PeekView,
-    StashLine, SyncState, WorktreeLine,
+    GENERATE_INSET, GENERATE_SIZE, HistoryLine, HistoryTarget, MESSAGE_LINE, MESSAGE_PAD,
+    OtherGroup, OtherRow, PeekView, StashLine, SyncState, WorktreeLine,
 };
 pub use hover::Hover;
 pub(crate) use input::context_menu::{
@@ -522,9 +522,11 @@ impl Focus {
             Focus::Editor
                 | Focus::Tree
                 | Focus::Results
+                | Focus::SearchDock
                 | Focus::Settings
                 | Focus::CommitList
                 | Focus::Outline
+                | Focus::GitPanel
                 | Focus::Terminal
         )
     }
