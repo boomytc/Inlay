@@ -3,7 +3,11 @@
 ```bash
 # 构建内置终端所需的辅助进程 inlay-pty（直接用 cargo run 启动且需要内置终端时先运行）。
 cargo build --release -p inlay-pty
-# 构建并启动 release 版 Inlay，恢复上次的编辑现场。
+# 日常开发启动 dev 版 Inlay（依赖包默认开启优化，编译快且保留溢出检查与行号回溯）。
+cargo run
+# 临时关闭 fat LTO 与单单元代码生成来启动 release 版 Inlay（运行接近正式版且编译更快）。
+CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo run --release
+# 构建并启动完整 release 版 Inlay，恢复上次的编辑现场（含 fat LTO 与 codegen-units = 1，编译较慢）。
 cargo run --release
 # 启动 release 版 Inlay，打开指定的文件或目录。
 cargo run --release -- <路径>
