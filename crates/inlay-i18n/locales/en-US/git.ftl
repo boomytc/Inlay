@@ -586,6 +586,7 @@ git-operation-banner-conflicts = { $count ->
 git-operation-abort = Abort
 git-commit-message-placeholder = Commit message ({ $key } to commit)
 git-commit-message-amend-placeholder = Amended commit message
+git-commit-generating = Generating commit message…
 git-branch-picker-placeholder = Search or create a branch
 git-branch-picker-new = New Branch
 git-branch-picker-new-worktree = New Worktree

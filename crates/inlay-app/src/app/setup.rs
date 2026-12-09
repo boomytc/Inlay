@@ -64,7 +64,10 @@ impl App {
     /// 动态效果关闭时没有时钟，页面直接显示最终的样子。
     pub(in crate::app) fn start_setup_intro(&mut self) {
         if self.setup_shown() {
-            self.motion.setup_intro = self.clock(INTRO);
+            let clock = self.clock(INTRO);
+            self.motion
+                .animator
+                .start_tween(super::animation::AnimKey::SetupIntro, clock);
         }
     }
 
@@ -75,7 +78,13 @@ impl App {
     /// 产生的重复按键由调用方排除。
     pub(in crate::app) fn setup_key(&mut self, key: &winit::keyboard::Key) -> bool {
         use winit::keyboard::{Key, NamedKey};
-        if !self.setup_shown() || self.motion.setup_intro.is_some() {
+        if !self.setup_shown()
+            || self
+                .motion
+                .animator
+                .tween(super::animation::AnimKey::SetupIntro)
+                .is_some()
+        {
             return false;
         }
         let Key::Named(named) = key else {
@@ -113,7 +122,10 @@ impl App {
     fn turn_setup_page(&mut self, keys: bool) {
         if self.setup.shown != keys {
             self.setup.shown = keys;
-            self.motion.setup_page = self.clock(OUTRO);
+            let clock = self.clock(OUTRO);
+            self.motion
+                .animator
+                .start_tween(super::animation::AnimKey::SetupPage, clock);
         }
         self.request_redraw();
     }
@@ -146,9 +158,16 @@ impl App {
         if self.setup.leaving {
             self.apply_setup_keys();
         }
-        self.motion.setup_intro = None;
-        self.motion.setup_page = None;
-        self.motion.setup_outro = self.clock(OUTRO);
+        self.motion
+            .animator
+            .stop_tween(super::animation::AnimKey::SetupIntro);
+        self.motion
+            .animator
+            .stop_tween(super::animation::AnimKey::SetupPage);
+        let clock = self.clock(OUTRO);
+        self.motion
+            .animator
+            .start_tween(super::animation::AnimKey::SetupOutro, clock);
         self.update_state(move |state| state.setup_pending = false);
         self.request_redraw();
     }

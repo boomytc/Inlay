@@ -153,7 +153,11 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
         branches_max = draw_branches(app, frame, view, &parts, (&mut hits, &mut long_branches));
         // 切换到另一个提交时内容淡入（`App::note_log_details_shown`）。
         draw_details_footer(app, frame, view, &parts);
-        let opacity = app.git.log.fade.map_or(1.0, |c| 0.4 + 0.6 * c.progress());
+        let opacity = app
+            .motion
+            .animator
+            .tween(crate::app::animation::AnimKey::LogFade)
+            .map_or(1.0, |c| 0.4 + 0.6 * c.progress());
         details_bottom = frame.with_opacity(opacity, |frame| {
             draw_details(
                 app,

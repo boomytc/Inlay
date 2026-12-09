@@ -291,19 +291,19 @@ impl App {
         }
         let before = std::mem::take(&mut g.rows);
         g.rebuild_rows();
-        let clock = self.clock(TREE_ANIMATION);
+        let spring = self.unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout);
         let g = &mut self.panels.global;
         let count = before.len().abs_diff(g.rows.len());
         // 动画期间按行数较多的状态绘制：展开时绘制展开后的行，折叠时绘制折叠前的行。
         let rows = if collapse { before } else { g.rows.clone() };
         let parent = rows.iter().position(|&r| r == row);
-        g.motion = match (parent, clock) {
-            (Some(parent), Some(clock)) if count > 0 => Some(ResultMotion {
+        g.motion = match (parent, spring) {
+            (Some(parent), Some(spring)) if count > 0 => Some(ResultMotion {
                 rows,
                 parent,
                 count,
                 expanding: !collapse,
-                clock,
+                spring,
             }),
             _ => None,
         };

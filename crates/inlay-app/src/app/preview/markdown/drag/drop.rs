@@ -253,7 +253,7 @@ impl App {
                 revision,
                 old_tops: items.tops,
                 order: items.order,
-                clock: None,
+                spring: None,
                 created: Instant::now(),
             });
         }

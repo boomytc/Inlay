@@ -120,7 +120,7 @@ impl App {
             .git
             .commit
             .message_motion
-            .map_or(settled_h, |(from, clock)| clock.between(from, settled_h));
+            .map_or(settled_h, crate::app::animation::Spring::value);
         let message = Rect::new(inner_x, compose_top, inner_w, message_h);
         let message_settled = Rect::new(inner_x, compose_top, inner_w, settled_h);
         let generate = (self.commit_generation_on() && inner_w >= 64.0).then(|| {

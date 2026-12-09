@@ -279,7 +279,10 @@ impl App {
             return;
         }
         if self.git.log.shown.is_some() && oid.is_some() {
-            self.git.log.fade = self.clock(crate::app::animation::DETAILS_FADE);
+            let fade = self.clock(crate::app::animation::DETAILS_FADE);
+            self.motion
+                .animator
+                .start_tween(crate::app::animation::AnimKey::LogFade, fade);
         }
         self.git.log.shown = oid;
     }
@@ -624,13 +627,13 @@ impl App {
         let expanding = after.len() > before.len();
         let count = after.len().abs_diff(before.len());
         let rows = if expanding { after } else { before };
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION)?;
+        let spring = self.unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout)?;
         (count > 0).then_some(PanelFold {
             rows,
             parent,
             count,
             expanding,
-            clock,
+            spring,
         })
     }
 

@@ -109,14 +109,16 @@ pub struct PickerParts {
     pub actions: Rect,
     /// 结果列表区域，不含上下留白。
     pub list: Rect,
-    /// 位置浮窗底部显示完整路径的一栏；快速打开面板没有，高度为 0。
+    /// 位置浮窗底部或快速打开面板底部的提示栏；分支面板不用时高度为 0。
     pub footer: Rect,
+    /// 「最近」分组的条数（`Some(split)` 且 `0 < split < total` 时绘制「最近 / 全部」两个分组标题）。
+    pub group_split: Option<usize>,
 }
 
 impl PickerParts {
-    /// 根据面板卡片的矩形 `card` 计算各部件的位置。
+    /// 根据面板卡片的矩形 `card` 计算各部件的位置（含底部上下文提示栏 [`PICKER_FOOTER`]）。
     pub fn new(card: Rect) -> PickerParts {
-        Self::with_footer(card, 0.0)
+        Self::with_footer(card, PICKER_FOOTER)
     }
 
     /// 根据位置浮窗（定义、用法、书签）的矩形 `card` 计算各部件的位置：比快速打开面板多一条
@@ -138,6 +140,7 @@ impl PickerParts {
             actions: Rect::new(card.x, card.y + bar, card.w, actions),
             list: Rect::new(card.x, card.y + top, card.w, list),
             footer: Rect::new(card.x, card.bottom() - footer, card.w, footer),
+            group_split: None,
         }
     }
 
@@ -153,30 +156,109 @@ impl PickerParts {
                 (card.h - BAR_HEIGHT - 2.0 * PICKER_PAD - footer).max(0.0),
             ),
             footer: Rect::new(card.x, card.bottom() - footer, card.w, footer),
+            group_split: None,
         }
+    }
+
+    /// 设置「最近 / 全部」自然分组的分割条数。
+    pub fn with_group_split(mut self, group_split: Option<usize>) -> Self {
+        self.group_split = group_split.filter(|&split| split > 0);
+        self
+    }
+
+    /// 返回共 `count` 条结果（含分组标题时加上两段标题高度）时的列表总内容高度（逻辑像素）。
+    pub fn content_height(&self, count: usize) -> f32 {
+        let headers = if self.group_split.is_some_and(|split| split < count) {
+            2.0 * PICKER_GROUP_ROW
+        } else {
+            0.0
+        };
+        count as f32 * PICKER_ROW + headers
+    }
+
+    /// 返回第 `group` 个分组标题行（0 为「最近」，1 为「全部」）在 `scroll` 下的矩形。
+    pub fn header_rect(&self, group: usize, scroll: f32) -> Option<Rect> {
+        let split = self.group_split?;
+        let y = match group {
+            0 => self.list.y - scroll,
+            1 => self.list.y + PICKER_GROUP_ROW + split as f32 * PICKER_ROW - scroll,
+            _ => return None,
+        };
+        Some(Rect::new(self.list.x, y, self.list.w, PICKER_GROUP_ROW))
     }
 
     /// 返回第 `index` 条结果（从 0 起）所在行的矩形，`scroll` 是列表的滚动量（像素）。
     ///
     /// 矩形可能只有一部分在列表内，或完全在列表之外；绘制时需要裁剪到 `list`。
     pub fn row(&self, index: usize, scroll: f32) -> Rect {
-        let y = self.list.y + index as f32 * PICKER_ROW - scroll;
+        let extra = match self.group_split {
+            Some(split) if index >= split => 2.0 * PICKER_GROUP_ROW,
+            Some(_) => PICKER_GROUP_ROW,
+            None => 0.0,
+        };
+        let y = self.list.y + extra + index as f32 * PICKER_ROW - scroll;
         Rect::new(self.list.x, y, self.list.w, PICKER_ROW)
     }
 
-    /// 返回列表中纵坐标 `y` 处的结果序号（从 0 起），不检查实际是否有这条结果；`y` 不在列表内
-    /// 时返回 `None`。
+    /// 返回列表中纵坐标 `y` 处的结果序号（从 0 起），落在分组标题行或列表之外时返回 `None`。
     pub fn row_at(&self, y: f32, scroll: f32) -> Option<usize> {
         let list = self.list;
-        (y >= list.y && y < list.bottom())
-            .then(|| ((y - list.y + scroll) / PICKER_ROW).floor() as usize)
+        if y < list.y || y >= list.bottom() {
+            return None;
+        }
+        let rel = y - list.y + scroll;
+        match self.group_split {
+            None => Some((rel / PICKER_ROW).floor() as usize),
+            Some(split) => {
+                if rel < PICKER_GROUP_ROW {
+                    return None;
+                }
+                let after_first = rel - PICKER_GROUP_ROW;
+                let recent_end = split as f32 * PICKER_ROW;
+                if after_first < recent_end {
+                    return Some((after_first / PICKER_ROW).floor() as usize);
+                }
+                let after_recent = after_first - recent_end;
+                if after_recent < PICKER_GROUP_ROW {
+                    return None;
+                }
+                Some(split + ((after_recent - PICKER_GROUP_ROW) / PICKER_ROW).floor() as usize)
+            }
+        }
     }
 
     /// 返回滚动量为 `scroll`、共 `count` 条结果时，列表中可见（包括只露出一部分）的结果序号范围，
     /// 不含末尾。
     pub fn visible(&self, scroll: f32, count: usize) -> std::ops::Range<usize> {
-        let first = ((scroll / PICKER_ROW).floor().max(0.0) as usize).min(count);
-        let last = (((scroll + self.list.h) / PICKER_ROW).ceil() as usize).min(count);
+        let Some(split) = self.group_split.filter(|&split| split < count) else {
+            let first = ((scroll / PICKER_ROW).floor().max(0.0) as usize).min(count);
+            let last = (((scroll + self.list.h) / PICKER_ROW).ceil() as usize).min(count);
+            return first..last.max(first);
+        };
+        let first = {
+            let rel = scroll.max(0.0);
+            let after_first = (rel - PICKER_GROUP_ROW).max(0.0);
+            let recent_end = split as f32 * PICKER_ROW;
+            if after_first < recent_end {
+                (after_first / PICKER_ROW).floor() as usize
+            } else {
+                let after_second = (after_first - recent_end - PICKER_GROUP_ROW).max(0.0);
+                split + (after_second / PICKER_ROW).floor() as usize
+            }
+        }
+        .min(count);
+        let last = {
+            let rel = (scroll + self.list.h).max(0.0);
+            let after_first = (rel - PICKER_GROUP_ROW).max(0.0);
+            let recent_end = split as f32 * PICKER_ROW;
+            if after_first <= recent_end {
+                (after_first / PICKER_ROW).ceil() as usize
+            } else {
+                let after_second = (after_first - recent_end - PICKER_GROUP_ROW).max(0.0);
+                split + (after_second / PICKER_ROW).ceil() as usize
+            }
+        }
+        .min(count);
         first..last.max(first)
     }
 }

@@ -36,7 +36,6 @@ use inlay_editor::{Document, DocumentId, FoldCommand};
 use inlay_i18n::t;
 use winit::keyboard::{Key, NamedKey};
 
-use super::animation::{Clock, FOLD_ANIMATION};
 use super::git::DiffKind;
 use super::git::changes::replace_lines;
 use super::git::commit::stages_by_hunk;
@@ -369,8 +368,8 @@ pub(crate) struct DiffFoldMotion {
     pub expanding: bool,
     /// 过渡开始时的滚动位置（显示行）；滚动位置改变后过渡不再绘制。
     pub scroll: f64,
-    /// 过渡的时钟。
-    pub clock: Clock,
+    /// 过渡的弹簧（0 到 1）。
+    pub spring: super::animation::Spring,
 }
 
 impl DiffFoldMotion {
@@ -378,7 +377,7 @@ impl DiffFoldMotion {
     ///
     /// 折叠状态下该段显示为一行，因此完全折叠时保留一行的高度。
     pub(crate) fn hidden(&self, line_height: f32) -> f32 {
-        let progress = self.clock.progress();
+        let progress = self.spring.value();
         let reveal = if self.expanding {
             progress
         } else {
@@ -1065,7 +1064,10 @@ impl App {
         self.glide_scroll(before);
         self.place_diff_caret(hunk);
         self.diff.cross = None;
-        self.diff.pulse = self.clock(crate::app::animation::DIFF_PULSE);
+        let pulse = self.clock(crate::app::animation::DIFF_PULSE);
+        self.motion
+            .animator
+            .start_tween(crate::app::animation::AnimKey::DiffPulse, pulse);
         if let Some(doc) = self.editor.active_mut() {
             let scroll = doc.scroll_line;
             if let Some(view) = doc.diff.as_deref_mut() {
@@ -1400,8 +1402,6 @@ pub struct DiffState {
     pub(crate) split_share: Option<f32>,
     /// 差异中用「»」替换一段改动后正在淡出的颜色。
     pub(crate) fade: Option<crate::app::diff::DiffFade>,
-    /// 跳转到一处改动时该段改动的短暂高亮；没有时为 `None`。
-    pub(crate) pulse: Option<crate::app::animation::Clock>,
     /// 差异切换文件后新文件的停留位置：`true` 为最后一处改动，`false` 为第一处；
     /// 不在切换文件时为 `None`。
     pub(crate) land: Option<bool>,

@@ -376,7 +376,10 @@ fn history_divider_resizes_persists_and_resets_height() {
     let cy = div.y + div.h / 2.0;
     app.on_mouse_move(cx, cy);
     assert_eq!(app.pointer.hover, Hover::HistoryDivider);
-    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::RowResize);
+    assert_eq!(
+        app.pointer.cursor_icon,
+        winit::window::CursorIcon::RowResize
+    );
 
     // 默认状态下仅单击而不拖动，不会锁定高度或写入全局状态。
     click(&mut app, (cx, cy));
@@ -437,7 +440,10 @@ fn history_divider_resizes_persists_and_resets_height() {
     let (cx, cy) = (div.x + div.w / 2.0, div.y + div.h / 2.0);
     double_click(&mut app, (cx, cy));
     assert_ne!(app.pointer.hover, Hover::HistoryDivider);
-    assert_ne!(app.pointer.cursor_icon, winit::window::CursorIcon::RowResize);
+    assert_ne!(
+        app.pointer.cursor_icon,
+        winit::window::CursorIcon::RowResize
+    );
     paint(&mut app);
     assert_eq!(app.git.commit.history.height, None);
     assert_eq!(app.state.commit_history_height, None);

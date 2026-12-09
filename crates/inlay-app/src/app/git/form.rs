@@ -20,7 +20,7 @@ use super::log::short;
 use super::question::QuestionView;
 use super::rebase::RebaseForm;
 use super::worktree::NameTarget;
-use crate::app::animation::{CONFIRM_MOTION, Clock};
+use crate::app::animation::{Spring, SpringPreset};
 use crate::app::editor::find::ref_name_field;
 use crate::app::{App, Focus, Hover, TextField, UserEvent};
 use crate::askpass::Prompt;
@@ -163,7 +163,7 @@ pub(crate) struct FormDialog {
     /// 固定宽度、或还没有绘制过时为 `None`。
     pub confirm_width: Option<f32>,
     /// 主按钮换了字后宽度的过渡：（起始宽度、目标宽度、时钟）。
-    pub confirm_motion: Option<(f32, f32, Clock)>,
+    pub confirm_motion: Option<Spring>,
     /// 打开对话框前的焦点，关闭以后还回去。
     back: Focus,
 }
@@ -407,7 +407,7 @@ impl App {
         }
         let shown = (dialog.confirm_width).map(|_| confirm_shown(dialog));
         let motion = match shown {
-            Some(shown) => self.clock(CONFIRM_MOTION).map(|c| (shown, target, c)),
+            Some(shown) => self.spring(shown, target, SpringPreset::Layout),
             None => None,
         };
         if let Some(dialog) = &mut self.overlays.form_dialog {
@@ -1162,7 +1162,7 @@ impl App {
 /// 宽度时为 0（布局取标准宽度）。
 fn confirm_shown(dialog: &FormDialog) -> f32 {
     match dialog.confirm_motion {
-        Some((from, to, clock)) => clock.between(from, to),
+        Some(spring) => spring.value(),
         None => dialog.confirm_width.unwrap_or(0.0),
     }
 }

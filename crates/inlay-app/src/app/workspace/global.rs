@@ -46,8 +46,8 @@ pub struct ResultMotion {
     pub count: usize,
     /// 是否为展开；`false` 表示折叠。
     pub expanding: bool,
-    /// 本次动画的时钟。
-    pub(in crate::app) clock: Clock,
+    /// 本次动画的弹簧（0 到 1）。
+    pub(in crate::app) spring: crate::app::animation::Spring,
 }
 
 impl ResultMotion {
@@ -58,7 +58,7 @@ impl ResultMotion {
 
     /// 返回尚未露出的行的总高度（逻辑像素），其下方的行按该距离上移。
     pub fn hidden(&self) -> f32 {
-        let eased = self.clock.progress();
+        let eased = self.spring.value();
         let reveal = if self.expanding { eased } else { 1.0 - eased };
         (1.0 - reveal) * self.count as f32 * TREE_ROW
     }
@@ -146,8 +146,8 @@ pub struct GlobalSearch {
     pub open_only: bool,
     /// 查找、替换输入框的文字折成的行数。
     pub field_lines: (usize, usize),
-    /// 输入框高度的过渡：开始时查找、替换输入框的高度和时钟；不在过渡时为 `None`。
-    pub field_motion: Option<(f32, f32, crate::app::animation::Clock)>,
+    /// 输入框高度的过渡：开始时查找、替换输入框的高度和弹簧（0 到 1）；不在过渡时为 `None`。
+    pub field_motion: Option<(f32, f32, crate::app::animation::Spring)>,
     /// 替换行是否展开。
     pub replace_open: bool,
     /// 「包含」「排除」输入框是否展开。
@@ -215,8 +215,11 @@ impl GlobalSearch {
     pub(crate) fn field_heights(&self) -> (f32, f32) {
         let (query, replace) = self.settled_field_heights();
         self.field_motion
-            .map_or((query, replace), |(from_q, from_r, clock)| {
-                (clock.between(from_q, query), clock.between(from_r, replace))
+            .map_or((query, replace), |(from_q, from_r, spring)| {
+                (
+                    spring.between(from_q, query),
+                    spring.between(from_r, replace),
+                )
             })
     }
 
@@ -404,8 +407,8 @@ impl App {
         if self.panels.global.settled_field_heights() == settled {
             return;
         }
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
-        self.panels.global.field_motion = clock.map(|c| (from_q, from_r, c));
+        let spring = self.unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout);
+        self.panels.global.field_motion = spring.map(|s| (from_q, from_r, s));
         self.clamp_results_scroll();
     }
 
@@ -417,7 +420,7 @@ impl App {
         let changed = g.replace_fx.changed(g.replace_open) || g.details_fx.changed(g.details_open);
         let primed = std::mem::replace(&mut self.panels.global.fx_primed, true);
         let clock = if primed && changed {
-            self.clock(TREE_ANIMATION)
+            self.clock(crate::app::animation::TREE_ANIMATION)
         } else {
             None
         };
@@ -449,8 +452,8 @@ impl App {
 
         let from = std::mem::replace(&mut self.panels.sidebar.view, view);
         self.panels.sidebar.view_slide = self
-            .clock(crate::app::animation::VIEW_SLIDE)
-            .map(|clock| (from, clock));
+            .unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Snappy)
+            .map(|spring| (from, spring));
         self.finish_name_input();
         self.relayout();
 

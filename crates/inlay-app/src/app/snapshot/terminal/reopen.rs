@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::*;
-use crate::app::{StatusItem, animation::Clock, animation::SIDEBAR_ANIMATION};
+use crate::app::StatusItem;
 use inlay_pty::protocol::ToHelper;
 
 #[test]
@@ -42,7 +42,7 @@ fn reopening_the_right_terminal_at_the_live_bottom_preserves_the_view() {
         let elapsed = Duration::from_millis(millis);
         app.terminal.frozen = Some(elapsed);
         if let Some(motion) = &mut app.terminal.primary.motion {
-            motion.clock = Clock::stopped(SIDEBAR_ANIMATION, elapsed);
+            motion.spring.freeze(elapsed);
         }
         app.prepare_frame();
         let mut renderer = app.frame.renderer.take().unwrap();
@@ -63,13 +63,13 @@ fn reopening_the_right_terminal_at_the_live_bottom_preserves_the_view() {
 
     term.feed(screen("old").as_bytes());
     assert!(deliver(&mut app, &mut term));
-    step(&mut app, 200);
+    step(&mut app, 800);
     deliver(&mut app, &mut term);
     let at = button(&app);
     app.terminal.frozen = Some(Duration::ZERO);
     click(&mut app, at);
     assert!(!app.terminal.primary.open);
-    for millis in [0, 40, 100, 200] {
+    for millis in [0, 40, 100, 200, 800] {
         step(&mut app, millis);
         deliver(&mut app, &mut term);
     }
@@ -86,7 +86,7 @@ fn reopening_the_right_terminal_at_the_live_bottom_preserves_the_view() {
     assert!(app.terminal.primary.open);
     assert_eq!(app.layout.terminal, Rect::default());
     let opening_rows = app.terminal.tab().unwrap().grid_rows();
-    for millis in [0, 10, 40, 100, 160, 200] {
+    for millis in [0, 10, 40, 100, 160, 200, 800] {
         step(&mut app, millis);
         assert_eq!(deliver(&mut app, &mut term), millis == 0);
         assert_eq!(app.terminal.tab().unwrap().scroll_position().0, 0.0);

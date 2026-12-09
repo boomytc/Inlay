@@ -101,7 +101,7 @@ pub struct TabBar {
     /// 上一帧有哪些标签（`None`：还没画过）：多出来的一个是刚打开的，从零宽过渡到原宽并淡入。
     pub known: Option<Vec<DocumentId>>,
     /// 刚打开、正在展开的标签。
-    pub opening: Vec<(DocumentId, crate::app::animation::Clock)>,
+    pub opening: Vec<(DocumentId, crate::app::animation::Spring)>,
     /// `⌘` 单击、`⇧` 单击选中的各个标签。
     ///
     /// 当前标签在其中、且不止一个时才算多选（见

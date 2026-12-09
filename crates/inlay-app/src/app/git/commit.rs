@@ -397,7 +397,8 @@ pub(crate) struct CommitShift {
     pub rows: Rc<CommitRows>,
     /// 刷新前列表滚动的距离（逻辑像素）。
     pub scroll: f32,
-    pub clock: crate::app::animation::Clock,
+    /// 弹簧（0 到 1）。
+    pub spring: crate::app::animation::Spring,
 }
 
 #[derive(Debug, Clone)]
@@ -410,8 +411,8 @@ pub(crate) struct CommitMotion {
     pub count: usize,
     /// 是展开；`false` 是收起。
     pub expanding: bool,
-    /// 这一段动画的时钟。
-    pub(in crate::app) clock: crate::app::Clock,
+    /// 这一段动画的弹簧（0 到 1）。
+    pub(in crate::app) spring: crate::app::animation::Spring,
 }
 
 impl CommitMotion {
@@ -422,7 +423,7 @@ impl CommitMotion {
 
     /// 还没露出来的子行占的高度（逻辑像素）：下面的行往上收该距离。
     pub fn hidden(&self) -> f32 {
-        let eased = self.clock.progress();
+        let eased = self.spring.value();
         let reveal = if self.expanding { eased } else { 1.0 - eased };
         (1.0 - reveal) * self.count as f32 * COMMIT_ROW
     }
@@ -442,14 +443,14 @@ pub(crate) struct FoldMotion {
     pub height: f32,
     /// 是展开；`false` 是收起。
     pub expanding: bool,
-    /// 这一段动画的时钟。
-    pub(in crate::app) clock: crate::app::Clock,
+    /// 这一段动画的弹簧（0 到 1）。
+    pub(in crate::app) spring: crate::app::animation::Spring,
 }
 
 impl FoldMotion {
     /// 已露出的比例：0 是完全收起，1 是完全展开。
     pub fn reveal(&self) -> f32 {
-        let eased = self.clock.progress();
+        let eased = self.spring.value();
         if self.expanding { eased } else { 1.0 - eased }
     }
 
@@ -733,15 +734,15 @@ type RowsKey = (u64, u64);
 pub(crate) struct Slide {
     /// 上一帧是否显示；还没读到仓库状态时为 `None`。
     shown: Option<bool>,
-    /// 起始露出比例（0–1）与时钟；不在过渡中时为 `None`。
-    pub(crate) motion: Option<(f32, crate::app::animation::Clock)>,
+    /// 起始露出比例（0–1）与弹簧；不在过渡中时为 `None`。
+    pub(crate) motion: Option<crate::app::animation::Spring>,
 }
 
 impl Slide {
-    /// 露出的比例：0 表示完全收起，1 表示完全露出；`present` 是本帧该不该显示，过渡途中跟着时钟。
+    /// 露出的比例：0 表示完全收起，1 表示完全露出；`present` 是本帧该不该显示，过渡途中跟着弹簧。
     pub(crate) fn share(&self, present: bool) -> f32 {
         let target = f32::from(u8::from(present));
-        (self.motion).map_or(target, |(from, clock)| clock.between(from, target))
+        (self.motion).map_or(target, |spring| spring.value().clamp(0.0, 1.0))
     }
 
     /// 本帧该不该显示（`present`，`None` 表示还没读到仓库状态）是否和上一帧不同。
@@ -750,16 +751,24 @@ impl Slide {
     }
 
     /// 与上一帧比较，变了时从当时露出的比例往另一端过渡：中途反向时不跳。`present` 为 `None`
-    /// 时只记下；`clock` 为 `None` 时直接到终态。
-    fn track(&mut self, present: Option<bool>, clock: Option<crate::app::animation::Clock>) {
+    /// 时只记下；`animate` 为假时直接到终态。
+    fn track(&mut self, present: Option<bool>, animate: bool) {
         if !self.changes(present) {
             self.shown = present;
             return;
         }
         let before = f32::from(u8::from(self.shown == Some(true)));
-        let from = (self.motion).map_or(before, |(from, c)| c.between(from, before));
+        let from = (self.motion).map_or(before, crate::app::animation::Spring::value);
+        let target = f32::from(u8::from(present == Some(true)));
         self.shown = present;
-        self.motion = clock.map(|clock| (from, clock));
+        self.motion = animate.then(|| match self.motion {
+            Some(prev) => prev.retarget(target),
+            None => crate::app::animation::Spring::unit(
+                from,
+                target,
+                crate::app::animation::SpringPreset::Layout,
+            ),
+        });
     }
 }
 
@@ -769,8 +778,8 @@ pub(crate) struct CommitState {
     pub message: TextField,
     /// 提交信息折行以后有几行（绘制前按框的宽度量出来），框的高度跟着它长。
     pub message_lines: usize,
-    /// 行数变化后框高过渡的起始高度（逻辑像素）与时钟；不在过渡中时为 `None`。
-    pub message_motion: Option<(f32, crate::app::animation::Clock)>,
+    /// 行数变化后框高过渡的弹簧（逻辑像素）；不在过渡中时为 `None`。
+    pub message_motion: Option<crate::app::animation::Spring>,
     /// 「上一次提交」那一栏拉开、收起。
     pub(crate) undo: Slide,
     /// 最近一帧画的上一次提交：栏收起途中（已经推送、撤销）仍然显示它。
@@ -1176,12 +1185,8 @@ impl App {
             self.git.commit.undo_drawn = Some(last.clone());
         }
         let changing = self.git.commit.undo.changes(undo);
-        let clock = if changing && self.commit_shown() {
-            self.clock(crate::app::animation::TREE_ANIMATION)
-        } else {
-            None
-        };
-        self.git.commit.undo.track(undo, clock);
+        let animate = changing && self.commit_shown() && self.animate_ready();
+        self.git.commit.undo.track(undo, animate);
     }
 
     /// 能不能修改上一次提交：已经有提交，没有进行中的合并、变基。
@@ -1296,8 +1301,17 @@ impl App {
         if (from - to).abs() < 0.5 {
             return;
         }
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
-        self.git.commit.message_motion = clock.map(|c| (from, c));
+        self.git.commit.message_motion =
+            self.animate_ready()
+                .then(|| match self.git.commit.message_motion {
+                    Some(prev) => prev.retarget(to),
+                    None => crate::app::animation::Spring::new(
+                        from,
+                        to,
+                        0.0,
+                        crate::app::animation::SpringPreset::Layout,
+                    ),
+                });
     }
 
     /// 记下绘制时量好的文字宽度（见 [`CommitLabels`]）。
@@ -1307,7 +1321,7 @@ impl App {
 
     /// 鼠标没在拖东西、侧栏也没在开合：可以在悬停的行上展开写不下的名字。
     pub(crate) fn idle_pointer(&self) -> bool {
-        self.panels.sidebar.motion.is_none() && matches!(self.pointer.drag, crate::app::Drag::None)
+        !self.sidebar_moving() && matches!(self.pointer.drag, crate::app::Drag::None)
     }
 
     /// 仓库状态刷新了，`old` 是刷新前的状态，`rows` 是刷新前的各行（提交视图不在屏幕上时为
@@ -1330,12 +1344,12 @@ impl App {
             return;
         }
         let scroll = self.git.commit.scroll;
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
-        self.git.commit.shift = clock.map(|clock| CommitShift {
+        let spring = self.unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout);
+        self.git.commit.shift = spring.map(|spring| CommitShift {
             status: old,
             rows,
             scroll,
-            clock,
+            spring,
         });
     }
 
@@ -1395,18 +1409,15 @@ impl App {
 pub(crate) struct ContextRow {
     /// 上一次要求的宽度（仓库按钮，同步控件；逻辑像素）；还没有绘制过时为 `None`。
     target: Option<(f32, f32)>,
-    /// 过渡的起始宽度和时钟；不在过渡中时为 `None`。
-    pub(crate) motion: Option<((f32, f32), crate::app::animation::Clock)>,
+    /// 过渡的两段弹簧（仓库按钮宽度，同步控件宽度）；不在过渡中时为 `None`。
+    pub(crate) motion: Option<(crate::app::animation::Spring, crate::app::animation::Spring)>,
 }
 
 impl ContextRow {
-    /// 返回此刻显示的宽度：过渡中在起始宽度与 `target` 之间。
+    /// 返回此刻显示的宽度：过渡中按弹簧取值。
     fn shown(&self, target: (f32, f32)) -> (f32, f32) {
         match self.motion {
-            Some((from, clock)) => (
-                clock.between(from.0, target.0),
-                clock.between(from.1, target.1),
-            ),
+            Some((a, b)) => (a.value(), b.value()),
             None => target,
         }
     }
@@ -1423,10 +1434,27 @@ impl App {
             return self.git.context_row.shown(target);
         };
         let from = row.shown(before);
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
+        let prev = row.motion;
+        let animate = self.animate_ready();
         self.git.context_row = ContextRow {
             target: Some(target),
-            motion: clock.map(|clock| (from, clock)),
+            motion: animate.then(|| match prev {
+                Some((a, b)) => (a.retarget(target.0), b.retarget(target.1)),
+                None => (
+                    crate::app::animation::Spring::new(
+                        from.0,
+                        target.0,
+                        0.0,
+                        crate::app::animation::SpringPreset::Layout,
+                    ),
+                    crate::app::animation::Spring::new(
+                        from.1,
+                        target.1,
+                        0.0,
+                        crate::app::animation::SpringPreset::Layout,
+                    ),
+                ),
+            }),
         };
         self.git.context_row.shown(target)
     }

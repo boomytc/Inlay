@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use super::*;
-use crate::app::animation::{Clock, reveal, stage};
+use crate::app::animation::{Clock, Spring, SpringPreset, reveal, stage};
 
 /// 一次过渡的时长（取自调参）。
 ///
@@ -150,29 +150,34 @@ enum Presence {
     Shown,
     /// 出现途中。
     Entering(Clock),
-    /// 消失途中；结束后移除该项。
-    Leaving(Clock),
+    /// 消失途中（附带开始消失前的宽度）；结束后移除该项。
+    Leaving(Clock, f32),
 }
 
-/// 从 `from` 缓动到 `to` 的宽度（逻辑像素）；`clock` 为 `None` 时宽度为 `to`。
+/// 缓动到 `target` 的宽度（逻辑像素）；`spring` 为 `None` 时宽度为 `target`。
 #[derive(Debug, Clone, Copy)]
 struct Glide {
-    from: f32,
-    to: f32,
-    clock: Option<Clock>,
+    target: f32,
+    spring: Option<Spring>,
 }
 
 impl Glide {
     fn current(&self) -> f32 {
-        self.clock
-            .map_or(self.to, |clock| clock.between(self.from, self.to))
+        self.spring.map_or(self.target, Spring::value)
     }
 
-    /// 从当前宽度过渡到 `to`；`clock` 为 `None` 时直接采用 `to`。
-    fn retarget(&mut self, to: f32, clock: Option<Clock>) {
-        self.from = self.current();
-        self.to = to;
-        self.clock = clock;
+    /// 从当前宽度过渡到 `to`；`animate` 为假时直接采用 `to`。
+    fn retarget(&mut self, to: f32, animate: bool) {
+        let from = self.current();
+        self.target = to;
+        self.spring = if animate {
+            Some(match self.spring {
+                Some(prev) => prev.retarget(to),
+                None => Spring::new(from, to, 0.0, SpringPreset::Layout),
+            })
+        } else {
+            None
+        };
     }
 }
 
@@ -200,18 +205,21 @@ impl<K: Copy + Ord> StatusMotion<K> {
         let mut clock = || animate.then(|| Clock::new(STATUS_SLIDE));
         for row in self.rows.iter_mut().filter(|r| group.contains(&r.key)) {
             let listed = entries.iter().any(|e| e.key == row.key);
-            if !listed && !matches!(row.presence, Presence::Leaving(_)) {
+            if !listed && !matches!(row.presence, Presence::Leaving(..)) {
+                let width = row.width.current();
                 let started = clock();
-                row.width.retarget(0.0, started);
-                row.presence = started.map_or(Presence::Shown, Presence::Leaving);
+                row.width.retarget(0.0, started.is_some());
+                row.presence = started.map_or(Presence::Shown, |c| Presence::Leaving(c, width));
                 if started.is_none() {
-                    row.width.to = 0.0;
+                    row.width.target = 0.0;
                 }
             }
         }
         // 没有时钟时消失的项立即移除。
         self.rows.retain(|r| {
-            !(group.contains(&r.key) && r.width.to == 0.0 && matches!(r.presence, Presence::Shown))
+            !(group.contains(&r.key)
+                && r.width.target == 0.0
+                && matches!(r.presence, Presence::Shown))
         });
 
         for entry in entries {
@@ -219,11 +227,11 @@ impl<K: Copy + Ord> StatusMotion<K> {
                 Some(row) => row.update(entry, &mut clock),
                 None => {
                     let started = clock();
-                    let width = Glide {
-                        from: 0.0,
-                        to: entry.width,
-                        clock: started,
+                    let mut width = Glide {
+                        target: 0.0,
+                        spring: None,
                     };
+                    width.retarget(entry.width, started.is_some());
                     self.rows.push(Row {
                         key: entry.key,
                         item: entry.item,
@@ -248,7 +256,7 @@ impl<K: Copy + Ord> StatusMotion<K> {
     /// 是否有项在过渡途中。
     pub fn moving(&self) -> bool {
         self.rows.iter().any(|r| {
-            r.width.clock.is_some()
+            r.width.spring.is_some()
                 || r.previous.is_some()
                 || !matches!(r.presence, Presence::Shown)
         })
@@ -257,10 +265,10 @@ impl<K: Copy + Ord> StatusMotion<K> {
     /// 结束已到终点的过渡，并移除已消失的项。
     pub fn settle(&mut self) {
         self.rows
-            .retain(|r| !matches!(r.presence, Presence::Leaving(c) if c.done()));
+            .retain(|r| !matches!(r.presence, Presence::Leaving(c, _) if c.done()));
         for row in &mut self.rows {
-            if row.width.clock.is_some_and(|c| c.done()) {
-                row.width.clock = None;
+            if row.width.spring.is_some_and(Spring::done) {
+                row.width.spring = None;
             }
             if row.previous.as_ref().is_some_and(|f| f.clock.done()) {
                 row.previous = None;
@@ -278,15 +286,18 @@ impl<K: Copy> Row<K> {
     /// 宽度变化时启动宽度过渡，旧文字淡出、新文字淡入；宽度不变时直接换上新文字，光标移动时
     /// 数字变化不引起淡入淡出。消失途中再次出现时，从当前宽度恢复。
     fn update(&mut self, entry: StatusEntry<K>, clock: &mut impl FnMut() -> Option<Clock>) {
-        if let Presence::Leaving(c) = self.presence {
+        if let Presence::Leaving(c, width) = self.presence {
             let started = clock();
-            self.width.from *= 1.0 - stage(c.linear(), FADE_OUT, 1.0);
-            self.width.clock = None;
-            self.width.retarget(entry.width, started);
+            let current = width * (1.0 - stage(c.linear(), FADE_OUT, 1.0));
+            self.width = Glide {
+                target: current,
+                spring: None,
+            };
+            self.width.retarget(entry.width, started.is_some());
             self.presence = started.map_or(Presence::Shown, Presence::Entering);
-        } else if (entry.width - self.width.to).abs() >= STILL {
+        } else if (entry.width - self.width.target).abs() >= STILL {
             let started = clock();
-            self.width.retarget(entry.width, started);
+            self.width.retarget(entry.width, started.is_some());
             // 上一次过渡途中又换了文字：旧文字仍比当前文字清晰时继续淡出旧文字，只换掉当前
             // 文字；否则从当前文字此刻的不透明度开始淡出当前文字。
             let fading = self.previous.as_ref();
@@ -302,7 +313,7 @@ impl<K: Copy> Row<K> {
                 });
             }
         } else {
-            self.width.to = entry.width;
+            self.width.target = entry.width;
         }
         self.text = entry.text;
         self.content = entry.content;
@@ -313,11 +324,11 @@ impl<K: Copy> Row<K> {
         let (share, width, alpha) = match self.presence {
             Presence::Shown => (1.0, self.width.current(), 1.0),
             Presence::Entering(c) => (c.progress(), self.width.current(), reveal(c.progress())),
-            Presence::Leaving(c) => {
+            Presence::Leaving(c, width) => {
                 let t = c.linear();
                 let share = 1.0 - stage(t, FADE_OUT, 1.0);
                 let alpha = 1.0 - stage(t, 0.0, FADE_OUT);
-                (share, self.width.from * share, alpha)
+                (share, width * share, alpha)
             }
         };
         // 旧文字在前段淡出，新文字在后段淡入，两段文字不同时清晰可见。

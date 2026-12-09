@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use cpui_render::Rect;
 use inlay_preview::markdown::{Block, ListItems, Markdown, split_list_items};
 
-use crate::app::animation::Clock;
+use crate::app::animation::{Clock, Spring, SpringPreset};
 use crate::app::preview::markdown::laid::{Before, Laid};
 use crate::app::{App, Drag, Focus};
 
@@ -441,7 +441,7 @@ pub(crate) struct ItemMotion {
     /// 新顺序第 i 项在旧顺序中的序号。
     order: Vec<usize>,
     /// 新解析结果到达后才启动；等待期间不移动。
-    clock: Option<Clock>,
+    spring: Option<Spring>,
     /// 创建时刻；等待解析超过一秒时放弃，不再持续请求动画帧。
     created: Instant,
 }
@@ -449,9 +449,7 @@ pub(crate) struct ItemMotion {
 impl ItemMotion {
     /// 过渡是否已经结束；尚未开始（等待新解析结果）时不算结束。
     pub(crate) fn finished(&self) -> bool {
-        self.clock
-            .as_ref()
-            .is_some_and(|clock| clock.progress() >= 1.0)
+        self.spring.is_some_and(Spring::done)
     }
 }
 
@@ -690,8 +688,8 @@ impl MarkdownPreview {
     /// 返回列表项放下后的滑动；动画已结束、块不匹配、文档已修改或新解析尚未到达时为 `None`。
     pub(crate) fn item_slide(&self, app: &App, block: usize) -> Option<ItemSlide> {
         let motion = self.drag.item_motion.as_ref()?;
-        let clock = motion.clock.as_ref()?;
-        if motion.block != block || clock.progress() >= 1.0 {
+        let spring = motion.spring?;
+        if motion.block != block || spring.done() {
             return None;
         }
         let revision = app.editor.active()?.revision;
@@ -705,7 +703,7 @@ impl MarkdownPreview {
             return None;
         }
         Some(ItemSlide {
-            offsets: Offsets::Sliding(1.0 - clock.progress()),
+            offsets: Offsets::Sliding(1.0 - spring.value()),
             shapes,
         })
     }
@@ -1031,7 +1029,8 @@ impl App {
             .as_ref()
             .is_some_and(|motion| {
                 revision != Some(motion.revision)
-                    || (motion.clock.is_none() && motion.created.elapsed() > Duration::from_secs(1))
+                    || (motion.spring.is_none()
+                        && motion.created.elapsed() > Duration::from_secs(1))
             });
         if stale {
             self.preview.markdown.drag.item_motion = None;
@@ -1044,18 +1043,18 @@ impl App {
             .item_motion
             .as_ref()
             .is_some_and(|motion| {
-                motion.clock.is_none() && self.preview.markdown.checked == Some(motion.revision)
+                motion.spring.is_none() && self.preview.markdown.checked == Some(motion.revision)
             });
         if !ready {
             return;
         }
-        let Some(clock) = self.drag_clock(crate::app::animation::DROP_SLIDE) else {
+        let Some(spring) = self.drag_unit_spring(SpringPreset::Snappy) else {
             self.preview.markdown.drag.item_motion = None;
             self.preview.markdown.drag.release = None;
             return;
         };
         if let Some(motion) = self.preview.markdown.drag.item_motion.as_mut() {
-            motion.clock = Some(clock);
+            motion.spring = Some(spring);
         }
     }
 
@@ -1399,6 +1398,14 @@ impl App {
             return Some(Clock::frozen(at, duration));
         }
         self.clock(duration)
+    }
+
+    fn drag_unit_spring(&mut self, preset: SpringPreset) -> Option<Spring> {
+        #[cfg(test)]
+        if let Some(at) = self.preview.markdown.frozen {
+            return Some(Spring::stopped_unit(0.0, 1.0, preset, at));
+        }
+        self.unit_spring(0.0, 1.0, preset)
     }
 }
 

@@ -37,8 +37,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         Some(_) if app.motion.dialog_card.turning.is_some() => {
             frame.rect(app.layout.window, p.scrim)
         }
-        Some((true, clock)) => {
-            let fade = dialog_curve(true, clock).0;
+        Some(motion) if motion.opening => {
+            let fade = motion.curve().0;
             frame.rect(app.layout.window, p.scrim.alpha(p.scrim.a * fade));
         }
         // 卡片遮住的地方不用再铺遮罩。
@@ -57,8 +57,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 /// 关闭后淡出期间绘制：遮罩和卡片一起淡出。
 pub(super) fn draw_ghost(app: &mut App, frame: &mut Frame<'_>) {
     let p = &*app.palette;
-    if let Some((clock, _, _)) = app.motion.dialog_card.closing() {
-        let fade = dialog_curve(false, clock).0;
+    if let Some((motion, _, _)) = app.motion.dialog_card.closing() {
+        let fade = motion.curve().0;
         frame.rect(app.layout.window, p.scrim.alpha(p.scrim.a * fade));
     }
     draw_card_ghost(app, frame, Card::Dialog);

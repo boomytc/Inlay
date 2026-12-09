@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::path::PathBuf;
 
-use crate::app::animation::{Clock, reveal, stage};
+use crate::app::animation::{Clock, Spring, SpringPreset, reveal, stage};
 use crate::app::status::motion::STATUS_SLIDE;
 
 use super::*;
@@ -44,7 +44,7 @@ struct Label {
 /// 一次过渡的起点。
 struct Motion {
     from: Vec<String>,
-    from_width: f32,
+    width: Spring,
     clock: Clock,
 }
 
@@ -98,7 +98,7 @@ impl Label {
             .count();
         let changed = motion.from != self.parts;
         LabelView {
-            width: motion.clock.between(motion.from_width, self.width),
+            width: motion.width.value(),
             old: if changed {
                 motion.from.clone()
             } else {
@@ -208,7 +208,7 @@ impl<K: Hash + Eq + Clone> TreeLabels<K> {
             if caused {
                 row.motion = (self.animate && animate).then(|| Motion {
                     from,
-                    from_width: current,
+                    width: Spring::new(current, width, 0.0, SpringPreset::Layout),
                     clock: self.clock(),
                 });
             }
@@ -248,7 +248,11 @@ impl<K: Hash + Eq + Clone> TreeLabels<K> {
     /// 结束已到终点的过渡。
     pub fn settle(&mut self) {
         for row in self.rows.get_mut().values_mut() {
-            if row.motion.as_ref().is_some_and(|m| m.clock.done()) {
+            if row
+                .motion
+                .as_ref()
+                .is_some_and(|m| m.clock.done() && m.width.done())
+            {
                 row.motion = None;
             }
         }

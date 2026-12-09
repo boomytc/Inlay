@@ -834,8 +834,13 @@ impl App {
             let at = since + crate::theme::TOC_HOVER_DELAY;
             if now >= at {
                 self.preview.markdown.toc_shown = true;
-                self.preview.markdown.toc_close = None;
-                self.preview.markdown.toc_fade = self.clock(animation::TOC_FADE);
+                self.motion
+                    .animator
+                    .stop_tween(animation::AnimKey::MarkdownTocClose);
+                let fade = self.clock(animation::TOC_FADE);
+                self.motion
+                    .animator
+                    .start_tween(animation::AnimKey::MarkdownTocFade, fade);
                 self.request_redraw();
             } else {
                 earliest(&mut wake, Some(at));
@@ -848,7 +853,10 @@ impl App {
             .since
             .map(|since| since + TOOLTIP_DELAY);
 
-        if self.pointer.hover.has_tooltip() && !self.overlays.tooltip.shown {
+        if self.pointer.hover.has_tooltip()
+            && !self.overlays.tooltip.shown
+            && !self.overlays.tooltip.warm_active
+        {
             let show = tooltip_at.is_none_or(|at| now >= at);
 
             if show {
@@ -962,6 +970,7 @@ impl App {
         earliest(&mut wake, self.log_tick(now));
         earliest(&mut wake, self.definition_tick(now));
         earliest(&mut wake, self.lsp_feature_tick(now));
+        earliest(&mut wake, self.popup_grace_tick(now));
 
         if let Some(at) = self.frame.next_frame {
             if now >= at {

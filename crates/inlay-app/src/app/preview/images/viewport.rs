@@ -12,7 +12,7 @@ use inlay_i18n::t;
 use inlay_preview::image::{Picture, Source};
 use inlay_preview::svg;
 
-use crate::app::animation::{Clock, PDF_MOTION};
+use crate::app::animation::{Spring, SpringPreset};
 use crate::app::preview::pdf::PINCH_STEP;
 use crate::app::{App, Drag, Focus};
 
@@ -35,8 +35,7 @@ const ZOOMS: [f32; 15] = [
 /// 比例）处保持在 `anchor`（窗口坐标）；内容的范围不允许时取最接近的位置。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ZoomMotion {
-    from: f32,
-    pub(crate) clock: Clock,
+    pub(crate) spring: Spring,
     at: (f32, f32),
     anchor: (f32, f32),
 }
@@ -140,7 +139,7 @@ impl PictureView {
     fn place(&self, fit: (f32, f32), area: Rect) -> Rect {
         match self.zoom_motion {
             Some(m) => {
-                let zoom = m.clock.between(m.from, self.zoom);
+                let zoom = m.spring.value();
                 placed(zoom, hold(zoom, m.at, m.anchor, fit, area), fit, area)
             }
             None => placed(self.zoom, self.scroll, fit, area),
@@ -166,7 +165,7 @@ impl PictureView {
         zoom: f32,
         anchor: (f32, f32),
         (fit, area): ((f32, f32), Rect),
-        clock: Option<Clock>,
+        animate: bool,
     ) {
         let before = self.place(fit, area);
         let at = (
@@ -176,12 +175,15 @@ impl PictureView {
         let from = before.w / fit.0;
         self.zoom = zoom;
         self.scroll = hold(zoom, at, anchor, fit, area);
-        self.zoom_motion = clock.map(|clock| ZoomMotion {
-            from,
-            clock,
-            at,
-            anchor,
-        });
+        self.zoom_motion = if animate {
+            let spring = match self.zoom_motion {
+                Some(prev) => prev.spring.retarget(zoom),
+                None => Spring::unit(from, zoom, SpringPreset::Gentle),
+            };
+            Some(ZoomMotion { spring, at, anchor })
+        } else {
+            None
+        };
     }
 }
 
@@ -295,11 +297,10 @@ impl App {
         let zoom = next.unwrap_or(old);
         if zoom != old {
             let anchor = anchor.unwrap_or((area.x + area.w / 2.0, area.y + area.h / 2.0));
-            // 有过渡时由每帧的绘制推进；没有时立即到位。
-            let clock = self.clock(PDF_MOTION);
+            let animate = self.animate_ready();
             self.preview
                 .picture_view
-                .zoom_to(zoom, anchor, (fit, area), clock);
+                .zoom_to(zoom, anchor, (fit, area), animate);
         }
         let percent = (zoom * 100.0).round().to_string();
         self.flash(t!("preview-picture-zoom", zoom = percent));

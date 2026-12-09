@@ -20,7 +20,7 @@ use inlay_i18n::t;
 use winit::keyboard::{Key, NamedKey};
 
 use super::*;
-use crate::app::animation::{Clock, TREE_ANIMATION};
+use crate::app::animation::{Spring, SpringPreset};
 use crate::layout::SidebarView;
 
 /// 大纲标题行上下各留的空隙（逻辑像素）：列表间隔（`SIDEBAR_LIST_GAP`）的一半，与提交视图中
@@ -62,14 +62,14 @@ pub struct OutlineFold {
     pub symbol: usize,
     /// 是否为展开；`false` 表示收起。
     pub expanding: bool,
-    /// 动画的时钟。
-    pub clock: Clock,
+    /// 动画的弹簧（0 到 1）。
+    pub spring: Spring,
 }
 
 impl OutlineFold {
     /// 下级已露出的比例：0 表示完全收起，1 表示完全展开。
     pub fn reveal(&self) -> f32 {
-        let eased = self.clock.progress();
+        let eased = self.spring.value();
         if self.expanding { eased } else { 1.0 - eased }
     }
 }
@@ -113,8 +113,8 @@ pub struct OutlineState {
     pub height: f32,
     /// 大纲在辅助栏中时，面板正在显示它的标签（而不是终端或结果标签）。
     pub in_panel: bool,
-    /// 展开、收起的过渡：起点的列表高度与时钟；不在过渡中时为 `None`。
-    pub motion: Option<(f32, Clock)>,
+    /// 展开、收起的过渡：起点的列表高度与弹簧（0 到 1）；不在过渡中时为 `None`。
+    pub motion: Option<(f32, Spring)>,
     /// 一个符号的下级正在展开或收起；没有时为 `None`。
     pub fold: Option<OutlineFold>,
     /// 最近一次开始提取的文档及其版本号（`revision`）；尚未提取时为 `None`。
@@ -307,7 +307,7 @@ impl App {
         };
         let body = o
             .motion
-            .map_or(target, |(from, clock)| clock.between(from, target));
+            .map_or(target, |(from, spring)| spring.between(from, target));
         let h = (OUTLINE_HEADER + body.min(room)).min(l.tree.h);
         l.outline = Rect::new(l.tree.x, l.tree.bottom() - h, l.tree.w, h);
         l.tree.h -= h;
@@ -357,7 +357,9 @@ impl App {
         }
         let from = self.outline_list().h;
         self.panels.outline.open = !self.panels.outline.open;
-        self.panels.outline.motion = self.clock(TREE_ANIMATION).map(|clock| (from, clock));
+        self.panels.outline.motion = self
+            .unit_spring(0.0, 1.0, SpringPreset::Layout)
+            .map(|spring| (from, spring));
         if !self.panels.outline.open && self.focus == Focus::Outline {
             self.focus = Focus::Tree;
         }
@@ -799,11 +801,11 @@ impl App {
         if !expanding {
             set.insert(path.clone());
         }
-        let clock = self.clock(TREE_ANIMATION);
-        self.panels.outline.fold = clock.map(|clock| OutlineFold {
+        let spring = self.unit_spring(0.0, 1.0, SpringPreset::Layout);
+        self.panels.outline.fold = spring.map(|spring| OutlineFold {
             symbol: i,
             expanding,
-            clock,
+            spring,
         });
         self.request_redraw();
     }

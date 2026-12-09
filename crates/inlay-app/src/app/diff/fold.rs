@@ -8,16 +8,16 @@ impl App {
     /// 调用时差异中该段须为展开状态。以下情况不做过渡：动态效果已关闭；该段无法折叠为一个
     /// 连续的区间；该段的起点不在编辑区顶部之下（顶部的行需要保持不动）。
     pub(super) fn start_diff_fold(&mut self, gap: usize, expanding: bool) -> bool {
-        (self.clock(FOLD_ANIMATION))
-            .is_some_and(|clock| self.begin_diff_fold(gap, expanding, clock))
+        (self.unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout))
+            .is_some_and(|spring| self.begin_diff_fold(gap, expanding, spring))
     }
 
-    /// 同 [`Self::start_diff_fold`]，过渡按给定的时钟 `clock` 计时；测试中使用固定时刻的时钟。
+    /// 同 [`Self::start_diff_fold`]，过渡按给定的弹簧 `spring` 计时；测试中使用固定时刻的弹簧。
     pub(in crate::app) fn begin_diff_fold(
         &mut self,
         gap: usize,
         expanding: bool,
-        clock: Clock,
+        spring: crate::app::animation::Spring,
     ) -> bool {
         let Some(doc) = self.editor.active() else {
             return false;
@@ -45,7 +45,7 @@ impl App {
             rows,
             expanding,
             scroll: doc.scroll_line,
-            clock,
+            spring,
         });
         self.request_redraw();
         true
@@ -56,7 +56,7 @@ impl App {
     /// `force` 为假时只在过渡的时钟走完后结束，每帧绘制之前调用；为真时立即结束，在修改折叠
     /// 状态或处理点击之前调用，使后续操作按最终的排版进行。
     pub(in crate::app) fn finish_diff_fold(&mut self, force: bool) {
-        let Some(motion) = self.motion.diff_fold.take_if(|m| force || m.clock.done()) else {
+        let Some(motion) = self.motion.diff_fold.take_if(|m| force || m.spring.done()) else {
             return;
         };
         if motion.expanding {

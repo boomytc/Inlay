@@ -14,10 +14,9 @@ use inlay_editor::git::{Branch, BranchScope, Status};
 use inlay_i18n::t;
 
 use super::{TagOp, local_name};
-use crate::app::animation::TREE_ANIMATION;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget, menu_below};
 use crate::app::input::palette::{matched, needle, rate};
-use crate::app::{AlertButton, App, Clock, Focus, PICKER_ROW, UserEvent};
+use crate::app::{AlertButton, App, Focus, PICKER_ROW, UserEvent};
 use crate::layout::{MENU_PICKER_BAR, MENU_PICKER_PAD};
 
 /// 最近使用的分支最多列出几个（个）：加上标题不超过选择面板一半的行数，本地分支仍在首屏。
@@ -529,14 +528,14 @@ pub(crate) struct PickerFold {
     pub count: usize,
     /// 是展开；`false` 是收起。
     pub expanding: bool,
-    /// 这一段动画的时钟。
-    pub(in crate::app) clock: Clock,
+    /// 这一段动画的弹簧。
+    pub(in crate::app) spring: crate::app::animation::Spring,
 }
 
 impl PickerFold {
     /// 还没露出来的子行占的高度（逻辑像素）：下面的行往上收该距离。
     pub fn hidden(&self) -> f32 {
-        let eased = self.clock.progress();
+        let eased = self.spring.value();
         let reveal = if self.expanding { eased } else { 1.0 - eased };
         (1.0 - reveal) * self.count as f32 * PICKER_ROW
     }
@@ -587,12 +586,14 @@ impl App {
         let most = (rows as f32 * PICKER_ROW - span).max(0.0);
         self.overlays.picker.scroll = scroll.clamp(0.0, most);
         if count > 0 {
-            self.overlays.picker.fold = self.clock(TREE_ANIMATION).map(|clock| PickerFold {
-                before,
-                count,
-                expanding,
-                clock,
-            });
+            self.overlays.picker.fold = self
+                .unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout)
+                .map(|spring| PickerFold {
+                    before,
+                    count,
+                    expanding,
+                    spring,
+                });
         }
         self.relayout();
         self.request_redraw();
@@ -601,7 +602,7 @@ impl App {
     /// 绘制用的滚动量：展开、收起的动画期间从原来的位置过渡到新的位置。
     pub(crate) fn picker_drawn_scroll(&self) -> f32 {
         (self.overlays.picker.fold.as_ref()).map_or(self.overlays.picker.scroll, |fold| {
-            fold.clock
+            fold.spring
                 .between(fold.before.scroll, self.overlays.picker.scroll)
         })
     }
@@ -628,7 +629,7 @@ impl App {
         // 展开、收起的动画期间高度跟着过渡。
         let height = |h: f32| {
             (self.overlays.picker.fold.as_ref())
-                .map_or(h, |fold| fold.clock.between(fold.before.height, h))
+                .map_or(h, |fold| fold.spring.between(fold.before.height, h))
         };
         if self.picker_chooses_form_base() {
             let field = self.dialog_layout().base;

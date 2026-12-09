@@ -5,8 +5,6 @@
 
 use super::*;
 
-use crate::app::workspace::picker::picker_span;
-
 /// 滚轮、触控板和触摸惯性滚动的区域。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScrollTarget {
@@ -352,8 +350,8 @@ impl App {
     pub(crate) fn pane_max(&self, target: ScrollTarget) -> f32 {
         let max = match target {
             ScrollTarget::Picker => {
-                let rows = self.overlays.picker.hits.len() as f32;
-                rows * PICKER_ROW - picker_span(self)
+                let parts = crate::app::workspace::picker::picker_parts(self, self.picker_rect());
+                parts.content_height(self.overlays.picker.hits.len()) - parts.list.h
             }
             ScrollTarget::Tabs => self.tabs.max_scroll(),
             ScrollTarget::Commit => self.commit_max_scroll(),

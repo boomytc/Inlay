@@ -13,7 +13,7 @@ use inlay_editor::EntryKind;
 use inlay_i18n::t;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::app::animation::{Card, dialog_curve, reveal};
+use crate::app::animation::{Card, reveal};
 use crate::app::workspace::picker::picker_parts;
 use crate::app::workspace::tab_names::{tab_folder, tab_icon_name};
 use crate::app::{
@@ -27,6 +27,8 @@ use crate::theme::*;
 
 mod alert;
 mod controls;
+pub(crate) use controls::shimmer_text;
+use controls::{draw_kbd, draw_keycap, measure_kbd};
 mod dialog;
 mod diff;
 mod editor;
@@ -1042,7 +1044,7 @@ fn draw_moving_card(
         .take()
         .map(|(_, s)| s)
         .unwrap_or_default();
-    let Some((true, clock)) = app.card_fx(card).motion else {
+    let Some(motion) = app.card_fx(card).motion.filter(|m| m.opening) else {
         draw(app, frame);
         frame.capture_into(rect, &mut shot);
         app.card_fx(card).shot = Some((rect, shot));
@@ -1052,11 +1054,11 @@ fn draw_moving_card(
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let scale = frame.scale();
-    if let Some((clock, at, old)) = &app.card_fx(card).turning
-        && !clock.done()
+    if let Some((old_motion, at, old)) = &app.card_fx(card).turning
+        && !old_motion.done()
         && old.covers(*at, scale)
     {
-        let curve = dialog_curve(false, *clock);
+        let curve = old_motion.curve();
         blend_card(frame, p, (*at, old), card.radius(), curve);
     }
     let mut base = app.card_fx(card).base.take().unwrap_or_default();
@@ -1064,7 +1066,7 @@ fn draw_moving_card(
     draw(app, frame);
     frame.capture_into(rect, &mut shot);
     frame.restore(&base, Color::hex(0).alpha(0.0));
-    let curve = dialog_curve(true, clock);
+    let curve = motion.curve();
     blend_card(frame, &app.palette, (rect, &shot), card.radius(), curve);
     let fx = app.card_fx(card);
     fx.shot = Some((rect, shot));
@@ -1078,10 +1080,10 @@ fn draw_card_ghost(app: &mut App, frame: &mut Frame<'_>, card: Card) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     let scale = frame.scale();
-    if let Some((clock, rect, shot)) = app.card_fx(card).closing()
+    if let Some((motion, rect, shot)) = app.card_fx(card).closing()
         && shot.covers(rect, scale)
     {
-        let curve = dialog_curve(false, clock);
+        let curve = motion.curve();
         blend_card(frame, p, (rect, shot), card.radius(), curve);
     }
 }
@@ -1320,30 +1322,6 @@ fn draw_curly_underline(
         })
         .collect();
     frame.stroke(&wave, TEXT_LINE_WIDTH, color, clip);
-}
-
-/// 在 `row` 的右端垂直居中绘制快捷键的圆角键帽。
-fn draw_keycap(app: &App, frame: &mut Frame<'_>, row: Rect, key: &str, clip: Rect) {
-    let p = &*app.palette;
-    let key_w = frame.measure(Font::ui(app.fonts.ui_small), key);
-    let h = 20.0;
-    let chip = Rect::new(
-        row.right() - key_w - 14.0,
-        (row.y + (row.h - h) / 2.0).round(),
-        key_w + 14.0,
-        h,
-    );
-    frame.rect_clipped(chip, RADIUS_ROW, p.selected_inactive, clip);
-    let size = app.fonts.ui_small;
-    caps_label(
-        frame,
-        app,
-        size,
-        (chip.x + 7.0, chip),
-        key,
-        p.text_muted,
-        clip,
-    );
 }
 
 /// 固定高亮的调色板：琥珀、蓝、紫、青、粉、绿，按色相错开。

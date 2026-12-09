@@ -76,8 +76,8 @@ impl App {
     pub(in crate::app) fn set_theme_choice(&mut self, choice: ThemeChoice) {
         if choice != self.theme_choice {
             self.settings.mode_slide = self
-                .clock(super::animation::VIEW_SLIDE)
-                .map(|clock| (self.theme_choice, clock));
+                .unit_spring(0.0, 1.0, super::animation::SpringPreset::Snappy)
+                .map(|spring| (self.theme_choice, spring));
         }
         self.config.theme = Some(choice);
         self.apply_theme(choice);

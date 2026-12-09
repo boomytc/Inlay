@@ -12,6 +12,7 @@ use cpui_render::{Color, Font, Frame, Rect, Stroke};
 use super::*;
 use crate::app::DialogCache;
 use crate::app::Focus;
+use crate::app::animation::{LayoutKey, SpringPreset};
 use crate::icons::Direction;
 use crate::layout::{
     ActionButton, ProductParts, Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage,
@@ -92,11 +93,11 @@ pub(crate) fn draw_cached(app: &mut App, frame: &mut Frame<'_>) -> bool {
 }
 
 /// 绘制动画途中的一帧：恢复底下的窗口、压上淡入淡出的遮罩（一次绘制完成）；卡片当作一个图层叠
-/// 上去，与 `⌘P` 面板、输入条用同一套方式（`super::blend_card`、`dialog_curve`）。
+/// 上去，与 `⌘P` 面板、输入条用同一套方式（`super::blend_card`、`CardMotion::curve`）。
 fn draw_motion(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &*app.palette;
     let curve = match app.settings.motion {
-        Some((opening, clock)) => crate::app::animation::dialog_curve(opening, clock),
+        Some(motion) => motion.curve(),
         None => (1.0, 1.0),
     };
     let Some(cache) = &app.settings.cache else {
@@ -168,24 +169,59 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) ->
 }
 
 /// 绘制分类栏：每项一个图标加名称，行样式与文件树的行相同：当前页铺选中底色，悬停的项铺淡底色。
-fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
+fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
+    let nav_opacity = |app: &App, page: SettingsPage| match page {
+        SettingsPage::Terminal => app
+            .motion
+            .module_fx
+            .terminal
+            .opacity(app.terminal_enabled()),
+        SettingsPage::Git => app.motion.module_fx.git.opacity(app.git_enabled()),
+        SettingsPage::Remote => app.motion.module_fx.remote.opacity(app.remote_enabled()),
+        SettingsPage::LanguageServices => app.motion.module_fx.lsp.opacity(app.lsp_enabled()),
+        _ => 1.0,
+    };
+
+    let mut pill_drawn = false;
+    if layout.searching {
+        app.motion
+            .animator
+            .remove_layout(LayoutKey::SettingsNavPill);
+    } else if let Some(&(page, row)) = layout.pages.iter().find(|&&(pg, _)| pg == layout.page) {
+        let local = Rect::new(
+            row.x - layout.nav_body.x,
+            row.y - layout.nav_body.y + layout.nav_scroll,
+            row.w,
+            row.h,
+        );
+        let animate = app.animate_ready();
+        let tracked = app.motion.animator.track_rect(
+            LayoutKey::SettingsNavPill,
+            local,
+            SpringPreset::Snappy,
+            animate,
+        );
+        let pill = Rect::new(
+            tracked.x + layout.nav_body.x,
+            tracked.y + layout.nav_body.y - layout.nav_scroll,
+            tracked.w,
+            tracked.h,
+        );
+        let fill = app.palette.selected_inactive;
+        let opacity = nav_opacity(app, page);
+        frame.with_opacity(opacity, |frame| {
+            frame.rect_clipped(pill, RADIUS_TAB, fill, layout.nav);
+        });
+        pill_drawn = true;
+    }
+
     for &(page, row) in &layout.pages {
         // 「语言服务器」「Git」「终端」「远程」四项随各自的模块淡入淡出（`App::track_modules`），
         // 高度在布局中按显示比例收放；图标和文字仍按整行的高度居中，不随高度挤压。
-        let opacity = match page {
-            SettingsPage::Terminal => app
-                .motion
-                .module_fx
-                .terminal
-                .opacity(app.terminal_enabled()),
-            SettingsPage::Git => app.motion.module_fx.git.opacity(app.git_enabled()),
-            SettingsPage::Remote => app.motion.module_fx.remote.opacity(app.remote_enabled()),
-            SettingsPage::LanguageServices => app.motion.module_fx.lsp.opacity(app.lsp_enabled()),
-            _ => 1.0,
-        };
+        let opacity = nav_opacity(app, page);
         let full = Rect::new(row.x, row.y, row.w, SETTINGS_NAV_ROW);
         frame.with_opacity(opacity, |frame| {
-            draw_nav_row(app, frame, layout, page, row, full);
+            draw_nav_row(app, frame, layout, page, row, full, pill_drawn);
         });
     }
 }
@@ -198,15 +234,16 @@ fn draw_nav_row(
     page: SettingsPage,
     row: Rect,
     full: Rect,
+    pill_drawn: bool,
 ) {
     let p = &*app.palette;
     // 搜索时正文是各页的结果，不标出当前页。
     let current = page == layout.page && !layout.searching;
     let hovered = app.settings.hover == Some(SettingsPart::Page(page));
-    // 当前页铺一层不带色相的底色，悬停的项铺淡底色。
-    if current {
+    // 当前页铺一层不带色相的底色（共享胶囊已绘制时跳过），悬停的项铺淡底色。
+    if current && !pill_drawn {
         frame.rect_clipped(row, RADIUS_TAB, p.selected_inactive, layout.nav);
-    } else if hovered {
+    } else if !current && hovered {
         frame.rect_clipped(row, RADIUS_TAB, p.hover, layout.nav);
     }
 
@@ -1002,7 +1039,7 @@ fn draw_switch(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let on = if app.switch_on(row.setting) { 1.0 } else { 0.0 };
     // 开启程度：0 为关闭，1 为开启，切换途中从原状态过渡到新状态。
     let t = match app.settings.switch_slide {
-        Some((setting, clock)) if setting == row.setting => clock.between(1.0 - on, on),
+        Some((setting, spring)) if setting == row.setting => spring.between(1.0 - on, on),
         _ => on,
     };
     super::controls::switch(frame, p, track, t, clip);
@@ -1058,11 +1095,11 @@ fn draw_mode(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let slot = index(app.theme_choice)
         .map(|i| theme_segment(track, i))
         .map(|to| match app.settings.mode_slide {
-            Some((from, clock)) => match index(from).map(|i| theme_segment(track, i)) {
+            Some((from, spring)) => match index(from).map(|i| theme_segment(track, i)) {
                 Some(from) => Rect::new(
-                    clock.between(from.x, to.x),
+                    spring.between(from.x, to.x),
                     to.y,
-                    clock.between(from.w, to.w),
+                    spring.between(from.w, to.w),
                     to.h,
                 ),
                 None => to,

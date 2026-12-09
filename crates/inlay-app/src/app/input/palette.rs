@@ -21,13 +21,13 @@ pub fn palette() -> &'static [Action] {
     })
 }
 
-/// 按 `query` 搜索命令，返回 [`palette()`] 中的下标，匹配度高的在前。
+/// 在命令面板里按 `query` 查找可执行的命令，返回 [`palette`] 中各项的下标，按匹配度从高到低
+/// 排列；`query` 为空白时按声明顺序返回全部命令。
 ///
-/// 在标题或英文名中连续出现的匹配优于分散出现的匹配，位置越靠前越好。匹配不区分大小写，
-/// 忽略空白字符。`query` 为空时按原顺序返回全部命令。
+/// 对同一条命令，同时尝试本地化的名称和英文原名，取更靠前的那一侧。支持按空白分词的多词与
+/// 词边界匹配。
 pub fn search_palette(query: &str) -> Vec<usize> {
-    let needle = needle(query);
-    if needle.is_empty() {
+    if query.trim().is_empty() {
         return (0..palette().len()).collect();
     }
 
@@ -37,7 +37,7 @@ pub fn search_palette(query: &str) -> Vec<usize> {
         .filter_map(|(i, action)| {
             let best = [action.title(), action.english()]
                 .into_iter()
-                .filter_map(|text| rate(&needle, text))
+                .filter_map(|text| rate_query(query, text))
                 .min()?;
             Some((best, i))
         })
@@ -55,69 +55,229 @@ pub(in crate::app) fn needle(query: &str) -> Vec<char> {
         .collect()
 }
 
+/// 将 `text` 拆分为去掉空白的小写字符序列、对应的原文字符下标，以及是否为词边界（首字符、
+/// 分隔符后或驼峰大写跳变处）。
+fn boundary_chars(text: &str) -> Vec<(char, usize, bool)> {
+    let mut out = Vec::new();
+    let mut at_boundary = true;
+    let mut prev_lower = false;
+    for (orig_idx, ch) in text.chars().enumerate() {
+        if ch.is_whitespace() {
+            at_boundary = true;
+            prev_lower = false;
+            continue;
+        }
+        let boundary = at_boundary || (prev_lower && ch.is_uppercase());
+        let is_sep = matches!(ch, '/' | '\\' | '_' | '-' | '.');
+        for lower in ch.to_lowercase() {
+            out.push((lower, orig_idx, boundary));
+        }
+        at_boundary = is_sep;
+        prev_lower = ch.is_lowercase();
+    }
+    out
+}
+
+/// 分散命中的基础阈值：低于该值表示连续命中，不低于该值表示分散子序列命中。
+const SCATTERED_BASE: u32 = 1000;
+/// 允许运行完整边界 DP 对齐的最大模式长度与文本长度，避免超长输入拖慢响应。
+const DP_MAX_NEEDLE: usize = 64;
+const DP_MAX_HAY: usize = 512;
+
+fn rate_and_positions(needle: &[char], hay: &[(char, usize, bool)]) -> Option<(u32, Vec<usize>)> {
+    if needle.is_empty() || needle.len() > hay.len() {
+        return None;
+    }
+
+    // 优先尝试连续匹配：词边界处起点排在非词边界起点之前，均低于 `SCATTERED_BASE`。
+    let mut best_contiguous: Option<(u32, usize)> = None;
+    for at in 0..=hay.len() - needle.len() {
+        if hay[at..at + needle.len()]
+            .iter()
+            .map(|h| h.0)
+            .eq(needle.iter().copied())
+        {
+            let boundary = hay[at].2;
+            let score = if boundary {
+                (at as u32).min(499)
+            } else {
+                500 + (at as u32).min(499)
+            };
+            if best_contiguous.is_none_or(|(best, _)| score < best) {
+                best_contiguous = Some((score, at));
+            }
+        }
+    }
+    if let Some((score, at)) = best_contiguous {
+        let positions = hay[at..at + needle.len()].iter().map(|h| h.1).collect();
+        return Some((score, positions));
+    }
+
+    // 快速子序列可行性检查。
+    {
+        let mut rest = hay.iter();
+        for c in needle {
+            rest.find(|h| h.0 == *c)?;
+        }
+    }
+
+    if needle.len() > DP_MAX_NEEDLE || hay.len() > DP_MAX_HAY {
+        let mut rest = hay.iter();
+        let mut first = None;
+        let mut positions = Vec::with_capacity(needle.len());
+        for (k, c) in needle.iter().enumerate() {
+            let item = rest.find(|h| h.0 == *c)?;
+            if k == 0 {
+                first = Some(item.1);
+            }
+            positions.push(item.1);
+        }
+        return Some((SCATTERED_BASE + first.unwrap_or(0) as u32, positions));
+    }
+
+    // 使用动态规划在分散匹配中选择优先贴合词边界与连续片段的位置序列。
+    let m = needle.len();
+    let n = hay.len();
+    let mut prev_cost = vec![u32::MAX; n];
+    let mut back = vec![vec![usize::MAX; n]; m];
+    for j in 0..n {
+        if hay[j].0 == needle[0] {
+            let boundary_penalty = if hay[j].2 { 0 } else { 14 };
+            prev_cost[j] = (j as u32).min(200) * 2 + boundary_penalty;
+        }
+    }
+
+    for k in 1..m {
+        let mut next_cost = vec![u32::MAX; n];
+        let mut best_prev_cost = u32::MAX;
+        let mut best_prev_idx = usize::MAX;
+        for j in 0..n {
+            if hay[j].0 == needle[k] {
+                let mut chosen: Option<(u32, usize)> = None;
+                if j > 0 && prev_cost[j - 1] < u32::MAX {
+                    chosen = Some((prev_cost[j - 1], j - 1));
+                }
+                if best_prev_cost < u32::MAX {
+                    let gap = j - best_prev_idx - 1;
+                    let step_cost = if gap == 0 {
+                        0
+                    } else {
+                        (gap as u32).min(40) * 4 + if hay[j].2 { 2 } else { 16 }
+                    };
+                    let cand = (best_prev_cost.saturating_add(step_cost), best_prev_idx);
+                    if chosen.is_none_or(|(best, _)| cand.0 < best) {
+                        chosen = Some(cand);
+                    }
+                }
+                if let Some((cost, pred)) = chosen {
+                    next_cost[j] = cost;
+                    back[k][j] = pred;
+                }
+            }
+            if prev_cost[j] < best_prev_cost {
+                best_prev_cost = prev_cost[j];
+                best_prev_idx = j;
+            }
+        }
+        prev_cost = next_cost;
+    }
+
+    let (end_j, &raw_score) = prev_cost
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| **c < u32::MAX)
+        .min_by_key(|(j, c)| (**c, *j))?;
+
+    let mut positions = Vec::with_capacity(m);
+    let mut cur = end_j;
+    for k in (0..m).rev() {
+        positions.push(hay[cur].1);
+        cur = back[k][cur];
+    }
+    positions.reverse();
+    Some((SCATTERED_BASE + raw_score, positions))
+}
+
 /// 返回 `needle` 与 `text` 的匹配得分，得分越小匹配度越高；不匹配时返回 `None`。
 ///
-/// 得分规则：连续出现时为首个匹配在 `text`（去空白、转小写后）中的字符偏移；
-/// 仅按顺序分散出现时为 1000 加上首个字符的偏移，因此总是排在连续匹配之后。
-///
-/// # Panics
-///
-/// `needle` 为空时 panic（`windows(0)` 不合法），调用方需要先排除空查询。
+/// 得分规则：连续出现且起点为词边界时得分 `0..499`，非词边界连续出现时为 `500..999`；
+/// 分散子序列命中时为 `1000` 起，优先贴合词边界与连续字母片段。
 pub(in crate::app) fn rate(needle: &[char], text: &str) -> Option<u32> {
-    let hay: Vec<char> = text
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .flat_map(char::to_lowercase)
+    if needle.is_empty() {
+        return None;
+    }
+    let hay = boundary_chars(text);
+    rate_and_positions(needle, &hay).map(|(score, _)| score)
+}
+
+/// 多词与词边界感知的查询打分（按空白切分多个词，全部命中才返回得分）。
+pub(in crate::app) fn rate_query(query: &str, text: &str) -> Option<u32> {
+    let tokens: Vec<Vec<char>> = query
+        .split_whitespace()
+        .map(needle)
+        .filter(|n| !n.is_empty())
         .collect();
-    if let Some(at) = hay.windows(needle.len()).position(|w| w == needle) {
-        return Some(at as u32);
+    if tokens.is_empty() {
+        return None;
     }
-    // 分散出现：needle 的字符按顺序都能找到，得分加 1000，排在连续匹配之后。
-    let mut rest = hay.iter();
-    let mut first = None;
-    for c in needle {
-        let at = rest.position(|h| h == c)?;
-        first.get_or_insert(at);
+    let hay = boundary_chars(text);
+    let mut contiguous = true;
+    let mut total = 0_u32;
+    for tok in &tokens {
+        let (score, _) = rate_and_positions(tok, &hay)?;
+        if score >= SCATTERED_BASE {
+            contiguous = false;
+        }
+        total = total.saturating_add(score);
     }
-    Some(1000 + first.unwrap_or(0) as u32)
+    if contiguous {
+        Some((total / tokens.len() as u32).min(SCATTERED_BASE - 1))
+    } else {
+        Some(SCATTERED_BASE + total)
+    }
 }
 
 /// 返回 `needle` 在 `text` 里命中的字符下标，面板据此把这些字符标出来。
 ///
-/// 下标按 `text` 原文计算，升序排列。规则与 [`rate`] 相同：连续出现时是第一处那一段，否则
-/// 是按顺序最先找到的几处；不命中时为空。
+/// 下标按 `text` 原文计算，升序排列，与 [`rate`] 使用同一对齐结果；不命中时为空。
 pub(in crate::app) fn matched(needle: &[char], text: &str) -> Vec<usize> {
-    // 去空白、转小写后的每个字符，连同它在原文里是第几个字符。
-    let hay: Vec<(char, usize)> = text
-        .chars()
-        .enumerate()
-        .filter(|(_, c)| !c.is_whitespace())
-        .flat_map(|(i, c)| c.to_lowercase().map(move |l| (l, i)))
-        .collect();
-    if needle.is_empty() || needle.len() > hay.len() {
+    if needle.is_empty() {
         return Vec::new();
     }
-    let same = |w: &[(char, usize)]| w.iter().map(|h| h.0).eq(needle.iter().copied());
-    let mut out: Vec<usize> = match hay.windows(needle.len()).position(same) {
-        Some(at) => hay[at..at + needle.len()].iter().map(|h| h.1).collect(),
-        None => {
-            let mut rest = hay.iter();
-            let found: Option<Vec<usize>> = needle
-                .iter()
-                .map(|c| rest.find(|h| h.0 == *c).map(|h| h.1))
-                .collect();
-            found.unwrap_or_default()
-        }
-    };
+    let hay = boundary_chars(text);
+    let mut out = rate_and_positions(needle, &hay).map_or_else(Vec::new, |(_, pos)| pos);
     out.dedup();
     out
+}
+
+/// 返回按空白切分后的多词查询在 `text` 里命中的字符下标（升序去重）。
+pub(in crate::app) fn matched_query(query: &str, text: &str) -> Vec<usize> {
+    let tokens: Vec<Vec<char>> = query
+        .split_whitespace()
+        .map(needle)
+        .filter(|n| !n.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let hay = boundary_chars(text);
+    let mut all = Vec::new();
+    for tok in &tokens {
+        let Some((_, pos)) = rate_and_positions(tok, &hay) else {
+            return Vec::new();
+        };
+        all.extend(pos);
+    }
+    all.sort_unstable();
+    all.dedup();
+    all
 }
 
 impl App {
     /// 命令面板里查询（去掉开头的 `>`）在命令名 `text` 里命中的字符下标：画的时候标出来。
     pub(crate) fn palette_matched(&self, text: &str) -> Vec<usize> {
-        matched(
-            &needle(self.overlays.picker.input.text().trim_start_matches('>')),
+        matched_query(
+            self.overlays.picker.input.text().trim_start_matches('>'),
             text,
         )
     }
@@ -144,6 +304,9 @@ impl App {
         self.overlays.picker.input.set_caret(1, false);
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
+        self.overlays.picker.select_run = None;
+        self.overlays.picker.select_urgency = 1.0;
+        self.overlays.picker.pill_snap = true;
         self.focus = Focus::Picker;
         self.picker_refresh();
         self.relayout();

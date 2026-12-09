@@ -412,6 +412,7 @@ impl App {
         // 远端的目录在后台读取，系统菜单打开期间无法换上内容：在窗口中画出菜单。
         let own = inlay_backend::is_remote(dir) || self.window.handle.is_none();
         if !cfg!(target_os = "macos") || own {
+            self.motion.animator.stop_popup_enters(0);
             let mut popup = PopupMenu::new(Vec::new(), (rect.x, rect.y), false);
             popup.levels[0] = folder_level(dir);
             popup.current = Some(current);

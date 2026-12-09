@@ -42,14 +42,13 @@ pub struct TabDrag {
     grouped: bool,
 }
 
-/// 离开原位置的标签：从距新位置 `from` 处滑向新位置。
+/// 离开原位置的标签滑向新位置的弹簧。
 #[derive(Debug, Clone, Copy)]
 pub struct TabSlide {
     /// 滑动的标签对应的文档。
     id: DocumentId,
-    /// 起点相对新位置的横向偏移（逻辑像素），负值表示起点在新位置左侧。
-    from: f32,
-    pub(in crate::app) clock: Clock,
+    /// 横向偏移（相对新位置，逻辑像素）向 `0.0` 收敛的弹簧。
+    pub(in crate::app) spring: crate::app::animation::Spring,
 }
 
 /// 关掉第 `index` 个标签以后，右边每个标签（按关掉前的下标）要从多远滑回来：它关掉前、关掉后
@@ -264,7 +263,7 @@ impl App {
             .slides
             .iter()
             .find(|s| s.id == id)
-            .map_or(0.0, |s| s.clock.between(s.from, 0.0))
+            .map_or(0.0, |s| s.spring.value())
     }
 
     /// 拖动到标签栏两端时自动滚动标签栏，返回下一次需要检查的时刻。
@@ -484,11 +483,17 @@ impl App {
             .map(|(old, from)| (self.editor.documents[old].id, from))
             .collect();
         for (id, from) in moved {
+            let offset = from + self.tab_slide(id);
             self.tabs.slides.retain(|s| s.id != id);
             self.tabs.slides.push(TabSlide {
                 id,
-                from: from + self.tab_slide(id),
-                clock,
+                spring: crate::app::animation::Spring::new(
+                    offset,
+                    0.0,
+                    0.0,
+                    crate::app::animation::SpringPreset::Snappy,
+                )
+                .delayed(EXIT_FADE),
             });
         }
     }
@@ -506,10 +511,11 @@ impl App {
                 .copied()
                 .collect();
             if let [id] = new[..]
-                && let Some(clock) = self.clock(TAB_SLIDE)
+                && let Some(spring) =
+                    self.unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout)
             {
                 self.tabs.opening.retain(|(o, _)| *o != id);
-                self.tabs.opening.push((id, clock));
+                self.tabs.opening.push((id, spring));
             }
         }
         self.tabs.opening.retain(|(id, _)| ids.contains(id));
@@ -522,7 +528,7 @@ impl App {
             .opening
             .iter()
             .find(|(o, _)| *o == id)
-            .map_or(1.0, |(_, c)| c.progress())
+            .map_or(1.0, |(_, s)| s.value())
     }
 
     /// 让标签 `id` 从距新位置 `from`（逻辑像素）处滑向新位置。
@@ -531,8 +537,8 @@ impl App {
     fn slide_tab(&mut self, id: DocumentId, from: f32) {
         let from = from + self.tab_slide(id);
         self.tabs.slides.retain(|s| s.id != id);
-        if let Some(clock) = self.clock(TAB_SLIDE) {
-            self.tabs.slides.push(TabSlide { id, from, clock });
+        if let Some(spring) = self.spring(from, 0.0, crate::app::animation::SpringPreset::Snappy) {
+            self.tabs.slides.push(TabSlide { id, spring });
         }
     }
 }

@@ -9,6 +9,7 @@ use cpui_render::{Color, Frame, Rect};
 
 use inlay_config::ThemeChoice;
 
+use crate::app::{PICKER_FOOTER, PICKER_GROUP_ROW};
 use crate::app::{PICKER_PAD, PICKER_ROW, PLACES_FOOTER};
 use crate::icons;
 use crate::keymap::{self, Action, KeyCode, Mods, Os, Stroke};
@@ -117,6 +118,7 @@ impl Layout {
     /// - `shown`：侧栏露出的比例，0 为隐藏，1 为完全展开，动画中介于两者之间。
     /// - `search_rows`：查找条的行数，0 为关闭，1 为只有查找，2 为查找加替换。
     /// - `picker_rows`：快速打开面板的结果行数，0 为关闭。
+    /// - `picker_extra`：快速打开面板除结果行外额外的高度（底栏与分组标题）。
     /// - `gutter_width`：行号栏的宽度。
     /// - `status_height`：窗口底部留给状态栏的高度。
     #[allow(clippy::too_many_arguments)]
@@ -127,6 +129,7 @@ impl Layout {
         shown: f32,
         search_rows: usize,
         picker_rows: usize,
+        picker_extra: f32,
         gutter_width: f32,
         status_height: f32,
     ) -> Layout {
@@ -210,7 +213,7 @@ impl Layout {
         let picker = if picker_rows > 0 {
             // 面板在窗口中居中，不随侧栏、终端移动；左右合计至少留出 48 像素，窄窗口下随之收窄。
             let w = PICKER_WIDTH.min(window.w - 48.0).max(0.0);
-            let h = BAR_HEIGHT + picker_rows as f32 * PICKER_ROW + 2.0 * PICKER_PAD;
+            let h = BAR_HEIGHT + picker_rows as f32 * PICKER_ROW + 2.0 * PICKER_PAD + picker_extra;
             let x = (window.x + (window.w - w) / 2.0).round();
             Rect::new(x, editor.y + 8.0, w, h)
         } else {

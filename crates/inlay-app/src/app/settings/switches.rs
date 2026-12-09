@@ -253,10 +253,10 @@ impl App {
         // 由命令切换（如 ⌥Z 自动换行）时看不到开关，不必播放动画；开关在设置浮层和「首次设置」
         // 中可见。
         let visible = self.settings.open || self.setup_shown();
-        self.settings.switch_slide = self
-            .clock(super::animation::SWITCH_SLIDE)
-            .filter(|_| visible)
-            .map(|clock| (setting, clock));
+        self.settings.switch_slide = visible
+            .then(|| self.unit_spring(0.0, 1.0, super::animation::SpringPreset::Snappy))
+            .flatten()
+            .map(|spring| (setting, spring));
         if setting == Setting::WordWrap {
             self.word_wrap_changed();
         }

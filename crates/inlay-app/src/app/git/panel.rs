@@ -11,7 +11,7 @@ use inlay_editor::git::log::LogView;
 use inlay_editor::{Document, DocumentId, Editor};
 
 use crate::app::scroll::set_scroll_line;
-use crate::app::{App, Clock, Focus};
+use crate::app::{App, Focus};
 use crate::theme::{ISLAND_GAP, ISLAND_MARGIN};
 
 /// 面板标题行的高度（逻辑像素）：与终端面板的标题行相同，容纳 24 像素高的按钮。
@@ -63,8 +63,8 @@ pub(crate) struct GitPanel {
     pub(crate) height: Option<f32>,
     /// 是否最大化：铺满顶栏以下的部分，盖在侧栏和编辑区上面。
     pub(crate) full: bool,
-    /// 显示、隐藏的过渡：开始时露出的比例（0 到 1）和时钟；不在过渡中时为 `None`。
-    pub(crate) motion: Option<(f32, Clock)>,
+    /// 显示、隐藏的过渡：弹簧（0 到 1）；不在过渡中时为 `None`。
+    pub(crate) motion: Option<crate::app::animation::Spring>,
 }
 
 impl Default for GitPanel {
@@ -83,11 +83,11 @@ impl Default for GitPanel {
 }
 
 impl GitPanel {
-    /// 面板露出的比例：0 是隐藏，1 是完全显示，过渡中按时钟插值。
+    /// 面板露出的比例：0 是隐藏，1 是完全显示，过渡中按弹簧插值。
     pub(crate) fn share(&self) -> f32 {
         let target = f32::from(u8::from(self.open));
         self.motion
-            .map_or(target, |(from, clock)| clock.between(from, target))
+            .map_or(target, |spring| spring.value().clamp(0.0, 1.0))
     }
 
     /// 显示的日志文档。
@@ -275,9 +275,16 @@ impl App {
             return;
         }
         let from = self.git.panel.share();
+        let target = f32::from(u8::from(open));
         self.git.panel.open = open;
-        let clock = self.clock(crate::app::animation::SIDEBAR_ANIMATION);
-        self.git.panel.motion = clock.map(|clock| (from, clock));
+        self.git.panel.motion = self.animate_ready().then(|| match self.git.panel.motion {
+            Some(prev) => prev.retarget(target),
+            None => crate::app::animation::Spring::unit(
+                from,
+                target,
+                crate::app::animation::SpringPreset::Layout,
+            ),
+        });
         self.fold_history_for_panel(open);
     }
 

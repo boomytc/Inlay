@@ -32,10 +32,7 @@ pub(crate) mod vim;
 pub(crate) mod workspace;
 
 pub use animation::Clock;
-use animation::{
-    EXIT_FADE, FOLD_ANIMATION, PICKER_ANIMATION, POPUP_IN, POPUP_OUT, SIDEBAR_ANIMATION, TAB_SLIDE,
-    TREE_ANIMATION,
-};
+use animation::{EXIT_FADE, POPUP_IN, POPUP_OUT, TAB_SLIDE};
 pub(crate) use diff::{DIFF_TEXT_PAD, DiffParts, DiffTarget, HunkKind, diff_parts};
 pub use editor::PromptKind;
 pub use editor::conflict::{ConflictAction, OverwriteChoice};
@@ -97,15 +94,14 @@ pub(crate) use workspace::outline::{
 };
 pub use workspace::outline::{OutlineEmpty, OutlineKind, OutlineState, OutlineTarget};
 pub use workspace::picker::{
-    PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PLACES_FOOTER,
-    PlacesGhost,
+    PICKER_FOOTER, PICKER_GROUP_ROW, PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW,
+    PICKER_TEXT_X, PLACES_FOOTER, PlacesGhost,
 };
 pub use workspace::recent::RecentChange;
 pub(crate) use workspace::recent::{Parent, Recent, parents, recent_host};
 pub use workspace::session::StartAction;
 pub use workspace::tab_drag::{TabDrag, TabSlide};
 pub use workspace::tool_fold::ToolFold;
-use workspace::tree::SidebarMotion;
 pub(crate) use workspace::tree::tree_max_scroll;
 pub use workspace::tree::{NameInput, TreeMotion};
 pub use workspace::tree_drag::TreeDrag;
@@ -740,6 +736,14 @@ pub(crate) enum Drag {
         unit: diff::SelectUnit,
         origin: (usize, usize),
     },
+    /// 向右滑出或回弹关闭右上角提示条。
+    Notice {
+        id: u64,
+        start_x: f32,
+        last_x: f32,
+        last_at: Instant,
+        velocity_x: f32,
+    },
 }
 
 impl Drag {
@@ -1154,12 +1158,18 @@ impl App {
         if toc(hover) != toc(self.pointer.hover) {
             // 鼠标离开时收起已展开的列表。
             if self.preview.markdown.toc_shown {
-                self.preview.markdown.toc_close = self.clock(animation::TOC_FADE);
+                let close = self.clock(animation::TOC_FADE);
+                self.motion
+                    .animator
+                    .start_tween(animation::AnimKey::MarkdownTocClose, close);
             }
             self.preview.markdown.toc_rest = toc(hover).then(Instant::now);
             self.preview.markdown.toc_shown = false;
+            self.preview.markdown.toc_glow_on = toc(hover);
             let glow = self.clock(animation::TOC_GLOW);
-            self.preview.markdown.toc_glow = glow.map(|clock| (toc(hover), clock));
+            self.motion
+                .animator
+                .start_tween(animation::AnimKey::MarkdownTocGlow, glow);
         }
         if self.move_history_card(self.pointer.hover, hover) {
             self.pointer.hover = hover;
@@ -1170,16 +1180,37 @@ impl App {
             self.leave_tooltip();
         }
         self.pointer.hover = hover;
+        self.track_notice_hover();
         if let Hover::InlineBlame(line) = hover {
             self.request_inline_blame_message(line);
+        }
+        let now = Instant::now();
+        if self
+            .overlays
+            .tooltip
+            .warm_until
+            .is_some_and(|until| now >= until)
+        {
+            self.overlays.tooltip.warm_until = None;
         }
         let dismissed =
             self.overlays.tooltip.lsp_dismissed && matches!(hover, Hover::LspDiagnostic(_));
         let recent_row = matches!(hover, Hover::PickerRow(_)) && self.overlays.picker.folders;
-        self.overlays.tooltip.since =
-            ((hover.has_tooltip() || recent_row) && !dismissed).then(Instant::now);
+        let want_tip = (hover.has_tooltip() || recent_row) && !dismissed;
+        let warm = want_tip
+            && !matches!(hover, Hover::LspDiagnostic(_))
+            && self
+                .overlays
+                .tooltip
+                .warm_until
+                .is_some_and(|until| now < until);
+        self.overlays.tooltip.since = want_tip.then_some(now);
         self.overlays.tooltip.pointer_x = self.mouse().0;
-        self.overlays.tooltip.shown = false;
+        self.overlays.tooltip.warm_active = warm;
+        self.overlays.tooltip.shown = warm;
+        if warm {
+            self.overlays.tooltip.leaving = None;
+        }
         self.request_redraw();
     }
 
@@ -1193,6 +1224,9 @@ impl App {
         self.cancel_terminal_tab_drag();
         self.cancel_markdown_block_drag();
         self.end_lsp_tip_drag();
+        if let Drag::Notice { id, velocity_x, .. } = self.pointer.drag {
+            self.finish_notice_drag(id, velocity_x);
+        }
         self.pointer.drag = Drag::None;
         self.pointer.close_pressed = None;
         self.pointer.control_pressed = None;

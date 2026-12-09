@@ -18,14 +18,14 @@ pub(crate) struct PanelFold<R = Vec<BranchRow>> {
     pub count: usize,
     /// 是展开；`false` 是收起。
     pub expanding: bool,
-    /// 这一段动画的时钟。
-    pub(in crate::app) clock: crate::app::Clock,
+    /// 这一段动画的弹簧（0 到 1）。
+    pub(in crate::app) spring: crate::app::animation::Spring,
 }
 
 impl<R> PanelFold<R> {
     /// 已露出的比例：0 是完全收起，1 是完全展开。
     pub fn reveal(&self) -> f32 {
-        let eased = self.clock.progress();
+        let eased = self.spring.value();
         if self.expanding { eased } else { 1.0 - eased }
     }
 
@@ -167,8 +167,10 @@ impl App {
     /// 分支面板露出的比例：关着为 0，开着为 1，打开、关闭途中在两者之间。
     pub(crate) fn log_branches_shown(&self) -> f32 {
         let open = f32::from(u8::from(self.state.log_branches.unwrap_or(true)));
-        let motion = self.git.log.branches_motion;
-        motion.map_or(open, |(from, clock)| clock.between(from, open))
+        self.git
+            .log
+            .branches_motion
+            .map_or(open, |s| s.value().clamp(0.0, 1.0))
     }
 
     /// 显示或隐藏分支面板，面板从左边滑进、滑出，与侧栏开合的节奏相同；所有窗口共用，下次
@@ -177,8 +179,17 @@ impl App {
         let from = self.log_branches_shown();
         let shown = !self.state.log_branches.unwrap_or(true);
         self.update_state(move |state| state.log_branches = Some(shown));
-        let clock = self.clock(crate::app::animation::SIDEBAR_ANIMATION);
-        self.git.log.branches_motion = clock.map(|clock| (from, clock));
+        let target = f32::from(u8::from(shown));
+        self.git.log.branches_motion =
+            self.animate_ready()
+                .then(|| match self.git.log.branches_motion {
+                    Some(prev) => prev.retarget(target),
+                    None => crate::app::animation::Spring::unit(
+                        from,
+                        target,
+                        crate::app::animation::SpringPreset::Layout,
+                    ),
+                });
         if !shown && self.focus == Focus::LogBranchSearch {
             self.focus = self.log_focus();
         }
@@ -194,8 +205,10 @@ impl App {
     /// 提交详情栏露出的比例：收起时为 0，展开时为 1，开合动画途中在两者之间。
     pub(crate) fn log_details_shown(&self) -> f32 {
         let open = f32::from(u8::from(self.state.log_details.unwrap_or(true)));
-        let motion = self.git.log.details_motion;
-        motion.map_or(open, |(from, clock)| clock.between(from, open))
+        self.git
+            .log
+            .details_motion
+            .map_or(open, |s| s.value().clamp(0.0, 1.0))
     }
 
     /// 显示或隐藏提交详情栏，与分支面板采用相同的状态记忆和开合动画。
@@ -203,8 +216,17 @@ impl App {
         let from = self.log_details_shown();
         let shown = !self.state.log_details.unwrap_or(true);
         self.update_state(move |state| state.log_details = Some(shown));
-        let clock = self.clock(crate::app::animation::SIDEBAR_ANIMATION);
-        self.git.log.details_motion = clock.map(|clock| (from, clock));
+        let target = f32::from(u8::from(shown));
+        self.git.log.details_motion =
+            self.animate_ready()
+                .then(|| match self.git.log.details_motion {
+                    Some(prev) => prev.retarget(target),
+                    None => crate::app::animation::Spring::unit(
+                        from,
+                        target,
+                        crate::app::animation::SpringPreset::Layout,
+                    ),
+                });
         if !shown {
             self.git.log.file = None;
             self.git.log.text_sel = None;
@@ -285,14 +307,14 @@ impl App {
         let count = after.len().abs_diff(before.len());
         let rows = if expanding { after } else { before };
         self.git.log.branch_fold = (count > 0)
-            .then(|| self.clock(crate::app::animation::TREE_ANIMATION))
+            .then(|| self.unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout))
             .flatten()
-            .map(|clock| PanelFold {
+            .map(|spring| PanelFold {
                 rows,
                 parent,
                 count,
                 expanding,
-                clock,
+                spring,
             });
     }
 }

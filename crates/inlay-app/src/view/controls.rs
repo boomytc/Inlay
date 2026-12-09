@@ -71,3 +71,133 @@ pub(in crate::view) fn segment_track(
         frame.rect_clipped(slot.inset(0.5, 0.5), RADIUS_ROW - 0.5, raised, clip);
     }
 }
+
+/// 线性混合两个颜色（`t = 0.0` 为 `a`，`t = 1.0` 为 `b`）。
+fn lerp_color(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    Color {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
+/// 零堆分配 CPU 扫描微光文字：在 `row` 内以 `1.4s` 周期的余弦高光波从左向右扫过。
+///
+/// 关闭动画时直接以次要色绘制，不逐字符切片。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn shimmer_text(
+    frame: &mut Frame<'_>,
+    app: &App,
+    x: f32,
+    row: Rect,
+    text: &str,
+    size: f32,
+    clip: Rect,
+) -> f32 {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let p = &*app.palette;
+    if !app.will_animate() || text.is_empty() {
+        return label(frame, app, size, (x, row), text, p.text_dim, clip);
+    }
+
+    let elapsed = ORIGIN
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f32();
+    let cycle = (elapsed / 1.4).fract();
+    let count = text.chars().count().max(1) as f32;
+    let band = 4.5_f32;
+    let center = cycle * (count + 2.0 * band) - band;
+    let baseline = ui_baseline(app, row, size);
+
+    let mut cursor = x;
+    let mut dim_start: Option<usize> = None;
+    for (idx, (start, ch)) in text.char_indices().enumerate() {
+        let dist = ((idx as f32 - center).abs() / band).min(1.0);
+        if dist >= 1.0 {
+            if dim_start.is_none() {
+                dim_start = Some(start);
+            }
+            continue;
+        }
+        if let Some(run_start) = dim_start.take()
+            && start > run_start
+        {
+            cursor = frame.text(
+                Font::ui(size),
+                (cursor, baseline),
+                &text[run_start..start],
+                p.text_dim,
+                clip,
+            );
+        }
+        let shine = 0.5 + 0.5 * (dist * std::f32::consts::PI).cos();
+        let color = lerp_color(p.text_dim, p.text, shine);
+        let end = start + ch.len_utf8();
+        cursor = frame.text(
+            Font::ui(size),
+            (cursor, baseline),
+            &text[start..end],
+            color,
+            clip,
+        );
+    }
+    if let Some(run_start) = dim_start {
+        cursor = frame.text(
+            Font::ui(size),
+            (cursor, baseline),
+            &text[run_start..],
+            p.text_dim,
+            clip,
+        );
+    }
+    cursor
+}
+
+/// 测量单个 `<Kbd>` 快捷键胶囊的宽度（逻辑像素）。
+pub(in crate::view) fn measure_kbd(frame: &mut Frame<'_>, size: f32, key: &str) -> f32 {
+    frame.measure(Font::ui(size), key) + 10.0
+}
+
+/// 在 `x` 起、`row` 内垂直居中绘制一个轻量 `<Kbd>` 圆角胶囊（4px 圆角、`1px` 细边框与淡底色），
+/// 返回绘制结束后的右边缘横坐标。
+pub(in crate::view) fn draw_kbd(
+    app: &App,
+    frame: &mut Frame<'_>,
+    x: f32,
+    row: Rect,
+    key: &str,
+    clip: Rect,
+) -> f32 {
+    let p = &*app.palette;
+    let size = app.fonts.ui_small;
+    let w = measure_kbd(frame, size, key);
+    let h = 18.0_f32.min((row.h - 2.0).max(14.0));
+    let chip = Rect::new(x.round(), (row.y + (row.h - h) / 2.0).round(), w, h);
+    frame.rect_clipped(chip, 4.0, p.border, clip);
+    frame.rect_clipped(chip.inset(1.0, 1.0), 3.0, p.group_bg, clip);
+    caps_label(
+        frame,
+        app,
+        size,
+        (chip.x + 5.0, chip),
+        key,
+        p.text_muted,
+        clip,
+    );
+    chip.right()
+}
+
+/// 在 `row` 的右端垂直居中绘制快捷键的圆角键帽。
+pub(in crate::view) fn draw_keycap(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    key: &str,
+    clip: Rect,
+) {
+    let w = measure_kbd(frame, app.fonts.ui_small, key);
+    let _ = draw_kbd(app, frame, row.right() - w, row, key, clip);
+}

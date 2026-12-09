@@ -99,9 +99,9 @@ impl<'a> PlacesView<'a> {
 pub(in crate::view) fn draw_live(app: &App, frame: &mut Frame<'_>, rect: Rect) -> Option<Rect> {
     let view = PlacesView::live(app)?;
     let t = app
-        .overlays
-        .picker
-        .places_in
+        .motion
+        .animator
+        .tween(crate::app::animation::AnimKey::PickerPlacesIn)
         .map_or(1.0, |clock| clock.linear());
     let opacity = 1.0 - (1.0 - t).powi(2);
     let rect = slid(rect, app.places_above(), (1.0 - t).powi(3));

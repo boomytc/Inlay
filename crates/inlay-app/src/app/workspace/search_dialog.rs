@@ -744,6 +744,7 @@ impl App {
             actions: Rect::new(body.x, top, 0.0, 0.0),
             list: Rect::new(body.x, top + PICKER_PAD, split - body.x, rows * PICKER_ROW),
             footer: Rect::new(body.x, body.bottom(), 0.0, 0.0),
+            group_split: None,
         };
         let preview = Rect::new(
             split,
@@ -980,6 +981,7 @@ impl App {
             actions: lane(top, 0.0),
             list: lane(top + PICKER_PAD, (list_h - 2.0 * PICKER_PAD).max(0.0)),
             footer: lane(top + list_h, 0.0),
+            group_split: None,
         };
         let preview_head = lane(top + list_h, PREVIEW_HEAD);
         let preview = lane(

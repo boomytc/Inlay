@@ -109,3 +109,131 @@ fn unseen_warnings_and_errors_are_missed_until_reviewed() {
     notices.reviewed();
     assert_eq!(notices.missed(), None);
 }
+
+#[test]
+fn pinned_vs_stackable_partition_and_error_ack() {
+    let now = Instant::now();
+    let mut notices = Notices::default();
+    notices.post(
+        Posted {
+            kind: NoticeKind::Info,
+            ..posted("info-1", Some(5))
+        },
+        now,
+        None,
+        None,
+    );
+    notices.post(
+        Posted {
+            kind: NoticeKind::Error,
+            ..posted("err-1", Some(5))
+        },
+        now,
+        None,
+        None,
+    );
+    notices.post(
+        Posted {
+            key: Some(NoticeKey::Copy),
+            action: Some(NoticeAction::CancelCopy),
+            ..posted("copying", None)
+        },
+        now,
+        None,
+        None,
+    );
+
+    let (pinned, stackable) = notices.partition();
+    let pinned_texts: Vec<&str> = pinned.iter().map(|c| c.text.as_str()).collect();
+    let stack_texts: Vec<&str> = stackable.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(pinned_texts, ["copying", "err-1"]);
+    assert_eq!(stack_texts, ["info-1"]);
+
+    // 悬停查看后错误标记不再属于未查看置顶，只留进行中的提示置顶。
+    notices.mark_errors_seen();
+    let (pinned, stackable) = notices.partition();
+    assert_eq!(
+        pinned.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+        ["copying"]
+    );
+    assert_eq!(
+        stackable
+            .iter()
+            .map(|c| c.text.as_str())
+            .collect::<Vec<_>>(),
+        ["err-1", "info-1"]
+    );
+}
+
+#[test]
+fn same_key_post_marks_morph_and_preserves_id() {
+    let now = Instant::now();
+    let mut notices = Notices::default();
+    let (id, morphed) = notices.post_morphed(
+        Posted {
+            key: Some(NoticeKey::Connect),
+            kind: NoticeKind::Info,
+            action: Some(NoticeAction::CancelConnect),
+            ..posted("Connecting", None)
+        },
+        now,
+        None,
+        None,
+    );
+    assert!(!morphed);
+
+    let (id2, morphed2) = notices.post_morphed(
+        Posted {
+            key: Some(NoticeKey::Connect),
+            kind: NoticeKind::Done,
+            action: None,
+            ..posted("Connected", Some(5))
+        },
+        now,
+        None,
+        None,
+    );
+    assert_eq!(id2, id);
+    assert!(morphed2);
+    let card = notices.get(id).unwrap();
+    assert_eq!(card.prev_kind, Some(NoticeKind::Info));
+    assert_eq!(card.kind, NoticeKind::Done);
+}
+
+#[test]
+fn notice_hover_debounce_and_swipe_dismiss_respect_busy_protection() {
+    use crate::app::{App, Hover};
+    use inlay_config::Config;
+    use inlay_editor::Editor;
+
+    let mut app = App::for_test(Editor::default(), Config::default());
+    app.notify(NoticeKind::Info, "normal");
+    let normal_id = app.notices.top().unwrap().id;
+
+    // 悬停展开并清除防抖，离开进入 120ms 防抖。
+    app.set_hover(Hover::Notice(normal_id));
+    assert!(app.notices.expanded);
+    app.set_hover(Hover::None);
+    assert!(app.notices.expanded);
+    let collapse_at = app.notices.collapse_at.expect("离开提示应设置 120ms 防抖");
+    app.notice_tick(collapse_at - Duration::from_millis(10));
+    assert!(app.notices.expanded);
+    app.notice_tick(collapse_at + Duration::from_millis(1));
+    assert!(!app.notices.expanded);
+
+    // 非进行中提示右滑超过 72px 关闭；不足阈值回弹。
+    app.notices.drag_offset = Some((normal_id, 40.0));
+    app.finish_notice_drag(normal_id, 0.0);
+    assert!(app.notices.get(normal_id).is_some());
+
+    app.notices.drag_offset = Some((normal_id, 75.0));
+    app.finish_notice_drag(normal_id, 0.0);
+    assert!(app.notices.get(normal_id).is_none());
+
+    // 进行中提示即使右滑超过阈值或高速度也不关闭（受保护）。
+    app.pin_notice(NoticeKey::Copy, "Copying", NoticeAction::CancelCopy);
+    let busy_id = app.notices.top().unwrap().id;
+    app.notices.drag_offset = Some((busy_id, 120.0));
+    app.finish_notice_drag(busy_id, 900.0);
+    assert!(app.notices.get(busy_id).is_some());
+}

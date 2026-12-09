@@ -32,10 +32,10 @@ fn snapshot_start_page() {
 
         // 没有打开目录时手动展开侧栏：显示「未打开目录」，避免看起来像已打开了一个名为 `inlay` 的项目。
         app.toggle_sidebar();
-        app.panels.sidebar.motion = None;
+        app.stop_sidebar_motion();
         shoot(&mut app, &format!("start-sidebar-{tag}"));
         app.toggle_sidebar();
-        app.panels.sidebar.motion = None;
+        app.stop_sidebar_motion();
 
         // 有四个最近目录，鼠标停在第二个上。
         app.state.recent = vec![

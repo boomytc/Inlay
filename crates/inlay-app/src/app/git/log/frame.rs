@@ -10,7 +10,6 @@ pub(crate) struct LogFrame {
     panel_names: crate::app::TreeLabels<RowName>,
     branch_names: crate::app::TreeLabels<RowName>,
     shown: Option<String>,
-    fade: Option<crate::app::animation::Clock>,
     clipped: Option<usize>,
     long_files: Vec<usize>,
     long_branches: Vec<usize>,
@@ -39,7 +38,6 @@ impl LogState {
         swap(&mut self.panel_names, &mut other.panel_names);
         swap(&mut self.branch_names, &mut other.branch_names);
         swap(&mut self.shown, &mut other.shown);
-        swap(&mut self.fade, &mut other.fade);
         swap(&mut self.clipped, &mut other.clipped);
         swap(&mut self.long_files, &mut other.long_files);
         swap(&mut self.long_branches, &mut other.long_branches);

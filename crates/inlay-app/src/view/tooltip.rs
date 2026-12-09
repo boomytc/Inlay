@@ -12,12 +12,13 @@ use crate::app::{CommitTarget, HistoryTarget};
 /// 鼠标在按钮上停留满 `TOOLTIP_DELAY`（500 毫秒）才显示，避免鼠标扫过时闪现。提示位于按钮
 /// 下方并水平居中；下方放不下时（状态栏上的按钮）改在上方；概览标尺上的提示位于标尺左侧。
 pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
-    // 停留时间不足时不拼接提示文字，也不查找命中框。
-    let rested = app
-        .overlays
-        .tooltip
-        .since
-        .is_some_and(|since| since.elapsed() >= TOOLTIP_DELAY);
+    // 停留时间不足且未命中预热跳过延迟时不拼接提示文字，也不查找命中框。
+    let rested = app.overlays.tooltip.warm_active
+        || app
+            .overlays
+            .tooltip
+            .since
+            .is_some_and(|since| since.elapsed() >= TOOLTIP_DELAY);
     let mut language = None;
     if !matches!(app.pointer.hover, Hover::LspDiagnostic(_)) {
         app.lsp_note_pointer_card(None);

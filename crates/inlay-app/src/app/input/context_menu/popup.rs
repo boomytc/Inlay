@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
+use std::time::{Duration, Instant};
 
 use winit::event::{KeyEvent, MouseButton};
 use winit::keyboard::{Key, NamedKey};
@@ -91,6 +92,62 @@ pub(crate) struct PopupLevel {
     pub content: f32,
     /// 目录菜单：尚未读好的远端目录，以及是否已在后台读取；读好后换上各行。
     pub loading: Option<(PathBuf, bool)>,
+    /// 本级菜单第一次排版绘制时的入场微位移方向（`x`/`y` 偏移，逻辑像素）。
+    pub enter_dir: Option<(f32, f32)>,
+}
+
+/// 子菜单斜向移动的安全三角保护时间窗口。
+pub(crate) const SUBMENU_GRACE: Duration = Duration::from_millis(280);
+/// 安全三角在子菜单近边上下各扩展的容差（逻辑像素）。
+const TRIANGLE_TOLERANCE: f32 = 4.0;
+
+/// 鼠标从父菜单行斜向移向已打开的子菜单时的保护期状态。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SubmenuGrace {
+    /// 父级菜单层级。
+    pub parent_level: usize,
+    /// 离开父行前上一帧的鼠标位置，作为安全三角顶点。
+    pub origin: (f32, f32),
+    /// 保护期截止时刻；超期且仍停留在 `pending_row` 时切换。
+    pub deadline: Instant,
+    /// 保护期结束或离开三角后要切换到的目标行。
+    pub pending_row: Option<usize>,
+}
+
+/// 2D 叉积判定点 `p` 是否在三角形 `(a, b, c)` 内（含边界）。
+pub(crate) fn point_in_triangle(
+    p: (f32, f32),
+    a: (f32, f32),
+    b: (f32, f32),
+    c: (f32, f32),
+) -> bool {
+    let sign = |p1: (f32, f32), p2: (f32, f32), p3: (f32, f32)| {
+        (p1.0 - p3.0) * (p2.1 - p3.1) - (p2.0 - p3.0) * (p1.1 - p3.1)
+    };
+    let d1 = sign(p, a, b);
+    let d2 = sign(p, b, c);
+    let d3 = sign(p, c, a);
+    let has_neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let has_pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(has_neg && has_pos)
+}
+
+/// 返回由 `origin` 指向 `child_rect` 近侧上下顶点的边界端点；位置未对齐或未排版时返回 `None`。
+fn submenu_triangle(origin: (f32, f32), child_rect: Rect) -> Option<((f32, f32), (f32, f32))> {
+    if child_rect.w <= 0.0 || child_rect.h <= 0.0 {
+        return None;
+    }
+    let edge_x = if child_rect.x >= origin.0 {
+        child_rect.x
+    } else if child_rect.right() <= origin.0 {
+        child_rect.right()
+    } else {
+        return None;
+    };
+    Some((
+        (edge_x, child_rect.y - TRIANGLE_TOLERANCE),
+        (edge_x, child_rect.bottom() + TRIANGLE_TOLERANCE),
+    ))
 }
 
 /// 窗口内绘制的菜单。
@@ -120,6 +177,10 @@ pub(crate) struct PopupMenu {
     pub query: String,
     /// 开始筛选前第一级的全部行；没有筛选时为 `None`。
     all: Option<Vec<PopupRow>>,
+    /// 子菜单斜向移动的安全三角保护期。
+    pub(crate) grace: Option<SubmenuGrace>,
+    /// 上一次鼠标位置（用于构造安全三角顶点）。
+    pub(crate) last_mouse: Option<(f32, f32)>,
 }
 
 impl PopupMenu {
@@ -140,6 +201,8 @@ impl PopupMenu {
             current: None,
             query: String::new(),
             all: None,
+            grace: None,
+            last_mouse: None,
         }
     }
 
@@ -480,6 +543,7 @@ impl App {
         if self.popup().is_some() {
             self.overlays.context_menu = None;
             self.overlays.menu_button = None;
+            self.motion.animator.stop_popup_enters(0);
             self.refresh_pointer_hover();
             self.update_cursor_icon();
             self.request_redraw();
@@ -495,6 +559,7 @@ impl App {
             .context_menu
             .as_ref()
             .and_then(|menu| MenuEntry::command_at(&menu.entries, tag));
+        self.motion.animator.stop_popup_enters(0);
         match command {
             Some(command) => self.run_menu_command(command),
             None => {
@@ -508,22 +573,117 @@ impl App {
         self.request_redraw();
     }
 
+    /// 为第 `level` 级自绘菜单启动入场弹簧与透明度渐变；关闭动画或无窗口时跳过。
+    pub(crate) fn start_popup_enter(&mut self, level: usize) {
+        if !self.animate_ready() {
+            return;
+        }
+        use crate::app::animation::{AnimKey, POPUP_OUT, Spring, SpringPreset};
+        self.motion.animator.set_spring(
+            AnimKey::PopupEnter(level),
+            Spring::unit(0.0, 1.0, SpringPreset::Layout),
+        );
+        let fade = self.clock(POPUP_OUT);
+        self.motion
+            .animator
+            .start_tween(AnimKey::PopupEnter(level), fade);
+    }
+
+    /// 到期切换延迟中的子菜单悬停：鼠标在安全三角内停顿满 [`SUBMENU_GRACE`] 后切换到目标行。
+    pub(in crate::app) fn popup_grace_tick(&mut self, now: Instant) -> Option<Instant> {
+        let grace = self.popup()?.grace?;
+        if now < grace.deadline {
+            return Some(grace.deadline);
+        }
+        let popup = self.popup_mut()?;
+        popup.grace = None;
+        if grace.parent_level < popup.levels.len() {
+            popup.hover(grace.parent_level, grace.pending_row);
+            let len = popup.levels.len();
+            self.motion.animator.stop_popup_enters(len);
+            self.load_folder_levels();
+            self.request_redraw();
+        }
+        None
+    }
+
     /// 鼠标移到 `(x, y)`；窗口内的菜单打开时返回 `true`，此时只有菜单响应悬停。
     pub(in crate::app) fn popup_mouse_move(&mut self, x: f32, y: f32) -> bool {
+        let now = Instant::now();
         let Some(popup) = self.popup_mut() else {
             return false;
         };
+        let prev_mouse = popup.last_mouse;
+        popup.last_mouse = Some((x, y));
+        let mut stop_from = None;
         if let Some((level, row)) = popup.hit(x, y) {
-            let same = popup.levels.len() > level + 1
-                && popup.levels[level + 1].parent == row
-                && row.is_some();
-            // 停在已经展开的子菜单的那一行上：子菜单不动。
-            if !same {
+            let has_child = level + 1 < popup.levels.len();
+            let same = has_child && popup.levels[level + 1].parent == row && row.is_some();
+            if same {
+                popup.grace = None;
+            } else if has_child {
+                let child_rect = popup.levels[level + 1].rect;
+                let keep = if let Some(mut grace) = popup
+                    .grace
+                    .filter(|g| g.parent_level == level && now < g.deadline)
+                {
+                    let in_tri = submenu_triangle(grace.origin, child_rect)
+                        .is_some_and(|(a, b)| point_in_triangle((x, y), grace.origin, a, b));
+                    if in_tri {
+                        grace.pending_row = row;
+                        popup.grace = Some(grace);
+                        true
+                    } else {
+                        false
+                    }
+                } else if let Some(prev_mouse) = prev_mouse {
+                    let moving_toward = (child_rect.x >= prev_mouse.0 && x > prev_mouse.0)
+                        || (child_rect.right() <= prev_mouse.0 && x < prev_mouse.0);
+                    let in_tri = moving_toward
+                        && submenu_triangle(prev_mouse, child_rect)
+                            .is_some_and(|(a, b)| point_in_triangle((x, y), prev_mouse, a, b));
+                    if in_tri {
+                        popup.grace = Some(SubmenuGrace {
+                            parent_level: level,
+                            origin: prev_mouse,
+                            deadline: now + SUBMENU_GRACE,
+                            pending_row: row,
+                        });
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if !keep {
+                    popup.grace = None;
+                    popup.hover(level, row);
+                    stop_from = Some(popup.levels.len());
+                }
+            } else {
+                popup.grace = None;
                 popup.hover(level, row);
+                stop_from = Some(popup.levels.len());
             }
-        } else if let Some(last) = popup.levels.last_mut() {
-            // 移出菜单：最深一级的停留取消，已经展开的子菜单留着。
-            last.hover = None;
+        } else {
+            let keep = popup.grace.is_some_and(|grace| {
+                now < grace.deadline
+                    && popup
+                        .levels
+                        .get(grace.parent_level + 1)
+                        .and_then(|c| submenu_triangle(grace.origin, c.rect))
+                        .is_some_and(|(a, b)| point_in_triangle((x, y), grace.origin, a, b))
+            });
+            if !keep {
+                popup.grace = None;
+                if let Some(last) = popup.levels.last_mut() {
+                    last.hover = None;
+                }
+            }
+        }
+        if let Some(from) = stop_from {
+            self.motion.animator.stop_popup_enters(from);
         }
         self.load_folder_levels();
         self.request_redraw();
@@ -659,6 +819,8 @@ impl App {
             },
             Key::Named(NamedKey::ArrowLeft | NamedKey::Escape) if level > 0 => {
                 popup.levels.pop();
+                let len = popup.levels.len();
+                self.motion.animator.stop_popup_enters(len);
                 Outcome::Redraw
             }
             Key::Named(NamedKey::Escape) => Outcome::Dismiss,
@@ -681,4 +843,119 @@ enum Outcome {
     Open(PathBuf),
     /// 关掉菜单。
     Dismiss,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::input::context_menu::{ContextMenu, MenuEntry, MenuTarget};
+    use inlay_config::Config;
+    use inlay_editor::Editor;
+
+    fn sample_popup_app() -> App {
+        let mut app = App::for_test(Editor::default(), Config::default());
+        let child_rows = vec![
+            PopupRow::Item {
+                label: MenuLabel::plain("Child A"),
+                icon: None,
+                key: String::new(),
+                enabled: true,
+                checked: false,
+                checkable: false,
+                tag: 10,
+            },
+            PopupRow::Item {
+                label: MenuLabel::plain("Child B"),
+                icon: None,
+                key: String::new(),
+                enabled: true,
+                checked: false,
+                checkable: false,
+                tag: 11,
+            },
+        ];
+        let root_rows = vec![
+            PopupRow::Item {
+                label: MenuLabel::plain("Top"),
+                icon: None,
+                key: String::new(),
+                enabled: true,
+                checked: false,
+                checkable: false,
+                tag: 1,
+            },
+            PopupRow::Submenu {
+                label: MenuLabel::plain("More"),
+                icon: None,
+                checked: false,
+                rows: child_rows.clone(),
+            },
+            PopupRow::Item {
+                label: MenuLabel::plain("Bottom"),
+                icon: None,
+                key: String::new(),
+                enabled: true,
+                checked: false,
+                checkable: false,
+                tag: 2,
+            },
+        ];
+        let mut popup = PopupMenu::new(root_rows, (20.0, 20.0), false);
+        popup.levels[0].rect = Rect::new(20.0, 20.0, 160.0, 82.0);
+        popup.levels[0].row_rects = vec![
+            Rect::new(20.0, 25.0, 160.0, 24.0),
+            Rect::new(20.0, 49.0, 160.0, 24.0),
+            Rect::new(20.0, 73.0, 160.0, 24.0),
+        ];
+        popup.hover(0, Some(1));
+        popup.levels[1].rect = Rect::new(178.0, 44.0, 160.0, 58.0);
+        popup.levels[1].row_rects = vec![
+            Rect::new(178.0, 49.0, 160.0, 24.0),
+            Rect::new(178.0, 73.0, 160.0, 24.0),
+        ];
+        popup.last_mouse = Some((120.0, 61.0));
+        app.overlays.context_menu = Some(ContextMenu {
+            target: MenuTarget::Folder,
+            entries: Vec::<MenuEntry>::new(),
+            branches: Vec::new(),
+            stashes: Vec::new(),
+            recent: Vec::new(),
+            popup: Some(popup),
+        });
+        app
+    }
+
+    #[test]
+    fn point_in_triangle_handles_diagonal_submenu_path() {
+        let a = (100.0, 60.0);
+        let b = (180.0, 40.0);
+        let c = (180.0, 120.0);
+        assert!(point_in_triangle((145.0, 82.0), a, b, c));
+        assert!(!point_in_triangle((95.0, 85.0), a, b, c));
+        assert!(!point_in_triangle((145.0, 140.0), a, b, c));
+    }
+
+    #[test]
+    fn submenu_grace_keeps_submenu_open_on_diagonal_move_and_switches_after_timeout() {
+        let mut app = sample_popup_app();
+        // 从第 1 行 (120, 61) 斜向右下经过第 2 行 (160, 82) 移向右侧子菜单。
+        assert!(app.popup_mouse_move(160.0, 82.0));
+        let popup = app.popup().unwrap();
+        assert_eq!(popup.levels.len(), 2);
+        let grace = popup.grace.expect("斜向移向子菜单应进入安全三角保护期");
+        assert_eq!(grace.pending_row, Some(2));
+
+        // 未到 280ms 截止时间时仍保持子菜单展开。
+        let before_deadline = grace.deadline - Duration::from_millis(50);
+        assert_eq!(app.popup_grace_tick(before_deadline), Some(grace.deadline));
+        assert_eq!(app.popup().unwrap().levels.len(), 2);
+
+        // 超过 280ms 截止时间后自动切换到待切换行并收起子菜单。
+        let after_deadline = grace.deadline + Duration::from_millis(1);
+        assert_eq!(app.popup_grace_tick(after_deadline), None);
+        let popup = app.popup().unwrap();
+        assert_eq!(popup.levels.len(), 1);
+        assert_eq!(popup.levels[0].hover, Some(2));
+        assert!(popup.grace.is_none());
+    }
 }

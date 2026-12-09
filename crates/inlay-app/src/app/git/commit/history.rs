@@ -130,9 +130,8 @@ pub(crate) struct History {
     drawn: u64,
     /// 各提交的详情卡片的读取状态，按提交号。
     cards: HashMap<String, CardState>,
-    /// 详情卡片换到另一个提交时从原来的行滑过去：开始时相对新位置的纵向偏移（逻辑像素）和
-    /// 时钟；不在滑动中时为 `None`。
-    pub(crate) card_slide: Option<(f32, crate::app::animation::Clock)>,
+    /// 详情卡片换到另一个提交时从原来的行滑过去：相对新位置的纵向偏移弹簧；不在滑动中时为 `None`。
+    pub(crate) card_slide: Option<crate::app::animation::Spring>,
 }
 
 impl Default for History {
@@ -219,10 +218,21 @@ impl App {
         if !self.overlays.tooltip.shown {
             return false;
         }
-        // 各行等高、连续排列，原来那一行与新的一行相距的行数即卡片要移动的距离。
         let offset = (from as f32 - to as f32) * COMMIT_ROW;
-        let slide = self.clock(crate::app::animation::HISTORY_CARD_SLIDE);
-        self.git.commit.history.card_slide = slide.map(|clock| (offset, clock));
+        let current = self
+            .git
+            .commit
+            .history
+            .card_slide
+            .map_or(offset, |s| s.value() + offset);
+        self.git.commit.history.card_slide = self.animate_ready().then(|| {
+            crate::app::animation::Spring::new(
+                current,
+                0.0,
+                0.0,
+                crate::app::animation::SpringPreset::Snappy,
+            )
+        });
         true
     }
 
@@ -231,8 +241,9 @@ impl App {
     pub(crate) fn track_history(&mut self) {
         self.load_history();
         self.track_history_card();
-        let (settled, clock) = (self.history_settled_height(), self.section_clock());
-        self.git.commit.history.drawer.track(settled, clock);
+        let settled = self.history_settled_height();
+        let animate = self.section_animate();
+        self.git.commit.history.drawer.track(settled, animate);
         let scroll = self.git.commit.history.scroll;
         self.set_pane_scroll(ScrollTarget::CommitHistory, scroll);
     }
@@ -501,9 +512,18 @@ impl App {
     /// 收起或展开提交历史一组。
     fn toggle_history(&mut self) {
         let from = self.history_section_height();
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
-        self.git.commit.history.drawer.toggle(from, clock);
-        self.git.commit.history.drawer.settled = self.history_settled_height();
+        let animate = self.animate_ready();
+        let settled = {
+            self.git.commit.history.drawer.open = !self.git.commit.history.drawer.open;
+            let settled = self.history_settled_height();
+            self.git.commit.history.drawer.open = !self.git.commit.history.drawer.open;
+            settled
+        };
+        self.git
+            .commit
+            .history
+            .drawer
+            .toggle(from, settled, animate);
         self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
     }
 

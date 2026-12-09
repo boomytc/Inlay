@@ -13,7 +13,10 @@ fn canonical(path: &Path) -> PathBuf {
 
 /// 返回列出 `rows` 行时面板卡片的高度（逻辑像素）。
 fn card_height(rows: usize) -> f32 {
-    crate::theme::BAR_HEIGHT + rows as f32 * PICKER_ROW + 2.0 * crate::app::PICKER_PAD
+    crate::theme::BAR_HEIGHT
+        + rows as f32 * PICKER_ROW
+        + 2.0 * crate::app::PICKER_PAD
+        + crate::app::PICKER_FOOTER
 }
 
 #[test]

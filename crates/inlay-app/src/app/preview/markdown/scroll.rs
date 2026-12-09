@@ -153,11 +153,11 @@ impl App {
         if target == TocTarget::Pin {
             self.update_state(move |state| state.markdown_toc_pinned = !state.markdown_toc_pinned);
             let pinned = self.state.markdown_toc_pinned;
-            let clock = self.clock(crate::app::animation::TOC_PIN);
-            self.preview.markdown.toc_pin = clock.map(|clock| (pinned, clock));
+            let spring = self.unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout);
+            self.preview.markdown.toc_pin = spring.map(|spring| (pinned, spring));
             // 钉住状态变化使正文左边缘移动时，从当前位置过渡到新位置。
             let left = self.preview.markdown.layout.as_ref().map(|laid| laid.left);
-            self.preview.markdown.toc_slide = left.filter(|_| clock.is_some());
+            self.preview.markdown.toc_slide = left.filter(|_| spring.is_some());
             self.request_redraw();
             return;
         }
@@ -179,7 +179,10 @@ impl App {
         self.glide_pane_to(ScrollTarget::Markdown, top);
         self.preview.markdown.toc_picked = Some((i, self.preview.markdown.scroll()));
         let clock = self.clock(crate::app::animation::TOC_FLASH);
-        self.preview.markdown.toc_flash = clock.map(|clock| (i, clock));
+        self.preview.markdown.toc_flash = clock.is_some().then_some(i);
+        self.motion
+            .animator
+            .start_tween(crate::app::animation::AnimKey::MarkdownTocFlash, clock);
     }
 
     /// 跳转到预览中的锚点 `anchor`（标题、脚注、脚注引用）；找不到时提示。
@@ -211,7 +214,10 @@ impl App {
             top - self.preview.markdown.area.h / 3.0,
         );
         let clock = self.clock(crate::app::animation::TOC_FLASH);
-        self.preview.markdown.anchor_flash = clock.map(|clock| ((top, height), clock));
+        self.preview.markdown.anchor_flash = clock.is_some().then_some((top, height));
+        self.motion
+            .animator
+            .start_tween(crate::app::animation::AnimKey::MarkdownAnchorFlash, clock);
     }
 
     /// 将预览滚动到 `y`，分栏时源代码随之滚动到对应位置。

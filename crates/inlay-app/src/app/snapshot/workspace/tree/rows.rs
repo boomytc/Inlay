@@ -85,7 +85,11 @@ fn clicks_during_a_folder_animation_land_on_the_row_you_see() {
         count: 2,
         expanding: false,
         removed,
-        clock: Clock::new(TREE_ANIMATION),
+        spring: crate::app::animation::Spring::unit(
+            0.0,
+            1.0,
+            crate::app::animation::SpringPreset::Layout,
+        ),
     });
     let slot_y = |v: usize| app.layout.tree.y + v as f32 * TREE_ROW + TREE_ROW / 2.0;
     assert_eq!(app.tree_row_at(slot_y(src + 3)), Some(src + 1));

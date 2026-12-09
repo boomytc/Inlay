@@ -101,8 +101,8 @@ fn draw_header(
     let cy = band.y + band.h / 2.0;
     // 箭头随展开的进度从朝右转到朝下。
     let open = f32::from(u8::from(app.panels.outline.open));
-    let share = app.panels.outline.motion.map_or(open, |(_, clock)| {
-        let progress = clock.progress();
+    let share = app.panels.outline.motion.map_or(open, |(_, spring)| {
+        let progress = spring.value();
         if app.panels.outline.open {
             progress
         } else {

@@ -324,8 +324,11 @@ fn the_about_icon_reveals_paper_then_the_three_strokes() {
             (0.68, 0.75),
         ];
         let mut frame = |name, build| {
-            app.motion.about_logo =
-                Some((Clock::stopped(LOGO_BUILD, LOGO_BUILD.mul_f32(build)), 0.0));
+            app.motion.about_logo_delay = 0.0;
+            app.motion.animator.start_tween(
+                crate::app::animation::AnimKey::AboutLogo,
+                Some(Clock::stopped(LOGO_BUILD, LOGO_BUILD.mul_f32(build))),
+            );
             shoot_if_asked(&mut app, &format!("about-logo-{tag}-{name}"));
             points.map(|(x, y)| {
                 (pixel(&app, (logo.x + logo.w * x, logo.y + logo.h * y)) >> 16) & 0xff
@@ -490,10 +493,14 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
     // 两页之间切换途中只有淡入的一页响应点击。
     let total = crate::app::setup::OUTRO;
     let clock = crate::app::animation::Clock::stopped(total, total.mul_f32(0.2));
-    app.motion.setup_page = Some(clock);
+    app.motion
+        .animator
+        .start_tween(crate::app::animation::AnimKey::SetupPage, Some(clock));
     paint(&mut app);
     assert!(has(&app, StartAction::SetupNext) && !has(&app, StartAction::SetupBack));
-    app.motion.setup_page = None;
+    app.motion
+        .animator
+        .stop_tween(crate::app::animation::AnimKey::SetupPage);
     pick(&mut app, StartAction::SetupNext);
     assert_eq!(app.setup.choice, 1);
     pick(&mut app, StartAction::FinishSetup);
@@ -511,11 +518,16 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
     use winit::keyboard::{Key, NamedKey};
     let (enter, total) = (Key::Named(NamedKey::Enter), crate::app::setup::INTRO);
     app.state.setup_pending = true;
-    app.motion.setup_intro = Some(Clock::stopped(total, total.mul_f32(0.3)));
+    app.motion.animator.start_tween(
+        crate::app::animation::AnimKey::SetupIntro,
+        Some(Clock::stopped(total, total.mul_f32(0.3))),
+    );
     paint(&mut app);
     assert!(app.hits.start.is_empty());
     assert!(!app.setup_key(&enter) && app.state.setup_pending);
-    app.motion.setup_intro = None;
+    app.motion
+        .animator
+        .stop_tween(crate::app::animation::AnimKey::SetupIntro);
     app.setup.shown = false;
     paint(&mut app);
     assert!(has(&app, StartAction::SetupNext));

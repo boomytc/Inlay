@@ -130,10 +130,8 @@ impl App {
                 split_share: None,
             },
             motion: crate::app::animation::Motions {
-                setup_intro: None,
-                setup_outro: None,
-                setup_page: None,
-                about_logo: None,
+                animator: Default::default(),
+                about_logo_delay: 0.0,
                 tool_fold: ToolFold::default(),
                 bar_card: Default::default(),
                 dialog_card: Default::default(),

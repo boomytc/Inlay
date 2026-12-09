@@ -104,19 +104,19 @@ pub struct SettingsState {
     pub keys_recorded: bool,
     /// 「快捷键」页中正在修改的一行。
     pub(crate) key_edit: Option<shortcuts::KeyEdit>,
-    /// 「快捷键」页中一行展开、收起的过渡：同时收起的另一行和时钟；展开的是 `key_edit` 的一行。
-    pub key_slide: Option<(Option<keymap::Action>, super::animation::Clock)>,
+    /// 「快捷键」页中一行展开、收起的过渡：同时收起的另一行和弹簧；展开的是 `key_edit` 的一行。
+    pub key_slide: Option<(Option<keymap::Action>, super::animation::Spring)>,
     /// 「导入…」菜单列出的来源，打开菜单时查找。
     pub(crate) import_sources: Vec<crate::keymap::import::Source>,
     /// 浮层正在出现（`true`）或消失（`false`）的动画：出现时遮罩淡入，卡片整张淡入、从 95%
     /// 放大到原大；消失时整张淡出、略微缩小。
     ///
     /// 消失期间 `open` 已经是 `false`，键盘和鼠标已经交回主界面，此时仍需绘制最后一帧。
-    pub motion: Option<(bool, super::animation::Clock)>,
+    pub motion: Option<super::animation::CardMotion>,
     /// 「模式」换了以后，凸起的那一段从原来那一段（`ThemeChoice`）滑过去。
-    pub mode_slide: Option<(ThemeChoice, super::animation::Clock)>,
+    pub mode_slide: Option<(ThemeChoice, super::animation::Spring)>,
     /// 刚切换的开关（`Setting`）：圆钮滑到另一侧，底色渐变到新状态的颜色。
-    pub switch_slide: Option<(Setting, super::animation::Clock)>,
+    pub switch_slide: Option<(Setting, super::animation::Spring)>,
     /// 出现、消失动画用的快照，动画开头画一次存下来，动画结束就释放。
     pub cache: Option<DialogCache>,
     /// 设置页滚动或拖动期间保存的窗口画面（含遮罩），用于代替逐帧重绘浮层下方的界面。
@@ -218,7 +218,7 @@ impl App {
         self.settings.open = true;
         self.settings.motion = self
             .clock(super::animation::DIALOG_IN)
-            .map(|clock| (true, clock));
+            .map(|clock| super::animation::CardMotion::new(true, clock));
         self.settings.cache = None;
         self.settings.nav_scroll = 0.0;
         self.settings.scroll = 0.0;
@@ -230,6 +230,9 @@ impl App {
         self.settings.keyboard = false;
         self.settings.hover = None;
         self.settings.listed = Listed::default();
+        self.motion
+            .animator
+            .remove_layout(super::animation::LayoutKey::SettingsNavPill);
         self.refresh_vim_key_rows();
         self.refresh_ai_header_rows();
         // 每次打开设置重新检查项目中的文件和工具的安装情况，新增的配置、新安装的工具随之列出。
@@ -273,6 +276,9 @@ impl App {
         self.settings.theme_sources.clear();
         self.settings.theme_read = None;
         self.settings.listed.theme_import = None;
+        self.motion
+            .animator
+            .remove_layout(super::animation::LayoutKey::SettingsNavPill);
         if matches!(
             self.settings.selected,
             Setting::ThemePreview
@@ -284,7 +290,7 @@ impl App {
         }
         self.settings.motion = self
             .clock(super::animation::DIALOG_OUT)
-            .map(|clock| (false, clock));
+            .map(|clock| super::animation::CardMotion::new(false, clock));
         self.settings.cache = None;
         self.settings.scroll_base = None;
         self.settings.scrolled_at = None;
@@ -519,7 +525,7 @@ impl App {
     pub(crate) fn keys_layout(&self) -> KeysLayout {
         let open = self.settings.key_edit.as_ref().map(|edit| edit.action);
         let (closing, t) = match self.settings.key_slide {
-            Some((closing, clock)) => (closing, clock.progress()),
+            Some((closing, spring)) => (closing, spring.value()),
             None => (None, 1.0),
         };
         self.keys_layout_with(KeyRows { open, closing, t })

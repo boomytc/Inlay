@@ -25,3 +25,29 @@ fn commands_match_chinese_and_english_names() {
     assert!(titles("区分大小写").is_empty());
     assert!(titles("快捷键").contains(&"快捷键"));
 }
+
+#[test]
+fn word_boundary_and_multi_token_fuzzy_scoring_aligns_highlights() {
+    let camel_hit = rate(&needle("fb"), "fooBar").unwrap();
+    let mid_word = rate(&needle("fb"), "xfoobaz").unwrap();
+    assert!(camel_hit < mid_word);
+    assert_eq!(matched(&needle("fb"), "fooBar"), vec![0, 3]);
+    assert_eq!(matched(&needle("foBa"), "fooBar"), vec![0, 1, 3, 4]);
+
+    // 路径分隔符词边界连续命中应优于词中连续命中。
+    let path_hit = rate(&needle("ani"), "src/app/animation.rs").unwrap();
+    let inside_hit = rate(&needle("ani"), "src/app/panin/mod.rs").unwrap();
+    assert!(path_hit < inside_hit);
+
+    // 多词 AND 查询及合并高亮下标顺序准确。
+    assert!(rate_query("doc fmt", "Format Document").is_some());
+    assert!(rate_query("doc nope", "Format Document").is_none());
+    assert_eq!(
+        matched_query("doc fmt", "Format Document"),
+        vec![0, 3, 5, 7, 8, 9]
+    );
+
+    // 存在可连续结尾时，局部连续优于跨越分隔段。
+    assert_eq!(matched(&needle("ab"), "a___ab"), vec![4, 5]);
+    assert_eq!(matched(&needle("xab"), "xa_____ab"), vec![0, 7, 8]);
+}

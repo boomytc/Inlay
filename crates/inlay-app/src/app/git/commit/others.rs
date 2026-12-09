@@ -320,17 +320,16 @@ impl App {
         self.git.commit.motion = None;
         let parent = rows.iter().position(|r| *r == OtherRow::QuietGroup);
         self.git.commit.fold_motion = match parent {
-            Some(parent) if count > 0 => {
-                self.clock(crate::app::animation::TREE_ANIMATION)
-                    .map(|clock| FoldMotion {
-                        rows,
-                        parent,
-                        count,
-                        height: count as f32 * COMMIT_ROW,
-                        expanding,
-                        clock,
-                    })
-            }
+            Some(parent) if count > 0 => self
+                .unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout)
+                .map(|spring| FoldMotion {
+                    rows,
+                    parent,
+                    count,
+                    height: count as f32 * COMMIT_ROW,
+                    expanding,
+                    spring,
+                }),
             _ => None,
         };
         self.request_redraw();
@@ -502,17 +501,16 @@ impl App {
         let height = (if current { block } else { count }) as f32 * COMMIT_ROW;
         self.git.commit.motion = None;
         self.git.commit.fold_motion = match rows.iter().position(|r| *r == header) {
-            Some(parent) if height > 0.0 => {
-                self.clock(crate::app::animation::TREE_ANIMATION)
-                    .map(|clock| FoldMotion {
-                        rows,
-                        parent,
-                        count,
-                        height,
-                        expanding,
-                        clock,
-                    })
-            }
+            Some(parent) if height > 0.0 => self
+                .unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout)
+                .map(|spring| FoldMotion {
+                    rows,
+                    parent,
+                    count,
+                    height,
+                    expanding,
+                    spring,
+                }),
             _ => None,
         };
         // 收起后滚动量可能超出内容：动画结束后由绘制时收回，动画期间不跳。

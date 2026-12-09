@@ -70,8 +70,8 @@ pub(crate) struct CaretMotion {
     /// 动画起点和当前目标（逻辑像素）。
     from: Rect,
     to: Rect,
-    /// 动画时钟。
-    clock: Clock,
+    /// 归一化 `[0.0, 1.0]` 弹簧进度。
+    spring: Spring,
     /// 上一次移动开始后的一段完整时长：其间开始的移动算作接连的移动。
     run: Option<Clock>,
     /// 接连移动时缩短的时长比例；隔了一段完整时长后再移动时恢复为 1。
@@ -87,7 +87,7 @@ impl CaretMotion {
             key: target.key,
             from: target.rect,
             to: target.rect,
-            clock: Clock::new(CARET_MOVE),
+            spring: Spring::unit(1.0, 1.0, SpringPreset::Layout),
             run: None,
             urgency: 1.0,
             moving: false,
@@ -96,7 +96,7 @@ impl CaretMotion {
 
     /// 是否正在移动。
     pub(super) fn moving(&self) -> bool {
-        self.moving && !self.clock.done()
+        self.moving && !self.spring.done()
     }
 
     /// 按本帧的光标目标推进，返回本帧要绘制的矩形。
@@ -108,12 +108,12 @@ impl CaretMotion {
         self.settle();
         if self.key == target.key {
             if same_spot(self.to, target.rect) {
-                return self.painted(style);
+                return self.painted();
             }
             if self.moving && target.follow_scroll {
                 // 跳转的平滑滚动带着目标走：保持进度跟过去，不重新计时。
                 self.to = target.rect;
-                return self.painted(style);
+                return self.painted();
             }
             // 光标没动，或只是滚轮滚动、换行、布局变化：直接画在新位置。
             *self = CaretMotion::at(target);
@@ -128,7 +128,7 @@ impl CaretMotion {
         // 光标移动到了新的位置：从当前画面上的位置继续滑过去。即使视口同时滚动（跳到视野之外
         // 的行），也从原来的位置滑向新位置。上一次移动开始后一段完整时长之内的移动一次比
         // 一次短，按住按键时不会一直追不上输入，也不会走完一次就回到完整时长。
-        let from = self.painted(style);
+        let from = self.painted();
         let urgency = match self.run.filter(|run| !run.done()) {
             Some(_) => (self.urgency * URGENCY_DECAY).max(MIN_URGENCY),
             None => 1.0,
@@ -144,14 +144,18 @@ impl CaretMotion {
             return target.rect;
         }
         self.from = from;
-        self.clock = Clock::new(CARET_MOVE.mul_f32(urgency));
+        let preset = match style {
+            SmoothCaret::Snappy => SpringPreset::Snappy,
+            SmoothCaret::Gliding | SmoothCaret::Off => SpringPreset::Layout,
+        };
+        self.spring = Spring::with_speed(0.0, 1.0, 0.0, preset, 1.0 / urgency, true);
         self.moving = true;
         from
     }
 
     /// 返回当前画面上的光标矩形。
-    fn painted(&self, style: SmoothCaret) -> Rect {
-        let t = ease(style, self.clock.linear());
+    fn painted(&self) -> Rect {
+        let t = self.spring.value();
         Rect::new(
             self.from.x + (self.to.x - self.from.x) * t,
             self.from.y + (self.to.y - self.from.y) * t,
@@ -162,29 +166,11 @@ impl CaretMotion {
 
     /// 动画已经结束时把光标停在目标处。
     pub(super) fn settle(&mut self) {
-        if self.clock.done() {
+        if self.spring.done() {
             self.moving = false;
             self.from = self.to;
         }
     }
-}
-
-/// 返回时间曲线在 `progress`（0 到 1）处的进度。
-///
-/// 曲线：Snappy 是先快后慢的解析曲线，Gliding 是
-/// `cubic-bezier(0.25, 0.1, 0.25, 1.0)` 的近似。`Off` 不播放动画，因此直接到终点。
-pub(in crate::app) fn ease(style: SmoothCaret, progress: f32) -> f32 {
-    let t = progress.clamp(0.0, 1.0);
-    let eased = match style {
-        SmoothCaret::Off => 1.0,
-        SmoothCaret::Snappy => {
-            let root = t.cbrt();
-            3.0 * root - 3.0 * root * root + t
-        }
-        SmoothCaret::Gliding => t * ((((-5.4 * t + 17.6) * t - 20.6) * t + 9.0) * t + 0.4),
-    };
-    // 近似曲线在端点上的舍入误差不应让光标越过终点。
-    eased.clamp(0.0, 1.0)
 }
 
 /// 返回两个光标位置是否画在同一处。

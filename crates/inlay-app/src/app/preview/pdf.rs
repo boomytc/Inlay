@@ -18,7 +18,7 @@ use inlay_preview::image::Pixels;
 use inlay_preview::pdf::{Document, OutlineItem, PageSize};
 use winit::keyboard::{Key, NamedKey};
 
-use crate::app::animation::{Clock, PDF_MOTION};
+use crate::app::animation::{Spring, SpringPreset};
 use crate::app::{App, UserEvent};
 
 mod tools;
@@ -141,8 +141,7 @@ pub(crate) enum PdfTool {
 /// 保持在正文区域内的 `anchor`（逻辑像素，相对正文区域左上角）。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ZoomMotion {
-    pub(crate) from: f32,
-    pub(crate) clock: Clock,
+    pub(crate) spring: Spring,
     pub(crate) page: usize,
     pub(crate) at: (f32, f32),
     pub(crate) anchor: (f32, f32),
@@ -229,8 +228,8 @@ pub(crate) struct PdfPreview {
     pinch: f32,
     /// 进行中的缩放过渡。
     pub(crate) zoom_motion: Option<ZoomMotion>,
-    /// 缩略图栏正在滑入（真）或滑出，及其时钟。
-    pub(crate) strip_motion: Option<(bool, Clock)>,
+    /// 缩略图栏展开度（`0.0` 到 `1.0`）的弹簧过渡。
+    pub(crate) strip_motion: Option<Spring>,
     /// 上一帧缩略图栏的区域（窗口坐标）；不显示时为空矩形。
     pub strip: Rect,
     /// 渲染好的缩略图：页号到位图，只保留缩略图栏当前需要的页。
@@ -371,7 +370,7 @@ impl PdfPreview {
     /// 阅读位置；每次排版后记下当前的阅读位置。绘制时调用。
     pub(crate) fn lay_out(&mut self, pages: &[PageSize], width: f32) -> (Vec<Rect>, f32) {
         let motion = self.zoom_motion;
-        let zoom = motion.map_or(self.zoom, |m| m.clock.between(m.from, self.zoom));
+        let zoom = motion.map_or(self.zoom, |m| m.spring.value());
         let (rects, content, height) = page_rects(pages, width, zoom);
         (self.width, self.height) = (content, height);
         // 记录的页号超出页数（文件已被替换）时不恢复。
@@ -721,17 +720,23 @@ impl App {
             let page = before.iter().rposition(|r| r.y <= cy).unwrap_or(0);
             if let Some(r) = before.get(page) {
                 let at = ((cx - r.x) / r.w.max(1.0), (cy - r.y) / r.h.max(1.0));
-                let from =
-                    (self.preview.pdf.zoom_motion).map_or(old, |m| m.clock.between(m.from, old));
+                let animate = self.animate_ready();
                 self.preview.pdf.zoom = zoom;
                 // 有过渡时由每帧的排版推进；没有时立即到位。
-                self.preview.pdf.zoom_motion = self.clock(PDF_MOTION).map(|clock| ZoomMotion {
-                    from,
-                    clock,
-                    page,
-                    at,
-                    anchor,
-                });
+                self.preview.pdf.zoom_motion = if animate {
+                    let spring = match self.preview.pdf.zoom_motion {
+                        Some(prev) => prev.spring.retarget(zoom),
+                        None => Spring::unit(old, zoom, SpringPreset::Gentle),
+                    };
+                    Some(ZoomMotion {
+                        spring,
+                        page,
+                        at,
+                        anchor,
+                    })
+                } else {
+                    None
+                };
                 if self.preview.pdf.zoom_motion.is_none() {
                     let (after, ..) = page_rects(&pages, body.w, zoom);
                     self.preview.pdf.hold(&after, page, at, anchor);
@@ -808,7 +813,16 @@ impl App {
     pub(in crate::app) fn toggle_pdf_thumbnails(&mut self) {
         self.update_state(move |state| state.pdf_thumbnails_hidden = !state.pdf_thumbnails_hidden);
         let shown = !self.state.pdf_thumbnails_hidden;
-        self.preview.pdf.strip_motion = self.clock(PDF_MOTION).map(|clock| (shown, clock));
+        let (from, to) = if shown { (0.0, 1.0) } else { (1.0, 0.0) };
+        let animate = self.animate_ready();
+        self.preview.pdf.strip_motion = if animate {
+            Some(match self.preview.pdf.strip_motion {
+                Some(prev) => prev.retarget(to),
+                None => Spring::unit(from, to, SpringPreset::Layout),
+            })
+        } else {
+            None
+        };
         self.request_redraw();
     }
 

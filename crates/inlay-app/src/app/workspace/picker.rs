@@ -13,6 +13,10 @@ use crate::layout::PickerParts;
 ///
 /// 取 24：容纳一行正文文字并留出上下留白，与文件树的行高相同。
 pub const PICKER_ROW: f32 = 24.0;
+/// 「最近 / 全部」自然分组标题行的高度（逻辑像素）。
+pub const PICKER_GROUP_ROW: f32 = 22.0;
+/// 快速打开与命令面板底部的单行上下文提示栏高度（逻辑像素）。
+pub const PICKER_FOOTER: f32 = 24.0;
 /// 结果列表上下的留白（逻辑像素）。
 ///
 /// 第一条与输入框下方的分隔线、最后一条与卡片底边之间留出此距离。
@@ -53,40 +57,31 @@ pub struct PlacesGhost {
     pub clock: Clock,
 }
 
-/// 面板高度的过渡：结果数量变化时，卡片的下边沿从原高度滑向新高度。
-///
-/// 时长为 [`PICKER_ANIMATION`]，缓动为 [`Clock`] 的三次缓出。
+/// 面板高度的过渡：结果数量变化时，卡片的下边沿按 [`SpringPreset::Layout`] 滑向新高度。
 #[derive(Debug, Clone, Copy)]
 pub(in crate::app) struct PickerMotion {
-    /// 起始高度（逻辑像素）。
-    pub(in crate::app) from: f32,
-    /// 目标高度（逻辑像素）。
-    pub(in crate::app) to: f32,
-    /// 过渡的时钟。
-    pub(in crate::app) clock: Clock,
+    /// 高度的弹簧过渡。
+    pub(in crate::app) spring: crate::app::animation::Spring,
 }
 
 impl PickerMotion {
     /// 返回此刻卡片的高度（逻辑像素）。
     pub(in crate::app) fn height(&self) -> f32 {
-        self.clock.between(self.from, self.to)
+        self.spring.value()
     }
 
-    /// 创建从此刻的高度滑向 `to` 的过渡。
-    ///
-    /// 上一段过渡 `motion` 尚未结束时，从该过渡当前的高度继续，不跳回起点；没有过渡时从
-    /// 上一次的高度 `last` 开始。
-    pub(in crate::app) fn toward(
-        motion: Option<PickerMotion>,
-        last: f32,
-        to: f32,
-        clock: Clock,
-    ) -> PickerMotion {
-        PickerMotion {
-            from: motion.map_or(last, |m| m.height()),
-            to,
-            clock,
-        }
+    /// 创建从此刻的高度滑向 `to` 的过渡，继承上一过渡的位置与速度。
+    pub(in crate::app) fn toward(motion: Option<PickerMotion>, last: f32, to: f32) -> PickerMotion {
+        let spring = match motion {
+            Some(m) => m.spring.retarget(to),
+            None => crate::app::animation::Spring::new(
+                last,
+                to,
+                0.0,
+                crate::app::animation::SpringPreset::Layout,
+            ),
+        };
+        PickerMotion { spring }
     }
 }
 
@@ -183,6 +178,9 @@ impl App {
             .set_text(seed.as_deref().unwrap_or_default());
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
+        self.overlays.picker.select_run = None;
+        self.overlays.picker.select_urgency = 1.0;
+        self.overlays.picker.pill_snap = true;
         self.focus = Focus::Picker;
         self.picker_refresh();
         self.relayout();
@@ -212,7 +210,15 @@ impl App {
         self.overlays.picker.compare_file = None;
         self.hits.picker_parts.clear();
         self.overlays.picker.fold = None;
-        self.overlays.picker.places_in = None;
+        self.overlays.picker.select_run = None;
+        self.overlays.picker.select_urgency = 1.0;
+        self.overlays.picker.pill_snap = true;
+        self.motion
+            .animator
+            .remove_layout(super::animation::LayoutKey::PickerSelectedPill);
+        self.motion
+            .animator
+            .stop_tween(super::animation::AnimKey::PickerPlacesIn);
         if let Some(places) = self.overlays.picker.places.take()
             && let Some(clock) = self.clock(POPUP_OUT)
         {
@@ -272,8 +278,8 @@ impl App {
             Some((last, at)) if at == size && last != target => {
                 let motion = self.overlays.picker.motion;
                 self.overlays.picker.motion = self
-                    .clock(PICKER_ANIMATION)
-                    .map(|clock| PickerMotion::toward(motion, last, target, clock));
+                    .animate_ready()
+                    .then(|| PickerMotion::toward(motion, last, target));
             }
             Some((_, at)) if at != size => self.overlays.picker.motion = None,
             _ => {}
@@ -362,9 +368,22 @@ impl App {
         if !self.overlays.picker.open {
             return None;
         }
-        let list = picker_parts(self, self.picker_rect()).list;
-        let content = self.overlays.picker.hits.len() as f32 * PICKER_ROW;
-        Some((list, self.picker_drawn_scroll(), content))
+        let parts = picker_parts(self, self.picker_rect());
+        let content = parts.content_height(self.overlays.picker.hits.len());
+        Some((parts.list, self.picker_drawn_scroll(), content))
+    }
+
+    /// 文件与命令模式下存在最近分组且不全是最近条目的分割下标。
+    pub(crate) fn picker_group_split(&self) -> Option<usize> {
+        let picker = &self.overlays.picker;
+        if picker.recent == 0 || picker.recent >= picker.hits.len() {
+            return None;
+        }
+        let file_or_command = self.picker_lists_commands()
+            || (self.picker_in_text_mode()
+                && !self.picker_lists_symbols()
+                && !picker.input.text().trim_start().starts_with(':'));
+        file_or_command.then_some(picker.recent)
     }
 
     /// 返回面板布局完成后的位置；动画期间高度取动画终点的高度。
@@ -398,6 +417,9 @@ impl App {
     pub(in crate::app) fn picker_refresh(&mut self) {
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
+        self.overlays.picker.select_run = None;
+        self.overlays.picker.select_urgency = 1.0;
+        self.overlays.picker.pill_snap = true;
         self.overlays.picker.recent = 0;
         self.overlays.picker.goto = None;
         if self.overlays.picker.places.is_some() {
@@ -668,6 +690,7 @@ impl App {
             return;
         }
 
+        let prev = self.overlays.picker.selected;
         let last = self.overlays.picker.hits.len() - 1;
         self.overlays.picker.default = None;
         self.overlays.picker.selected = if self.picker_lists_branches() {
@@ -677,6 +700,24 @@ impl App {
         } else {
             self.overlays.picker.selected.saturating_sub(1)
         };
+        let next = self.overlays.picker.selected;
+        if next != prev {
+            let rapid = self
+                .overlays
+                .picker
+                .select_run
+                .as_ref()
+                .is_some_and(|c| !c.done());
+            self.overlays.picker.select_urgency = if rapid {
+                (self.overlays.picker.select_urgency * 0.78).max(0.28)
+            } else {
+                1.0
+            };
+            self.overlays.picker.select_run = self.clock(std::time::Duration::from_millis(120));
+            if (next as isize - prev as isize).abs() > 4 {
+                self.overlays.picker.pill_snap = true;
+            }
+        }
 
         self.picker_reveal();
         if self.picker_lists_symbols() {
@@ -689,14 +730,21 @@ impl App {
 
     /// 滚动结果列表，使选中项进入可见范围。
     pub(in crate::app) fn picker_reveal(&mut self) {
-        let height = crate::app::workspace::picker::picker_span(self);
-        if height <= 0.0 {
+        let parts = picker_parts(self, self.picker_rect());
+        if parts.list.h <= 0.0 {
             return;
         }
 
-        let top = self.overlays.picker.selected as f32 * PICKER_ROW;
+        let selected = self.overlays.picker.selected;
+        let row = parts.row(selected, 0.0);
+        let top = match parts.group_split {
+            Some(_) if selected == 0 => 0.0,
+            Some(split) if selected == split => row.y - parts.list.y - PICKER_GROUP_ROW,
+            _ => row.y - parts.list.y,
+        };
+        let bottom = row.bottom() - parts.list.y;
         self.overlays.picker.scroll =
-            scroll_to_show(self.overlays.picker.scroll, top, top + PICKER_ROW, height);
+            scroll_to_show(self.overlays.picker.scroll, top, bottom, parts.list.h);
     }
 
     /// 确认选中项。
@@ -875,7 +923,7 @@ pub(crate) fn picker_parts(app: &App, card: Rect) -> PickerParts {
         };
         PickerParts::menu(card, actions, app.git_picker_footer())
     } else {
-        PickerParts::new(card)
+        PickerParts::new(card).with_group_split(app.picker_group_split())
     }
 }
 
@@ -953,10 +1001,14 @@ pub struct Picker {
     pub(in crate::app) places_bottom: Option<f32>,
     /// 位置浮窗中尚未累计满一行的滚轮滚动量（逻辑像素）；浮窗按整行滚动。
     pub(in crate::app) places_wheel: f32,
-    /// 位置浮窗出现的动画（滑出并淡入）；动画结束后为 `None`。
-    pub(crate) places_in: Option<crate::app::animation::Clock>,
     /// 位置浮窗关闭后的淡出状态；不在淡出时为 `None`。
     pub(crate) places_out: Option<PlacesGhost>,
+    /// 连续按键移动选中项的计时窗（120 ms 内视为连按加速）。
+    pub(in crate::app) select_run: Option<super::animation::Clock>,
+    /// 连续按键移动选中项的紧迫系数（`1.0` 降至 `0.28`，对应弹簧倍速提高）。
+    pub(crate) select_urgency: f32,
+    /// 下次绘制选中胶囊时直接对齐，不经过弹簧过渡。
+    pub(crate) pill_snap: bool,
 }
 
 impl Default for Picker {
@@ -994,8 +1046,10 @@ impl Default for Picker {
             card: Default::default(),
             places_bottom: None,
             places_wheel: 0.0,
-            places_in: None,
             places_out: None,
+            select_run: None,
+            select_urgency: 1.0,
+            pill_snap: true,
         }
     }
 }

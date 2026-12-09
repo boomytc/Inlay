@@ -39,16 +39,17 @@ impl App {
 
     /// 工作树一组的终点高度变化时从当前高度开始过渡。每帧绘制提交视图之前调用。
     pub(crate) fn track_worktree_height(&mut self) {
-        let (settled, clock) = (self.worktree_settled_height(), self.section_clock());
-        self.git.commit.worktrees.track(settled, clock);
+        let settled = self.worktree_settled_height();
+        let animate = self.section_animate();
+        self.git.commit.worktrees.track(settled, animate);
     }
 
-    /// 返回底部各组高度过渡所用的时钟；上一帧尚未读到仓库的状态时为 `None`，各组直接到位。
-    pub(crate) fn section_clock(&mut self) -> Option<crate::app::animation::Clock> {
+    /// 底部各组高度过渡是否允许播放动画；上一帧尚未读到仓库的状态时为 `false`，各组直接到位。
+    pub(crate) fn section_animate(&mut self) -> bool {
         if !self.git.commit.sections_known {
-            return None;
+            return false;
         }
-        self.clock(crate::app::animation::TREE_ANIMATION)
+        self.animate_ready()
     }
 
     /// 记录这一帧是否已读到仓库的状态。各组的高度跟踪之后调用。
@@ -82,9 +83,11 @@ impl App {
     /// 收起或展开工作树一组。
     fn toggle_worktrees(&mut self) {
         let from = self.worktree_section_height();
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
-        self.git.commit.worktrees.toggle(from, clock);
-        self.git.commit.worktrees.settled = self.worktree_settled_height();
+        let animate = self.animate_ready();
+        self.git.commit.worktrees.open = !self.git.commit.worktrees.open;
+        let settled = self.worktree_settled_height();
+        self.git.commit.worktrees.open = !self.git.commit.worktrees.open;
+        self.git.commit.worktrees.toggle(from, settled, animate);
         self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
     }
 

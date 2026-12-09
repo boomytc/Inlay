@@ -389,8 +389,8 @@ pub(crate) struct LogState {
     pub(super) details_folds: details::FileFolds,
     /// 详情里的目录正在展开、收起时的一帧；各行见 [`App::log_file_layout`]。
     pub(crate) details_fold: Option<PanelFold<Rc<[LogFileRow]>>>,
-    /// 差异文件栏展开、收起的过渡：（开始时露出的比例，时钟）。
-    pub(in crate::app) files_motion: Option<(f32, crate::app::Clock)>,
+    /// 差异文件栏展开、收起的过渡：弹簧（0 到 1）。
+    pub(in crate::app) files_motion: Option<crate::app::animation::Spring>,
     /// 差异文件栏里的目录正在展开、收起时的一帧。
     pub(crate) panel_fold: Option<PanelFold<Rc<[LogFileRow]>>>,
     /// 详情里文件、目录名字的过渡：放不下的名字随鼠标展开、收回。
@@ -440,10 +440,10 @@ pub(crate) struct LogState {
             Vec<BranchRow>,
         )>,
     >,
-    /// 分支面板打开、关闭的过渡：开始时露出的比例与时钟。
-    pub(in crate::app) branches_motion: Option<(f32, crate::app::Clock)>,
-    /// 提交详情栏打开、关闭的过渡：开始时露出的比例与时钟。
-    pub(in crate::app) details_motion: Option<(f32, crate::app::Clock)>,
+    /// 分支面板打开、关闭的过渡：弹簧（0 到 1）。
+    pub(in crate::app) branches_motion: Option<crate::app::animation::Spring>,
+    /// 提交详情栏打开、关闭的过渡：弹簧（0 到 1）。
+    pub(in crate::app) details_motion: Option<crate::app::animation::Spring>,
     /// 显示「正在读取…」的时刻；选中提交的详情（或比较的文件）正在后台读取时设置。
     ///
     /// 详情通常在数十毫秒内返回，立即显示提示再替换为文件列表会产生一次闪烁。
@@ -464,10 +464,8 @@ pub(crate) struct LogState {
     pub runs: Vec<TextRun>,
     /// 详情中的文字选区（按下的一端，拖动到的一端）。
     pub text_sel: Option<(TextPoint, TextPoint)>,
-    /// 详情一栏当前绘制的提交（`view::log::shown_oid`）及切换到另一个提交时内容淡入的时钟。
+    /// 详情一栏当前绘制的提交（`view::log::shown_oid`），切换提交时的淡入动画由 `Animator` 托管。
     pub shown: Option<String>,
-    /// 详情内容淡入的时钟；不在淡入途中时为 `None`。
-    pub fade: Option<crate::app::animation::Clock>,
     /// 详情一栏的最大滚动距离（逻辑像素），绘制时按内容高度计算。
     pub details_max: f32,
     /// 正在后台读取详情的提交（选中的与预取的），同一提交不重复读取。
@@ -582,7 +580,6 @@ impl Default for LogState {
             runs: Vec::new(),
             text_sel: None,
             shown: None,
-            fade: None,
             details_max: 0.0,
             fetching: HashSet::new(),
             branches_fetching: HashSet::new(),

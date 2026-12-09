@@ -119,7 +119,11 @@ fn draw_hunk_focus(app: &App, frame: &mut Frame<'_>, pane: Rect, (y0, y1): (f32,
     const PULSE_ALPHA: f32 = 0.28;
     let accent = app.palette.accent;
     if y1 > y0 {
-        if let Some(pulse) = app.diff.pulse {
+        if let Some(pulse) = app
+            .motion
+            .animator
+            .tween(crate::app::animation::AnimKey::DiffPulse)
+        {
             let band = Rect::new(pane.x, y0, pane.w, y1 - y0);
             frame.rect_clipped(
                 band,

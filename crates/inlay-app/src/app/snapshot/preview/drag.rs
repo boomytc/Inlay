@@ -418,7 +418,7 @@ fn a_document_change_mid_drag_cancels_the_drag() {
 fn list_items_survive_a_narrow_or_hidden_preview() {
     let (mut app, dir) = drag_doc("md-list-narrow", "- 甲\n- 乙\n");
     app.panels.sidebar.visible = false;
-    app.panels.sidebar.motion = None;
+    app.stop_sidebar_motion();
     app.frame.renderer = Some(offscreen(&app, (150.0, 400.0), SCALE));
     app.relayout();
     paint(&mut app);

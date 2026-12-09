@@ -282,11 +282,21 @@ impl App {
         // 分支：快速打开面板开着时点其他位置关掉快速打开面板，正在输入名字时点其他位置
         // 先提交名字。
         match target {
-            Target::Blocked
-            | Target::Notice(_)
-            | Target::LspFix
-            | Target::LspTip(_)
-            | Target::None => {}
+            Target::Blocked | Target::LspFix | Target::LspTip(_) | Target::None => {}
+            Target::Notice(id) => {
+                self.pointer.drag = Drag::Notice {
+                    id,
+                    start_x: x,
+                    last_x: x,
+                    last_at: std::time::Instant::now(),
+                    velocity_x: 0.0,
+                };
+                self.notices.drag_offset = Some((id, 0.0));
+                self.motion
+                    .animator
+                    .stop(crate::app::animation::AnimKey::NoticeDrag(id));
+                self.track_notice_hover();
+            }
             Target::NoticeButton(id) => self.run_notice_action(id),
             Target::NoticeClose(id) => self.close_notice(id),
             Target::Change(target) => self.press_change(target),

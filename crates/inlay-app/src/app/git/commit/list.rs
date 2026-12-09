@@ -499,13 +499,13 @@ impl App {
         self.git.commit.fold_motion = None;
         let rows = if expanding { after } else { before };
         self.git.commit.motion = self
-            .clock(crate::app::animation::TREE_ANIMATION)
-            .map(|clock| CommitMotion {
+            .unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout)
+            .map(|spring| CommitMotion {
                 rows,
                 parent,
                 count,
                 expanding,
-                clock,
+                spring,
             });
     }
 

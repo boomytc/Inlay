@@ -39,8 +39,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let strip_fits = pages.len() > 1 && area.w >= STRIP_MIN_AREA;
     let open = strip_fits && !app.state.pdf_thumbnails_hidden;
     let shown = match app.preview.pdf.strip_motion.filter(|_| strip_fits) {
-        Some((true, clock)) => clock.between(0.0, STRIP_WIDTH),
-        Some((false, clock)) => clock.between(STRIP_WIDTH, 0.0),
+        Some(spring) => spring.value() * STRIP_WIDTH,
         None if open => STRIP_WIDTH,
         None => 0.0,
     };

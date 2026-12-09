@@ -61,9 +61,9 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
             .panels
             .sidebar
             .view_slide
-            .and_then(|(from, clock)| Some((at(from)?, clock)))
+            .and_then(|(from, spring)| Some((at(from)?, spring)))
         {
-            Some((from, clock)) => Rect::new(clock.between(from.x, to.x), to.y, to.w, to.h),
+            Some((from, spring)) => Rect::new(spring.between(from.x, to.x), to.y, to.w, to.h),
             None => to,
         };
         frame.rect_clipped(slot, RADIUS_ROW, edge, clip);

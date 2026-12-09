@@ -24,6 +24,10 @@ const HISTORY_LEN: usize = 50;
 ///
 /// 取自调参：指针移开后留出把指针移回按钮或读完余下文字的时间。
 const HOLD: Duration = Duration::from_secs(2);
+/// 鼠标离开右上角提示栈后的收起防抖时长。
+pub(in crate::app) const NOTICE_LEAVE_DEBOUNCE: Duration = Duration::from_millis(120);
+/// 同来源提示就地更新时的图标/状态淡变时长。
+pub(in crate::app) const NOTICE_MORPH: Duration = Duration::from_millis(150);
 
 /// 提示的来源：同一来源同时只有一条提示，由来源更新和撤下。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +65,10 @@ pub struct Notice {
     pub leaving: Option<Clock>,
     /// 指针是否在提示上停留过。
     seen: bool,
+    /// 未被查看的错误提示保持置顶，不折叠进堆叠末尾。
+    pub unseen_error: bool,
+    /// 同来源就地更新前的旧种类（用于图标渐变）。
+    pub prev_kind: Option<NoticeKind>,
 }
 
 impl Notice {
@@ -115,6 +123,14 @@ pub struct Notices {
     history: VecDeque<Logged>,
     /// 未经查看即收起的提示中最严重的种类（警告或出错）；查看历史后清除。
     missed: Option<NoticeKind>,
+    /// 提示栈当前是否处于悬停/拖拽展开态。
+    pub(crate) expanded: bool,
+    /// 鼠标离开提示栈后的收起防抖截止时刻。
+    pub(crate) collapse_at: Option<Instant>,
+    /// 当前水平拖拽滑出过程中的提示编号与实时横向偏移（逻辑像素）。
+    pub(crate) drag_offset: Option<(u64, f32)>,
+    /// 本帧已移除的提示编号（用于清理布局跟踪和局部动画）。
+    pub(in crate::app) removed_ids: Vec<u64>,
 }
 
 impl Notices {
@@ -122,6 +138,7 @@ impl Notices {
     ///
     /// `now` 是当前时刻；`enter`、`leave` 是新提示出现和被挤出的提示淡出的时钟，关闭动画时为
     /// `None`（被挤出的提示立即移除）。
+    #[cfg(test)]
     pub(in crate::app) fn post(
         &mut self,
         posted: Posted,
@@ -129,6 +146,17 @@ impl Notices {
         enter: Option<Clock>,
         leave: Option<Clock>,
     ) -> u64 {
+        self.post_morphed(posted, now, enter, leave).0
+    }
+
+    /// 显示提示 `posted`，返回 `(提示编号, 是否为同来源原地变形更新)`。
+    pub(in crate::app) fn post_morphed(
+        &mut self,
+        posted: Posted,
+        now: Instant,
+        enter: Option<Clock>,
+        leave: Option<Clock>,
+    ) -> (u64, bool) {
         let until = posted.life.map(|life| now + life);
         let same = |card: &&mut Notice| {
             card.live()
@@ -143,14 +171,27 @@ impl Notices {
                     }
                 }
         };
-        // 同一来源或内容相同：原地更新，不重新播放出现的动画。
+        // 同一来源或内容相同：原地更新，不重新播放出现的动画；同来源内容变化时标记就地变形。
         if let Some(card) = self.cards.iter_mut().find(same) {
+            let morphed = posted.key.is_some()
+                && (card.kind != posted.kind
+                    || card.text != posted.text
+                    || card.detail != posted.detail
+                    || card.action != posted.action);
+            if morphed {
+                card.prev_kind = Some(card.kind);
+            }
             card.kind = posted.kind;
             card.text = posted.text;
             card.detail = posted.detail;
             card.action = posted.action;
             card.until = until;
-            return card.id;
+            card.unseen_error = posted.kind == NoticeKind::Error && !self.expanded;
+            return (card.id, morphed);
+        }
+        if self.cards.is_empty() {
+            self.expanded = false;
+            self.collapse_at = None;
         }
         if posted.key.is_none() && posted.life.is_some() {
             self.history.push_front(Logged {
@@ -163,6 +204,7 @@ impl Notices {
         }
         let id = self.next_id;
         self.next_id += 1;
+        let unseen_error = posted.kind == NoticeKind::Error && !self.expanded;
         self.cards.insert(
             0,
             Notice {
@@ -176,6 +218,8 @@ impl Notices {
                 entering: enter,
                 leaving: None,
                 seen: false,
+                unseen_error,
+                prev_kind: None,
             },
         );
         let timed = |card: &Notice| card.live() && card.until.is_some();
@@ -185,7 +229,36 @@ impl Notices {
         {
             self.retire(oldest, leave);
         }
-        id
+        (id, false)
+    }
+
+    /// 返回按固定置顶与可堆叠折叠划分的两组提示（保持较新在前）：
+    /// - 置顶：`busy()` 进行中任务、或未查看的 [`NoticeKind::Error`]；
+    /// - 可堆叠：其余全部提示。
+    #[cfg(test)]
+    pub(crate) fn partition(&self) -> (Vec<&Notice>, Vec<&Notice>) {
+        let mut pinned = Vec::new();
+        let mut stackable = Vec::new();
+        for card in &self.cards {
+            if card.busy() || (card.kind == NoticeKind::Error && card.unseen_error) {
+                pinned.push(card);
+            } else {
+                stackable.push(card);
+            }
+        }
+        (pinned, stackable)
+    }
+
+    /// 按编号查找仍在显示的提示。
+    pub(in crate::app) fn card(&self, id: u64) -> Option<&Notice> {
+        self.cards.iter().find(|card| card.id == id && card.live())
+    }
+
+    /// 清除所有错过的未读错误置顶标记（用户悬停/展开查看提示栈后调用）。
+    pub(in crate::app) fn mark_errors_seen(&mut self) {
+        for card in &mut self.cards {
+            card.unseen_error = false;
+        }
     }
 
     /// 收起第 `index` 条提示：有时钟时淡出，否则立即移除。
@@ -197,7 +270,8 @@ impl Notices {
                 card.until = None;
             }
             None => {
-                self.cards.remove(index);
+                let removed = self.cards.remove(index);
+                self.removed_ids.push(removed.id);
             }
         }
     }
@@ -253,8 +327,14 @@ impl Notices {
 
     /// 结束已完成的动画：移除淡出完毕的提示；返回是否还有动画在进行。
     pub(in crate::app) fn settle(&mut self) -> bool {
-        self.cards
-            .retain(|card| !card.leaving.is_some_and(|clock| clock.done()));
+        let removed = &mut self.removed_ids;
+        self.cards.retain(|card| {
+            let expired = card.leaving.is_some_and(|clock| clock.done());
+            if expired {
+                removed.push(card.id);
+            }
+            !expired
+        });
         for card in &mut self.cards {
             if card.entering.is_some_and(|clock| clock.done()) {
                 card.entering = None;
@@ -304,7 +384,9 @@ impl Notices {
             .cards
             .iter()
             .position(|card| card.id == id && card.live())?;
-        self.cards.remove(index).action
+        let card = self.cards.remove(index);
+        self.removed_ids.push(card.id);
+        card.action
     }
 }
 

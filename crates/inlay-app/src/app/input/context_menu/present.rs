@@ -1345,6 +1345,7 @@ impl App {
         // 处理悬停、点击和按键，打开期间菜单按钮保持按下的样子。
         if !cfg!(target_os = "macos") || self.window.handle.is_none() {
             let rows = self.popup_rows(&entries, context, &mut 0);
+            self.motion.animator.stop_popup_enters(0);
             if let Some(menu) = &mut self.overlays.context_menu {
                 let mut popup = PopupMenu::new(rows, at, right_aligned);
                 popup.min_width = min_width;

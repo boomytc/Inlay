@@ -43,14 +43,14 @@ pub struct FoldMotion {
     pub scroll: f64,
     /// 动画结束后的滚动位置（显示行），按文档当前的折叠状态计数。
     pub settled: f64,
-    /// 动画的时钟。
-    pub clock: Clock,
+    /// 动画的弹簧（0 到 1）。
+    pub spring: crate::app::animation::Spring,
 }
 
 impl FoldMotion {
     /// 返回变化的行已露出的比例：0 表示完全折叠，1 表示完全展开。
     pub fn reveal(&self) -> f32 {
-        let eased = self.clock.progress();
+        let eased = self.spring.value();
         if self.expanding { eased } else { 1.0 - eased }
     }
 
@@ -108,7 +108,7 @@ impl App {
     /// 此时才修正滚动位置并启动动画。光标原本不在屏幕上时（用滚轮滚开后在行号栏点击箭头），
     /// 不把光标滚动到可见范围，否则最上方的行会改变，动画随之取消。
     fn keep_top_line(&mut self, change: impl FnOnce(&mut Document) -> bool) {
-        let clock = self.clock(FOLD_ANIMATION);
+        let spring = self.unit_spring(0.0, 1.0, super::animation::SpringPreset::Layout);
         let visible = self.visible_lines() as f64;
         let Some(doc) = self.editor.active_mut() else {
             return;
@@ -127,7 +127,7 @@ impl App {
         if caret_shown {
             self.ensure_caret_visible();
         }
-        self.motion.fold_motion = clock.and_then(|clock| self.fold_motion(before, clock));
+        self.motion.fold_motion = spring.and_then(|spring| self.fold_motion(before, spring));
         self.reset_blink();
         self.request_redraw();
     }
@@ -144,7 +144,7 @@ impl App {
     pub(in crate::app) fn fold_motion(
         &self,
         before: (Folds, f64),
-        clock: Clock,
+        spring: crate::app::animation::Spring,
     ) -> Option<FoldMotion> {
         let doc = self.editor.active()?;
         let (folds, scroll) = before;
@@ -167,7 +167,7 @@ impl App {
             expanding,
             scroll: open_scroll,
             settled: doc.scroll_line,
-            clock,
+            spring,
         })
     }
 

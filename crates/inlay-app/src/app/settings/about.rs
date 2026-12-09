@@ -67,23 +67,32 @@ impl App {
             && !self.settings_searching();
         if !about {
             self.settings.logo_played = false;
-            self.motion.about_logo = None;
+            self.motion
+                .animator
+                .stop_tween(super::animation::AnimKey::AboutLogo);
         } else if !std::mem::replace(&mut self.settings.logo_played, true) {
             let wait = match &self.settings.motion {
-                Some((true, clock)) => super::animation::DIALOG_IN.mul_f32(1.0 - clock.linear()),
+                Some(m) if m.opening => super::animation::DIALOG_IN.mul_f32(1.0 - m.clock.linear()),
                 _ => std::time::Duration::ZERO,
             };
             let total = wait + crate::app::setup::LOGO_BUILD;
-            let delay = wait.as_secs_f32() / total.as_secs_f32();
-            self.motion.about_logo = self.clock(total).map(|clock| (clock, delay));
+            self.motion.about_logo_delay = wait.as_secs_f32() / total.as_secs_f32();
+            let clock = self.clock(total);
+            self.motion
+                .animator
+                .start_tween(super::animation::AnimKey::AboutLogo, clock);
         }
     }
 
     /// 返回「关于」页图标未加缓动的入场进度；没有在播放动画时为 1。
     pub(crate) fn about_logo_build(&self) -> f32 {
-        self.motion.about_logo.map_or(1.0, |(clock, delay)| {
-            ((clock.linear() - delay) / (1.0 - delay)).clamp(0.0, 1.0)
-        })
+        self.motion
+            .animator
+            .tween(super::animation::AnimKey::AboutLogo)
+            .map_or(1.0, |clock| {
+                let delay = self.motion.about_logo_delay;
+                ((clock.linear() - delay) / (1.0 - delay)).clamp(0.0, 1.0)
+            })
     }
 
     /// 是否支持应用内更新：不支持时「关于」页只写明原因，不显示「检查更新」按钮。

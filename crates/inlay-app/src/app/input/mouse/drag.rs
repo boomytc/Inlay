@@ -555,6 +555,38 @@ impl App {
             }
             // 设置卡片在上面设置浮层打开时的分支中拖动；浮层已关闭时不再处理。
             Drag::None | Drag::SettingsCard { .. } => {}
+            Drag::Notice {
+                id,
+                start_x,
+                last_x,
+                last_at,
+                velocity_x,
+            } => {
+                let now = std::time::Instant::now();
+                let dt = now.duration_since(last_at).as_secs_f32().max(0.001);
+                let inst_vx = (x - last_x) / dt;
+                let vx = if last_at == now {
+                    velocity_x
+                } else {
+                    velocity_x * 0.4 + inst_vx * 0.6
+                };
+                let raw_dx = (x - start_x).max(0.0);
+                let busy = self.notices.card(id).is_some_and(crate::app::Notice::busy);
+                let dx = if busy {
+                    raw_dx.powf(0.65).min(36.0)
+                } else {
+                    raw_dx
+                };
+                self.pointer.drag = Drag::Notice {
+                    id,
+                    start_x,
+                    last_x: x,
+                    last_at: now,
+                    velocity_x: vx,
+                };
+                self.notices.drag_offset = Some((id, dx));
+                self.request_redraw();
+            }
         }
     }
 

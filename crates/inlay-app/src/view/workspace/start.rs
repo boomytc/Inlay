@@ -89,7 +89,12 @@ fn action_label(action: StartAction) -> &'static str {
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if app.state.setup_pending {
         let keys = app.setup.shown;
-        let Some(t) = app.motion.setup_page.map(|clock| clock.linear()) else {
+        let Some(t) = app
+            .motion
+            .animator
+            .tween(crate::app::animation::AnimKey::SetupPage)
+            .map(|clock| clock.linear())
+        else {
             draw_setup_page(app, frame, keys, 0.0);
             return;
         };
@@ -102,7 +107,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         frame.with_opacity(entering, |frame| draw_setup_page(app, frame, keys, rise));
         return;
     }
-    let Some(t) = app.motion.setup_outro.map(|clock| clock.linear()) else {
+    let Some(t) = app
+        .motion
+        .animator
+        .tween(crate::app::animation::AnimKey::SetupOutro)
+        .map(|clock| clock.linear())
+    else {
         draw_start(app, frame, 0.0);
         return;
     };
@@ -398,7 +408,11 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     let w = WIDTH.min(clip.w - 48.0).max(0.0);
     let x = (clip.x + (clip.w - w) / 2.0).round();
     let top = (clip.y + ((clip.h - total) / 2.0 - 24.0).max(16.0) + rise).round();
-    let intro = app.motion.setup_intro.map(|clock| clock.linear());
+    let intro = app
+        .motion
+        .animator
+        .tween(crate::app::animation::AnimKey::SetupIntro)
+        .map(|clock| clock.linear());
 
     if let Some(splash) = intro.and_then(crate::app::setup::splash) {
         let logo = Rect::new(
@@ -447,9 +461,9 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
             (t!("settings-theme-dark"), ThemeChoice::Dark),
         ];
         // 换了外观时，凸起的那一段从原来的位置滑过来。
-        let slide = app.settings.mode_slide.and_then(|(from, clock)| {
+        let slide = app.settings.mode_slide.and_then(|(from, spring)| {
             let from = choices.iter().position(|(_, choice)| *choice == from)?;
-            Some((from, clock))
+            Some((from, spring))
         });
         let options = choices.map(|(label, choice)| {
             let action = StartAction::Appearance(choice);
@@ -648,13 +662,13 @@ fn draw_dropdown(
 /// 在 `row` 的右端绘制一个分段控件并登记各段的点击区域：一条底槽，选中的那一段凸起，悬停的
 /// 那一段铺浅色，样式与设置中「模式」的分段控件相同。各段等宽，按最宽的文字定。
 ///
-/// `slide` 是选中项刚换过时原来那一段的序号和过渡的时钟：凸起的那一段从原来的位置滑过来。
+/// `slide` 是选中项刚换过时原来那一段的序号和过渡的弹簧：凸起的那一段从原来的位置滑过来。
 fn draw_segments(
     app: &mut App,
     frame: &mut Frame<'_>,
     row: Rect,
     options: &[(&str, bool, StartAction)],
-    slide: Option<(usize, crate::app::animation::Clock)>,
+    slide: Option<(usize, crate::app::animation::Spring)>,
 ) {
     let p = &*app.palette;
     let clip = app.layout.editor;
@@ -680,7 +694,7 @@ fn draw_segments(
     };
     let selected = options.iter().position(|(_, selected, _)| *selected);
     let slot = selected.map(segment).map(|to| match slide {
-        Some((from, clock)) => Rect::new(clock.between(segment(from).x, to.x), to.y, to.w, to.h),
+        Some((from, spring)) => Rect::new(spring.between(segment(from).x, to.x), to.y, to.w, to.h),
         None => to,
     });
     crate::view::controls::segment_track(frame, p, track, p.editor_bg, slot, clip);
@@ -730,7 +744,7 @@ fn draw_switch(
     // 开启程度：0 为关闭，1 为开启，切换途中从原状态过渡到新状态。
     let end = if on { 1.0 } else { 0.0 };
     let t = match app.settings.switch_slide {
-        Some((sliding, clock)) if sliding == setting => clock.between(1.0 - end, end),
+        Some((sliding, spring)) if sliding == setting => spring.between(1.0 - end, end),
         _ => end,
     };
     crate::view::controls::switch(frame, &app.palette, track, t, clip);

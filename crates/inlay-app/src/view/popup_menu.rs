@@ -95,21 +95,42 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         let (left, top) = (window.x + MARGIN, window.y + MARGIN);
         let x = x.clamp(left, (window.right() - MARGIN - w).max(left));
         let y = y.clamp(top, (window.bottom() - MARGIN - h).max(top));
-        let level = &mut popup.levels[l];
-        level.rect = Rect::new(x, y, w, h);
-        level.content = content;
-        level.scroll = level.scroll.clamp(0.0, (content - h).max(0.0));
-        let mut top = y + POPUP_PAD - drawn_scroll(level.scroll);
-        level.row_rects = level
-            .rows
-            .iter()
-            .map(|row| {
-                let rect = Rect::new(x, top, w, row_height(row));
-                top += rect.h;
-                rect
-            })
-            .collect();
-        draw_level(app, frame, level, lead);
+        let enter_dir = if l == 0 {
+            let flipped_up = match popup.line {
+                Some((line_top, _)) => y < line_top,
+                None => y < popup.at.1,
+            };
+            if flipped_up { (0.0, 4.0) } else { (0.0, -4.0) }
+        } else if x < popup.levels[l - 1].rect.x {
+            (4.0, 0.0)
+        } else {
+            (-4.0, 0.0)
+        };
+        let start_enter = {
+            let level = &mut popup.levels[l];
+            level.rect = Rect::new(x, y, w, h);
+            level.content = content;
+            level.scroll = level.scroll.clamp(0.0, (content - h).max(0.0));
+            let mut top = y + POPUP_PAD - drawn_scroll(level.scroll);
+            level.row_rects = level
+                .rows
+                .iter()
+                .map(|row| {
+                    let rect = Rect::new(x, top, w, row_height(row));
+                    top += rect.h;
+                    rect
+                })
+                .collect();
+            let start_enter = level.enter_dir.is_none();
+            if start_enter {
+                level.enter_dir = Some(enter_dir);
+            }
+            start_enter
+        };
+        if start_enter {
+            app.start_popup_enter(l);
+        }
+        draw_level(app, frame, l, &popup.levels[l], lead);
     }
     if let Some(menu) = app.overlays.context_menu.as_mut() {
         menu.popup = Some(popup);
@@ -239,118 +260,149 @@ fn separator_y(app: &App, frame: &Frame<'_>, level: &PopupLevel, i: usize, rect:
     rule_y(above, below, frame.scale())
 }
 
-/// 绘制一级菜单：卡片、各行的悬停底色、勾、文字、快捷键和子菜单箭头；`(check, icons)` 为文字
-/// 左侧打勾一列和图标一列的宽度。
-fn draw_level(app: &App, frame: &mut Frame<'_>, level: &PopupLevel, (check, icons): (f32, f32)) {
-    let p = &*app.palette;
-    let card = level.rect;
-    draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
-    let clip = card.inset(0.0, POPUP_PAD);
-    for (i, (row, rect)) in level.rows.iter().zip(&level.row_rects).enumerate() {
-        if rect.bottom() < clip.y || rect.y > clip.bottom() {
-            continue;
-        }
-        let (title, subtitle, icon, checked, enabled, key, submenu) = match row {
-            PopupRow::Separator => {
-                let y = separator_y(app, frame, level, i, *rect);
-                let width = rect.w - 2.0 * SEPARATOR_INSET;
-                let line = Rect::new(rect.x + SEPARATOR_INSET, y, width, 1.0);
-                frame.rect_clipped(line, 0.0, p.separator, clip);
+/// 绘制第 `l` 级菜单：卡片、各行的悬停底色、勾、文字、快捷键和子菜单箭头；`(check, icons)` 为
+/// 文字左侧打勾一列和图标一列的宽度。
+fn draw_level(
+    app: &App,
+    frame: &mut Frame<'_>,
+    l: usize,
+    level: &PopupLevel,
+    (check, icons): (f32, f32),
+) {
+    let (offset, alpha) = if let Some(spring) = app
+        .motion
+        .animator
+        .spring(crate::app::animation::AnimKey::PopupEnter(l))
+    {
+        let dir = level.enter_dir.unwrap_or((0.0, 0.0));
+        let left = 1.0 - spring.value();
+        let alpha = app
+            .motion
+            .animator
+            .tween(crate::app::animation::AnimKey::PopupEnter(l))
+            .map_or(1.0, |c| c.progress());
+        ((dir.0 * left, dir.1 * left), alpha)
+    } else {
+        ((0.0, 0.0), 1.0)
+    };
+    let shifted = |r: Rect| Rect::new(r.x + offset.0, r.y + offset.1, r.w, r.h);
+    let draw = |frame: &mut Frame<'_>| {
+        let p = &*app.palette;
+        let card = shifted(level.rect);
+        draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
+        let clip = card.inset(0.0, POPUP_PAD);
+        for (i, (row, raw_rect)) in level.rows.iter().zip(&level.row_rects).enumerate() {
+            let rect = &shifted(*raw_rect);
+            if rect.bottom() < clip.y || rect.y > clip.bottom() {
                 continue;
             }
-            PopupRow::Item {
-                label,
-                icon,
-                key,
-                enabled,
-                checked,
-                ..
-            } => (
-                label.title.as_str(),
-                label.subtitle.as_deref(),
-                *icon,
-                *checked,
-                *enabled,
-                key.as_str(),
-                false,
-            ),
-            PopupRow::Submenu {
-                label,
-                icon,
-                checked,
-                ..
-            } => (label.title.as_str(), None, *icon, *checked, true, "", true),
-            PopupRow::Entry {
-                name, dir, checked, ..
-            } => {
-                let icon = if *dir {
-                    MenuIcon::Folder
-                } else {
-                    let (glyph, colors) = crate::theme::file_kind(name);
-                    MenuIcon::File(glyph, colors)
-                };
-                (name.as_str(), None, Some(icon), *checked, true, "", *dir)
+            let (title, subtitle, icon, checked, enabled, key, submenu) = match row {
+                PopupRow::Separator => {
+                    let y = separator_y(app, frame, level, i, *raw_rect) + offset.1;
+                    let width = rect.w - 2.0 * SEPARATOR_INSET;
+                    let line = Rect::new(rect.x + SEPARATOR_INSET, y, width, 1.0);
+                    frame.rect_clipped(line, 0.0, p.separator, clip);
+                    continue;
+                }
+                PopupRow::Item {
+                    label,
+                    icon,
+                    key,
+                    enabled,
+                    checked,
+                    ..
+                } => (
+                    label.title.as_str(),
+                    label.subtitle.as_deref(),
+                    *icon,
+                    *checked,
+                    *enabled,
+                    key.as_str(),
+                    false,
+                ),
+                PopupRow::Submenu {
+                    label,
+                    icon,
+                    checked,
+                    ..
+                } => (label.title.as_str(), None, *icon, *checked, true, "", true),
+                PopupRow::Entry {
+                    name, dir, checked, ..
+                } => {
+                    let icon = if *dir {
+                        MenuIcon::Folder
+                    } else {
+                        let (glyph, colors) = crate::theme::file_kind(name);
+                        MenuIcon::File(glyph, colors)
+                    };
+                    (name.as_str(), None, Some(icon), *checked, true, "", *dir)
+                }
+                // 键入的文字：搜索图标放在打勾的一列，不留这一列时放在右端；文字与各行的名称对齐，
+                // 下面一条分隔线。
+                PopupRow::Query(query) => {
+                    let title_row = Rect::new(rect.x, rect.y, rect.w, ROW);
+                    let cy = icon_center_y(app, title_row, app.fonts.ui);
+                    let icon_x = match check == CHECK_COLUMN {
+                        true => rect.x + 13.0,
+                        false => rect.right() - RIGHT_PAD - 4.0,
+                    };
+                    icons::search(frame, (icon_x, cy), 0.75, p.text_muted, clip);
+                    let text_x = rect.x + check + icons;
+                    ui_text(frame, app, text_x, title_row, query, p.text, clip);
+                    let width = rect.w - 2.0 * SEPARATOR_INSET;
+                    let line = Rect::new(rect.x + SEPARATOR_INSET, rect.bottom() - 1.0, width, 1.0);
+                    frame.rect_clipped(line, 0.0, p.separator, clip);
+                    continue;
+                }
+            };
+            let hovered = level.hover == Some(i);
+            if hovered {
+                let band = rect.inset(ROW_INSET, 1.0);
+                frame.rect_clipped(band, RADIUS_ROW, p.accent_fill, clip);
             }
-            // 键入的文字：搜索图标放在打勾的一列，不留这一列时放在右端；文字与各行的名称对齐，
-            // 下面一条分隔线。
-            PopupRow::Query(query) => {
-                let title_row = Rect::new(rect.x, rect.y, rect.w, ROW);
+            let (ink, dim) = if hovered {
+                band_ink(p)
+            } else if enabled {
+                (p.text, p.text_dim)
+            } else {
+                (p.text_dim, p.text_dim)
+            };
+            let title_row = Rect::new(rect.x, rect.y, rect.w, ROW);
+            if checked {
                 let cy = icon_center_y(app, title_row, app.fonts.ui);
-                let icon_x = match check == CHECK_COLUMN {
-                    true => rect.x + 13.0,
-                    false => rect.right() - RIGHT_PAD - 4.0,
-                };
-                icons::search(frame, (icon_x, cy), 0.75, p.text_muted, clip);
-                let text_x = rect.x + check + icons;
-                ui_text(frame, app, text_x, title_row, query, p.text, clip);
-                let width = rect.w - 2.0 * SEPARATOR_INSET;
-                let line = Rect::new(rect.x + SEPARATOR_INSET, rect.bottom() - 1.0, width, 1.0);
-                frame.rect_clipped(line, 0.0, p.separator, clip);
-                continue;
+                icons::check(frame, (rect.x + 13.0, cy), 9.0, ink, clip);
             }
-        };
-        let hovered = level.hover == Some(i);
-        if hovered {
-            let band = rect.inset(ROW_INSET, 1.0);
-            frame.rect_clipped(band, RADIUS_ROW, p.accent_fill, clip);
+            if let Some(icon) = icon {
+                let (w, h) = icon.size();
+                let cy = icon_center_y(app, title_row, app.fonts.ui);
+                let at = (rect.x + check + (ICON_COLUMN - 6.0 - w) / 2.0, cy - h / 2.0);
+                app.draw_menu_icon(frame, icon, at, clip);
+            }
+            let text_x = rect.x + check + icons;
+            let right = rect.right() - RIGHT_PAD;
+            let mut room = right - text_x;
+            if !key.is_empty() {
+                let w = frame.measure(Font::ui(app.fonts.ui_small), key);
+                ui_text_small(frame, app, right - w, title_row, key, dim, clip);
+                room -= w + KEY_GAP / 2.0;
+            }
+            if submenu {
+                let cy = icon_center_y(app, title_row, app.fonts.ui);
+                icons::chevron(frame, (right - 3.0, cy), 6.0, Direction::Right, dim, clip);
+                room -= KEY_GAP / 2.0;
+            }
+            let title = ellipsize(frame, title, app.fonts.ui, room.max(0.0));
+            ui_text(frame, app, text_x, title_row, &title, ink, clip);
+            if let Some(subtitle) = subtitle {
+                let line = Rect::new(rect.x, rect.y + ROW - 6.0, rect.w, ROW - 4.0);
+                let subtitle = ellipsize(frame, subtitle, app.fonts.ui_small, room.max(0.0));
+                ui_text_small(frame, app, text_x, line, &subtitle, dim, clip);
+            }
         }
-        let (ink, dim) = if hovered {
-            band_ink(p)
-        } else if enabled {
-            (p.text, p.text_dim)
-        } else {
-            (p.text_dim, p.text_dim)
-        };
-        let title_row = Rect::new(rect.x, rect.y, rect.w, ROW);
-        if checked {
-            let cy = icon_center_y(app, title_row, app.fonts.ui);
-            icons::check(frame, (rect.x + 13.0, cy), 9.0, ink, clip);
-        }
-        if let Some(icon) = icon {
-            let (w, h) = icon.size();
-            let cy = icon_center_y(app, title_row, app.fonts.ui);
-            let at = (rect.x + check + (ICON_COLUMN - 6.0 - w) / 2.0, cy - h / 2.0);
-            app.draw_menu_icon(frame, icon, at, clip);
-        }
-        let text_x = rect.x + check + icons;
-        let right = rect.right() - RIGHT_PAD;
-        let mut room = right - text_x;
-        if !key.is_empty() {
-            let w = frame.measure(Font::ui(app.fonts.ui_small), key);
-            ui_text_small(frame, app, right - w, title_row, key, dim, clip);
-            room -= w + KEY_GAP / 2.0;
-        }
-        if submenu {
-            let cy = icon_center_y(app, title_row, app.fonts.ui);
-            icons::chevron(frame, (right - 3.0, cy), 6.0, Direction::Right, dim, clip);
-            room -= KEY_GAP / 2.0;
-        }
-        let title = ellipsize(frame, title, app.fonts.ui, room.max(0.0));
-        ui_text(frame, app, text_x, title_row, &title, ink, clip);
-        if let Some(subtitle) = subtitle {
-            let line = Rect::new(rect.x, rect.y + ROW - 6.0, rect.w, ROW - 4.0);
-            let subtitle = ellipsize(frame, subtitle, app.fonts.ui_small, room.max(0.0));
-            ui_text_small(frame, app, text_x, line, &subtitle, dim, clip);
-        }
+    };
+    if alpha < 1.0 {
+        frame.with_opacity(alpha, draw);
+    } else {
+        draw(frame);
     }
 }

@@ -35,18 +35,16 @@ pub(crate) struct DockState {
     /// 出现、收起、换位置的动画。
     pub motion: Option<PanelMotion>,
     /// 最大化、还原的过渡：面板在平常的大小和整栏之间伸缩。
-    pub grow: Option<Clock>,
+    pub grow: Option<crate::app::animation::Spring>,
 }
 
 impl DockState {
-    /// 终端面板铺满编辑区一栏的程度：0 是平常的大小，1 是铺满。最大化、还原时随时钟过渡。
+    /// 终端面板铺满编辑区一栏的程度：0 是平常的大小，1 是铺满。最大化、还原时随弹簧过渡。
     pub(in crate::app) fn fill(&self) -> f32 {
-        match self.grow {
-            Some(clock) if self.maximized => clock.progress(),
-            Some(clock) => 1.0 - clock.progress(),
-            None if self.maximized => 1.0,
-            None => 0.0,
-        }
+        self.grow.map_or(
+            if self.maximized { 1.0 } else { 0.0 },
+            crate::app::animation::Spring::value,
+        )
     }
 }
 
@@ -185,12 +183,19 @@ impl App {
             .collect()
     }
 
-    fn panel_clock(&mut self, duration: Duration) -> Option<Clock> {
+    fn panel_unit_spring(
+        &mut self,
+        from: f32,
+        to: f32,
+        preset: crate::app::animation::SpringPreset,
+    ) -> Option<crate::app::animation::Spring> {
         #[cfg(test)]
         if let Some(at) = self.terminal.frozen {
-            return Some(Clock::frozen(at, duration));
+            return Some(crate::app::animation::Spring::stopped_unit(
+                from, to, preset, at,
+            ));
         }
-        self.clock(duration)
+        self.unit_spring(from, to, preset)
     }
 
     /// 显示或收起默认面板，带动画。收起时，面板内的焦点回到编辑区。
@@ -255,13 +260,13 @@ impl App {
                 self.focus = Focus::Editor;
             }
         }
-        self.terminal.dock_mut(dock).motion =
-            self.panel_clock(SIDEBAR_ANIMATION)
-                .map(|clock| PanelMotion {
-                    from,
-                    moved: false,
-                    clock,
-                });
+        let target = if open { 1.0 } else { 0.0 };
+        self.terminal.dock_mut(dock).motion = self
+            .panel_unit_spring(from, target, crate::app::animation::SpringPreset::Layout)
+            .map(|spring| PanelMotion {
+                moved: false,
+                spring,
+            });
     }
 
     /// 状态栏上的终端按钮和 ⌘J：默认面板开着就收起，收起时就打开（没有标签时开一个）。
@@ -361,14 +366,13 @@ impl App {
             return (target, right);
         };
         if !motion.moved {
-            return (motion.clock.between(motion.from, target), right);
+            return (motion.spring.value(), right);
         }
-        let ease = |t: f32| 1.0 - (1.0 - t.min(1.0)).powi(3);
-        let t = motion.clock.linear() * 2.0;
+        let t = motion.spring.value() * 2.0;
         if t < 1.0 {
-            (1.0 - ease(t), !right)
+            (1.0 - t, !right)
         } else {
-            (ease(t - 1.0), right)
+            (t - 1.0, right)
         }
     }
 
@@ -420,9 +424,14 @@ impl App {
             self.reveal_terminal_dock(dock);
         }
         if self.terminal.dock(dock).maximized != maximized {
-            let grow = match self.terminal.dock(dock).grow.filter(|clock| !clock.done()) {
-                Some(clock) => Some(clock.reversed()),
-                None => self.panel_clock(SIDEBAR_ANIMATION),
+            let to = if maximized { 1.0 } else { 0.0 };
+            let grow = match self.terminal.dock(dock).grow.filter(|s| !s.done()) {
+                Some(prev) => Some(prev.retarget(to)),
+                None => self.panel_unit_spring(
+                    1.0 - to,
+                    to,
+                    crate::app::animation::SpringPreset::Layout,
+                ),
             };
             let state = self.terminal.dock_mut(dock);
             state.maximized = maximized;
@@ -453,11 +462,11 @@ impl App {
         if self.terminal.other_dock_in_use() {
             self.terminal.swap_docks();
         } else if self.terminal.primary.open {
-            self.terminal.primary.motion =
-                self.panel_clock(MOVE_ANIMATION).map(|clock| PanelMotion {
-                    from: 1.0,
+            self.terminal.primary.motion = self
+                .panel_unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout)
+                .map(|spring| PanelMotion {
                     moved: true,
-                    clock,
+                    spring,
                 });
         }
     }

@@ -105,8 +105,9 @@ impl App {
     ///
     /// 整组出现或消失时同样过渡；仓库的状态刚读到时直接到位，见 [`App::section_clock`]。
     pub(crate) fn track_stash_height(&mut self) {
-        let (settled, clock) = (self.stash_settled_height(), self.section_clock());
-        self.git.commit.stashes.track(settled, clock);
+        let settled = self.stash_settled_height();
+        let animate = self.section_animate();
+        self.git.commit.stashes.track(settled, animate);
     }
 
     /// 返回储藏一组的高度（逻辑像素），过渡中按时钟插值；没有储藏时为 0。
@@ -135,9 +136,11 @@ impl App {
     /// 点击储藏一组的标题：收起或展开，从现在的高度过渡过去。
     pub(super) fn toggle_stashes(&mut self) {
         let from = self.stash_section_height();
-        let clock = self.clock(crate::app::animation::TREE_ANIMATION);
-        self.git.commit.stashes.toggle(from, clock);
-        self.git.commit.stashes.settled = self.stash_settled_height();
+        let animate = self.animate_ready();
+        self.git.commit.stashes.open = !self.git.commit.stashes.open;
+        let settled = self.stash_settled_height();
+        self.git.commit.stashes.open = !self.git.commit.stashes.open;
+        self.git.commit.stashes.toggle(from, settled, animate);
         self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
     }
 

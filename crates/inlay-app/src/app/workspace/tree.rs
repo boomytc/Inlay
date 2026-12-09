@@ -75,15 +75,6 @@ enum TreeSlot {
     Empty,
 }
 
-/// 侧栏的显示动画：从露出比例 `from` 开始，朝 `Sidebar::visible` 对应的一端过渡。
-#[derive(Debug, Clone, Copy)]
-pub(in crate::app) struct SidebarMotion {
-    /// 起始的露出比例：0 为隐藏，1 为完全展开。
-    pub(in crate::app) from: f32,
-    /// 动画的时钟。
-    pub(in crate::app) clock: Clock,
-}
-
 /// 目录展开或收起的动画：子行从父行下方逐渐露出（或逐渐收回），下方的行随之移动，
 /// 父行的箭头同时转向。
 #[derive(Debug, Clone)]
@@ -100,14 +91,14 @@ pub struct TreeMotion {
     ///
     /// 展开时为空，子行已经在文件树里。
     pub removed: Vec<Entry>,
-    /// 动画的时钟。
-    pub(in crate::app) clock: Clock,
+    /// 动画的弹簧（0 到 1）。
+    pub(in crate::app) spring: crate::app::animation::Spring,
 }
 
 impl TreeMotion {
     /// 返回子行已露出的比例：0 表示完全收起，1 表示完全展开。
     pub fn reveal(&self) -> f32 {
-        let eased = self.clock.progress();
+        let eased = self.spring.value();
         if self.expanding { eased } else { 1.0 - eased }
     }
 
@@ -130,10 +121,25 @@ impl App {
         } else {
             0.0
         };
-        let Some(motion) = self.panels.sidebar.motion else {
-            return target;
-        };
-        motion.clock.between(motion.from, target)
+        self.motion
+            .animator
+            .spring_value(super::animation::AnimKey::Sidebar, target)
+            .clamp(0.0, 1.0)
+    }
+
+    /// 侧栏是否正在展开或收起。
+    pub(in crate::app) fn sidebar_moving(&self) -> bool {
+        self.motion
+            .animator
+            .spring(super::animation::AnimKey::Sidebar)
+            .is_some_and(|s| !s.done())
+    }
+
+    /// 立即停止侧栏动画（使侧栏直接位于当前 `visible` 终点）。
+    pub(in crate::app) fn stop_sidebar_motion(&mut self) {
+        self.motion
+            .animator
+            .stop_spring(super::animation::AnimKey::Sidebar);
     }
 
     /// 用状态文件里记下的侧栏宽度（启动、新开窗口时）。
@@ -156,17 +162,23 @@ impl App {
 
     /// 带动画地显示或隐藏侧栏。
     ///
-    /// 动画中途反向时从当前位置继续。
+    /// 动画中途反向时继承当前位置与速度。
     pub(in crate::app) fn set_sidebar(&mut self, visible: bool) {
         if visible == self.panels.sidebar.visible {
             return;
         }
 
         let from = self.sidebar_shown();
+        let target = f32::from(u8::from(visible));
         self.panels.sidebar.visible = visible;
-        self.panels.sidebar.motion = self
-            .clock(SIDEBAR_ANIMATION)
-            .map(|clock| SidebarMotion { from, clock });
+        let animate = self.animate_ready();
+        self.motion.animator.retarget_unit(
+            super::animation::AnimKey::Sidebar,
+            from,
+            target,
+            super::animation::SpringPreset::Layout,
+            animate,
+        );
         self.relayout();
         self.request_redraw();
     }
@@ -178,7 +190,7 @@ impl App {
         let session = self.current_session();
         if session.is_some_and(|session| session.sidebar_hidden) {
             self.panels.sidebar.visible = false;
-            self.panels.sidebar.motion = None;
+            self.stop_sidebar_motion();
         }
     }
 
@@ -285,13 +297,15 @@ impl App {
         change(ws);
         let count = ws.rows().len().abs_diff(before);
 
-        self.panels.tree.motion = self.clock(TREE_ANIMATION).map(|clock| TreeMotion {
-            parent: index,
-            count,
-            expanding,
-            removed,
-            clock,
-        });
+        self.panels.tree.motion = self
+            .unit_spring(0.0, 1.0, super::animation::SpringPreset::Layout)
+            .map(|spring| TreeMotion {
+                parent: index,
+                count,
+                expanding,
+                removed,
+                spring,
+            });
         // 展开或收起的可能是链接目录：它们各自监视。
         self.watch_extra_folders();
         self.request_redraw();
@@ -412,7 +426,7 @@ impl App {
     ///
     /// 动画中和拖动时不展开，返回 `None`。
     pub(crate) fn overflow_candidate(&self) -> Option<usize> {
-        let idle = self.panels.sidebar.motion.is_none() && matches!(self.pointer.drag, Drag::None);
+        let idle = !self.sidebar_moving() && matches!(self.pointer.drag, Drag::None);
         // 拖动文件时没有悬停目标，放不下的名称同样要显示，才看得到、放得进那几级目录。
         // 鼠标在分隔条上时只保持已展开的那一行：从编辑区一侧移到分隔条上不展开，分隔条可以拖动。
         let (_, y) = self.pointer.mouse;

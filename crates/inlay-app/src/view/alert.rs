@@ -22,8 +22,8 @@ const MIN_W: f32 = 320.0;
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.track_card(Card::Alert, app.overlays.alert.is_some());
     let Some(alert) = app.overlays.alert.as_ref() else {
-        if let Some((clock, _, _)) = app.motion.alert_card.closing() {
-            let fade = dialog_curve(false, clock).0;
+        if let Some((motion, _, _)) = app.motion.alert_card.closing() {
+            let fade = motion.curve().0;
             let scrim = app.palette.scrim;
             frame.rect(app.layout.window, scrim.alpha(scrim.a * fade));
         }
@@ -61,7 +61,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     );
 
     let fade = match app.motion.alert_card.motion {
-        Some((true, clock)) => dialog_curve(true, clock).0,
+        Some(motion) if motion.opening => motion.curve().0,
         _ => 1.0,
     };
     frame.rect(window, p.scrim.alpha(p.scrim.a * fade));

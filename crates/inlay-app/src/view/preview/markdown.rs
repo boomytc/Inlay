@@ -173,7 +173,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 钉住状态变化时正文按新宽度排版，左边缘从原位置过渡到新位置，与标题列表的过渡同步。
     app.preview.markdown.toc_left = left;
     let left = match (app.preview.markdown.toc_pin, app.preview.markdown.toc_slide) {
-        (Some((_, clock)), Some(from)) => clock.between(from, left),
+        (Some((_, spring)), Some(from)) => spring.between(from, left),
         _ => {
             app.preview.markdown.toc_slide = None;
             left
@@ -405,7 +405,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             _ => area,
         };
         let fading = motion.as_ref().map_or(&[][..], |m| m.fading(i));
-        let fade = motion.as_ref().map_or(1.0, |m| m.clock.progress());
+        let fade = motion.as_ref().map_or(1.0, |m| m.fade.progress());
         let fixed = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
         // 刚显示原文的块：渲染结果另有偏移，原文裁剪到渲染结果的上边缘。
         let inner = motion.as_ref().and_then(|m| m.inner(i));
@@ -416,9 +416,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             &mut shown,
         );
         if let Some(leaving) = motion.as_ref().and_then(|m| m.leaving(i)) {
-            let at = origin_y + laid.tops[i] + leaving.offset * (1.0 - fade);
+            let slide = motion.as_ref().map_or(1.0, |m| m.spring.value());
+            let at = origin_y + laid.tops[i] + leaving.offset * (1.0 - slide);
             let clip = Rect::new(whole.x, whole.y, whole.w, (top - whole.y).max(0.0));
-            let alpha = 1.0 - motion.as_ref().map_or(1.0, |m| m.clock.linear());
+            let alpha = 1.0 - motion.as_ref().map_or(1.0, |m| m.fade.linear());
             let source = &leaving.old.items[..leaving.items as usize];
             frame.with_opacity(alpha, |frame| draw_plain(frame, source, (left, at), clip));
         }
@@ -749,7 +750,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let small = app.fonts.ui_small;
     resize::draw_image_resize(md, &app.hits.markdown_images, p, small, frame, area);
     // 跳转到的脚注或脚注引用铺一层强调色的底色，慢慢淡出（同标题列表点过的标题）。
-    if let Some(((y, h), clock)) = md.anchor_flash {
+    if let (Some((y, h)), Some(clock)) = (
+        md.anchor_flash,
+        app.motion
+            .animator
+            .tween(crate::app::animation::AnimKey::MarkdownAnchorFlash),
+    ) {
         let alpha = 0.14 * (1.0 - clock.linear());
         let band = Rect::new(left, origin_y + y, key.width, h);
         frame.rect_clipped(
@@ -1107,8 +1113,12 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
 
     // 点过的标题在正文里铺一层强调色的底色，慢慢淡出。底色与正文同宽，左右与表格、代码块的
     // 边缘对齐。
-    if let Some((i, clock)) = app.preview.markdown.toc_flash
-        && let Some(&(_, _, top, height, _)) = headings.get(i)
+    if let (Some(i), Some(clock)) = (
+        app.preview.markdown.toc_flash,
+        app.motion
+            .animator
+            .tween(crate::app::animation::AnimKey::MarkdownTocFlash),
+    ) && let Some(&(_, _, top, height, _)) = headings.get(i)
     {
         let alpha = 0.14 * (1.0 - clock.linear());
         let band = Rect::new(left, y0 - scroll + top, width, height);
@@ -1129,7 +1139,11 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     let hovered = rested && (on_bar || matches!(app.pointer.hover, Hover::MarkdownToc(_)));
     let pinned = app.state.markdown_toc_pinned;
     // 收起过渡中的列表仍然绘制，展开程度从 1 降到 0。
-    let closing = (app.preview.markdown.toc_close).map(|clock| 1.0 - clock.progress());
+    let closing = app
+        .motion
+        .animator
+        .tween(crate::app::animation::AnimKey::MarkdownTocClose)
+        .map(|clock| 1.0 - clock.progress());
     let widest = (hovered || pinned || closing.is_some()).then(|| {
         (headings.iter())
             .map(|(level, title, ..)| {
@@ -1152,8 +1166,8 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     // 钉住的程度：0 是鼠标停留展开的样子（卡片盖在指示条上），1 是钉住常驻的样子（靠着正文、
     // 没有卡片的底色和边框）。钉住、取消钉住时在两者之间过渡。
     let pinning = match app.preview.markdown.toc_pin {
-        Some((to, clock)) if fits || (!to && fitted) => {
-            let t = clock.progress();
+        Some((to, spring)) if fits || (!to && fitted) => {
+            let t = spring.value();
             if to { t } else { 1.0 - t }
         }
         _ => f32::from(u8::from(stays)),
@@ -1174,9 +1188,13 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
     }
     let bar_y = |i: usize| y0 + i as f32 * step + TOC_BAR / 2.0;
     // 鼠标移入指示条时各条加深，提示可以展开标题列表；当前所在的一节始终用强调色。
-    let lit = match app.preview.markdown.toc_glow {
-        Some((true, clock)) => clock.progress(),
-        Some((false, clock)) => 1.0 - clock.progress(),
+    let lit = match app
+        .motion
+        .animator
+        .tween(crate::app::animation::AnimKey::MarkdownTocGlow)
+    {
+        Some(clock) if app.preview.markdown.toc_glow_on => clock.progress(),
+        Some(clock) => 1.0 - clock.progress(),
         None => f32::from(u8::from(app.preview.markdown.toc_rest.is_some())),
     };
     let opacity = TOC_REST + (1.0 - TOC_REST) * lit;
@@ -1234,7 +1252,11 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
         let progress = match (stays, hovered, closing) {
             (true, ..) => 1.0,
             (false, false, Some(left)) => left,
-            _ => app.preview.markdown.toc_fade.map_or(1.0, |c| c.progress()),
+            _ => app
+                .motion
+                .animator
+                .tween(crate::app::animation::AnimKey::MarkdownTocFade)
+                .map_or(1.0, |c| c.progress()),
         };
         // 过渡期间按展开程度裁剪卡片：从指示条所在的位置扩展到整张卡片。
         let grow = |from: f32, to: f32| from + (to - from) * progress;

@@ -1117,7 +1117,7 @@ fn the_sidebar_state_is_remembered_per_folder() {
     app.state = state.clone();
     app.restore_sidebar_for_window();
     assert!(!app.panels.sidebar.visible);
-    assert!(app.panels.sidebar.motion.is_none());
+    assert!(!app.sidebar_moving());
 
     // 没有记录过的目录显示文件树，上一个目录收起不影响它。
     let mut app = blank_app(false);

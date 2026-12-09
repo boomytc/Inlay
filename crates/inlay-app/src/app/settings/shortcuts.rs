@@ -213,8 +213,8 @@ impl App {
 
     /// 开始一行展开、收起的过渡，同时收起的是命令 `closing` 的一行。
     fn slide_key_rows(&mut self, closing: Option<Action>) {
-        let clock = self.clock(super::super::animation::TREE_ANIMATION);
-        self.settings.key_slide = clock.map(|clock| (closing, clock));
+        let spring = self.unit_spring(0.0, 1.0, super::super::animation::SpringPreset::Layout);
+        self.settings.key_slide = spring.map(|spring| (closing, spring));
     }
 
     /// 处理修改快捷键时的一次按键 `stroke`：`↩` 保存，`Esc` 放弃，其余按键记作新键。

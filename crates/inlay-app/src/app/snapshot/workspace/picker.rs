@@ -9,7 +9,7 @@ fn floating_cards_center_in_the_window() {
     let dir = sample_folder("picker-window-center");
     let mut app = app_with(&dir, false);
     app.panels.sidebar.visible = true;
-    app.panels.sidebar.motion = None;
+    app.stop_sidebar_motion();
     app.config.terminal_enabled = Some(true);
     app.set_terminal_position(true);
     app.terminal.primary.open = true;
@@ -359,4 +359,26 @@ fn the_picker_scrollbar_scrolls_without_choosing() {
     app.on_mouse_up(MouseButton::Left);
     assert!((app.overlays.picker.scroll - (content - list.h)).abs() < 1.0);
     assert_eq!(app.overlays.picker.selected, 0);
+}
+
+/// 存在「最近 / 全部」自然分组标题时，`ScrollTarget::Picker` 的最大滚动范围计入两组标题高度。
+#[test]
+fn picker_pane_max_accounts_for_group_headers() {
+    let mut app = blank_app(false);
+    paint(&mut app);
+    app.open_palette();
+    let actions = crate::app::palette();
+    app.history.commands = vec![actions[0], actions[1]];
+    app.picker_refresh();
+    paint(&mut app);
+
+    let split = app.picker_group_split().expect("应存在最近/全部自然分组");
+    assert_eq!(split, 2);
+    let (_, _, content) = app.picker_list_extent().unwrap();
+    let max_scroll = app.pane_max(crate::app::scroll::ScrollTarget::Picker);
+    let parts = crate::app::workspace::picker::picker_parts(&app, app.picker_rect());
+    let expected_content =
+        app.overlays.picker.hits.len() as f32 * PICKER_ROW + 2.0 * crate::app::PICKER_GROUP_ROW;
+    assert!((content - expected_content).abs() < 0.01);
+    assert!((max_scroll - (expected_content - parts.list.h).max(0.0)).abs() < 0.01);
 }

@@ -279,9 +279,86 @@ impl App {
     fn post_notice(&mut self, posted: Posted) -> u64 {
         let enter = self.clock(POPUP_IN);
         let leave = self.clock(POPUP_OUT);
-        let id = self.notices.post(posted, Instant::now(), enter, leave);
+        let (id, morphed) = self
+            .notices
+            .post_morphed(posted, Instant::now(), enter, leave);
+        if morphed {
+            let morph = self.clock(stack::NOTICE_MORPH);
+            self.motion
+                .animator
+                .start_tween(crate::app::animation::AnimKey::NoticeMorph(id), morph);
+        }
         self.request_redraw();
         id
+    }
+
+    /// 设置右上角提示栈的展开状态并驱动 `NoticeExpand` 弹簧。
+    pub(in crate::app) fn set_notice_expanded(&mut self, expanded: bool) {
+        if self.notices.expanded == expanded {
+            return;
+        }
+        self.notices.expanded = expanded;
+        if expanded {
+            self.notices.mark_errors_seen();
+        }
+        let animate = self.animate_ready();
+        self.motion.animator.retarget_unit(
+            crate::app::animation::AnimKey::NoticeExpand,
+            if expanded { 0.0 } else { 1.0 },
+            if expanded { 1.0 } else { 0.0 },
+            crate::app::animation::SpringPreset::Snappy,
+            animate,
+        );
+        self.request_redraw();
+    }
+
+    /// 鼠标悬停或离开提示栈时更新展开状态与离开防抖计时器。
+    pub(in crate::app) fn track_notice_hover(&mut self) {
+        let hovered = matches!(
+            self.pointer.hover,
+            Hover::Notice(_) | Hover::NoticeButton(_) | Hover::NoticeClose(_)
+        );
+        let dragging_notice = matches!(self.pointer.drag, Drag::Notice { .. });
+        if hovered || dragging_notice {
+            self.notices.collapse_at = None;
+            self.set_notice_expanded(true);
+        } else if self.notices.expanded && self.notices.collapse_at.is_none() {
+            self.notices.collapse_at = Some(Instant::now() + stack::NOTICE_LEAVE_DEBOUNCE);
+        }
+    }
+
+    /// 松开正在横向滑动的提示条：达到阈值的右滑关闭，否则弹回原位（`busy` 提示条受保护）。
+    pub(in crate::app) fn finish_notice_drag(&mut self, id: u64, velocity_x: f32) {
+        self.pointer.drag = Drag::None;
+        let dx = self
+            .notices
+            .drag_offset
+            .take()
+            .filter(|(drag_id, _)| *drag_id == id)
+            .map_or(0.0, |(_, dx)| dx);
+        let busy = self.notices.card(id).is_some_and(Notice::busy);
+        let animate = self.animate_ready();
+        if !busy && (dx > 72.0 || (velocity_x > 400.0 && dx > 20.0)) {
+            self.motion.animator.spring_to(
+                crate::app::animation::AnimKey::NoticeDrag(id),
+                dx,
+                dx + 140.0,
+                crate::app::animation::SpringPreset::Snappy,
+                animate,
+            );
+            self.close_notice(id);
+            self.track_notice_hover();
+        } else {
+            self.motion.animator.spring_to(
+                crate::app::animation::AnimKey::NoticeDrag(id),
+                dx,
+                0.0,
+                crate::app::animation::SpringPreset::Snappy,
+                animate,
+            );
+            self.track_notice_hover();
+        }
+        self.request_redraw();
     }
 
     /// 执行最新一条提示上按钮对应的操作（测试中代替点击）。
@@ -292,19 +369,32 @@ impl App {
         }
     }
 
-    /// 处理提示的到期：指针停在提示上时推迟到期，到期的提示原地淡出；返回下一次到期的时刻。
+    /// 处理提示的到期：指针停在提示上时推迟到期，到期的提示原地淡出；并在离开防抖到期后收起堆叠；
+    /// 返回下一次到期的时刻。
     pub(in crate::app) fn notice_tick(&mut self, now: Instant) -> Option<Instant> {
-        if matches!(
+        let hovered = matches!(
             self.pointer.hover,
             Hover::Notice(_) | Hover::NoticeButton(_) | Hover::NoticeClose(_)
-        ) {
+        );
+        let dragging_notice = matches!(self.pointer.drag, Drag::Notice { .. });
+        if hovered || dragging_notice {
             self.notices.hold(now);
+            self.notices.collapse_at = None;
+            self.set_notice_expanded(true);
+        } else if let Some(at) = self.notices.collapse_at
+            && now >= at
+        {
+            self.notices.collapse_at = None;
+            self.set_notice_expanded(false);
         }
         let clock = self.clock(POPUP_OUT);
         if self.notices.expire(now, clock) {
             self.request_redraw();
         }
-        self.notices.next_due()
+        [self.notices.next_due(), self.notices.collapse_at]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// 执行编号为 `id` 的提示上按钮对应的操作，并收起该提示。

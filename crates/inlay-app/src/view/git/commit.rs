@@ -496,7 +496,7 @@ fn draw_shift(
         status,
         ..old
     };
-    let t = shift.clock.progress();
+    let t = shift.spring.value().clamp(0.0, 1.0);
     let split: HashSet<&Path> = if app.git.commit.staging() {
         shift
             .status
@@ -937,13 +937,33 @@ fn draw_card(
     } else {
         "Ctrl+Enter"
     };
-    let placeholder = if app.git.commit.amend {
-        t!("git-commit-message-amend-placeholder").to_owned()
+    let shimmering = app.git.commit.generating.running()
+        && field.text().is_empty()
+        && (!focused || app.ime.field_preedit.is_empty());
+    let generated_placeholder;
+    let placeholder = if shimmering {
+        ""
+    } else if app.git.commit.amend {
+        t!("git-commit-message-amend-placeholder")
     } else {
-        t!("git-commit-message-placeholder", key = key)
+        generated_placeholder = t!("git-commit-message-placeholder", key = key);
+        &generated_placeholder
     };
     let caret = frame.within(rect, |frame| {
-        draw_area_field(app, frame, area, &mut field, wrap, &placeholder, focused)
+        let caret = draw_area_field(app, frame, area, &mut field, wrap, placeholder, focused);
+        if shimmering {
+            let line = Rect::new(area.x, area.y, area.w, MESSAGE_LINE);
+            crate::view::shimmer_text(
+                frame,
+                app,
+                area.x,
+                line,
+                t!("git-commit-generating"),
+                app.fonts.ui,
+                area,
+            );
+        }
+        caret
     });
     let scroll = field.view.scroll;
     app.git.commit.message = field;

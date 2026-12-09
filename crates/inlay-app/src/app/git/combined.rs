@@ -12,7 +12,7 @@ use inlay_editor::git::Entry;
 
 use super::diffs::{Target, prepare};
 use super::*;
-use crate::app::animation::{Clock, FOLD_ANIMATION};
+use crate::app::animation::{Spring, SpringPreset};
 use crate::app::diff::{DIFF_HEADER, DiffTarget};
 use crate::app::diff_parts;
 use crate::app::git::blame::{BlameKey, blame_label};
@@ -179,14 +179,14 @@ pub(crate) struct SectionFold {
     id: u32,
     /// 是否为折叠；折叠在过渡结束后才写入 [`Section::folded`]。
     folding: bool,
-    /// 过渡的时钟。
-    pub(crate) clock: Clock,
+    /// 过渡的弹簧（0 到 1）。
+    pub(crate) spring: crate::app::animation::Spring,
 }
 
 impl SectionFold {
     /// 正文露出的比例：0 为折叠，1 为展开。
     fn open(&self) -> f32 {
-        let progress = self.clock.progress();
+        let progress = self.spring.value();
         if self.folding {
             1.0 - progress
         } else {
@@ -898,13 +898,13 @@ impl App {
 
     /// 折叠或展开第 `i` 段（点段头），带过渡。视口顶边在这一段里时停在它的段头上。
     pub(in crate::app) fn toggle_combined_section(&mut self, i: usize) {
-        let clock = self.clock(FOLD_ANIMATION);
-        self.fold_combined_section(i, clock);
+        let spring = self.unit_spring(0.0, 1.0, SpringPreset::Layout);
+        self.fold_combined_section(i, spring);
     }
 
-    /// 同 [`Self::toggle_combined_section`]，过渡按 `clock` 计时；为 `None`（动态效果关闭、
+    /// 同 [`Self::toggle_combined_section`]，过渡按 `spring` 计时；为 `None`（动态效果关闭、
     /// 没有窗口）或者这一段没有差异时直接到位。
-    pub(in crate::app) fn fold_combined_section(&mut self, i: usize, clock: Option<Clock>) {
+    pub(in crate::app) fn fold_combined_section(&mut self, i: usize, spring: Option<Spring>) {
         self.finish_combined_fold(true);
         let head = self.combined_heads().get(i).copied();
         let scroll = self.combined_scroll();
@@ -915,14 +915,14 @@ impl App {
             return;
         };
         let folding = !section.folded;
-        match clock.filter(|_| matches!(section.body, Body::Ready(_))) {
+        match spring.filter(|_| matches!(section.body, Body::Ready(_))) {
             // 过渡中这一段按展开算，正文的高度由过渡决定；折叠在过渡结束时写入。
-            Some(clock) => {
+            Some(spring) => {
                 section.folded = false;
                 tab.fold = Some(SectionFold {
                     id: section.id,
                     folding,
-                    clock,
+                    spring,
                 });
             }
             None => section.folded = folding,
@@ -940,7 +940,7 @@ impl App {
         let Some(tab) = self.git.combined.as_mut() else {
             return;
         };
-        let Some(fold) = tab.fold.take_if(|f| force || f.clock.done()) else {
+        let Some(fold) = tab.fold.take_if(|f| force || f.spring.done()) else {
             return;
         };
         if fold.folding

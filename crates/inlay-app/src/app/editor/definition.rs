@@ -809,7 +809,10 @@ impl App {
         self.overlays.picker.places_out = None;
         self.jumps.name_hint = None;
         self.overlays.picker.places_wheel = 0.0;
-        self.overlays.picker.places_in = self.clock(POPUP_IN);
+        let places_in = self.clock(POPUP_IN);
+        self.motion
+            .animator
+            .start_tween(super::animation::AnimKey::PickerPlacesIn, places_in);
         self.overlays.picker.branch_rows = None;
         self.overlays.picker.location_rows = None;
         self.overlays.picker.folders = false;

@@ -328,8 +328,8 @@ pub(in crate::view) fn draw_history_card(app: &App, frame: &mut Frame<'_>, i: us
         false => sidebar.x - CARD_OFFSET - width,
     };
     // 换到另一个提交时从原来的行滑过来。
-    let slide = (app.git.commit.history.card_slide)
-        .map_or(0.0, |(offset, clock)| offset * (1.0 - clock.progress()));
+    let slide =
+        (app.git.commit.history.card_slide).map_or(0.0, crate::app::animation::Spring::value);
     let y = row.y + row.h / 2.0 - CARD_PAD - CARD_LINE / 2.0 + slide;
     let bottom = (window.bottom() - height - 4.0).max(4.0);
     let rect = Rect::new(x.max(4.0), y.clamp(4.0, bottom), width, height);

@@ -229,8 +229,10 @@ impl App {
     /// 文件栏露出的比例：收起为 0，展开为 1，展开、收起途中在两者之间。
     pub(crate) fn log_files_shown(&self) -> f32 {
         let open = f32::from(u8::from(self.log_files_open()));
-        let motion = self.git.log.files_motion;
-        motion.map_or(open, |(from, clock)| clock.between(from, open))
+        self.git
+            .log
+            .files_motion
+            .map_or(open, |s| s.value().clamp(0.0, 1.0))
     }
 
     /// 滚动文件栏，使正在看的文件露出来。
@@ -266,9 +268,19 @@ impl App {
     /// 展开或收起文件栏：从左边滑进、滑出，与日志的分支面板相同。
     pub(in crate::app) fn toggle_log_files_panel(&mut self) {
         let from = self.log_files_shown();
-        self.git.log.files.closed = Some(self.log_files_open());
-        let clock = self.clock(crate::app::animation::SIDEBAR_ANIMATION);
-        self.git.log.files_motion = clock.map(|clock| (from, clock));
+        let closed = self.log_files_open();
+        self.git.log.files.closed = Some(closed);
+        let target = f32::from(u8::from(!closed));
+        self.git.log.files_motion = self
+            .animate_ready()
+            .then(|| match self.git.log.files_motion {
+                Some(prev) => prev.retarget(target),
+                None => crate::app::animation::Spring::unit(
+                    from,
+                    target,
+                    crate::app::animation::SpringPreset::Layout,
+                ),
+            });
         self.sync_log_files_panel();
         self.clamp_scroll();
         self.request_redraw();

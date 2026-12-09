@@ -8,21 +8,18 @@
 
 use super::*;
 
-/// 模块里的东西出现、消失的时长：与侧栏开关相近，略长于标签滑动，挪开的距离大于标签。
-pub(in crate::app) const MODULE_FADE: Duration = Duration::from_millis(180);
-
 /// 界面元素的显示状态及其出现、消失动画。
 ///
-/// 出现时宽度先展开，内容随后淡入（[`reveal`]）；消失时内容先在原宽度内淡出（[`EXIT_FADE`]），
-/// 宽度随后收起。
+/// 出现时宽度按 [`SpringPreset::Layout`] 弹簧展开，内容随后淡入（[`reveal`]）；消失时内容先在
+/// 原宽度内淡出（[`EXIT_FADE`]），宽度随后按弹簧收起。
 #[derive(Debug, Default)]
 pub struct Presence {
     /// 上一帧是否显示。
     shown: bool,
-    /// 动画开始时的显示比例与宽度的时钟；不在动画中时为 `None`。
+    /// 宽度比例的弹簧（`[0.0, 1.0]`）；不在动画中时为 `None`。
     ///
-    /// 中途反向时从当时的比例继续。
-    motion: Option<(f32, Clock)>,
+    /// 中途反向时继承当前比例与速度。
+    motion: Option<Spring>,
     /// 消失时内容淡出的时钟；出现途中与不在动画中时为 `None`。
     fade: Option<Clock>,
 }
@@ -34,7 +31,7 @@ impl Presence {
     /// 同样得到正确的比例。
     pub fn share(&self, present: bool) -> f32 {
         match self.motion {
-            Some((from, clock)) => clock.between(from, if self.shown { 1.0 } else { 0.0 }),
+            Some(spring) => spring.value().clamp(0.0, 1.0),
             None => f32::from(u8::from(present)),
         }
     }
@@ -51,14 +48,14 @@ impl Presence {
 
     /// 是否正在出现或消失。
     pub fn moving(&self) -> bool {
-        self.motion.is_some()
+        self.motion.is_some_and(|s| !s.done()) || self.fade.is_some_and(|c| !c.done())
     }
 
-    /// 与上一帧比较显示状态，变化时从当前的显示比例开始向另一端过渡。
+    /// 与上一帧比较显示状态，变化时从当前的显示比例和速度开始向另一端过渡。
     ///
     /// `clock` 为 `None`（没有窗口、动态效果关闭、启动后第一帧）时直接到终态。
     pub(in crate::app) fn track(&mut self, present: bool, clock: Option<Clock>) {
-        if self.motion.is_some_and(|(_, c)| c.done()) {
+        if self.motion.is_some_and(Spring::done) {
             self.motion = None;
             self.fade = None;
         }
@@ -66,11 +63,17 @@ impl Presence {
             return;
         }
         let from = self.share(self.shown);
+        let vel = self.motion.map_or(0.0, Spring::velocity);
         self.shown = present;
         self.fade = clock.filter(|_| !present).map(|c| c.lasting(EXIT_FADE));
-        self.motion = clock.map(|c| match self.fade {
-            Some(fade) => (from, fade.then(c.duration())),
-            None => (from, c),
+        self.motion = clock.map(|_| {
+            let target = f32::from(u8::from(present));
+            let spring = Spring::unit_with_velocity(from, target, vel, SpringPreset::Layout);
+            if self.fade.is_some() {
+                spring.delayed(EXIT_FADE)
+            } else {
+                spring
+            }
         });
     }
 }
@@ -160,7 +163,7 @@ impl App {
         // 同一帧变了的几样（开关 Git 模块时「提交」一段和分支名）共用一个时钟。
         let primed = std::mem::replace(&mut self.motion.module_fx.primed, true);
         let clock = if primed && changed {
-            self.clock(MODULE_FADE)
+            self.clock(EXIT_FADE)
         } else {
             None
         };

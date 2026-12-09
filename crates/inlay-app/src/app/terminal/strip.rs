@@ -6,7 +6,7 @@
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};
 
-use super::super::animation::{Clock, EXIT_FADE, MODULE_FADE, Presence, TAB_SLIDE};
+use super::super::animation::{Clock, EXIT_FADE, Presence, Spring, SpringPreset, TAB_SLIDE};
 use super::{App, Focus};
 use crate::field::TextField;
 
@@ -73,18 +73,18 @@ pub(crate) struct Strip {
     pub revealed: Option<(u16, usize, f32)>,
     /// 上一帧见过的标签，和这一帧比认出新建的。
     known: Option<Vec<u16>>,
-    /// 正在长出来的标签：（标签编号，进度时钟）。
-    opening: Vec<(u16, Clock)>,
+    /// 正在长出来的标签：（标签编号，弹簧）。
+    opening: Vec<(u16, Spring)>,
     /// 刚关掉、还在原位收窄淡出的标签。
     pub closing: Vec<Ghost>,
-    /// 离开原位的标签：（标签号，起点相对新位置的偏移，时钟）。
-    slides: Vec<(u16, f32, Clock)>,
+    /// 离开原位的标签：（标签号，横向/纵向偏移弹簧）。
+    slides: Vec<(u16, Spring)>,
     /// 按住的标签；没按住时为 `None`。
     drag: Option<Drag>,
     /// 上一帧是否有停止按钮；尚未绘制时为 `None`。
     stop_shown: Option<bool>,
-    /// 停止按钮正在出现或消失的时钟。
-    stop_motion: Option<Clock>,
+    /// 停止按钮显示比例的弹簧（`0.0 <-> 1.0`）。
+    stop_motion: Option<Spring>,
     /// 右侧标签列表的展开、收起；与其他侧栏元素共用显示比例和淡入、淡出曲线。
     pub position: Presence,
     /// 测试里没有窗口、没有时钟：设置后动画都停在这一时刻。
@@ -135,7 +135,7 @@ impl Strip {
         self.opening
             .iter()
             .find(|(o, _)| *o == id)
-            .map_or(1.0, |(_, c)| c.progress())
+            .map_or(1.0, |(_, s)| s.value())
     }
 
     /// 标签 `id` 当前相对它的位置的偏移。
@@ -143,17 +143,13 @@ impl Strip {
         self.slides
             .iter()
             .find(|s| s.0 == id)
-            .map_or(0.0, |s| s.2.between(s.1, 0.0))
+            .map_or(0.0, |s| s.1.value())
     }
 
     /// 停止按钮的显示比例（0 到 1）：`running` 表示配置是否在运行，决定动画结束时按钮是否保留。
     pub fn stop_share(&self, running: bool) -> f32 {
-        match (&self.stop_motion, running) {
-            (Some(clock), true) => clock.progress(),
-            (Some(clock), false) => clock.fade_out(),
-            (None, true) => 1.0,
-            (None, false) => 0.0,
-        }
+        self.stop_motion
+            .map_or(f32::from(u8::from(running)), Spring::value)
     }
 
     /// 是否有出现、消失或滑动的动画还没结束。
@@ -167,10 +163,10 @@ impl Strip {
 
     /// 去掉结束了的动画。
     pub fn settle(&mut self) {
-        self.opening.retain(|(_, c)| !c.done());
+        self.opening.retain(|(_, s)| !s.done());
         self.closing.retain(|g| !g.clock.done());
-        self.slides.retain(|s| !s.2.done());
-        self.stop_motion = self.stop_motion.take().filter(|clock| !clock.done());
+        self.slides.retain(|s| !s.1.done());
+        self.stop_motion = self.stop_motion.take().filter(|s| !s.done());
     }
 }
 
@@ -184,7 +180,7 @@ impl App {
             && position.changed(vertical)
             && (!self.terminal.strip.sizes.is_empty() || position.moving())
         {
-            self.strip_clock().map(|clock| clock.lasting(MODULE_FADE))
+            self.strip_clock()
         } else {
             None
         };
@@ -202,6 +198,22 @@ impl App {
         self.clock(TAB_SLIDE)
     }
 
+    fn strip_spring(&mut self, from: f32, to: f32, preset: SpringPreset) -> Option<Spring> {
+        #[cfg(test)]
+        if let Some(at) = self.terminal.strip.frozen {
+            return Some(Spring::stopped(from, to, preset, at));
+        }
+        self.spring(from, to, preset)
+    }
+
+    fn strip_unit_spring(&mut self, from: f32, to: f32, preset: SpringPreset) -> Option<Spring> {
+        #[cfg(test)]
+        if let Some(at) = self.terminal.strip.frozen {
+            return Some(Spring::stopped_unit(from, to, preset, at));
+        }
+        self.unit_spring(from, to, preset)
+    }
+
     /// 绘制标签栏前调用：配置开始或结束运行时启动停止按钮的淡入、淡出，首次绘制时直接到位。
     pub(crate) fn note_stop_button(&mut self) {
         let running = self.run_config_running();
@@ -211,7 +223,13 @@ impl App {
             .stop_shown
             .is_some_and(|shown| shown != running)
         {
-            self.terminal.strip.stop_motion = self.strip_clock();
+            let to = f32::from(u8::from(running));
+            let cur = self
+                .terminal
+                .strip
+                .stop_motion
+                .map_or(1.0 - to, Spring::value);
+            self.terminal.strip.stop_motion = self.strip_unit_spring(cur, to, SpringPreset::Layout);
         }
         self.terminal.strip.stop_shown = Some(running);
     }
@@ -235,9 +253,9 @@ impl App {
             None => Vec::new(),
         };
         if let [id] = new[..]
-            && let Some(clock) = self.strip_clock()
+            && let Some(spring) = self.strip_unit_spring(0.0, 1.0, SpringPreset::Layout)
         {
-            self.terminal.strip.opening.push((id, clock));
+            self.terminal.strip.opening.push((id, spring));
         }
         let strip = &mut self.terminal.strip;
         strip.opening.retain(|(id, _)| ids.contains(id));
@@ -478,11 +496,11 @@ impl App {
             return;
         }
         let from = from + self.terminal.strip.slide(id);
-        let clock = self.strip_clock();
+        let spring = self.strip_spring(from, 0.0, SpringPreset::Snappy);
         let strip = &mut self.terminal.strip;
         strip.slides.retain(|s| s.0 != id);
-        if let Some(clock) = clock {
-            strip.slides.push((id, from, clock));
+        if let Some(spring) = spring {
+            strip.slides.push((id, spring));
         }
     }
 }

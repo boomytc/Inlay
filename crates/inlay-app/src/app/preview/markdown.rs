@@ -214,28 +214,23 @@ pub(crate) struct MarkdownPreview {
     /// 最近一次横向滚动的表格：（顶层块序号，块中表格的序号），见 `view::markdown` 的
     /// `Laid::hscroll`。
     pub last_table: Option<(usize, usize)>,
-    /// 标题列表展开时淡入的时钟；不在淡入中时为 `None`。
-    pub toc_fade: Option<crate::app::animation::Clock>,
     /// 鼠标进入标题指示条的时刻，满 `TOC_HOVER_DELAY` 后列表展开；
     /// 不在指示条和标题列表上时为 `None`。
     pub toc_rest: Option<std::time::Instant>,
     /// 本次停留是否已展开标题列表。
     pub toc_shown: bool,
-    /// 鼠标进入（`true`）或离开（`false`）标题指示条时指示条加深、变淡的时钟；不在过渡中时为
-    /// `None`。
-    pub toc_glow: Option<(bool, crate::app::animation::Clock)>,
+    /// 标题指示条当前是否处于亮起（`true`）目标。
+    pub toc_glow_on: bool,
     /// 正文左边缘在钉住过渡结束后的位置（窗口坐标，逻辑像素）。
     pub toc_left: f32,
     /// 钉住过渡开始时正文左边缘的位置（窗口坐标，逻辑像素），终点是
     /// [`Self::toc_left`]；不在过渡中时为 `None`。
     pub toc_slide: Option<f32>,
-    /// 标题列表收起过渡的时钟；不在收起中时为 `None`。
-    pub toc_close: Option<crate::app::animation::Clock>,
     /// 悬停展开的标题列表上边缘相对预览区域上边缘的位置（逻辑像素）：展开时确定，
     /// 滚动预览时不变，收起后为 `None`。
     pub toc_top: Option<f32>,
-    /// 标题列表钉住（`true`）或取消钉住（`false`）的过渡时钟；不在过渡中时为 `None`。
-    pub toc_pin: Option<(bool, crate::app::animation::Clock)>,
+    /// 标题列表钉住（`true`）或取消钉住（`false`）的过渡弹簧；不在过渡中时为 `None`。
+    pub toc_pin: Option<(bool, crate::app::animation::Spring)>,
     /// 在标题列表中点击过的标题（`toc_tops` 的序号）和点击后的滚动位置。
     ///
     /// 靠近文末的标题无法滚动到预览顶部，按滚动位置无法判定其为当前一节；点击之后、再次滚动
@@ -247,11 +242,10 @@ pub(crate) struct MarkdownPreview {
     pub toc_list: scroll::TocList,
     /// 分帧排版的状态。
     pub catch_up: scroll::CatchUp,
-    /// 点击过的标题在正文中的底色：标题的序号与淡出的时钟。
-    pub toc_flash: Option<(usize, crate::app::animation::Clock)>,
-    /// 跳转到的脚注或脚注引用在正文中的底色：范围（上边缘和高度，相对内容顶部，逻辑像素）与
-    /// 淡出的时钟。
-    pub anchor_flash: Option<((f32, f32), crate::app::animation::Clock)>,
+    /// 点击过的标题在正文中的底色对应标题序号。
+    pub toc_flash: Option<usize>,
+    /// 跳转到的脚注或脚注引用在正文中的底色范围（上边缘和高度，相对内容顶部，逻辑像素）。
+    pub anchor_flash: Option<(f32, f32)>,
     /// 全屏查看中的图；未打开全屏查看时为 `None`。
     pub diagram: Option<DiagramView>,
     /// 鼠标所在代码块在 `codes` 中的序号。
@@ -358,8 +352,10 @@ pub(crate) struct Moves {
 /// 过渡中的高度裁剪；仅移动光标（未修改文字）时，新显示的标记和围栏淡入。输入文字时不淡入，
 /// 否则每输入一个字符，标记都会闪烁一次。
 pub(crate) struct BlockMotion {
-    /// 过渡动画的时钟。
-    pub clock: crate::app::Clock,
+    /// 过渡动画的位移动画弹簧（归一化 `0.0 -> 1.0`）。
+    pub spring: crate::app::animation::Spring,
+    /// 淡入与淡出使用的时钟。
+    pub fade: crate::app::Clock,
     /// 各顶层块（按新排版的序号）起始时相对新位置向下的偏移（逻辑像素，向上时为负）。
     pub from: Vec<f32>,
     /// 淡入的项。
@@ -380,14 +376,14 @@ impl BlockMotion {
     pub fn inner(&self, block: usize) -> Option<(usize, f32)> {
         let i = self.inner.binary_search_by_key(&block, |(b, ..)| *b).ok()?;
         let (_, first, d) = self.inner[i];
-        Some((first as usize, d * (1.0 - self.clock.progress())))
+        Some((first as usize, d * (1.0 - self.spring.value())))
     }
 
     /// 返回第 `block` 块当前相对新位置向下的偏移（逻辑像素）。
     pub fn offset(&self, block: usize) -> f32 {
         self.from
             .get(block)
-            .map_or(0.0, |d| d * (1.0 - self.clock.progress()))
+            .map_or(0.0, |d| d * (1.0 - self.spring.value()))
     }
 
     /// 是否仍有块未到达新位置。
@@ -430,13 +426,11 @@ impl Default for MarkdownPreview {
             toggled: HashSet::new(),
             toggled_now: None,
             pending_anchor: None,
-            toc_fade: None,
             toc_rest: None,
             toc_shown: false,
-            toc_glow: None,
+            toc_glow_on: false,
             toc_left: 0.0,
             toc_slide: None,
-            toc_close: None,
             toc_top: None,
             toc_pin: None,
             toc_picked: None,
@@ -1053,20 +1047,42 @@ impl App {
             self.preview.markdown.motion = None;
             return;
         }
-        let motion = |clock| BlockMotion {
-            clock,
+        #[cfg(test)]
+        if let Some(at) = self.preview.markdown.frozen {
+            let spring = crate::app::animation::Spring::stopped_unit(
+                0.0,
+                1.0,
+                crate::app::animation::SpringPreset::Layout,
+                at,
+            );
+            let fade = crate::app::Clock::frozen(at, duration);
+            self.preview.markdown.motion = Some(BlockMotion {
+                spring,
+                fade,
+                from,
+                fading,
+                inner,
+                leaving,
+            });
+            return;
+        }
+        let Some(spring) = self.unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout)
+        else {
+            self.preview.markdown.motion = None;
+            return;
+        };
+        let Some(fade) = self.clock(duration) else {
+            self.preview.markdown.motion = None;
+            return;
+        };
+        self.preview.markdown.motion = Some(BlockMotion {
+            spring,
+            fade,
             from,
             fading,
             inner,
             leaving,
-        };
-        #[cfg(test)]
-        if let Some(at) = self.preview.markdown.frozen {
-            let clock = crate::app::Clock::frozen(at, duration);
-            self.preview.markdown.motion = Some(motion(clock));
-            return;
-        }
-        self.preview.markdown.motion = self.clock(duration).map(motion);
+        });
     }
 
     /// 处理预览上的鼠标按下：获取焦点并从该处开始选择文字；双击选中一个词，按住 ⇧ 时扩展选区。

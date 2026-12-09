@@ -11,7 +11,7 @@ use inlay_editor::{DocumentId, PreviewKind, PreviewMode};
 use inlay_i18n::t;
 use inlay_preview::synctex::Synctex;
 
-use crate::app::animation::{Clock, LATEX_STATUS_MOTION};
+use crate::app::animation::{Spring, SpringPreset};
 use crate::app::input::context_menu::{MenuLabel, MenuTarget};
 use crate::app::{App, UserEvent};
 
@@ -55,7 +55,7 @@ pub(crate) struct LatexBuilds {
     /// 右上角编译状态的宽度（逻辑像素）；没有显示时为 `None`。
     status_width: Option<f32>,
     /// 编译状态换了文字后宽度的过渡：（起始宽度、目标宽度、时钟）。
-    pub(crate) status_motion: Option<(f32, f32, Clock)>,
+    pub(crate) status_motion: Option<Spring>,
 }
 
 impl Default for LatexBuilds {
@@ -467,14 +467,14 @@ impl App {
     pub(crate) fn latex_status_width(&mut self, target: f32) -> f32 {
         let latex = &self.preview.latex;
         let shown = match latex.status_motion {
-            Some((from, to, clock)) => clock.between(from, to),
+            Some(spring) => spring.value(),
             None => latex.status_width.unwrap_or(target),
         };
         if latex.status_width != Some(target) {
             let appearing = latex.status_width.is_none();
             let motion = match appearing {
                 true => None,
-                false => self.clock(LATEX_STATUS_MOTION).map(|c| (shown, target, c)),
+                false => self.spring(shown, target, SpringPreset::Layout),
             };
             let animated = motion.is_some();
             let latex = &mut self.preview.latex;

@@ -47,7 +47,6 @@ use inlay_pty::client::{Client, Poll};
 use inlay_pty::input::{self, Key as TermKey, Mods};
 use inlay_pty::protocol::{Event, FromHelper, MAGIC, Modes, Size, Theme, ToHelper, VERSION};
 
-use super::animation::{Clock, SIDEBAR_ANIMATION};
 use super::{App, CloseRequest, Focus, UserEvent};
 use crate::theme::{Palette, TOP_BAR, TOP_BAR_END};
 
@@ -93,8 +92,6 @@ const RESIZE_WAIT: Duration = Duration::from_millis(100);
 /// 拖动分隔条、调整窗口时大小每帧都在变：每发一次，辅助进程重排回滚缓冲、shell 重画提示符，
 /// 中途的画面会闪烁。期间不发，停下后只重排一次；时长长于拖动中两次移动的间隔，停手后不显得迟缓。
 pub(in crate::app) const RESIZE_SETTLE: Duration = Duration::from_millis(150);
-/// 换位置的动画总时长（360 ms）：前一半在原来的位置收起，后一半在新位置出来。
-const MOVE_ANIMATION: Duration = Duration::from_millis(360);
 /// 一次向辅助进程要多少行历史（行）：整份回滚缓冲可以设到一百万行，一次要会超出单条消息的
 /// 长度上限，因此分段要。
 const REQUEST_LINES: u64 = 10_000;
@@ -168,12 +165,10 @@ pub(crate) enum HeaderHit {
 /// 窗口），不改 shell 的尺寸。
 #[derive(Clone, Copy)]
 pub(crate) struct PanelMotion {
-    /// 开始时露出的比例。
-    from: f32,
     /// 换位置：前一半在原来的位置收起，后一半在新位置出来。
     moved: bool,
-    /// 动画的时钟。
-    pub clock: Clock,
+    /// 动画弹簧（归一化 `0.0 -> 1.0`）。
+    pub spring: crate::app::animation::Spring,
 }
 
 /// 终端面板的状态。

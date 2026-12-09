@@ -9,11 +9,15 @@ use inlay_i18n::t;
 
 use super::*;
 use crate::app::{
-    ConflictAction, Focus, Notice, NoticeAction, NoticeHit, NoticeKind, PICKER_ICON_X, PICKER_ROW,
-    PICKER_TEXT_X, PickerPart, Recent,
+    ConflictAction, Focus, NoticeKind, PICKER_ICON_X, PICKER_ROW, PICKER_TEXT_X, PickerPart, Recent,
 };
 use crate::icons::Direction;
 use crate::layout::{PickerParts, SearchButton};
+
+mod notice;
+pub(super) use notice::draw_notice_stack;
+mod picker;
+use picker::{draw_picker_footer, draw_picker_group_headers, draw_picker_selected_pill};
 
 /// 绘制查找条（⌘F、⌥⌘F）：浮在编辑区右上角，内含查找输入框，展开后含替换输入框。
 pub(super) fn draw_search(app: &mut App, frame: &mut Frame<'_>) {
@@ -288,18 +292,12 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 绘制面板中第 `i` 条结果所在行 `row` 的底色：选中的那一行铺选中色，鼠标悬停的那一行铺
-/// 悬停色。
+/// 绘制面板中第 `i` 条结果所在行 `row` 的悬停底色（选中行由共享弹簧胶囊统一绘制）。
 fn draw_pick_row(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, clip: Rect) {
-    let p = &*app.palette;
-    let color = if i == app.overlays.picker.selected {
-        p.selected_inactive
-    } else if app.pointer.hover == Hover::PickerRow(i) {
-        p.hover
-    } else {
+    if i == app.overlays.picker.selected || app.pointer.hover != Hover::PickerRow(i) {
         return;
-    };
-    frame.rect_clipped(row.inset(6.0, 1.0), RADIUS_ROW, color, clip);
+    }
+    frame.rect_clipped(row.inset(6.0, 1.0), RADIUS_ROW, app.palette.hover, clip);
 }
 
 /// 绘制快速打开卡片（⌘P）：上方是输入框，下方是结果列表。
@@ -338,7 +336,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    let parts = PickerParts::new(rect);
+    let parts = crate::app::workspace::picker::picker_parts(app, rect);
     let (bar, list) = (parts.bar, parts.list);
 
     let hint_x = {
@@ -450,13 +448,27 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    let p = &*app.palette;
+    let border = app.palette.border;
     frame.rect_clipped(
         Rect::new(bar.x + 1.0, bar.bottom(), bar.w - 2.0, 1.0),
         0.0,
-        p.border,
+        border,
         rect,
     );
+    draw_picker_footer(app, frame, parts.footer, rect);
+
+    let file_indexing = app.picker_in_text_mode()
+        && !app.picker_lists_commands()
+        && !app.picker_lists_symbols()
+        && app.picker_indexing();
+    if !app.overlays.picker.hits.is_empty() && !file_indexing {
+        draw_picker_selected_pill(app, frame, &parts);
+    } else {
+        app.motion
+            .animator
+            .remove_layout(crate::app::animation::LayoutKey::PickerSelectedPill);
+    }
+    let p = &*app.palette;
 
     if app.overlays.picker.folders {
         app.hits.picker_parts = draw_folder_rows(app, frame, &parts);
@@ -507,13 +519,13 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.picker_indexing() {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
-        ui_text(
+        shimmer_text(
             frame,
             app,
             list.x + PICKER_TEXT_X,
             row,
             t!("workspace-picker-indexing"),
-            p.text_dim,
+            app.fonts.ui,
             list,
         );
         return;
@@ -553,6 +565,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     let scroll = drawn_scroll(app.overlays.picker.scroll);
+    draw_picker_group_headers(app, frame, &parts, scroll);
 
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
         let index = app.overlays.picker.hits[i];
@@ -584,9 +597,9 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         let at = (row.x + PICKER_TEXT_X, row);
         let x = marked_label(frame, app, app.fonts.ui, at, name, &in_name, p.text, clip);
 
-        // 在「最近打开」分组的第一行右侧显示「最近打开」标注。
+        // 在「最近打开」分组且未拆出自然分组标题时在第一行右侧显示「最近打开」标注。
         let mut right = row.right() - 12.0;
-        if i == 0 && app.overlays.picker.recent > 0 {
+        if i == 0 && app.overlays.picker.recent > 0 && parts.group_split.is_none() {
             let label = t!("workspace-picker-recently-opened");
             right -= frame.measure(Font::ui(app.fonts.ui_small), label);
             ui_text_small(frame, app, right, row, label, p.text_dim, clip);
@@ -787,6 +800,7 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     }
 
     let scroll = drawn_scroll(app.overlays.picker.scroll);
+    draw_picker_group_headers(app, frame, parts, scroll);
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
         let Some(&action) = crate::app::palette().get(app.overlays.picker.hits[i]) else {
             continue;
@@ -797,11 +811,11 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
 
         let mut right = row.right() - 14.0;
         if let Some(shortcut) = keymap::shortcut(action) {
-            right -= frame.measure(Font::ui(app.fonts.ui_small), &shortcut);
-            ui_text_small(frame, app, right, row, &shortcut, p.text_dim, clip);
-            right -= 16.0;
+            let kw = measure_kbd(frame, app.fonts.ui_small, &shortcut);
+            draw_kbd(app, frame, right - kw, row, &shortcut, clip);
+            right -= kw + 12.0;
         }
-        if i == 0 && app.overlays.picker.recent > 0 {
+        if i == 0 && app.overlays.picker.recent > 0 && parts.group_split.is_none() {
             let label = t!("workspace-picker-recently-used");
             right -= frame.measure(Font::ui(app.fonts.ui_small), label);
             ui_text_small(frame, app, right, row, label, p.text_dim, clip);
@@ -1219,44 +1233,8 @@ const NOTICE_MARGIN: f32 = 8.0;
 const NOTICE_ICON_X: f32 = 16.0;
 /// 提示条、冲突卡片中文字离卡片左边的距离（逻辑像素）。
 pub(crate) const NOTICE_TEXT_X: f32 = 30.0;
-/// 提示条出现时滑动的距离（逻辑像素）：从角上往下滑出来。
-const NOTICE_SLIDE: f32 = 6.0;
-
 /// 提示条的高度（逻辑像素）。
 const NOTICE_H: f32 = 36.0;
-
-/// 绘制右上角的提示栈：较新的提示在上，排在冲突卡片、合并冲突卡片下方；返回正在显示的各条
-/// 提示的位置。
-///
-/// 提示出现时从上方滑入并淡入；收起时原地淡出，所占的高度随之收拢，下方的提示上移。
-pub(super) fn draw_notice_stack(app: &App, frame: &mut Frame<'_>) -> Vec<NoticeHit> {
-    let disk = app.hits.conflict_card.as_ref().map(|(card, _)| *card);
-    let mut top = match app.hits.merge_card.or(disk) {
-        Some(card) => card.bottom(),
-        None => app.overlay_top(),
-    } + NOTICE_MARGIN;
-    let mut hits = Vec::new();
-    for notice in app.notices.cards() {
-        let (opacity, dy, share) = match (notice.leaving, notice.entering) {
-            (Some(clock), _) => {
-                let t = clock.linear();
-                (1.0 - t * t, 0.0, 1.0 - clock.progress())
-            }
-            (None, Some(clock)) => {
-                let t = clock.linear();
-                let away = (1.0 - t).powi(3);
-                (1.0 - (1.0 - t).powi(2), -NOTICE_SLIDE * away, 1.0)
-            }
-            (None, None) => (1.0, 0.0, 1.0),
-        };
-        let hit = frame.with_opacity(opacity, |frame| draw_notice(app, frame, notice, top + dy));
-        top += (hit.card.h + NOTICE_MARGIN) * share;
-        if notice.live() {
-            hits.push(hit);
-        }
-    }
-    hits
-}
 
 /// 绘制当前文档的冲突卡片：靠在右上角，左边是提醒图标和一句「已被其他程序修改」的说明，
 /// 右边依次是「比较」「使用磁盘版本」「保留当前修改」。
@@ -1328,89 +1306,6 @@ pub(super) fn draw_conflict(
         x += w + BUTTON_GAP;
     }
     Some((card, buttons))
-}
-
-/// 绘制提示 `notice`：靠在所在区域（[`App::overlay_area`]）的右侧，上边位于 `top`。
-///
-/// 左侧是提示种类的图标，正在进行的事情为转动的图标。有说明时以小字号淡色写在消息下方，提示条
-/// 随之加高。消息和说明放不下时从中间截短，使提示条不超出所在区域。右侧依次是按钮（如「查看
-/// 输出」）和关闭按钮，在提示条中垂直居中；正在进行的事情由「取消」结束，没有关闭按钮。
-fn draw_notice(app: &App, frame: &mut Frame<'_>, notice: &Notice, top: f32) -> NoticeHit {
-    let p = &*app.palette;
-    let area = app.overlay_area();
-    let (size, small) = (app.fonts.ui, app.fonts.ui_small);
-    let label = notice.action.as_ref().map(NoticeAction::label);
-    let button_w = label.map_or(0.0, |label| {
-        frame.measure(Font::ui(size), label) + 16.0 + 8.0
-    });
-    let closable = !notice.busy();
-    let close_w = if closable { BUTTON_SMALL + 6.0 } else { 0.0 };
-    // 左侧留给图标，文字右边留 16。
-    let pad = NOTICE_TEXT_X + 16.0;
-    let room = (area.w - 2.0 * NOTICE_MARGIN - 20.0 - pad - button_w - close_w).max(0.0);
-    let message = ellipsize(frame, &notice.text, size, room);
-    let detail = (notice.detail.as_deref()).map(|detail| ellipsize(frame, detail, small, room));
-    let text_w = frame.measure(Font::ui(size), &message).max(
-        detail
-            .as_ref()
-            .map_or(0.0, |detail| frame.measure(Font::ui(small), detail)),
-    );
-    let width = text_w + pad + button_w + close_w;
-    // 消息一行与上边的距离不随说明变化；说明一行的高度为小字号的行高，提示条加高同样的高度。
-    let detail_h = detail
-        .as_ref()
-        .map_or(0.0, |_| (small * LINE_HEIGHT_RATIO).round());
-    let x = area.right() - NOTICE_MARGIN - width;
-    let rect = Rect::new(x, top.round(), width, NOTICE_H + detail_h);
-    let line_h = (size * LINE_HEIGHT_RATIO).round();
-    let message_row = Rect::new(rect.x, rect.y + (NOTICE_H - line_h) / 2.0, rect.w, line_h);
-
-    // 浮层统一用白底卡片，只用图标的颜色区分提示的种类，不整块铺底色。
-    draw_card(frame, p, rect, RADIUS_BAR, p.popup_bg);
-    let icon = (
-        rect.x + NOTICE_ICON_X,
-        text_icon_center_y(app, message_row, size, &message),
-    );
-    if notice.busy() {
-        icons::refresh_turned(frame, icon, icons::spin_turn(), p.text_muted, rect);
-    } else {
-        draw_kind_icon(app, frame, notice.kind, icon, rect);
-    }
-    let text_x = rect.x + NOTICE_TEXT_X;
-    ui_text(frame, app, text_x, message_row, &message, p.text, rect);
-    if let Some(detail) = &detail {
-        let row = Rect::new(rect.x, message_row.bottom(), rect.w, detail_h);
-        ui_text_small(frame, app, text_x, row, detail, p.text_muted, rect);
-    }
-
-    let y = rect.y + (rect.h - BUTTON_SMALL) / 2.0;
-    let close = closable.then(|| {
-        let close = Rect::new(
-            rect.right() - 6.0 - BUTTON_SMALL,
-            y,
-            BUTTON_SMALL,
-            BUTTON_SMALL,
-        );
-        let hovered = app.pointer.hover == Hover::NoticeClose(notice.id);
-        draw_button(frame, p, close, rect, hovered, false);
-        let center = (close.x + close.w / 2.0, close.y + close.h / 2.0);
-        icons::close(frame, center, 6.0, p.text_muted, close);
-        close
-    });
-    let button = label.map(|label| {
-        let w = button_w - 8.0;
-        let button = Rect::new(rect.right() - close_w - 8.0 - w, y, w, BUTTON_SMALL);
-        let hovered = app.pointer.hover == Hover::NoticeButton(notice.id);
-        draw_button(frame, p, button, rect, hovered, false);
-        ui_text(frame, app, button.x + 8.0, button, label, p.accent, rect);
-        button
-    });
-    NoticeHit {
-        id: notice.id,
-        card: rect,
-        button,
-        close,
-    }
 }
 
 /// 快速打开是否只写了位置（`:行`）：在当前文件中跳转，不列出文件。
