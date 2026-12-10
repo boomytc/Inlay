@@ -329,7 +329,24 @@ fn png_dpi(bytes: &[u8]) -> Option<u32> {
 ///
 /// 无法识别格式或解码失败时返回原因。
 pub fn load_bytes(bytes: &[u8]) -> Result<Picture, String> {
-    let format = sniff(bytes).ok_or(inlay_i18n::t!("preview-image-format-unknown"))?;
+    load_bytes_named(None, bytes)
+}
+
+/// 按内容识别格式（必要时回退到 `path` 的扩展名）并解码内存中的一张图片 `bytes`，同时按
+/// `path` 识别 `@2x`、`@3x` 像素密度。
+///
+/// 与 [`load`] 相同，长边超过 `KEEP_MAX` 的图会被缩小；超过 `FILE_MAX`（256 MiB）时拒绝解码。
+///
+/// # Errors
+///
+/// 超过 `FILE_MAX`、无法识别格式或解码失败时返回原因。
+pub fn load_bytes_named(path: Option<&Path>, bytes: &[u8]) -> Result<Picture, String> {
+    if bytes.len() as u64 > FILE_MAX {
+        return Err(inlay_i18n::t!("preview-image-too-large").to_owned());
+    }
+    let format = sniff(bytes)
+        .or_else(|| path.and_then(format_of))
+        .ok_or(inlay_i18n::t!("preview-image-format-unknown"))?;
     let (pixels, (width, height)) = decode(format, bytes, KEEP_MAX)
         .map_err(|e| inlay_i18n::t!("preview-image-decode-failed", error = e.to_string()))?;
     let transparent = format != "JPEG" && pixels.rgba.as_chunks::<4>().0.iter().any(|p| p[3] < 255);
@@ -340,8 +357,26 @@ pub fn load_bytes(bytes: &[u8]) -> Result<Picture, String> {
         file_size: bytes.len() as u64,
         source: Source::Raster(pixels),
         transparent,
-        density: density(None, bytes),
+        density: density(path, bytes),
     })
+}
+
+/// 从磁盘文件 `disk_path` 读取并解码图片，使用 `logical_path` 作为文件名提示（识别扩展名与
+/// `@2x`、`@3x` 像素密度），用于解码临时文件或无扩展名的 Git LFS 对象文件。
+///
+/// # Errors
+///
+/// 文件无法读取、不是普通文件、超过 `FILE_MAX`（256 MiB）、无法识别格式或解码失败时返回原因。
+pub fn load_file_named(disk_path: &Path, logical_path: Option<&Path>) -> Result<Picture, String> {
+    let metadata = inlay_backend::fs::metadata(disk_path).map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err(inlay_i18n::t!("preview-image-not-regular-file").to_owned());
+    }
+    if metadata.len > FILE_MAX {
+        return Err(inlay_i18n::t!("preview-image-too-large").to_owned());
+    }
+    let bytes = inlay_backend::fs::read(disk_path).map_err(|e| e.to_string())?;
+    load_bytes_named(logical_path.or(Some(disk_path)), &bytes)
 }
 
 /// 按内容识别格式并解码一张图片，供 SVG 中内嵌的位图使用。

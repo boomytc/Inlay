@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::app::git::combined::{Body, CombinedHit, SECTION_ROW, Section};
+use crate::layout::{GIT_LANE, Ruler, editor_content_height};
 use crate::view::workspace::sidebar::git_color;
 use cpui_render::{Font, Stroke};
 
@@ -36,6 +37,17 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
     let y_of = |row: f64| parts.body.y + ((row - scroll) * f64::from(lh)) as f32;
     app.note_combined_hover();
 
+    app.diff.media.combined_canvases.clear();
+    // 先确定吸顶段头位置：滚到只剩 <= SECTION_ROW（32px）露在 body.y 下方时会被吸顶段头完全遮挡，
+    // 内嵌音视频播放器应视为不可见并自动暂停。
+    let current = (0..count).rfind(|&i| starts[i] + f64::from(app.combined_gap(i) / lh) < scroll);
+    let sticky_bottom = current.map_or(parts.body.y, |ci| {
+        let next = y_of(starts[ci + 1]);
+        let y = (next - SECTION_ROW).min(parts.body.y);
+        (y + SECTION_ROW).max(parts.body.y)
+    });
+
+    let mut combined_media_visible = false;
     for i in 0..count {
         let (top, bottom) = (y_of(starts[i]), y_of(starts[i + 1]));
         if bottom <= parts.body.y || top >= parts.body.bottom() {
@@ -44,7 +56,27 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
         // 先画差异，段头画在上面。段头露出来而正文还在视口外（段头刚从底边上来）时不画正文：
         // 正文没有露出的部分，换进标签时会按整个正文区从这一段的开头画，盖在上一段上。
         let mut diff_hits = Vec::new();
-        if app.combined_section_area(i).is_some() {
+        if let Some((full_rect, clip_rect)) = app.combined_media_full_rect(&starts, i) {
+            let sec_id = app
+                .combined_tab()
+                .and_then(|t| t.sections.get(i))
+                .map_or(0, |s| s.id);
+            let shown = app
+                .draw_combined_section(i, |app| {
+                    draw_media_section_body(
+                        app,
+                        frame,
+                        (index, sec_id),
+                        full_rect,
+                        clip_rect,
+                        &mut diff_hits,
+                    )
+                })
+                .unwrap_or(false);
+            if shown && clip_rect.bottom() > sticky_bottom + 1.0 {
+                combined_media_visible = true;
+            }
+        } else if app.combined_section_area(i).is_some() {
             app.update_combined_blame(i);
             app.draw_combined_section(i, |app| {
                 draw_section_body(app, frame, (index, i), &mut diff_hits)
@@ -78,7 +110,6 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
 
     // 视口顶边所在那一段的段头已经滚出去时，贴在顶边，看得出正在看哪个文件。段头的那一行
     // 还没滚过顶边（顶边落在它上面的间隔里）时不贴：贴上的一份会和它本身叠在一起。
-    let current = (0..count).rfind(|&i| starts[i] + f64::from(app.combined_gap(i) / lh) < scroll);
     if let Some(i) = current {
         // 下一段的间隔上来时把它顶上去。
         let next = y_of(starts[i + 1]);
@@ -95,6 +126,7 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
         ui_text(frame, app, x, row, text, p.text_muted, parts.body);
     }
 
+    app.settle_combined_media_visibility(combined_media_visible);
     draw_toolbar(app, frame, parts.toolbar, &mut hits);
     draw_combined_scrollbar(app, frame, index, parts.body, &starts);
     // 段头上的按钮叠在差异上面：先列出的先命中。
@@ -174,6 +206,33 @@ fn draw_section_body(
     app.editor.documents[index].diff = Some(view);
 }
 
+/// 绘制换进标签的媒体段正文（按完整限高矩形排版并裁切到视口，避免半滚出视口时缩放变形）。
+fn draw_media_section_body(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    (index, section_id): (usize, u32),
+    full_rect: Rect,
+    clip_rect: Rect,
+    hits: &mut Vec<(Rect, DiffTarget)>,
+) -> bool {
+    let Some(view) = app.editor.documents[index].diff.take() else {
+        return false;
+    };
+    let hovered = app
+        .combined_tab()
+        .and_then(|t| t.hovered.and_then(|i| t.sections.get(i)))
+        .is_some_and(|s| s.id == section_id);
+    let hover = app.pointer.hover;
+    if !hovered {
+        app.pointer.hover = Hover::None;
+    }
+    let active_visible =
+        super::media::draw_combined_body(app, frame, &view, section_id, full_rect, clip_rect, hits);
+    app.pointer.hover = hover;
+    app.editor.documents[index].diff = Some(view);
+    active_visible
+}
+
 /// 绘制第 `i` 段的段头（在 `rect`，裁到 `clip`），排法同提交视图的文件行：左边是折叠箭头、
 /// 文件图标、文件名和所在目录，右边是增删行数（不显示内容时是原因）和状态字母；悬停时增删行数
 /// 左边出现「打开文件」和「在差异标签中打开」。`pinned` 为真时是吸顶的那一份，分隔线画在下面。
@@ -207,7 +266,8 @@ fn draw_section_header(
     let hovered = |hit| app.pointer.hover == Hover::Combined(hit);
     let active = hovered(CombinedHit::Header(i))
         || hovered(CombinedHit::OpenFile(i))
-        || hovered(CombinedHit::OpenDiff(i));
+        || hovered(CombinedHit::OpenDiff(i))
+        || hovered(CombinedHit::ToggleVisual(i));
     frame.surface(clip, p.editor_bg);
     if active {
         frame.rect(clip, p.hover);
@@ -234,9 +294,47 @@ fn draw_section_header(
         section.change.letter().to_string(),
         git_color(p, section.change),
     )];
-    match (&section.body, section.stats()) {
-        (Body::Skipped(reason), _) => texts.push((reason.clone(), p.text_dim)),
-        (_, Some((added, removed))) => {
+    let (is_svg, svg_visual, is_media_section, media_badge, media_delta) = match &section.body {
+        Body::Ready(view) => {
+            let is_svg = view.is_svg();
+            let svg_visual = is_svg && view.shows_visual_media();
+            let is_media = view.media.is_some();
+            let show_media_meta = view
+                .media
+                .as_ref()
+                .is_some_and(|m| m.kind != inlay_editor::diff_view::MediaDiffKind::Svg || m.visual);
+            let badge = show_media_meta
+                .then(|| {
+                    view.media
+                        .as_ref()
+                        .and_then(crate::app::diff::media::media_combined_summary)
+                })
+                .flatten();
+            let delta = show_media_meta
+                .then(|| {
+                    view.media
+                        .as_ref()
+                        .and_then(crate::app::diff::media::media_size_delta)
+                })
+                .flatten();
+            (is_svg, svg_visual, is_media, badge, delta)
+        }
+        _ => (false, false, false, None, None),
+    };
+    match (&section.body, section.stats(), media_badge) {
+        (Body::Skipped(reason), _, _) => texts.push((reason.clone(), p.text_dim)),
+        (_, _, Some(badge)) => {
+            if let Some((delta_text, delta)) = media_delta {
+                let color = match delta.cmp(&0) {
+                    std::cmp::Ordering::Greater => p.git_added,
+                    std::cmp::Ordering::Less => p.git_deleted,
+                    std::cmp::Ordering::Equal => p.text_dim,
+                };
+                texts.push((delta_text, color));
+            }
+            texts.push((badge, p.text_dim));
+        }
+        (_, Some((added, removed)), None) => {
             if removed > 0 {
                 texts.push((format!("−{removed}"), p.git_deleted));
             }
@@ -246,19 +344,54 @@ fn draw_section_header(
         }
         _ => {}
     }
-    let room = (right - x - NAME_MIN).max(0.0);
     for (text, color) in &texts {
+        let room = (right - x - NAME_MIN).max(0.0);
+        if room <= 0.0 {
+            break;
+        }
         let text = ellipsize(frame, text, small, room);
         right -= frame.measure(Font::ui(small), &text);
         ui_text_small(frame, app, right, rect, &text, *color, clip);
         right -= STAT_GAP;
     }
     hits.push((rect.intersect(clip), CombinedHit::Header(i)));
-    // 悬停时的按钮在统计左边，统计的位置不随悬停变化。
-    if active {
-        let y = rect.y + (rect.h - BUTTON) / 2.0;
-        for hit in [CombinedHit::OpenDiff(i), CombinedHit::OpenFile(i)] {
+    // 媒体段始终显示「在差异标签中打开」（便于精细缩放/同步对比），SVG 段提供「视觉对比 / 源码差异」切换；
+    // 其余文本段悬停时出现按钮。
+    let y = rect.y + (rect.h - BUTTON) / 2.0;
+    if is_svg {
+        let hit = CombinedHit::ToggleVisual(i);
+        let label = if svg_visual {
+            t!("git-diff-media-source")
+        } else {
+            t!("git-diff-media-visual")
+        };
+        let bw = (frame.measure(Font::ui(small), label) + 14.0).round();
+        let button = Rect::new(right - bw, y, bw, BUTTON);
+        if button.x > x + NAME_MIN {
+            right = button.x - 4.0;
+            draw_button(frame, p, button, clip, hovered(hit), svg_visual);
+            let ink = if svg_visual {
+                p.accent
+            } else if hovered(hit) {
+                p.text
+            } else {
+                p.text_muted
+            };
+            ui_text_small(frame, app, button.x + 7.0, button, label, ink, clip);
+            hits.push((button.intersect(clip), hit));
+        }
+    }
+    if active || is_media_section {
+        let show: &[CombinedHit] = if active {
+            &[CombinedHit::OpenDiff(i), CombinedHit::OpenFile(i)]
+        } else {
+            &[CombinedHit::OpenDiff(i)]
+        };
+        for &hit in show {
             let button = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
+            if button.x <= x + NAME_MIN {
+                break;
+            }
             right = button.x - 2.0;
             draw_button(frame, p, button, clip, hovered(hit), false);
             let color = if hovered(hit) { p.text } else { p.text_muted };
@@ -292,6 +425,17 @@ pub(in crate::view) fn tooltip(app: &App, hit: CombinedHit) -> Option<(Rect, Str
     let tip = match hit {
         CombinedHit::OpenFile(_) => t!("git-combined-open-file").to_owned(),
         CombinedHit::OpenDiff(_) => t!("git-combined-open-diff").to_owned(),
+        CombinedHit::ToggleVisual(i) => {
+            let visual = app
+                .combined_tab()
+                .and_then(|t| t.sections.get(i))
+                .is_some_and(|s| matches!(&s.body, Body::Ready(v) if v.shows_visual_media()));
+            if visual {
+                t!("git-diff-media-source").to_owned()
+            } else {
+                t!("git-diff-media-visual").to_owned()
+            }
+        }
         CombinedHit::Previous => with_key(
             t!("git-combined-previous"),
             Some(Action::PreviousDifference),
@@ -421,6 +565,9 @@ fn draw_combined_scrollbar(
         let (false, Body::Ready(view)) = (section.folded, &section.body) else {
             continue;
         };
+        if view.shows_visual_media() {
+            continue;
+        }
         let base = starts[i] + app.combined_header_rows(i);
         for (h, hunk) in view.hunks.iter().enumerate() {
             let span = view.hunk_span(h);

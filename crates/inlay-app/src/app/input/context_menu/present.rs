@@ -942,7 +942,7 @@ impl App {
                 let doc = &docs[index];
                 // 与当前标签、其他标签比较：这个标签不能比较时都没有；右键的就是当前标签时前一项
                 // 不可用，其他标签列在子菜单中。
-                if crate::app::editor::compare::comparable(doc) {
+                if crate::app::editor::compare::tab_comparable(doc) {
                     menu.extend(self.compare_tab_entries(*id));
                 }
                 if path.is_some_and(|path| self.can_run_script(path)) {

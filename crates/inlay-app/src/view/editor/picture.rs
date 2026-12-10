@@ -104,27 +104,32 @@ pub(super) fn draw_picture(
     else {
         return;
     };
-    let p = &*app.palette;
     let scale = frame.scale();
     let shown = Placed::new(shown, scale, editor);
     let goal = Placed::new(goal, scale, editor);
 
     if picture.transparent {
-        // 底色上隔一格叠一层悬停色；底色不透明，叠好的颜色也不透明，整片一遍填完。
-        let (base, over) = (p.selected_inactive, p.hover);
-        let mix = |b: f32, o: f32| b + (o - b) * over.a;
-        let tinted = Color {
-            r: mix(base.r, over.r),
-            g: mix(base.g, over.g),
-            b: mix(base.b, over.b),
-            a: base.a,
-        };
-        frame.checker(shown.whole(), CHECKER, (tinted, base), editor);
+        draw_checker(app, frame, shown.whole(), editor);
     }
     match &picture.source {
         Source::Raster(pixels) => draw_raster(app, frame, (id, picture), pixels, (&shown, &goal)),
         Source::Vector(_) => draw_vector(app, frame, (id, picture), (&shown, &goal)),
     }
+}
+
+/// 在 `rect` 内绘制透明底棋盘格（单图预览与图片差异共用）。
+pub(in crate::view) fn draw_checker(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
+    let p = &*app.palette;
+    // 底色上隔一格叠一层悬停色；底色不透明，叠好的颜色也不透明，整片一遍填完。
+    let (base, over) = (p.selected_inactive, p.hover);
+    let mix = |b: f32, o: f32| b + (o - b) * over.a;
+    let tinted = Color {
+        r: mix(base.r, over.r),
+        g: mix(base.g, over.g),
+        b: mix(base.b, over.b),
+        a: base.a,
+    };
+    frame.checker(rect, CHECKER, (tinted, base), clip);
 }
 
 /// 图片在窗口中的位置，对齐到物理像素。

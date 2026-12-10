@@ -789,3 +789,24 @@ git-combined-previous = 上一处更改
 git-combined-next = 下一处更改
 git-combined-collapse-files = 折叠所有文件
 git-combined-expand-files = 展开所有文件
+
+## 图片与音视频差异
+git-diff-media-visual = 视觉对比
+git-diff-media-source = 源码差异
+git-diff-image-side-by-side = 并排
+git-diff-image-swipe = 卷帘
+git-diff-image-overlay = 叠图
+git-diff-image-opacity = 不透明度
+git-diff-image-zoom-reset = 还原缩放
+git-diff-media-sync = 同步播放
+git-diff-media-sync-tip = 同步启停与进度（默认仅右栏出声）
+git-diff-media-extract = 提取并预览
+git-diff-media-download = 下载并预览
+git-diff-media-extracting = 正在提取…（{ $done } / { $total }）
+git-diff-media-downloading = 正在下载…（{ $done } / { $total }）
+git-diff-media-large-hint = 文件体积 { $size }，点击后流式提取到本地并预览
+git-diff-media-remote-hint = 位于远端（{ $size }），点击后流式下载到本地并预览
+git-diff-media-lfs-title = 未拉取的 Git LFS 对象（{ $size }）
+git-diff-media-lfs-detail = 请运行 git lfs pull 拉取媒体内容后刷新查看
+git-diff-media-cancel = 取消
+git-diff-media-loading = 正在加载媒体…

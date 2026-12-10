@@ -740,6 +740,28 @@ pub(crate) enum Drag {
         unit: diff::SelectUnit,
         origin: (usize, usize),
     },
+    /// 拖动平移独立图片差异的联动视口。
+    DiffImagePan {
+        at: (f32, f32),
+    },
+    /// 拖动图片差异卷帘模式的分割线（`canvas` 为共同画布矩形）。
+    DiffSwipe {
+        canvas: Rect,
+    },
+    /// 拖动图片差异叠图模式的不透明度滑块（`track` 为滑块轨道矩形）。
+    DiffOpacity {
+        track: Rect,
+    },
+    /// 拖动音视频差异单侧进度条（`side` 为侧下标，`track` 为进度条轨道矩形）。
+    DiffMediaSeek {
+        side: usize,
+        track: Rect,
+    },
+    /// 拖动音视频差异单侧音量条（`side` 为侧下标，`track` 为音量条轨道矩形）。
+    DiffMediaVolume {
+        side: usize,
+        track: Rect,
+    },
     /// 向右滑出或回弹关闭右上角提示条。
     Notice {
         id: u64,

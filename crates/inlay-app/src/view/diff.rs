@@ -11,9 +11,13 @@ mod code_fold;
 pub(super) mod combined;
 mod files;
 mod find;
+mod media;
+mod overview;
 mod split;
 mod sticky;
 mod transfer;
+
+pub(in crate::view) use self::overview::draw_ribbon;
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -31,11 +35,10 @@ use super::editor::{
     draw_whitespace_mark, whitespace_boundary, whitespace_shown,
 };
 use super::*;
-use crate::app::diff::{DIFF_HSCROLL, DiffHScroll, DiffPane};
+use crate::app::diff::DiffPane;
 use crate::app::vim::CaretShape;
 use crate::app::{DIFF_TEXT_PAD, DiffParts, DiffTarget, Focus, HunkKind};
 use crate::icons::Direction;
-use crate::layout::{GIT_LANE, Ruler, editor_content_height};
 
 /// 中间一栏勾选框的边长（逻辑像素）；「»」按钮的图标尺寸相同，左右成对。
 const DIFF_BUTTON: f32 = 13.0;
@@ -44,7 +47,7 @@ const LINE_CHECK_SIZE: f32 = 11.0;
 /// 不提交的行的底色相对正常底色的不透明度（0 到 1）：仍可辨认为改动，又能与提交的行区分。
 const SKIPPED_LINE_ALPHA: f32 = 0.35;
 /// 工具栏按钮的边长（逻辑像素）。
-const BUTTON: f32 = 24.0;
+pub(super) const BUTTON: f32 = 24.0;
 /// 返回一处改动使用的颜色：仅右侧有的新增为绿，仅左侧有的删除为灰，两侧都有的修改为蓝。
 pub(super) fn hunk_shade(p: &Palette, hunk: &inlay_core::diff::LineHunk) -> DiffShade {
     kind_shade(p, HunkKind::of(hunk))
@@ -191,12 +194,23 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     // 文件栏展开、收起途中每帧更新露出的比例。
     app.sync_log_files_panel();
     // 绘制时需要推进两侧的着色状态，同时读取 `app` 的字体和配色：先从文档中取出差异，绘制后恢复。
-    // 逐行追溯要读差异两侧的文字和开关，在取出差异之前更新。
+    // 逐行追溯要读差异两侧的文字和开关，媒体差异视口也要在取出差异之前与当前文档对齐。
     app.update_diff_blame(index);
+    app.sync_diff_image_viewport();
     let Some(mut view) = app.editor.documents[index].diff.take() else {
         return;
     };
     let parts = app.diff_parts(&view);
+    if view.shows_visual_media() {
+        let mut hits = Vec::new();
+        media::draw_standalone(app, frame, &view, parts.body, &mut hits);
+        draw_header(app, frame, &view, &parts, 0.0, &mut hits);
+        draw_banner(app, frame, &view, &parts, &mut hits);
+        files::draw(app, frame, &parts, &mut hits);
+        app.hits.diff = hits;
+        app.editor.documents[index].diff = Some(view);
+        return;
+    }
     let doc = &app.editor.documents[index];
     let visible = f64::from(parts.body.h / app.fonts.line_height);
     // 滚动位置由两侧共用，各侧分别换算为自己的显示行（见 `DiffView::row_at`）。
@@ -230,7 +244,7 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     draw_header(app, frame, &view, &parts, pos, &mut hits);
     draw_banner(app, frame, &view, &parts, &mut hits);
     files::draw(app, frame, &parts, &mut hits);
-    draw_overview(app, frame, &view, &parts, index);
+    overview::draw_overview(app, frame, &view, &parts, index);
 
     hits.extend(split::hit(&parts));
     app.hits.diff = hits;
@@ -325,7 +339,7 @@ fn draw_banner(
 }
 
 /// 标题栏里一侧的标题至少要有的宽度（逻辑像素，含锁图标）；更窄时不写这一侧的标题。
-const TITLE_MIN: f32 = 64.0;
+pub(super) const TITLE_MIN: f32 = 64.0;
 
 /// 绘制标题栏：两侧标题、改动处数与增删行数，右端是布局切换、折叠开关和导航按钮。
 fn draw_header(
@@ -355,6 +369,23 @@ fn draw_header(
     // 提交视图中文件的差异：最右端是「合并差异视图」开关，打开后换成「未提交的更改」。
     let combined = app.diff_combinable().then_some(DiffTarget::Combined);
     let combined_on = app.config.git_combined_diff == Some(true);
+
+    if view.shows_visual_media() {
+        media::header::draw_media_header(
+            app,
+            frame,
+            view,
+            header,
+            right,
+            y,
+            combined,
+            combined_on,
+            open,
+            hits,
+        );
+        return;
+    }
+
     let targets = combined
         .into_iter()
         .chain([DiffTarget::Layout, DiffTarget::Collapse])
@@ -397,6 +428,22 @@ fn draw_header(
             _ => icons::collapse_all(frame, c, p.text_muted, rect),
         }
         hits.push((rect, target));
+    }
+
+    // SVG 源码差异默认保留全部文本操作，并在顶栏提供「视觉对比」切换按钮。
+    if view.is_svg() {
+        right -= 4.0;
+        right = media::header::draw_header_pill(
+            app,
+            frame,
+            header,
+            right,
+            y,
+            t!("git-diff-media-visual"),
+            DiffTarget::MediaVisualToggle,
+            false,
+            hits,
+        );
     }
 
     // 按钮左侧为增删行数，再往左为当前处序号和总处数。
@@ -1383,102 +1430,6 @@ fn draw_body(
 
     transfer::draw_arrows(app, frame, view, parts, hits, row_y, hunk_y);
     drawn
-}
-
-/// 在 `area` 内绘制一条带子：左端为 `left` 的上下沿，右端为 `right` 的上下沿，中间按 S 形曲线
-/// 过渡。
-///
-/// 逐列绘制：每列一段底色，上下沿各一段与前一列相连的边线。抗锯齿笔画按像素计算距离，
-/// 大块曲线每帧需要一到两毫秒；逐列矩形在滚动时每帧的绘制开销较小。
-pub(in crate::view) fn draw_ribbon(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    left: (f32, f32),
-    right: (f32, f32),
-    shade: DiffShade,
-    clip: Rect,
-) {
-    let ease = |t: f32| t * t * (3.0 - 2.0 * t);
-    let at = |t: f32| {
-        let s = ease(t);
-        (
-            left.0 + (right.0 - left.0) * s,
-            left.1 + (right.1 - left.1) * s,
-        )
-    };
-    // 每列宽半个逻辑像素：缩放倍数为 2 时恰为一个物理像素，边线不出现可见的台阶。
-    const STEP: f32 = 0.5;
-    let columns = (area.w / STEP).max(1.0) as usize;
-    let mut previous = at(0.0);
-    for k in 0..columns {
-        let x = area.x + k as f32 * STEP;
-        let (top, bottom) = at((k as f32 + 1.0) / columns as f32);
-        if bottom > top {
-            frame.rect_clipped(Rect::new(x, top, STEP, bottom - top), 0.0, shade.line, clip);
-        }
-        // 边线：从前一列的位置连接到本列，高度至少 1 逻辑像素。
-        for (from, to) in [(previous.0, top), (previous.1, bottom)] {
-            let (y0, y1) = (from.min(to), from.max(to));
-            let rect = Rect::new(x, y0 - 0.5, STEP, (y1 - y0).max(1.0));
-            frame.rect_clipped(rect, 0.0, shade.edge, clip);
-        }
-        previous = (top, bottom);
-    }
-}
-
-/// 在编辑区的滚动条上标出每处改动在右侧的位置（概览标尺的 Git 改动一列）。
-fn draw_overview(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    view: &DiffView,
-    parts: &DiffParts,
-    index: usize,
-) {
-    let p = &*app.palette;
-    let doc = &app.editor.documents[index];
-    let scroll = (doc.scroll_line * f64::from(app.fonts.line_height)) as f32;
-    let owner = doc.id.0;
-    let total = view.scroll_rows().max(1);
-    // 轨道从正文上沿开始，不含标题栏；绘制时差异已从文档中取出，`App::scroll_track` 无法识别。
-    let track = Rect::new(
-        app.layout.editor.x,
-        parts.body.y,
-        app.layout.editor.w,
-        parts.body.h,
-    );
-    let content = editor_content_height(total, track.h, app.fonts.line_height);
-    // 使用普通文件概览标尺的同一列和颜色，半透明的滑块绘制在上方。一侧为空（新文件、已删除的
-    // 文件）时整个文件是一处改动，贯穿全长的色条不提供位置信息，因此不绘制。
-    let ruler = Ruler::new(track, total);
-    if !view.one_side_empty() {
-        // 按滚动位置标记，与滑块使用相同的换算。
-        for (i, hunk) in view.hunks.iter().enumerate() {
-            let span = view.hunk_span(i);
-            let rows = span.start.floor() as usize..span.end.ceil() as usize;
-            ruler.mark(frame, GIT_LANE, rows, hunk_shade(p, hunk).mark);
-        }
-    }
-    draw_scrollbar(
-        app,
-        frame,
-        ScrollArea::Editor,
-        owner,
-        track,
-        scroll,
-        content,
-    );
-
-    // 两侧各一条水平滚动条，共用一个滚动位置。
-    let scroll_x = app.editor.documents[index].scroll_x;
-    let tab_width = app.editor.active_tab_width();
-    let bars = DiffHScroll::of(parts, view, app.metrics.cell, tab_width);
-    for (side, (area, _)) in DIFF_HSCROLL.into_iter().enumerate() {
-        let bar = bars.thumb(side, scroll_x);
-        let look = app.scrollbar_look(area, owner, scroll_x, bar.map(|(track, _)| track));
-        if let Some((_, thumb)) = bar {
-            draw_thumb(frame, &app.palette, thumb, look);
-        }
-    }
 }
 
 /// 把该侧第 `line` 行去掉换行符的内容读入 `chars`，最多 [`MAX_LINE_CHARS`] 个字符。

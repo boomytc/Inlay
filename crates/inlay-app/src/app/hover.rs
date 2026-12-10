@@ -251,6 +251,7 @@ impl Hover {
                 | Hover::Combined(
                     git::combined::CombinedHit::OpenFile(_)
                         | git::combined::CombinedHit::OpenDiff(_)
+                        | git::combined::CombinedHit::ToggleVisual(_)
                         | git::combined::CombinedHit::Previous
                         | git::combined::CombinedHit::Next
                         | git::combined::CombinedHit::Collapse
@@ -310,6 +311,17 @@ impl Hover {
                         | DiffTarget::Revert(_)
                         | DiffTarget::Include(_)
                         | DiffTarget::IncludeLine(..)
+                        | DiffTarget::MediaVisualToggle
+                        | DiffTarget::ImageMode(_)
+                        | DiffTarget::ImageZoomReset
+                        | DiffTarget::MediaSyncToggle
+                        | DiffTarget::MediaControl(
+                            _,
+                            crate::app::preview::media::MediaControl::TogglePlay
+                                | crate::app::preview::media::MediaControl::Mute
+                                | crate::app::preview::media::MediaControl::Speed
+                                | crate::app::preview::media::MediaControl::Loop
+                        )
                 )
                 | Hover::Merge(
                     git::merge::MergeTarget::Previous

@@ -143,7 +143,7 @@ impl Git {
     }
 
     /// 运行 `git cat-file args`，标准输入为 `input`，返回标准输出。
-    fn cat_file(
+    pub(super) fn cat_file(
         &self,
         root: &Path,
         args: &[&str],
@@ -168,7 +168,7 @@ impl Git {
 
 /// 把交给 `git` 的版本名 `spec` 转为字节；Windows 上不是有效 UTF-8 的部分按有损转换（同
 /// `nul_separated`）。
-fn spec_bytes(spec: &OsStr) -> Vec<u8> {
+pub(super) fn spec_bytes(spec: &OsStr) -> Vec<u8> {
     #[cfg(unix)]
     return std::os::unix::ffi::OsStrExt::as_bytes(spec).to_vec();
     #[cfg(not(unix))]

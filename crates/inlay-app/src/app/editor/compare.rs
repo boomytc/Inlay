@@ -82,6 +82,35 @@ pub(in crate::app) fn comparable(doc: &Document) -> bool {
         && !doc.terminal
 }
 
+/// 文档 `doc` 是否可用于「与当前/其他标签比较」：文本标签（含 SVG）、图片标签或音视频标签均可。
+pub(in crate::app) fn tab_comparable(doc: &Document) -> bool {
+    if comparable(doc) {
+        return true;
+    }
+    if doc.diff.is_some() || doc.log.is_some() || doc.reading.is_some() || doc.terminal {
+        return false;
+    }
+    doc.path.as_deref().is_some_and(|p| {
+        inlay_preview::image::is_image(p)
+            || inlay_preview::image::is_svg(p)
+            || inlay_preview::media::is_media(p)
+    })
+}
+
+/// 两个标签是否可以两两比较：均为文本（含 SVG），或同为图片/SVG，或同为音视频。
+pub(in crate::app) fn tabs_comparable(a: &Document, b: &Document) -> bool {
+    if comparable(a) && comparable(b) {
+        return true;
+    }
+    if !tab_comparable(a) || !tab_comparable(b) {
+        return false;
+    }
+    let (Some(pa), Some(pb)) = (a.path.as_deref(), b.path.as_deref()) else {
+        return false;
+    };
+    crate::app::diff::media::prepare::classify_pair(pa, pb).is_some()
+}
+
 impl App {
     /// 把当前文档与剪贴板中的文字比较；有选区时比较选中部分（多个光标时取主光标的选区）。
     pub(in crate::app) fn compare_with_clipboard(&mut self) {
@@ -347,9 +376,14 @@ fn compare(
     };
     let old = DiffSide::new(title, &text, None, language);
     let path = right.source.as_ref().map(|(path, _)| path.clone());
-    let new = DiffSide::new(right.title, &right.text.to_string(), path, language);
+    let new = DiffSide::new(right.title, &right.text.to_string(), path.clone(), language);
     let mut view = DiffView::new(old, new);
     view.source = right.source.map(|(_, revision)| revision);
+    if let Some(path) = path.as_deref() {
+        crate::app::diff::media::prepare::attach_svg_media(&mut view, path);
+    } else if name.to_ascii_lowercase().ends_with(".svg") {
+        view.media = Some(inlay_editor::diff_view::MediaDiff::svg(false, false, None));
+    }
     Ok(view)
 }
 
@@ -363,6 +397,29 @@ fn compare_branch(
     right_buffer: Option<(Rope, u64)>,
     language: &'static inlay_syntax::Language,
 ) -> Result<DiffView, String> {
+    if let Some(
+        media_kind @ (inlay_editor::diff_view::MediaDiffKind::Image
+        | inlay_editor::diff_view::MediaDiffKind::AudioVideo(_)),
+    ) = crate::app::diff::media::prepare::classify_path(path)
+    {
+        let view = crate::app::diff::media::prepare::prepare_revision_worktree_media(
+            git,
+            root,
+            rev,
+            (label.to_owned(), label.to_owned()),
+            right_title.to_owned(),
+            path,
+            media_kind,
+        )?;
+        if view.old.missing {
+            return Err(t!(
+                "git-compare-branch-missing",
+                name = name,
+                branch = label
+            ));
+        }
+        return Ok(view);
+    }
     let cancel = Cancel::default();
     let old_text = revision_text(git, (root, rev, path), name, &cancel)?
         .ok_or_else(|| t!("git-compare-branch-missing", name = name, branch = label))?;
@@ -385,5 +442,6 @@ fn compare_branch(
     if revision.is_none() {
         view.snapshot_path = Some(path.to_path_buf());
     }
+    crate::app::diff::media::prepare::attach_svg_media(&mut view, path);
     Ok(view)
 }

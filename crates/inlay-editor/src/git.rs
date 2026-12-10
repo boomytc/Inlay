@@ -40,6 +40,8 @@ pub use discover::{
 mod history;
 mod line_counts;
 pub use line_counts::{LineCounts, UntrackedLines};
+mod media;
+pub use media::{BlobMeta, LFS_POINTER_MAX, LfsPointer, lfs_object_path, parse_lfs_pointer};
 mod locate;
 mod msys;
 pub use locate::runs_here;

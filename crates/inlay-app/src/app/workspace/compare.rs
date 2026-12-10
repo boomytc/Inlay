@@ -16,7 +16,7 @@ use ropey::Rope;
 
 use super::*;
 use crate::app::NoticeKind;
-use crate::app::editor::compare::comparable;
+use crate::app::editor::compare::tabs_comparable;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 use crate::cli::Diff;
 
@@ -92,6 +92,15 @@ fn compare_view(
     titles: [String; 2],
     opened: [Option<OpenedText>; 2],
 ) -> Result<DiffView, String> {
+    if let Some(
+        media_kind @ (inlay_editor::diff_view::MediaDiffKind::Image
+        | inlay_editor::diff_view::MediaDiffKind::AudioVideo(_)),
+    ) = crate::app::diff::media::prepare::classify_pair(&paths[0], &paths[1])
+    {
+        return crate::app::diff::media::prepare::prepare_file_pair_media(
+            paths, titles, media_kind,
+        );
+    }
     let versions = opened
         .each_ref()
         .map(|o| o.as_ref().map(|(version, _)| *version));
@@ -108,11 +117,17 @@ fn compare_view(
         DiffSide::new(left_title, &old, None, language),
         DiffSide::new(right_title, &new, None, language),
     );
+    let both_svg = crate::app::diff::media::prepare::classify_pair(&paths[0], &paths[1])
+        == Some(inlay_editor::diff_view::MediaDiffKind::Svg);
+    let svg_path = paths[1].clone();
     if paths[0] != paths[1] {
         view.file_pair = Some(FilePair { paths, versions });
     } else {
         let [_, right] = paths;
         view.snapshot_path = Some(right);
+    }
+    if both_svg {
+        crate::app::diff::media::prepare::attach_svg_media(&mut view, &svg_path);
     }
     Ok(view)
 }
@@ -135,13 +150,18 @@ impl App {
     /// 以及「与其他标签比较」子菜单，列出 `id` 和当前标签以外能比较的标签（没有时不出现）。
     pub(in crate::app) fn compare_tab_entries(&self, id: DocumentId) -> Vec<MenuEntry> {
         let docs = self.editor.tabs();
+        let Some(target_doc) = self.editor.document(id) else {
+            return Vec::new();
+        };
         let active = self
             .editor
             .active()
-            .filter(|doc| comparable(doc))
+            .filter(|doc| doc.id == id || tabs_comparable(doc, target_doc))
             .map(|doc| doc.id);
         let others: Vec<MenuEntry> = (docs.iter().enumerate())
-            .filter(|(_, doc)| doc.id != id && Some(doc.id) != active && comparable(doc))
+            .filter(|(_, doc)| {
+                doc.id != id && Some(doc.id) != active && tabs_comparable(doc, target_doc)
+            })
             .map(|(i, _)| MenuEntry::Item(MenuCommand::CompareWithTab(i), true))
             .collect();
         let mut entries = vec![MenuEntry::Separator];
@@ -184,7 +204,7 @@ impl App {
         let [Some(left), Some(right)] = [base, id].map(|id| self.editor.document(id)) else {
             return;
         };
-        if left.id == right.id || ![left, right].into_iter().all(comparable) {
+        if left.id == right.id || !tabs_comparable(left, right) {
             return;
         }
         if let (Some(old), Some(new)) = (left.path.clone(), right.path.clone()) {

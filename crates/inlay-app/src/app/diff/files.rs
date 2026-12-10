@@ -112,6 +112,17 @@ impl App {
         let Some(view) = doc.diff.as_deref() else {
             return;
         };
+        if view.shows_visual_media() {
+            let message = if view.is_identical() {
+                t!("git-diff-identical-sides")
+            } else if forward {
+                t!("git-change-no-next")
+            } else {
+                t!("git-change-no-previous")
+            };
+            self.cross_diff_file(forward, message);
+            return;
+        }
         // 判断当前所在段：刚跳转、尚未滚动时取跳转到的那一段（末尾几段无法滚到视口顶部，
         // 不能按滚动位置判断），否则按视口第四行判断。
         let here = doc.scroll_line.max(0.0).floor() + 3.0;

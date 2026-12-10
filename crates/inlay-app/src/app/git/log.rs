@@ -21,9 +21,8 @@ mod tree;
 
 use arrive::LOG_SEEK_LIMIT;
 pub(in crate::app) use arrive::SeekGoal;
-use file_diff::local_diff;
 pub(in crate::app) use file_diff::{
-    Prepared, commit_diff, commit_diffs, prepare_log_file, revision_text, worktree_text,
+    Prepared, commit_diff, commit_diffs, local_diff, prepare_log_file, revision_text, worktree_text,
 };
 pub(crate) use frame::LogFrame;
 pub(crate) use tree::FILES_TITLE;

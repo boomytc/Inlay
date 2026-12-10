@@ -19,7 +19,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(30);
 /// Seek 之后保持短时高频拉帧的窗口时长，保证暂停状态下拖进度条也能立即显示新帧。
 const SEEK_WINDOW: Duration = Duration::from_millis(1200);
 
-pub(super) enum MediaCommand {
+pub(crate) enum MediaCommand {
     Play,
     Pause,
     Seek(f64),
@@ -31,23 +31,24 @@ pub(super) enum MediaCommand {
     Stop,
 }
 
-pub(super) enum SessionEvent {
+pub(crate) enum SessionEvent {
     Transcoding(u64),
     Opened(u64, Result<(MediaInfo, Option<Pixels>), (String, bool)>),
     Update(u64, PlaybackSnapshot, Option<Pixels>),
 }
 
 /// 启动后台媒体会话所需参数。
-pub(super) struct MediaStart {
-    pub(super) path: PathBuf,
-    pub(super) temp: Option<TempPath>,
-    pub(super) kind: MediaKind,
-    pub(super) shell: Shell,
-    pub(super) volume: f32,
-    pub(super) muted: bool,
-    pub(super) looping: bool,
-    pub(super) autoplay: bool,
-    pub(super) proxy: Option<crate::inlay::WindowProxy>,
+pub(crate) struct MediaStart {
+    pub(crate) path: PathBuf,
+    pub(crate) temp: Option<TempPath>,
+    pub(crate) guard: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    pub(crate) kind: MediaKind,
+    pub(crate) shell: Shell,
+    pub(crate) volume: f32,
+    pub(crate) muted: bool,
+    pub(crate) looping: bool,
+    pub(crate) autoplay: bool,
+    pub(crate) proxy: Option<crate::inlay::WindowProxy>,
 }
 
 /// 单个媒体播放会话，管理后台 `inlay-media` 线程与当前解码帧。
@@ -55,7 +56,7 @@ pub(crate) struct MediaSession {
     pub(crate) generation: u64,
     commands: Option<mpsc::Sender<MediaCommand>>,
     events_tx: mpsc::Sender<SessionEvent>,
-    pub(super) events_rx: mpsc::Receiver<SessionEvent>,
+    pub(crate) events_rx: mpsc::Receiver<SessionEvent>,
     pub(crate) info: Option<MediaInfo>,
     pub(crate) snapshot: PlaybackSnapshot,
     pub(crate) frame: Option<Arc<Pixels>>,
@@ -64,7 +65,6 @@ pub(crate) struct MediaSession {
     pub(crate) looping: bool,
     pub(crate) seeking: Option<f64>,
     pub(crate) transcode_cancel: Arc<AtomicBool>,
-    _temp: Option<TempPath>,
 }
 
 impl Default for MediaSession {
@@ -81,7 +81,7 @@ impl Drop for MediaSession {
 
 impl MediaSession {
     /// 创建带初始循环标志的空闲播放会话。
-    pub(super) fn with_looping(looping: bool) -> Self {
+    pub(crate) fn with_looping(looping: bool) -> Self {
         let (events_tx, events_rx) = mpsc::channel();
         Self {
             generation: 0,
@@ -96,7 +96,6 @@ impl MediaSession {
             looping,
             seeking: None,
             transcode_cancel: Arc::new(AtomicBool::new(false)),
-            _temp: None,
         }
     }
 
@@ -114,15 +113,15 @@ impl MediaSession {
         self.rate = 1.0;
         self.looping = false;
         self.seeking = None;
-        self._temp = None;
     }
 
     /// 启动后台媒体解码与播放线程，原生不支持时自动尝试 `FFmpeg` 转码回退。
-    pub(super) fn start(&mut self, cfg: MediaStart) {
+    pub(crate) fn start(&mut self, cfg: MediaStart) {
         self.reset();
         let MediaStart {
             path,
             temp,
+            guard,
             kind,
             shell,
             volume,
@@ -132,7 +131,6 @@ impl MediaSession {
             proxy,
         } = cfg;
         self.looping = looping;
-        self._temp = temp;
         let transcode_cancel = Arc::new(AtomicBool::new(false));
         self.transcode_cancel = Arc::clone(&transcode_cancel);
         let generation = self.generation;
@@ -151,7 +149,10 @@ impl MediaSession {
         let spawned = std::thread::Builder::new()
             .name("inlay-media".to_owned())
             .spawn(move || {
-                // 先声明临时转码文件，使函数返回或提前退出时先释放 `player` 持有的文件句柄（Windows 必需），再删除临时文件。
+                // 先声明源临时文件、生命周期守卫与转码临时文件，使函数返回或提前退出时先释放
+                // `player` 持有的文件句柄（Windows 必需），再删除临时文件。
+                let _temp = temp;
+                let _guard = guard;
                 let mut _transcoded: Option<TempPath> = None;
                 let opened = match Player::open(&path, volume, muted, rate, looping) {
                     Ok(res) => Ok(res),
@@ -288,7 +289,7 @@ impl MediaSession {
         }
     }
 
-    pub(super) fn send(&self, cmd: MediaCommand) {
+    pub(crate) fn send(&self, cmd: MediaCommand) {
         if let Some(tx) = &self.commands {
             let _ = tx.send(cmd);
         }

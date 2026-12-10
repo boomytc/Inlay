@@ -250,3 +250,25 @@ fn output_reaches_the_watcher_while_the_program_is_still_running() {
     // 第一行比程序结束至少早半秒（程序中间睡了一秒）。
     assert!(finished.duration_since(first.1) > Duration::from_millis(500));
 }
+
+/// 本地 `stream_to_writer` 在子进程阻塞于 `stdout.read` 期间被取消时，必须立即终止子进程并返回取消。
+#[test]
+fn stream_to_writer_cancels_while_blocked_in_stdout_read() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let trigger = Arc::clone(&cancel);
+    let waiter = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(120));
+        trigger.store(true, Ordering::Relaxed);
+    });
+    let start = Instant::now();
+    let mut command = sh("sleep 30");
+    let mut out = Vec::new();
+    let res = stream_to_writer(&mut command, &mut out, &cancel, |_| {});
+    let elapsed = start.elapsed();
+    let _ = waiter.join();
+    assert!(matches!(res, Err(StreamWriteError::Cancelled)));
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "stream_to_writer took too long to cancel: {elapsed:?}"
+    );
+}

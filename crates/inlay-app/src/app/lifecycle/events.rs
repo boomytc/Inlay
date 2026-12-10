@@ -473,6 +473,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.diagram_view_pinch(delta as f32);
                 self.pdf_pinch(delta as f32);
                 self.picture_pinch(delta as f32);
+                self.pinch_diff_image(delta as f32);
             }
             WindowEvent::HoveredFile(_) => self.hover_file(),
             WindowEvent::HoveredFileCancelled => self.end_file_hover(),

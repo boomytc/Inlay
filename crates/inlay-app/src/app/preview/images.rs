@@ -182,6 +182,7 @@ impl App {
         self.advance_markdown();
         self.advance_pdf();
         self.advance_media();
+        self.advance_diff_media();
         self.sync_latex_pdf();
         self.advance_picture_view();
         self.advance_tables();
@@ -350,6 +351,7 @@ impl App {
         self.poll_markdown();
         self.poll_pdf();
         self.poll_media();
+        self.poll_diff_media();
         self.poll_tables();
         self.poll_wallpaper();
     }

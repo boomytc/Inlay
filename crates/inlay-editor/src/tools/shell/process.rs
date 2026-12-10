@@ -142,7 +142,18 @@ pub(crate) fn run(
     timeout: Duration,
     cancel: &Cancel,
 ) -> Result<Output, RunError> {
-    run_watched(command, input, timeout, cancel, None)
+    run_watched_capped(command, input, MAX_OUTPUT, timeout, cancel, None)
+}
+
+/// 和 [`run`] 相同，但允许调用方指定每路输出上限 `max_output`（字节）。
+pub(crate) fn run_capped(
+    command: &mut Command,
+    input: Vec<u8>,
+    max_output: usize,
+    timeout: Duration,
+    cancel: &Cancel,
+) -> Result<Output, RunError> {
+    run_watched_capped(command, input, max_output, timeout, cancel, None)
 }
 
 /// 命令运行途中每读到一段输出（标准输出或标准错误）就调用一次，在读取的线程上。
@@ -158,6 +169,17 @@ pub(crate) fn run_watched(
     cancel: &Cancel,
     watch: Option<Watch>,
 ) -> Result<Output, RunError> {
+    run_watched_capped(command, input, MAX_OUTPUT, timeout, cancel, watch)
+}
+
+fn run_watched_capped(
+    command: &mut Command,
+    input: Vec<u8>,
+    max_output: usize,
+    timeout: Duration,
+    cancel: &Cancel,
+    watch: Option<Watch>,
+) -> Result<Output, RunError> {
     // 已经取消时不启动：启动后再终止的，返回时它在 Windows 上的子进程可能还没退出，
     // 仍占着工作目录中刚写的文件。
     if cancel.is_cancelled() {
@@ -166,7 +188,7 @@ pub(crate) fn run_watched(
     if let Some(dir) = command.get_current_dir()
         && inlay_backend::is_remote(dir)
     {
-        return run_remote(command, dir, input, timeout, cancel);
+        return run_remote(command, dir, input, max_output, timeout, cancel);
     }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
@@ -226,7 +248,13 @@ pub(crate) fn run_watched(
         let watch = watch.clone();
         if let Some(pipe) = pipe {
             thread::spawn(move || {
-                let _ = sender.send(read_capped(pipe, pid, &too_large, watch.as_ref()));
+                let _ = sender.send(read_capped(
+                    pipe,
+                    pid,
+                    max_output,
+                    &too_large,
+                    watch.as_ref(),
+                ));
             });
         } else {
             let _ = sender.send(Vec::new());
@@ -375,12 +403,13 @@ fn run_remote(
     command: &Command,
     dir: &Path,
     input: Vec<u8>,
+    max_output: usize,
     timeout: Duration,
     cancel: &Cancel,
 ) -> Result<Output, RunError> {
     use inlay_backend::remote;
 
-    let mut exec = remote_exec(command, input).limit(MAX_OUTPUT);
+    let mut exec = remote_exec(command, input).limit(max_output);
     let askpass = Askpass::of(command);
     if askpass.is_some() {
         exec = exec.asking();
@@ -420,12 +449,13 @@ fn exit_status(code: Option<i32>) -> ExitStatus {
     }
 }
 
-/// 读取管道直到关闭，最多读 [`MAX_OUTPUT`] 字节，返回已读到的内容；每读到一段先交给 `watch`。
+/// 读取管道直到关闭，最多读 `max_output` 字节，返回已读到的内容；每读到一段先交给 `watch`。
 ///
 /// 超过上限时设置 `too_large` 并终止进程组 `pid`。
 fn read_capped(
     mut pipe: impl Read,
     pid: u32,
+    max_output: usize,
     too_large: &AtomicBool,
     watch: Option<&Watch>,
 ) -> Vec<u8> {
@@ -435,7 +465,7 @@ fn read_capped(
     loop {
         match pipe.read(&mut buffer) {
             Ok(0) => break,
-            Ok(n) if out.len() + n > MAX_OUTPUT => {
+            Ok(n) if out.len() + n > max_output => {
                 too_large.store(true, Ordering::Relaxed);
                 kill_group(pid);
                 break;
@@ -482,6 +512,192 @@ fn kill_group(pid: u32) {
             let _ = child.wait();
         });
     }
+}
+
+/// 流式运行 `command`，将其标准输出分块写入 `dest`（不受 [`MAX_OUTPUT`] 限制），每写出一块
+/// 调用一次 `on_progress`（传入累计已写入的字节数）。
+///
+/// `cancel` 被置位时立即终止子进程（或通知远端终止命令）并返回 [`StreamWriteError::Cancelled`]；
+/// 退出码非 0 时返回标准错误（[`StreamWriteError::Exited`]）。工作目录在远端主机上时在该主机运行。
+pub(crate) fn stream_to_writer(
+    command: &mut Command,
+    dest: &mut impl Write,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(u64),
+) -> Result<u64, StreamWriteError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(StreamWriteError::Cancelled);
+    }
+    const CHUNK: usize = 256 << 10;
+    const REMOTE_POLL: Duration = Duration::from_millis(120);
+    if let Some(dir) = command.get_current_dir()
+        && inlay_backend::is_remote(dir)
+    {
+        // 不设 `limit`：允许流式落盘突破 64 MiB 内存上限，远端由 `WINDOW` 窗口流控。
+        let exec = remote_exec(command, Vec::new());
+        let mut running =
+            inlay_backend::remote::spawn(dir, &exec).map_err(StreamWriteError::Spawn)?;
+        let stopper = running.stopper();
+        let mut buf = vec![0u8; CHUNK];
+        let mut total = 0u64;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                stopper.stop();
+                return Err(StreamWriteError::Cancelled);
+            }
+            running.read_until(Some(Instant::now() + REMOTE_POLL));
+            match running.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if let Err(e) = dest.write_all(&buf[..n]) {
+                        stopper.stop();
+                        return Err(StreamWriteError::Write(e));
+                    }
+                    total += n as u64;
+                    on_progress(total);
+                }
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => continue,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        stopper.stop();
+                        return Err(StreamWriteError::Cancelled);
+                    }
+                    return Err(StreamWriteError::Spawn(e));
+                }
+            }
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(StreamWriteError::Cancelled);
+        }
+        if running.code() != Some(Some(0)) {
+            return Err(StreamWriteError::Exited(running.stderr().to_vec()));
+        }
+        return Ok(total);
+    }
+
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
+    let mut child = spawn(
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(StreamWriteError::Spawn)?;
+    let pid = child.id();
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| StreamWriteError::Spawn(io::Error::other(t!("editor-process-no-stdout"))))?;
+    let mut stderr = child.stderr.take().map(|pipe| {
+        thread::spawn(move || {
+            let mut out = Vec::new();
+            let _ = pipe.take(64 << 10).read_to_end(&mut out);
+            out
+        })
+    });
+
+    let mut buf = vec![0u8; CHUNK];
+    let mut total = 0u64;
+    let mut write_err: Option<io::Error> = None;
+    let mut read_err: Option<io::Error> = None;
+    let mut cancelled = false;
+
+    // 取消监控线程与读循环共享作用域，确保在 `child.wait()` 回收进程号之前必然退出，避免 PID 复用竞态；
+    // 子进程在 `stdout.read` 阻塞期间被取消时，监控线程立即终止进程组以唤醒读取。
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    thread::scope(|scope| {
+        let watcher = scope.spawn(move || {
+            while !cancel.load(Ordering::Relaxed) {
+                match done_rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                }
+            }
+            kill_group(pid);
+        });
+
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                cancelled = true;
+                break;
+            }
+            match stdout.read(&mut buf) {
+                Ok(0) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        cancelled = true;
+                    }
+                    break;
+                }
+                Ok(n) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        cancelled = true;
+                        break;
+                    }
+                    if let Err(e) = dest.write_all(&buf[..n]) {
+                        write_err = Some(e);
+                        break;
+                    }
+                    total += n as u64;
+                    on_progress(total);
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        cancelled = true;
+                    } else {
+                        read_err = Some(e);
+                    }
+                    break;
+                }
+            }
+        }
+
+        drop(done_tx);
+        let _ = watcher.join();
+    });
+
+    if cancelled || write_err.is_some() || read_err.is_some() {
+        kill_group(pid);
+        let _ = child.wait();
+        if let Some(handle) = stderr.take() {
+            let _ = handle.join();
+        }
+        if cancelled {
+            return Err(StreamWriteError::Cancelled);
+        }
+        if let Some(e) = write_err {
+            return Err(StreamWriteError::Write(e));
+        }
+        if let Some(e) = read_err {
+            return Err(StreamWriteError::Spawn(e));
+        }
+    }
+
+    let status = child.wait().map_err(StreamWriteError::Spawn)?;
+    let stderr = stderr
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    if !status.success() {
+        return Err(StreamWriteError::Exited(stderr));
+    }
+    Ok(total)
+}
+
+/// [`stream_to_writer`] 的失败原因。
+#[derive(Debug)]
+pub(crate) enum StreamWriteError {
+    /// 启动程序或读取管道失败。
+    Spawn(io::Error),
+    /// 写入目标失败。
+    Write(io::Error),
+    /// 已被取消。
+    Cancelled,
+    /// 程序退出码非 0；附带标准错误输出。
+    Exited(Vec<u8>),
 }
 
 mod stream;

@@ -128,6 +128,9 @@ fn find_text(sections: &[Section], generation: u64) -> FindText {
         let Body::Ready(view) = &section.body else {
             continue;
         };
+        if view.shows_visual_media() {
+            continue;
+        }
         let side = if view.new.missing { LEFT } else { RIGHT };
         if !parts.is_empty() {
             let end = text.len_chars();

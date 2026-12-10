@@ -130,6 +130,10 @@ impl App {
             let frac = ((self.pointer.mouse.0 - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
             self.seek_media_fraction(embedded, frac, true);
         }
+        if let Drag::DiffMediaSeek { side, track } = self.pointer.drag {
+            let frac = ((self.pointer.mouse.0 - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
+            self.seek_diff_media_fraction(side, frac, true);
+        }
         if button == MouseButton::Left && matches!(self.pointer.drag, Drag::MarkdownText) {
             self.offer_selection_toolbar();
         }
@@ -249,12 +253,16 @@ impl App {
             && keys.control_key() != keys.super_key()
             && !keys.shift_key()
             && !keys.alt_key();
-        let zoomed = match self.target_at(self.pointer.mouse.0, self.pointer.mouse.1) {
-            Target::Editor if self.on_pdf_body() => Some(Zoomed::Pdf),
-            Target::Picture => Some(Zoomed::Picture),
-            Target::Editor | Target::Gutter => Some(Zoomed::Editor),
-            Target::Terminal | Target::TerminalBlock(_) => Some(Zoomed::Terminal),
-            _ => None,
+        let zoomed = if self.diff_image_at(self.pointer.mouse.0, self.pointer.mouse.1) {
+            Some(Zoomed::DiffImage)
+        } else {
+            match self.target_at(self.pointer.mouse.0, self.pointer.mouse.1) {
+                Target::Editor if self.on_pdf_body() => Some(Zoomed::Pdf),
+                Target::Picture => Some(Zoomed::Picture),
+                Target::Editor | Target::Gutter => Some(Zoomed::Editor),
+                Target::Terminal | Target::TerminalBlock(_) => Some(Zoomed::Terminal),
+                _ => None,
+            }
         };
         let amount = match delta {
             MouseScrollDelta::LineDelta(_, y) => {
@@ -300,9 +308,12 @@ impl App {
             match zoomed {
                 Zoomed::Pdf => drop(self.zoom_pdf(Some(up), Some(self.pointer.mouse))),
                 Zoomed::Picture => drop(self.zoom_picture(Some(up), Some(self.pointer.mouse))),
+                Zoomed::DiffImage => {
+                    let _ = self.zoom_diff_image(Some(up), Some(self.pointer.mouse));
+                }
                 Zoomed::Editor | Zoomed::Terminal => {}
             }
-            if matches!(zoomed, Zoomed::Pdf | Zoomed::Picture) {
+            if matches!(zoomed, Zoomed::Pdf | Zoomed::Picture | Zoomed::DiffImage) {
                 return true;
             }
             // 调整字号会把光标滚入视野；这里保持编辑区顶部的行不变。
@@ -324,4 +335,5 @@ enum Zoomed {
     Terminal,
     Pdf,
     Picture,
+    DiffImage,
 }

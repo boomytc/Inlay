@@ -4,6 +4,7 @@
 use super::*;
 
 mod edit;
+mod media;
 mod navigate;
 mod open;
 mod side;

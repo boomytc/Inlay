@@ -472,6 +472,7 @@ impl App {
         settle_spring(&mut self.overlays.picker.motion, |m| m.spring);
         settle_spring(&mut self.preview.pdf.zoom_motion, |m| m.spring);
         settle_spring(&mut self.preview.picture_view.zoom_motion, |m| m.spring);
+        settle_spring(&mut self.diff.media.viewport.zoom_motion, |m| m.spring);
         settle_spring(&mut self.preview.pdf.strip_motion, |s| *s);
         settle_spring(&mut self.preview.latex.status_motion, |s| *s);
         if let Some(dialog) = &mut self.overlays.form_dialog {
@@ -617,6 +618,7 @@ impl App {
             || self.overlays.picker.motion.is_some()
             || self.preview.pdf.zoom_motion.is_some()
             || self.preview.picture_view.zoom_motion.is_some()
+            || self.diff.media.viewport.zoom_motion.is_some()
             || self.preview.pdf.strip_motion.is_some()
             || self.preview.latex.status_motion.is_some()
             || (self.overlays.form_dialog.as_ref()).is_some_and(|d| d.confirm_motion.is_some())

@@ -20,6 +20,12 @@ use crate::editing::folding::line_breaks;
 use crate::editing::scopes::{self, FoldRange, Scope, ScopeMemo};
 
 mod layout;
+mod media;
+
+pub use media::{
+    AUTO_MEDIA_LIMIT, ImageDiffMode, MediaDiff, MediaDiffKind, MediaSideState, MediaSource,
+    TempMedia,
+};
 
 /// 改动前后各自保留的未改动行数（行）。
 ///
@@ -403,6 +409,8 @@ pub struct DiffView {
     ///
     /// 多个文件的差异上下排在一起时用：每段改动在较短的一侧留空，整段内容不随滚动错位。
     pub aligned: bool,
+    /// 媒体（图片 / SVG / 音视频）差异的数据与模式；纯文本差异时为 `None`。
+    pub media: Option<MediaDiff>,
 }
 
 /// 差异标题栏上方的提交说明条的内容。
@@ -458,9 +466,62 @@ impl DiffView {
             panel_shown: 1.0,
             blamed: [false; 2],
             aligned: false,
+            media: None,
         };
         view.layout();
         view
+    }
+
+    /// 创建用于位图或音视频的差异视图（两侧文本为空，不进行文本逐行比较）。
+    pub fn with_media_only(old: DiffSide, new: DiffSide, media: MediaDiff) -> DiffView {
+        let mut view = DiffView {
+            old,
+            new,
+            file_pair: None,
+            hunks: Vec::new(),
+            inline: Vec::new(),
+            rows: [Vec::new(), Vec::new()],
+            hunk_rows: [Vec::new(), Vec::new()],
+            fold_rows: Vec::new(),
+            open_folds: Vec::new(),
+            knots: Arc::from([]),
+            hunk_knots: Vec::new(),
+            collapse: true,
+            unified: false,
+            wrap: None,
+            focus: None,
+            expanded: Vec::new(),
+            code_folds: Vec::new(),
+            code_hidden: [Vec::new(), Vec::new()],
+            pinned: None,
+            widest: std::cell::Cell::new(None),
+            source: None,
+            editing: false,
+            read_selection: None,
+            keys: Vec::new(),
+            repo_path: None,
+            snapshot_path: None,
+            banner: None,
+            panel: 0.0,
+            panel_shown: 1.0,
+            blamed: [false; 2],
+            aligned: false,
+            media: Some(media),
+        };
+        view.layout();
+        view
+    }
+
+    /// 当前是否以图片/音视频可视化界面渲染正文（位图和音视频恒为 `true`，SVG 切到视觉对比时为 `true`）。
+    pub fn shows_visual_media(&self) -> bool {
+        self.media.as_ref().is_some_and(|m| m.visual)
+    }
+
+    /// 是否支持 SVG 源码差异与视觉对比切换。
+    pub fn is_svg(&self) -> bool {
+        self.media
+            .as_ref()
+            .is_some_and(|m| m.kind == MediaDiffKind::Svg)
     }
 
     /// 把右侧替换为 `text`（编辑器中的修改）并重新比较。
@@ -567,6 +628,9 @@ impl DiffView {
             self.expanded = old.expanded.clone();
         }
         self.keep_code_folds(old);
+        if let (Some(new_media), Some(old_media)) = (&mut self.media, &old.media) {
+            new_media.inherit(old_media);
+        }
         self.layout();
     }
 
@@ -988,8 +1052,13 @@ impl DiffView {
         self.new.path.as_deref().or(self.old.path.as_deref())
     }
 
-    /// 两侧是否没有改动；逐行比较时不区分换行符的写法，只有换行符不同时同样为 `true`。
+    /// 两侧是否没有改动；文本差异逐行比较时不区分换行符的写法，媒体差异按原始字节或对象散列判断。
     pub fn is_identical(&self) -> bool {
+        if let Some(media) = &self.media
+            && media.kind != MediaDiffKind::Svg
+        {
+            return media.identical;
+        }
         self.hunks.is_empty()
     }
 

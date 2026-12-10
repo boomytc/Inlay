@@ -79,6 +79,7 @@ impl DiffTab {
 /// 中的快照，未打开时读取磁盘（「暂存的更改」时是暂存区中的版本，只读）。
 ///
 /// 右侧可编辑时记下的文件路径按 `links` 换成文档路径的写法（见 [`FolderLinks::document_path`]）。
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
     git: &Git,
     root: &Path,
@@ -87,10 +88,26 @@ pub(super) fn prepare(
     oid: Option<&str>,
     kind: DiffKind,
     links: &FolderLinks,
+    reuse_media: Option<&crate::app::diff::media::prepare::ReuseMedia>,
 ) -> Result<DiffView, String> {
     let name = inlay_editor::display_name(path).into_owned();
     if inlay_backend::fs::is_dir(path) {
         return Err(t!("git-diff-submodule", name = name));
+    }
+    if let Some(
+        media_kind @ (inlay_editor::diff_view::MediaDiffKind::Image
+        | inlay_editor::diff_view::MediaDiffKind::AudioVideo(_)),
+    ) = crate::app::diff::media::prepare::classify_path(path)
+    {
+        return crate::app::diff::media::prepare::prepare_git_worktree_media(
+            git,
+            root,
+            path,
+            oid,
+            kind,
+            media_kind,
+            reuse_media,
+        );
     }
     let too_large = |len: usize| len as u64 > LARGE_FILE;
     let usable = |bytes: &Option<Vec<u8>>| match bytes {
@@ -198,6 +215,7 @@ pub(super) fn prepare(
     let mut view = DiffView::new(left, right);
     view.source = revision.filter(|_| worktree);
     view.repo_path = Some(path.to_path_buf());
+    crate::app::diff::media::prepare::attach_svg_media(&mut view, path);
     Ok(view)
 }
 
@@ -404,11 +422,29 @@ impl App {
         };
 
         let oid = self.status_in(&root, |s| s.oid.clone()).flatten();
+        let reuse_media = match target {
+            Target::Refresh(id) => self
+                .editor
+                .document(id)
+                .and_then(|d| d.diff.as_deref())
+                .and_then(|v| v.media.as_ref())
+                .map(crate::app::diff::media::prepare::ReuseMedia::from_media),
+            _ => None,
+        };
         let sender = self.git.prepared.0.clone();
         let links = self.editor.folder_links();
         self.spawn_git(UserEvent::GitContent, move |tool| {
             let view = match &tool {
-                Ok(git) => prepare(git, &root, &path, snapshot, oid.as_deref(), kind, &links),
+                Ok(git) => prepare(
+                    git,
+                    &root,
+                    &path,
+                    snapshot,
+                    oid.as_deref(),
+                    kind,
+                    &links,
+                    reuse_media.as_ref(),
+                ),
                 Err(e) => Err(unusable(e)),
             };
             let _ = sender.send(Prepared {

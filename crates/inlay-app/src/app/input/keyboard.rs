@@ -492,6 +492,9 @@ impl App {
             return;
         }
         if self.editor.active().is_some_and(|d| d.diff.is_some()) {
+            if self.diff_media_key(event.key) {
+                return;
+            }
             if !self.diff_edit_key(event, cmd) {
                 self.diff_key(event.key, cmd);
             }

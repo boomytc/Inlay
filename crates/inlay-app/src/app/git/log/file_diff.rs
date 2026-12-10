@@ -25,6 +25,9 @@ pub(in crate::app) fn prepare_log_file(
     file: &CommitFile,
 ) -> Result<Prepared, String> {
     let view = commit_diff(git, &source.root, source.old.as_deref(), &source.new, file)?;
+    if view.shows_visual_media() {
+        return Ok(Prepared::Diff(Box::new(view)));
+    }
     Ok(match merge_review(git, source, file) {
         Some(review) => Prepared::Review(Box::new(view), Box::new(review)),
         None => Prepared::Diff(Box::new(view)),
@@ -142,46 +145,94 @@ pub(in crate::app) fn commit_diffs(
     cancel: &Cancel,
     mut each: impl FnMut(&CommitFile, Result<DiffView, String>),
 ) {
+    use crate::app::diff::media::prepare::{
+        attach_svg_media_with_absent, classify_pair, classify_path, prepare_commit_media,
+    };
+    use inlay_editor::diff_view::MediaDiffKind;
+    use inlay_editor::git::parse_lfs_pointer;
+
     let old_path = |file: &CommitFile| file.from.clone().unwrap_or_else(|| file.path.clone());
     let paths: Vec<(PathBuf, PathBuf)> = (files.iter())
         .map(|f| (old_path(f), f.path.clone()))
         .collect();
-    let mut wanted: Vec<(&str, &Path)> = Vec::with_capacity(files.len() * 2);
-    for (from, to) in &paths {
+    let media_kinds: Vec<Option<MediaDiffKind>> = files
+        .iter()
+        .map(|f| {
+            let kind = match f.from.as_deref() {
+                Some(from) => classify_pair(from, &f.path),
+                None => classify_path(&f.path),
+            };
+            kind.filter(|k| matches!(k, MediaDiffKind::Image | MediaDiffKind::AudioVideo(_)))
+        })
+        .collect();
+
+    // 仅将文本与 SVG 文件交给批量 `contents_at`，位图和音视频走媒体探测路径，互不阻塞。
+    let mut wanted: Vec<(&str, &Path)> = Vec::new();
+    for ((from, to), kind) in paths.iter().zip(&media_kinds) {
+        if kind.is_some() {
+            continue;
+        }
         if let Some(old) = old {
             wanted.push((old, from));
         }
         wanted.push((new, to));
     }
-    let read = git.contents_at(root, &wanted, LARGE_FILE, cancel);
-    let mut contents = match read {
-        Ok(contents) => contents.into_iter(),
-        Err(e) => {
-            for file in files {
-                let name = inlay_editor::display_name(&file.path);
-                each(
-                    file,
-                    Err(t!("git-read-file-failed", name = &*name, error = &*e)),
-                );
-            }
-            return;
-        }
+    let text_batch = if wanted.is_empty() {
+        Ok(Vec::new())
+    } else {
+        git.contents_at(root, &wanted, LARGE_FILE, cancel)
     };
-    for (file, (from, _)) in files.iter().zip(&paths) {
+    let mut text_iter = match &text_batch {
+        Ok(contents) => Some(contents.iter().cloned()),
+        Err(_) => None,
+    };
+
+    for ((file, (from, _)), media_kind) in files.iter().zip(&paths).zip(&media_kinds) {
+        if let Some(kind) = *media_kind {
+            let view = prepare_commit_media(git, root, (old, new), file, kind, cancel);
+            each(file, view);
+            continue;
+        }
         let name = inlay_editor::display_name(&file.path).into_owned();
+        let Some(contents) = text_iter.as_mut() else {
+            let e = text_batch.as_ref().err().map_or("", String::as_str);
+            each(
+                file,
+                Err(t!("git-read-file-failed", name = name.as_str(), error = e)),
+            );
+            continue;
+        };
+        let hydrate_svg_lfs = |content: VersionContent| -> VersionContent {
+            if !inlay_preview::image::is_svg(&file.path) {
+                return content;
+            }
+            if let VersionContent::Bytes(ref bytes) = content
+                && let Some(pointer) = parse_lfs_pointer(bytes)
+                && let Some(object_path) = git.lfs_object_path(root, &pointer.oid, cancel)
+                && !inlay_backend::is_remote(&object_path)
+                && let Ok(meta) = inlay_backend::fs::metadata(&object_path)
+            {
+                if meta.len > LARGE_FILE {
+                    return VersionContent::TooLarge(meta.len);
+                }
+                if let Ok(hydrated) = inlay_backend::fs::read(&object_path) {
+                    return VersionContent::Bytes(hydrated);
+                }
+            }
+            content
+        };
         let old_text = match old {
-            Some(_) => stored_text(contents.next().unwrap_or_default(), &name),
+            Some(_) => stored_text(hydrate_svg_lfs(contents.next().unwrap_or_default()), &name),
             None => Ok(None),
         };
-        let new_text = stored_text(contents.next().unwrap_or_default(), &name);
+        let new_text = stored_text(hydrate_svg_lfs(contents.next().unwrap_or_default()), &name);
         let view = old_text.and_then(|old_text| {
             let new_text = new_text?;
-            Ok(revisions_view(
-                root,
-                (old, new),
-                (from, file),
-                (old_text, new_text),
-            ))
+            let mut view = revisions_view(root, (old, new), (from, file), (old_text, new_text));
+            let old_absent = old.is_none() || view.old.missing;
+            let new_absent = view.new.missing;
+            attach_svg_media_with_absent(&mut view, &file.path, old_absent, new_absent);
+            Ok(view)
         });
         each(file, view);
     }
@@ -243,12 +294,30 @@ fn revisions_view(
 }
 
 /// 文件 `path` 在版本 `rev` 里与工作区里的并排差异：左边是该版本，右边是磁盘上的内容。
-pub(super) fn local_diff(
+pub(in crate::app) fn local_diff(
     git: &Git,
     root: &Path,
     rev: &str,
     path: &Path,
 ) -> Result<DiffView, String> {
+    if let Some(
+        media_kind @ (inlay_editor::diff_view::MediaDiffKind::Image
+        | inlay_editor::diff_view::MediaDiffKind::AudioVideo(_)),
+    ) = crate::app::diff::media::prepare::classify_path(path)
+    {
+        return crate::app::diff::media::prepare::prepare_revision_worktree_media(
+            git,
+            root,
+            rev,
+            (
+                short(rev).to_owned(),
+                t!("git-diff-side-commit-missing", commit = short(rev)),
+            ),
+            t!("git-diff-side-worktree").to_owned(),
+            path,
+            media_kind,
+        );
+    }
     let name = inlay_editor::display_name(path).into_owned();
     let old = revision_text(git, (root, rev, path), &name, &Cancel::default())?;
     let new = worktree_text(path, &name)?;
@@ -269,5 +338,6 @@ pub(super) fn local_diff(
         DiffSide::new(t!("git-diff-side-worktree"), &new, None, language).with_blame(blame(None)),
     );
     view.snapshot_path = Some(path.to_path_buf());
+    crate::app::diff::media::prepare::attach_svg_media(&mut view, path);
     Ok(view)
 }

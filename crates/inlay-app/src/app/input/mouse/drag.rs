@@ -178,6 +178,23 @@ impl App {
             Drag::DiffSelectRead { side, unit, origin } => {
                 self.drag_diff_select_read(x, y, side, unit, origin);
             }
+            Drag::DiffImagePan { at } => self.drag_diff_image(x, y, at),
+            Drag::DiffSwipe { canvas } => {
+                let ratio = ((x - canvas.x) / canvas.w.max(1.0)).clamp(0.0, 1.0);
+                self.set_diff_swipe(ratio);
+            }
+            Drag::DiffOpacity { track } => {
+                let opacity = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
+                self.set_diff_overlay_opacity(opacity);
+            }
+            Drag::DiffMediaSeek { side, track } => {
+                let frac = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
+                self.seek_diff_media_fraction(side, frac, false);
+            }
+            Drag::DiffMediaVolume { side, track } => {
+                let vol = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
+                self.set_diff_media_volume(side, vol);
+            }
             Drag::Splitter {
                 start_x,
                 start_width,

@@ -501,3 +501,33 @@ fn interlaced_pngs_shrink_without_decoding_the_whole_picture() {
     // 数据不足时返回错误，不 panic。
     assert!(decode_png(&bytes[..bytes.len() / 2], KEEP_MAX).is_err());
 }
+
+#[test]
+fn load_named_supports_density_extensionless_files_and_rejects_corrupt_bytes() {
+    let rgba = [240u8, 60, 80, 255, 40, 180, 220, 128];
+    let bytes = png(2, 1, png::ColorType::Rgba, &rgba);
+
+    // 内存字节解码配合逻辑文件名识别 @2x 像素密度与 PNG 格式。
+    let logical = Path::new("assets/icon@2x.png");
+    let pic = load_bytes_named(Some(logical), &bytes).unwrap();
+    assert_eq!((pic.width, pic.height), (2, 1));
+    assert_eq!(pic.format, "PNG");
+    assert_eq!(pic.density, 2);
+    assert!(pic.transparent);
+
+    // 无扩展名的 Git LFS 对象或临时文件仍可通过逻辑文件名完成加载与密度识别。
+    let dir = std::env::temp_dir().join(format!("inlay-preview-named-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let blob = dir.join("deadbeef0123456789");
+    fs::write(&blob, &bytes).unwrap();
+    let loaded = load_file_named(&blob, Some(Path::new("badge@3x.png"))).unwrap();
+    assert_eq!((loaded.width, loaded.height), (2, 1));
+    assert_eq!(loaded.format, "PNG");
+    assert_eq!(loaded.density, 3);
+    let _ = fs::remove_dir_all(&dir);
+
+    // 空字节或损坏数据应返回错误，不 panic。
+    assert!(load_bytes_named(Some(logical), &[]).is_err());
+    assert!(load_bytes_named(None, b"not an image").is_err());
+}

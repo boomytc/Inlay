@@ -985,3 +985,24 @@ git-combined-previous = Previous Change
 git-combined-next = Next Change
 git-combined-collapse-files = Collapse All Files
 git-combined-expand-files = Expand All Files
+
+## Image and audio/video diffs
+git-diff-media-visual = Visual Diff
+git-diff-media-source = Source Diff
+git-diff-image-side-by-side = Side by Side
+git-diff-image-swipe = Swipe
+git-diff-image-overlay = Overlay
+git-diff-image-opacity = Opacity
+git-diff-image-zoom-reset = Reset Zoom
+git-diff-media-sync = Sync Playback
+git-diff-media-sync-tip = Sync play, pause, and seek (right side audible by default)
+git-diff-media-extract = Extract and Preview
+git-diff-media-download = Download and Preview
+git-diff-media-extracting = Extracting… ({ $done } / { $total })
+git-diff-media-downloading = Downloading… ({ $done } / { $total })
+git-diff-media-large-hint = File size { $size }; click to stream to a local file and preview
+git-diff-media-remote-hint = Remote file ({ $size }); click to download locally and preview
+git-diff-media-lfs-title = Unfetched Git LFS object ({ $size })
+git-diff-media-lfs-detail = Run git lfs pull in this repository to fetch the media content
+git-diff-media-cancel = Cancel
+git-diff-media-loading = Loading media…

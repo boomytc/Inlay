@@ -13,7 +13,7 @@ use std::sync::{Arc, mpsc};
 
 use self::session::{MediaCommand, MediaSession, MediaStart, SessionEvent};
 pub(crate) mod ffmpeg;
-mod session;
+pub(crate) mod session;
 
 use cpui_render::Rect;
 use inlay_editor::{DocumentId, Unsupported, size_text};
@@ -317,6 +317,7 @@ impl App {
         self.preview.media.session.start(MediaStart {
             path,
             temp: None,
+            guard: None,
             kind,
             shell,
             volume,
@@ -363,6 +364,7 @@ impl App {
                             self.preview.media.session.start(MediaStart {
                                 path: temp_path,
                                 temp: Some(temp),
+                                guard: None,
                                 kind,
                                 shell,
                                 volume,
@@ -523,6 +525,7 @@ impl App {
                                 emb.session.start(MediaStart {
                                     path: temp_path,
                                     temp: Some(temp),
+                                    guard: None,
                                     kind,
                                     shell: shell.clone(),
                                     volume,
@@ -725,6 +728,7 @@ impl App {
             !self.preview.media.session.snapshot.playing
         };
         if starting {
+            self.pause_diff_media_playback();
             if embedded && self.preview.media.session.snapshot.playing {
                 self.preview.media.session.snapshot.playing = false;
                 self.preview.media.session.send(MediaCommand::Pause);
@@ -953,7 +957,8 @@ impl App {
             return;
         }
 
-        // 停止独立标签页或旧的 Markdown 内嵌媒体，确保全局单活。
+        // 停止独立标签页、差异视图或旧的 Markdown 内嵌媒体，确保全局单活。
+        self.pause_diff_media_playback();
         if self.preview.media.session.snapshot.playing {
             self.toggle_media_play(false);
         }
@@ -995,6 +1000,7 @@ impl App {
             session.start(MediaStart {
                 path: path.clone(),
                 temp: None,
+                guard: None,
                 kind,
                 shell,
                 volume,

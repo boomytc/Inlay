@@ -1300,6 +1300,68 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     t!("settings-git-combined-diff"),
                     Some(Action::GitToggleCombinedDiff),
                 ),
+                DiffTarget::MediaVisualToggle => {
+                    let visual = app
+                        .editor
+                        .active()
+                        .and_then(|d| d.diff.as_deref())
+                        .is_some_and(inlay_editor::diff_view::DiffView::shows_visual_media);
+                    if visual {
+                        t!("git-diff-media-source").to_owned()
+                    } else {
+                        t!("git-diff-media-visual").to_owned()
+                    }
+                }
+                DiffTarget::ImageMode(inlay_editor::diff_view::ImageDiffMode::SideBySide) => {
+                    t!("git-diff-image-side-by-side").to_owned()
+                }
+                DiffTarget::ImageMode(inlay_editor::diff_view::ImageDiffMode::Swipe) => {
+                    t!("git-diff-image-swipe").to_owned()
+                }
+                DiffTarget::ImageMode(inlay_editor::diff_view::ImageDiffMode::Overlay) => {
+                    t!("git-diff-image-overlay").to_owned()
+                }
+                DiffTarget::ImageZoomReset => t!("git-diff-image-zoom-reset").to_owned(),
+                DiffTarget::MediaSyncToggle => t!("git-diff-media-sync-tip").to_owned(),
+                DiffTarget::MediaControl(side, control) => {
+                    use crate::app::preview::media::MediaControl;
+                    let (playing, muted) =
+                        if app.combined_active() {
+                            let hovered_sec_id = app.combined_tab().and_then(|t| {
+                                t.hovered.and_then(|i| t.sections.get(i)).map(|s| s.id)
+                            });
+                            if let Some(cp) = app.diff.media.combined_player.as_ref().filter(|cp| {
+                                Some(cp.section_id) == hovered_sec_id && cp.side == side
+                            }) {
+                                (cp.session.snapshot.playing, cp.muted)
+                            } else {
+                                (false, app.media_muted())
+                            }
+                        } else if let Some(p) = app.diff.media.players.sides[side].as_ref() {
+                            (p.session.snapshot.playing, p.muted)
+                        } else {
+                            (false, app.media_muted())
+                        };
+                    match control {
+                        MediaControl::TogglePlay => {
+                            if playing {
+                                t!("preview-media-pause").to_owned()
+                            } else {
+                                t!("preview-media-play").to_owned()
+                            }
+                        }
+                        MediaControl::Mute => {
+                            if muted {
+                                t!("preview-media-unmute").to_owned()
+                            } else {
+                                t!("preview-media-mute").to_owned()
+                            }
+                        }
+                        MediaControl::Speed => t!("preview-media-speed").to_owned(),
+                        MediaControl::Loop => t!("preview-media-loop").to_owned(),
+                        _ => return None,
+                    }
+                }
                 _ if app.editor.active()?.diff.as_deref()?.collapses() => {
                     t!("workspace-tip-expand-unchanged").to_owned()
                 }

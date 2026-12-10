@@ -237,7 +237,17 @@ impl App {
                 | Target::Log(crate::app::git::log::LogTarget::Divider)
                 | Target::Log(crate::app::git::log::LogTarget::BranchesEdge)
                 | Target::Log(crate::app::git::log::LogTarget::AuthorEdge)
-                | Target::Diff(crate::app::DiffTarget::FilesEdge | crate::app::DiffTarget::Split)
+                | Target::Diff(
+                    crate::app::DiffTarget::FilesEdge
+                        | crate::app::DiffTarget::Split
+                        | crate::app::DiffTarget::ImageSwipeHandle
+                        | crate::app::DiffTarget::ImageOverlaySlider
+                        | crate::app::DiffTarget::MediaControl(
+                            _,
+                            crate::app::preview::media::MediaControl::SeekTrack
+                                | crate::app::preview::media::MediaControl::VolumeTrack,
+                        )
+                )
         )
     }
 

@@ -12,6 +12,7 @@ mod edit;
 mod files;
 mod find;
 mod fold;
+pub(crate) mod media;
 mod navigate;
 mod open;
 mod pointer;
@@ -234,6 +235,32 @@ pub enum DiffTarget {
     Include(usize),
     /// 切换提交时是否包含一行：（侧，行号，从 0 起）。
     IncludeLine(usize, usize),
+    /// SVG 差异顶栏的「视觉对比 / 源码差异」切换按钮。
+    MediaVisualToggle,
+    /// 图片 / 视觉 SVG 差异的对比模式切换（并排 / 卷帘 / 叠图）。
+    ImageMode(inlay_editor::diff_view::ImageDiffMode),
+    /// 图片差异还原缩放与平移。
+    ImageZoomReset,
+    /// 图片差异卷帘模式的竖向分割线把手（可拖动）。
+    ImageSwipeHandle,
+    /// 图片差异叠图模式的不透明度滑块轨道（可拖动）。
+    ImageOverlaySlider,
+    /// 音视频差异顶栏的「同步播放」开关。
+    MediaSyncToggle,
+    /// 触发指定侧媒体的流式提取或远端下载（参数为侧下标）。
+    MediaFetch(usize),
+    /// 取消正在进行的指定侧媒体提取或下载（参数为侧下标）。
+    MediaCancelFetch(usize),
+    /// 取消正在进行的指定侧音视频 `FFmpeg` 转码（参数为侧下标）。
+    MediaCancelTranscode(usize),
+    /// 触发按需下载内置 `FFmpeg` 并在完成后自动重试播放。
+    MediaInstallFfmpeg,
+    /// 取消正在进行的内置 `FFmpeg` 下载。
+    MediaCancelInstallFfmpeg,
+    /// 重试打开播放失败的指定侧音视频（参数为侧下标）。
+    MediaRetryPlayer(usize),
+    /// 音视频差异单侧控制栏控件（参数为侧下标与具体控件）。
+    MediaControl(usize, crate::app::preview::media::MediaControl),
 }
 
 /// 差异中点击、拖选的单位：单击按字，双击按词，三击（或点击行号）按行。
@@ -434,6 +461,18 @@ impl App {
             DiffTarget::Revert(hunk) => self.revert_diff_hunk(hunk),
             DiffTarget::Include(hunk) => self.toggle_diff_hunk(hunk),
             DiffTarget::IncludeLine(side, line) => self.toggle_diff_line(side, line),
+            DiffTarget::MediaVisualToggle => self.toggle_diff_media_visual(),
+            DiffTarget::ImageMode(mode) => self.set_diff_image_mode(mode),
+            DiffTarget::ImageZoomReset => self.reset_diff_image_view(),
+            DiffTarget::ImageSwipeHandle | DiffTarget::ImageOverlaySlider => {}
+            DiffTarget::MediaSyncToggle => self.toggle_diff_media_sync(),
+            DiffTarget::MediaFetch(side) => self.start_diff_media_fetch(side),
+            DiffTarget::MediaCancelFetch(side) => self.cancel_diff_media_fetch(side),
+            DiffTarget::MediaCancelTranscode(side) => self.cancel_diff_media_transcode(side),
+            DiffTarget::MediaInstallFfmpeg => self.install_diff_media_ffmpeg(),
+            DiffTarget::MediaCancelInstallFfmpeg => self.cancel_diff_media_ffmpeg_install(),
+            DiffTarget::MediaRetryPlayer(side) => self.retry_diff_media_player(side),
+            DiffTarget::MediaControl(side, control) => self.press_diff_media_control(side, control),
         }
         self.request_redraw();
     }
@@ -1411,6 +1450,8 @@ pub struct DiffState {
     pub(crate) rediff: RediffState,
     /// 等右侧的远端文档读好后再替换的改动：差异标签、文件路径和改动的序号。
     pub(crate) revert_after_load: Option<(DocumentId, std::path::PathBuf, usize)>,
+    /// 媒体（图片 / SVG / 音视频）差异的运行期视口、缓存、提取任务和播放器状态。
+    pub(crate) media: media::DiffMediaState,
 }
 
 /// 返回差异 `view` 中各处改动的键和在左侧的行区间，按块勾选时据此识别各处改动。

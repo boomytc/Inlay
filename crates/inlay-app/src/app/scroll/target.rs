@@ -56,6 +56,8 @@ pub(crate) enum ScrollTarget {
     Pdf,
     /// 图片预览。
     Picture,
+    /// 独立图片差异的联动视口（合并差异不走此目标，保证滚轮优先滚动列表）。
+    DiffImage,
     /// 表格预览。
     Table,
     /// 编辑区中显示的文档。
@@ -187,6 +189,8 @@ impl App {
             ScrollTarget::Pdf
         } else if self.picture_at(x, y) {
             ScrollTarget::Picture
+        } else if self.diff_image_at(x, y) {
+            ScrollTarget::DiffImage
         } else if self.table_at(x, y) {
             ScrollTarget::Table
         } else if self.in_log_files(x, y) {
@@ -282,6 +286,7 @@ impl App {
             ScrollTarget::PdfStrip => self.scroll_pdf_strip(dy),
             ScrollTarget::Pdf => self.scroll_pdf_by(sx, sy),
             ScrollTarget::Picture => self.scroll_picture_by(sx, sy),
+            ScrollTarget::DiffImage => self.scroll_diff_image_by(sx, sy),
             ScrollTarget::Table => self.scroll_table(sx, sy, origin),
             ScrollTarget::Editor(id) => self.scroll_editor_by_pixels(id, sx, sy),
             ScrollTarget::GitPanel => self.scroll_panel_log(dy),

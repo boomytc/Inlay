@@ -206,13 +206,18 @@ impl App {
                 | Drag::LogBranches { .. }
                 | Drag::DiffFiles { .. }
                 | Drag::LogColumn { .. }
+                | Drag::DiffSwipe { .. }
         ) || matches!(
             self.pointer.hover,
             Hover::Splitter
                 | Hover::Log(crate::app::git::log::LogTarget::Divider)
                 | Hover::Log(crate::app::git::log::LogTarget::BranchesEdge)
                 | Hover::Log(crate::app::git::log::LogTarget::AuthorEdge)
-                | Hover::Diff(crate::app::DiffTarget::FilesEdge | crate::app::DiffTarget::Split)
+                | Hover::Diff(
+                    crate::app::DiffTarget::FilesEdge
+                        | crate::app::DiffTarget::Split
+                        | crate::app::DiffTarget::ImageSwipeHandle
+                )
         ) {
             CursorIcon::ColResize
         } else if matches!(
@@ -220,7 +225,17 @@ impl App {
             Hover::Log(crate::app::git::log::LogTarget::Line(..))
                 | Hover::InlineBlame(_)
                 | Hover::TerminalBlock(_)
-                | Hover::Diff(crate::app::DiffTarget::Sticky(..))
+                | Hover::Diff(
+                    crate::app::DiffTarget::Sticky(..)
+                        | crate::app::DiffTarget::ImageOverlaySlider
+                        | crate::app::DiffTarget::MediaFetch(_)
+                        | crate::app::DiffTarget::MediaCancelFetch(_)
+                        | crate::app::DiffTarget::MediaCancelTranscode(_)
+                        | crate::app::DiffTarget::MediaInstallFfmpeg
+                        | crate::app::DiffTarget::MediaCancelInstallFfmpeg
+                        | crate::app::DiffTarget::MediaRetryPlayer(_)
+                        | crate::app::DiffTarget::MediaControl(..)
+                )
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownInsert(..)
                 | Hover::MarkdownToc(
@@ -239,9 +254,14 @@ impl App {
             CursorIcon::Grabbing
         } else if self.markdown_handle_at(x, y).is_some() {
             CursorIcon::Grab
-        } else if matches!(self.pointer.drag, Drag::Picture { .. }) {
+        } else if matches!(
+            self.pointer.drag,
+            Drag::Picture { .. } | Drag::DiffImagePan { .. }
+        ) {
             CursorIcon::Grabbing
-        } else if self.picture_pannable() && matches!(target, Target::Picture) {
+        } else if (self.picture_pannable() && matches!(target, Target::Picture))
+            || (self.diff_image_at(x, y) && self.diff_image_pannable())
+        {
             // 图片超出预览区域时可以按住拖动。
             CursorIcon::Grab
         } else if in_text || in_field {

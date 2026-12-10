@@ -154,6 +154,18 @@ impl App {
         let Some(view) = self.editor.documents[index].diff.as_deref() else {
             return false;
         };
+        if view.shows_visual_media() {
+            self.focus = Focus::Editor;
+            if self.diff_image_at(x, y) {
+                if self.click_count(x, y) == 2 {
+                    self.reset_diff_image_view();
+                } else if self.diff_image_pannable() {
+                    self.pointer.drag = crate::app::Drag::DiffImagePan { at: (x, y) };
+                    self.update_cursor_icon();
+                }
+            }
+            return true;
+        }
         let parts = self.diff_parts(view);
         let editable = view.new.path.is_some();
         self.focus = Focus::Editor;
@@ -488,6 +500,9 @@ impl App {
         let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
             return false;
         };
+        if view.shows_visual_media() {
+            return false;
+        }
         let parts = self.diff_parts(view);
         parts.panes[LEFT].text.contains(x, y) || parts.panes[RIGHT].text.contains(x, y)
     }
@@ -497,6 +512,9 @@ impl App {
         let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
             return false;
         };
+        if view.shows_visual_media() {
+            return false;
+        }
         view.new.path.is_some()
             && self.diff_parts(view).panes[RIGHT].text.contains(x, y)
             && self.diff_unified_side_at(y) != Some(LEFT)
