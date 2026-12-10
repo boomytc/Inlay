@@ -142,19 +142,18 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
             }
             .to_owned(),
         ),
-        Hover::HttpRun(line) => match app.hits.http_runs.iter().find(|(_, l)| *l == line) {
-            Some(&(button, _)) => (
-                button,
-                crate::layout::with_key(
-                    match app.http_sending(line) {
-                        true => t!("editor-http-cancel"),
-                        false => t!("cmd-send-http-request"),
-                    },
-                    Some(Action::SendHttpRequest),
-                ),
-            ),
-            None => return None,
-        },
+        Hover::HttpRun(target) => {
+            let (x, y) = app.mouse_position();
+            let hit = app.http_run_at(x, y).filter(|hit| hit.target == target)?;
+            let label = if hit.running {
+                crate::layout::with_key(t!("editor-http-cancel"), Some(Action::CancelHttpRequest))
+            } else if app.http_busy() {
+                t!("editor-http-send-replacing-current").to_owned()
+            } else {
+                t!("cmd-send-http-request").to_owned()
+            };
+            (hit.rect, label)
+        }
         Hover::Preview(mode) => {
             use inlay_editor::PreviewMode::*;
             let [source, split, preview] = crate::layout::preview_segments(app.layout.preview);
@@ -411,9 +410,10 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
             };
             Some((commit_hit(target)?, tip))
         }
-        Hover::Commit(target @ CommitTarget::History(HistoryTarget::Refresh)) => {
-            Some((commit_hit(target)?, t!("workspace-tip-git-refresh").to_owned()))
-        }
+        Hover::Commit(target @ CommitTarget::History(HistoryTarget::Refresh)) => Some((
+            commit_hit(target)?,
+            t!("workspace-tip-git-refresh").to_owned(),
+        )),
         Hover::Log(target @ crate::app::git::log::LogTarget::DetailsToggle) => {
             let rect = app.hits.log.iter().find(|(_, t)| *t == target)?.0;
             let label = if app.state.log_details.unwrap_or(true) {

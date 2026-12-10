@@ -295,6 +295,11 @@ impl MediaSession {
         }
     }
 
+    pub(crate) fn set_looping(&mut self, looping: bool) {
+        self.looping = looping;
+        self.send(MediaCommand::SetLooping(looping));
+    }
+
     pub(crate) fn set_target_size(&mut self, w: u32, h: u32) {
         let size = (w.max(1), h.max(1));
         if self.target_size != size {

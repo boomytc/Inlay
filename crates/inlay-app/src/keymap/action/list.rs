@@ -299,6 +299,7 @@ pub const ACTIONS: &[Action] = {
         StopConfiguration,
         EditRunConfigurations,
         SendHttpRequest,
+        CancelHttpRequest,
         NewTerminal,
         ClearTerminal,
         TerminalCopy,

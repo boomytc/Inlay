@@ -136,7 +136,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
                 let icon = MenuIcon::File(glyph, colors);
                 let (iw, ih) = icon.size();
                 let at = (column + (ICON - iw) / 2.0, cy - ih / 2.0);
-                app_ref.draw_menu_icon(frame, icon, at, clip);
+                app_ref.draw_menu_icon(frame, icon, at, clip, None);
             }
         }
         let x = row.x + text_x;

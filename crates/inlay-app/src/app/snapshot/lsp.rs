@@ -29,6 +29,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 /// 在退出前将收到的消息逐条记录，供测试核对同步顺序。第三个参数为 `every` 时为每个打开的文档
 /// 发布诊断，否则只为第一个参数的 URI 发布；为 `quiet` 时悬停没有结果，补全只有一个候选；
 /// 为 `inlay` 时另外提供内联提示：第 0 行 `()` 之后的返回类型，带说明和写进代码的修改。
+/// `severities` 发布文案与位置相同的四种级别，以及省略和未知级别的诊断，不发送进度事件。
 const SERVER: &str = r#"#!/bin/sh
 export LC_ALL=C
 uri=$1
@@ -38,6 +39,20 @@ send() {
     printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"
 }
 diagnose() {
+    if [ "$fail" = severities ]; then
+        first='{"start":{"line":0,"character":3},"end":{"line":0,"character":6}}'
+        second='{"start":{"line":1,"character":4},"end":{"line":1,"character":9}}'
+        send "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{
+            \"uri\":\"$1\",\"version\":1,\"diagnostics\":[
+                {\"range\":$first,\"severity\":1,\"message\":\"Unexpected token\"},
+                {\"range\":$first,\"severity\":2,\"message\":\"Unexpected token\"},
+                {\"range\":$first,\"severity\":3,\"message\":\"Unexpected token\"},
+                {\"range\":$first,\"severity\":4,\"message\":\"Unexpected token\"},
+                {\"range\":$second,\"message\":\"Missing severity\"},
+                {\"range\":$second,\"severity\":99,\"message\":\"Unknown severity\"}
+            ]}}"
+        return
+    fi
     send "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"$1\",\"version\":1,\"diagnostics\":[{\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":6}},\"severity\":1,\"message\":\"Unexpected token\",\"source\":\"fake\",\"code\":\"E0001\"},{\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":9}},\"severity\":2,\"message\":\"Unused value\"}]}}"
 }
 reply() {
@@ -71,7 +86,9 @@ while IFS=' ' read -r header length && IFS= read -r blank; do
                 *"$uri"*) diagnose "$uri" ;;
                 *) if [ "$fail" = every ]; then diagnose "$opened"; fi ;;
             esac
-            send '{"jsonrpc":"2.0","method":"$/progress","params":{"token":"index","value":{"kind":"begin","title":"Indexing","percentage":45}}}'
+            if [ "$fail" != severities ]; then
+                send '{"jsonrpc":"2.0","method":"$/progress","params":{"token":"index","value":{"kind":"begin","title":"Indexing","percentage":45}}}'
+            fi
             ;;
         *'"method":"textDocument/didChange"'*)
             send '{"jsonrpc":"2.0","method":"$/progress","params":{"token":"fetch","value":{"kind":"begin","title":"Fetching"}}}'
@@ -168,11 +185,14 @@ done
 
 /// 提供带固定路径和配置的 Rust 文档及测试进程命令。
 fn server_app(name: &str, fail: bool) -> (App, PathBuf, ServerKey, PathBuf) {
+    server_app_in_mode(name, if fail { "fail" } else { "ok" })
+}
+
+fn server_app_in_mode(name: &str, mode: &str) -> (App, PathBuf, ServerKey, PathBuf) {
     let dir = sample_folder(name);
     let file = dir.join("short.rs");
     let script = dir.join("fake-ls");
     let trace = dir.join("messages.jsonl");
-    let mode = if fail { "fail" } else { "ok" };
     let uri = inlay_lsp::file_uri(&file).unwrap();
     inlay_backend::testing::write_script(&script, SERVER);
     let mut app = app_with(&file, false);
@@ -252,7 +272,7 @@ fn lsp_session_sends_document_notifications_and_navigates_diagnostics() {
     assert_eq!(app.editor.active().unwrap().selection.head, 3);
     let card = app.jumps.name_hint.as_ref().unwrap().card.as_ref().unwrap();
     assert_eq!(card.entries[0].message, "Unexpected token");
-    assert_eq!(card.entries[0].severity, Some(inlay_lsp::Severity::Error));
+    assert_eq!(card.entries[0].severity, inlay_lsp::Severity::Error);
 
     // 在状态项的服务器菜单里点「查看问题」：问题菜单接着弹出，不随服务器菜单一起关掉。
     let item = StatusItem::Lsp;
@@ -285,8 +305,11 @@ fn lsp_session_sends_document_notifications_and_navigates_diagnostics() {
     paint(&mut app);
     let menu = app.popup().unwrap().levels[0].rect;
     let window = app.layout.window;
-    // 问题菜单没有可打勾的行和图标：文字离菜单左边 12。
-    assert_eq!(menu.x, (status.x - 12.0).min(window.right() - 8.0 - menu.w));
+    // 问题菜单留出图标列，没有可打勾的行。
+    assert_eq!(
+        menu.x,
+        (status.x - 12.0 - crate::app::ICON_COLUMN).min(window.right() - 8.0 - menu.w)
+    );
     assert!(menu.bottom() <= status.y, "{menu:?} {status:?}");
     assert_eq!(app.overlays.menu_button, Some(MenuButton::Status(item)));
     app.run_menu_command(MenuCommand::LspProblem(1));
@@ -316,6 +339,138 @@ fn lsp_session_sends_document_notifications_and_navigates_diagnostics() {
             "exit",
         ]
     );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn lsp_problem_menu_distinguishes_same_message_severities() {
+    use inlay_lsp::Severity;
+
+    let (mut app, dir, key, _) = server_app_in_mode("lsp-menu-severity", "severities");
+    let id = app.editor.active().unwrap().id;
+    app.config.ui_animations = Some(false);
+    app.run_top_notice_action();
+    wait_for(&mut app, |app| app.lsp_counts() == Some((1, 3)));
+    paint(&mut app);
+    app.run_lsp_command(MenuCommand::LspProblems, id);
+    shoot_icon_state_if_asked(&mut app, "lsp-problem-menu-severities");
+
+    let rows = &app.popup().unwrap().levels[0].rows;
+    let items: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match row {
+            PopupRow::Item {
+                label,
+                icon: Some(MenuIcon::Diagnostic(severity)),
+                enabled: true,
+                ..
+            } => Some((
+                label.title.as_str(),
+                label.subtitle.as_deref().unwrap(),
+                *severity,
+            )),
+            _ => None,
+        })
+        .collect();
+    let expected = [
+        ("错误：Unexpected token", "第 1 行", Severity::Error),
+        ("警告：Unexpected token", "第 1 行", Severity::Warning),
+        ("信息：Unexpected token", "第 1 行", Severity::Information),
+        ("提示：Unexpected token", "第 1 行", Severity::Hint),
+        ("警告：Missing severity", "第 2 行", Severity::Warning),
+        ("警告：Unknown severity", "第 2 行", Severity::Warning),
+    ];
+    assert_eq!(items, expected);
+
+    let menu = app.popup().unwrap().levels[0].rect;
+    assert!(menu.bottom() <= app.layout.status.y);
+    let size = app.fonts.ui;
+    let room = menu.w - 2.0 * 12.0 - crate::app::ICON_COLUMN;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .draw_transparent(1.0, 1.0, |frame| {
+            for (title, _, _) in expected {
+                assert!(frame.measure(cpui_render::Font::ui(size), title) <= room);
+            }
+        });
+
+    // 信息图标在主题强调色的选中底上改用选中文字颜色。
+    let row = app.popup().unwrap().levels[0].row_rects[3];
+    let has_ink = |app: &App, color| {
+        let renderer = app.frame.renderer.as_ref().unwrap();
+        let image = renderer.snapshot().unwrap();
+        let scale = renderer.scale();
+        let x = ((row.x + 12.0) * scale) as usize..((row.x + 28.0) * scale) as usize;
+        let y = (row.y * scale) as usize..((row.y + 24.0) * scale) as usize;
+        y.flat_map(|y| {
+            let start = y * image.width as usize;
+            &image.pixels[start + x.start..start + x.end]
+        })
+        .any(|&pixel| near(pixel, color))
+    };
+    assert!(has_ink(&app, app.palette.accent));
+    app.on_mouse_move(row.x + row.w / 2.0, row.y + row.h / 2.0);
+    paint(&mut app);
+    assert!(has_ink(&app, app.palette.text_on_accent));
+
+    // 系统菜单使用单色透明图标，同一行的四种级别仍可凭形状区分。
+    #[cfg(target_os = "macos")]
+    app.inspect_native_problem_menu(|menu| {
+        let enabled: Vec<_> = menu.iter().flatten().filter(|row| row.enabled).collect();
+        assert_eq!(enabled.len(), expected.len());
+        let mut masks = Vec::new();
+        for (row, (title, subtitle, _)) in enabled.into_iter().zip(expected) {
+            assert_eq!((row.title, row.subtitle), (title, Some(subtitle)));
+            let icon = row.icon.as_ref().unwrap();
+            assert!(icon.template);
+            let pixels = &icon.image.pixels;
+            assert!(pixels.iter().any(|pixel| pixel >> 24 == 255));
+            assert!(pixels.iter().all(|pixel| pixel & 0x00ff_ffff == 0));
+            if masks.len() < 4 {
+                assert!(!masks.contains(&pixels));
+                masks.push(pixels);
+            }
+        }
+    });
+
+    click(&mut app, (row.x + row.w / 2.0, row.y + row.h / 2.0));
+    assert_eq!(app.editor.active().unwrap().selection.head, 3);
+
+    app.settings_toggle(Setting::StatusBar);
+    paint(&mut app);
+    assert!(!app.status_bar_shown());
+    let editor = app.layout.editor;
+    right_click(&mut app, (editor.x + 160.0, editor.y + 100.0));
+    paint(&mut app);
+    let root = &app.popup().unwrap().levels[0];
+    let lsp = root.rows.iter().position(
+        |row| matches!(row, PopupRow::Submenu { label, .. } if label.title == t!("lsp-menu")),
+    );
+    let sub = root.row_rects[lsp.unwrap()];
+    app.on_mouse_move(sub.x + sub.w / 2.0, sub.y + sub.h / 2.0);
+    paint(&mut app);
+    let sub = &app.popup().unwrap().levels[1];
+    let index = sub.rows.iter().position(|row| {
+        matches!(row, PopupRow::Item { label, enabled: true, .. } if label.title == t!("lsp-problems"))
+    });
+    let row = sub.row_rects[index.unwrap()];
+    click(&mut app, (row.x + row.w / 2.0, row.y + row.h / 2.0));
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().unwrap().target,
+        MenuTarget::LspProblems
+    ));
+    assert!(app.overlays.menu_button.is_none());
+    shoot_icon_state_if_asked(&mut app, "lsp-problem-menu-no-status");
+    let problems = &app.popup().unwrap().levels[0];
+    assert!(problems.rect.bottom() <= app.layout.window.bottom() - 8.0);
+    let row = problems.row_rects[5];
+    click(&mut app, (row.x + row.w / 2.0, row.y + row.h / 2.0));
+    assert_eq!(app.editor.active().unwrap().selection.head, 16);
+
+    app.stop_lsp(&key, false);
+    wait_for(&mut app, |app| !app.lsp_running());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -395,11 +550,12 @@ fn lsp_problem_menu_is_capped() {
     let items = (0..250)
         .map(|i: usize| Diagnostic {
             range: Range { start, end: start },
-            severity: Some(if i == 249 {
-                Severity::Error
-            } else {
-                Severity::Hint
-            }),
+            severity: match i {
+                249 => Some(Severity::Error),
+                0 => Some(Severity::Warning),
+                1..=210 => None,
+                _ => Some(Severity::Hint),
+            },
             message: i.to_string(),
             source: None,
             code: None,
@@ -419,7 +575,8 @@ fn lsp_problem_menu_is_capped() {
     let labels: Vec<_> = (0..200)
         .map(|i| app.menu_label(MenuCommand::LspProblem(i)).title)
         .collect();
-    assert!(labels.iter().any(|label| label == "249"));
+    assert!(labels.iter().any(|label| label == "错误：249"));
+    assert!(labels.iter().any(|label| label == "警告：0"));
     assert_eq!(
         menu_commands(&app).last(),
         Some(&(MenuCommand::LspProblemsHidden, false))

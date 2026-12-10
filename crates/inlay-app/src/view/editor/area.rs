@@ -245,6 +245,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             blame_hover,
             line_blame,
             problems: app.latex_problem_lines(id),
+            gutter_marks: crate::app::editor::GutterMarks::new(Some(doc)),
             http_requests: app.http_request_lines(doc),
             http_mark: app.http_mark(id),
             lsp_action: app
@@ -331,7 +332,18 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     app.hits.folded = scratch.folded_hits;
     app.hits.long_lines = scratch.long_hits;
     app.hits.inline_blame = scratch.inline_blame_hit;
-    app.hits.http_runs = scratch.http_hits;
+    app.hits.http_runs.extend(scratch.http_hits);
+    let revision = app.editor.documents[index].revision;
+    app.hits
+        .latex_problems
+        .extend(scratch.latex_hits.into_iter().map(|(rect, line)| {
+            crate::app::preview::latex::LatexProblemHit {
+                doc: id,
+                revision,
+                rect,
+                line,
+            }
+        }));
     draw_sticky(app, frame, index);
     minimap::draw_minimap(app, frame, index);
     // 滚动条绘制在固定行的上层，使滚动条从上到下是完整的一条。
@@ -424,6 +436,7 @@ struct Screen<'a> {
     line_blame: Option<(usize, String)>,
     /// LaTeX 编译出错的行（从 0 起，从小到大）。
     problems: Vec<usize>,
+    gutter_marks: crate::app::editor::GutterMarks,
     /// `.http` 文件中请求行的行号（从 0 起，从小到大）；不是 `.http` 文件时为 `None`。
     http_requests: Option<std::rc::Rc<[usize]>>,
     /// 正在发送或刚结束的请求：（请求行的行号，按钮的样子）。
@@ -477,7 +490,8 @@ struct Scratch {
     /// 行尾当前行追溯标注的位置及其所在的行。
     inline_blame_hit: Option<(Rect, usize)>,
     /// `.http` 文件行号栏中发送请求的按钮及其所在的请求行。
-    http_hits: LineHits,
+    http_hits: Vec<crate::app::editor::http::HttpRunHit>,
+    latex_hits: LineHits,
     /// 这一帧所绘制的诊断及其提示。
     lsp_hits: Vec<crate::app::hits::DiagnosticHit>,
     /// 本帧绘制的内联提示各部分的命中范围。
@@ -520,6 +534,7 @@ impl Scratch {
             long_hits: Vec::new(),
             inline_blame_hit: None,
             http_hits: Vec::new(),
+            latex_hits: Vec::new(),
             lsp_hits: Vec::new(),
             inlay_hits: Vec::new(),
             faded: Vec::new(),

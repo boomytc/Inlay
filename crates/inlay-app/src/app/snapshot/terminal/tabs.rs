@@ -14,6 +14,53 @@ fn tab_hit(app: &App, index: usize) -> Rect {
 }
 
 #[test]
+fn vertical_terminal_list_shows_the_split_direction() {
+    let dir = sample_folder("terminal-list-split-direction");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.terminal_vertical_tabs = Some(true);
+    show_terminal(&mut app, "first\r\n");
+    let size = app.terminal_size();
+    crate::app::terminal::insert_pane(&mut app.terminal.tabs, 0, TermTab::new(99, size));
+    app.relayout();
+
+    for (right, name) in [
+        (false, "terminal-list-split-columns"),
+        (true, "terminal-list-split-rows"),
+    ] {
+        if right {
+            assert!(app.run_action(crate::keymap::Action::ToggleTerminalPosition));
+        }
+        shoot_icon_state_if_asked(&mut app, name);
+        let divider = app.terminal_pane_dividers()[0];
+        assert_eq!(divider.w > divider.h, right);
+        let row = tab_hit(&app, 0);
+        let x = (row.x + 14.0).round();
+        let y = (row.y + row.h / 2.0).round();
+        let horizontal = near(pixel(&app, (x + 2.5, y)), app.palette.text_muted);
+        let vertical = near(pixel(&app, (x, y + 2.5)), app.palette.text_muted);
+        assert_eq!((horizontal, vertical), (right, !right));
+
+        let position = app
+            .hits
+            .terminal
+            .iter()
+            .find(|(_, hit)| *hit == HeaderHit::Position)
+            .unwrap()
+            .0;
+        let x = (position.x + position.w / 2.0).round();
+        let y = (position.y + position.h / 2.0).round();
+        let (solid, gap) = if right {
+            ((x + 2.5, y + 3.0), (x + 5.5, y + 2.0))
+        } else {
+            ((x + 3.0, y + 2.5), (x + 2.0, y - 4.5))
+        };
+        assert!(near(pixel(&app, solid), app.palette.text_muted));
+        assert!(!near(pixel(&app, gap), app.palette.text_muted));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn vertical_tabs_reorder_vertically_and_keep_rename_and_close() {
     let dir = sample_folder("terminal-vertical-drag");
     let mut app = app_with(&dir.join("short.rs"), false);

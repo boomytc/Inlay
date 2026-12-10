@@ -273,6 +273,8 @@ editor-definition-in-dependencies = 项目中没有「{ $name }」的定义，�
 
 editor-http-sending = 正在发送请求…
 editor-http-cancel = 取消请求
+editor-http-send-cancels-current = 取消光标处的请求
+editor-http-send-replacing-current = 发送请求并停止正在发送的请求
 editor-http-cancelled = 已取消请求
 editor-http-received = 已收到响应：{ $status }，用时 { $millis } 毫秒
 editor-http-failed = 无法发送请求：{ $error }

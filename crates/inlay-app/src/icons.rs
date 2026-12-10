@@ -15,6 +15,9 @@ mod settings;
 mod symbols;
 mod writing;
 
+#[cfg(test)]
+pub(crate) use generated::UiIcon;
+
 pub use files::*;
 pub use search::*;
 pub use settings::*;
@@ -61,7 +64,7 @@ pub const FOLDER_WIDTH: f32 = 15.0;
 /// 的留白对称。
 pub const SIDEBAR_WIDTH: f32 = 16.0;
 
-/// 箭头 `V` 形折线的开口朝向。
+/// 箭头 `V` 形折线的尖端朝向。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     /// 朝上。
@@ -187,6 +190,34 @@ pub fn error(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect
     draw(frame, icon, center, extent, GLYPH_STROKE, color, clip);
 }
 
+/// 行号栏和诊断卡片共用的级别标记，外轮廓在相同颜色下也可区分。
+pub(crate) fn diagnostic_mark(
+    frame: &mut Frame<'_>,
+    (x, y): (f32, f32),
+    severity: inlay_lsp::Severity,
+    color: Color,
+    clip: Rect,
+) {
+    use inlay_lsp::Severity;
+    match severity {
+        Severity::Error => error(frame, (x, y), color, clip),
+        Severity::Warning => warning(frame, (x, y), color, clip),
+        Severity::Information => draw(
+            frame,
+            Icon::InfoLetter,
+            (x, y),
+            10.0,
+            GLYPH_STROKE,
+            color,
+            clip,
+        ),
+        Severity::Hint => {
+            let points = [(x, y - 3.5), (x + 3.5, y), (x, y + 3.5), (x - 3.5, y)];
+            frame.polygon(&points, color, clip);
+        }
+    }
+}
+
 /// 绘制关闭图标（×），`size` 是叉的边长。
 pub fn close(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color, clip: Rect) {
     let (icon, extent) = (Icon::Close, fit(size, 12.0));
@@ -302,7 +333,7 @@ fn build_path(span: generated::Span, (cx, cy): (f32, f32), size: f32, angle: f32
     path
 }
 
-/// 绘制绕中心顺时针转过 `angle` 弧度的图标 `icon`，依次绘制微填充、实心填充与圆头描边层。
+/// 绘制绕中心顺时针转过 `angle` 弧度的图标。图元按原稿顺序绘制，各自先填充再描边。
 #[allow(clippy::too_many_arguments)]
 fn draw_turned(
     frame: &mut Frame<'_>,
@@ -314,27 +345,29 @@ fn draw_turned(
     color: Color,
     clip: Rect,
 ) {
-    let data = icon.data();
+    use generated::Fill;
+
     let size = grid(extent);
-    if data.tint.1 > 0 {
-        let tint = build_path(data.tint, center, size, angle);
-        frame.fill_path(
-            &tint,
-            FillRule::NonZero,
-            color.alpha(color.a * DUOTONE_ALPHA),
-            clip,
-        );
-    }
-    if data.solid.1 > 0 {
-        let solid = build_path(data.solid, center, size, angle);
-        frame.fill_path(&solid, FillRule::NonZero, color, clip);
-    }
-    if data.stroke.1 > 0 {
-        let stroke = build_path(data.stroke, center, size, angle);
-        let style = StrokeStyle::new(width)
-            .cap(LineCap::Round)
-            .join(LineJoin::Round);
-        frame.stroke_path(&stroke, style, color, clip);
+    // SVG 的根画布裁剪图元及其描边，即使调用方给的是整行或工具栏。
+    let half = size / 2.0;
+    let canvas = Rect::new(center.0 - half, center.1 - half, size, size);
+    let clip = clip.intersect(canvas);
+    let stroke = StrokeStyle::new(width)
+        .cap(LineCap::Round)
+        .join(LineJoin::Round);
+    for shape in icon.shapes() {
+        let path = build_path(shape.path, center, size, angle);
+        let fill = match shape.fill {
+            Fill::None => None,
+            Fill::Tint => Some(color.alpha(color.a * DUOTONE_ALPHA)),
+            Fill::Solid => Some(color),
+        };
+        if let Some(fill) = fill {
+            frame.fill_path(&path, FillRule::NonZero, fill, clip);
+        }
+        if shape.stroke {
+            frame.stroke_path(&path, stroke, color, clip);
+        }
     }
 }
 
@@ -393,7 +426,7 @@ pub fn return_key(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip:
     draw(frame, icon, center, extent, RING_STROKE, color, clip);
 }
 
-/// 绘制 Git「获取（Fetch）」图标，约 12×12：点线向下箭头指向底部的提交节点。
+/// 绘制 Git「获取（Fetch）」图标，约 12×12：云朵表示远端引用，下方是 Git 提交节点。
 pub fn git_fetch(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(
         frame,
@@ -477,6 +510,20 @@ pub fn spinner(
     let angle = turn_angle(turn);
     let arc = Stroke::Arc(cx, cy, radius, angle, angle + 1.5 * PI);
     frame.stroke(&[arc], RING_STROKE, color, clip);
+}
+
+/// 可取消任务的停止方块，可选的外圈动画表示任务仍在运行。
+pub fn cancel_progress(
+    frame: &mut Frame<'_>,
+    (cx, cy): (f32, f32),
+    turn: Option<f32>,
+    color: Color,
+    clip: Rect,
+) {
+    if let Some(turn) = turn {
+        spinner(frame, (cx, cy), 5.5, turn, color, clip);
+    }
+    frame.rect_clipped(Rect::new(cx - 2.5, cy - 2.5, 5.0, 5.0), 0.8, color, clip);
 }
 
 /// 绘制按 `turn`（圈数，可为任意实数）顺时针旋转后的「刷新」图标，表示操作正在进行。
@@ -682,7 +729,7 @@ pub fn ref_mark(
     draw(frame, mark.icon(), center, extent, 1.0, color, clip);
 }
 
-/// 绘制小号「获取（Fetch）」图标，约 12×12：点线向下箭头指向提交节点。
+/// 绘制小号「获取（Fetch）」图标，约 12×12：提交节点上方是代表远端引用的云朵。
 pub fn fetch_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(frame, Icon::GitFetch, center, 12.0, 1.25, color, clip);
 }
@@ -763,7 +810,7 @@ pub fn panel(frame: &mut Frame<'_>, center: (f32, f32), right: bool, color: Colo
     draw(frame, icon, center, FRAME, STROKE, color, clip);
 }
 
-/// 绘制「移到编辑器标签」图标：与 [`panel`] 相同的圆角框和隔出的面板，一个箭头从面板的分隔线
+/// 绘制「移到编辑器标签」图标：圆角窗框中分出面板，一个箭头从面板的分隔线
 /// 指向框中其余的部分，表示终端从面板移到编辑区。`right` 为 `true` 时面板在右侧，箭头朝左；
 /// 否则面板在下方，箭头朝上。
 pub fn to_editor(frame: &mut Frame<'_>, center: (f32, f32), right: bool, color: Color, clip: Rect) {
@@ -784,16 +831,33 @@ pub fn split(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect
     draw(frame, icon, center, FRAME, STROKE, color, clip);
 }
 
-/// 绘制「单栏」图标：与 [`split`] 尺寸相同的圆角框，中间一道横线分成上下两半（上面是改之前，
-/// 下面是改之后）。
-pub fn single_column(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let icon = Icon::SingleColumn;
-    let center = frame_center(center);
-    draw(frame, icon, center, FRAME, STROKE, color, clip);
+/// 绘制「行内差异」图标：独立窗框内的一列连续文本行。
+pub fn diff_inline(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(
+        frame,
+        Icon::DiffInline,
+        frame_center(center),
+        FRAME,
+        STROKE,
+        color,
+        clip,
+    );
 }
 
-/// 按缩放倍数 `k` 绘制分栏图标，用于出现与消失的动画：`rows` 为真时是上下分栏（与
-/// [`single_column`] 同一图形），否则是 [`split`]。
+/// 绘制「上下分栏」图标：中央一道横线将窗框分为上下两半。
+pub fn split_rows(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(
+        frame,
+        Icon::SplitRows,
+        frame_center(center),
+        FRAME,
+        STROKE,
+        color,
+        clip,
+    );
+}
+
+/// 按缩放倍数 `k` 绘制分栏图标，用于出现与消失的动画：`rows` 为真时是 [`split_rows`]，否则是 [`split`]。
 ///
 /// 线宽不变，坐标不取整；`k` 不小于 1 时绘制原尺寸图标。
 pub fn split_scaled(
@@ -805,11 +869,11 @@ pub fn split_scaled(
     clip: Rect,
 ) {
     if k >= 1.0 {
-        let draw_full = if rows { single_column } else { split };
+        let draw_full = if rows { split_rows } else { split };
         return draw_full(frame, center, color, clip);
     }
     let icon = if rows {
-        Icon::SingleColumn
+        Icon::SplitRows
     } else {
         Icon::SplitView
     };
@@ -835,35 +899,24 @@ pub fn remote(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
 /// 绘制书签图标，7×11：竖条，下端中央有一个缺口。
 ///
 /// 绘制在行号栏左侧，标记设置了书签的行。
-pub fn bookmark(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    // 行号栏内的实心书签标记，直接绘制圆角矩形避免像素对齐漂移。
-    let (w, h, notch) = (7.0, 11.0, 3.0);
-    let (x, y) = (cx - w / 2.0, cy - h / 2.0);
-    let tail = (w - 2.0) / 2.0;
-    frame.rect_corners(
-        Rect::new(x, y, w, h - notch),
-        [1.5, 1.5, 0.0, 0.0],
-        color,
-        clip,
-    );
-    frame.rect_clipped(Rect::new(x, y + h - notch, tail, notch), 0.0, color, clip);
-    frame.rect_clipped(
-        Rect::new(x + w - tail, y + h - notch, tail, notch),
-        0.0,
+pub fn bookmark(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(
+        frame,
+        Icon::Bookmark,
+        center,
+        fit(11.0, 18.0),
+        STROKE,
         color,
         clip,
     );
 }
 
-/// 绘制图钉图标，8×12：顶端的帽、向下张开的托和向下的针。
+/// 绘制图钉图标，约 9×12：未固定时为倾斜轮廓，固定时为直立实心图钉。
 ///
 /// 用于钉住 Markdown 预览左侧的标题列表。
-pub fn pin(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    // 实心图钉，与行号栏书签保持同一几何绘制方式。
-    let head = Rect::new(cx - 2.5, cy - 6.0, 5.0, 5.0);
-    frame.rect_corners(head, [1.5, 1.5, 0.0, 0.0], color, clip);
-    frame.rect_clipped(Rect::new(cx - 4.5, cy - 1.0, 9.0, 1.5), 0.75, color, clip);
-    frame.rect_clipped(Rect::new(cx - 0.6, cy + 0.5, 1.2, 5.5), 0.6, color, clip);
+pub fn pin(frame: &mut Frame<'_>, center: (f32, f32), pinned: bool, color: Color, clip: Rect) {
+    let icon = if pinned { Icon::PinFilled } else { Icon::Pin };
+    draw(frame, icon, center, fit(10.5, 17.0), STROKE, color, clip);
 }
 
 /// 绘制「全屏」图标，约 12×12 逻辑像素：从中心分别指向右上角和左下角的两个箭头。
@@ -898,17 +951,18 @@ pub fn volume(
     frame: &mut Frame<'_>,
     center: (f32, f32),
     size: f32,
-    loud: bool,
+    state: crate::app::preview::media::VolumeState,
     color: Color,
     clip: Rect,
 ) {
-    let icon = if loud { Icon::VolumeHigh } else { Icon::Volume };
+    use crate::app::preview::media::VolumeState;
+    let icon = match state {
+        VolumeState::Muted => Icon::VolumeOff,
+        VolumeState::Zero => Icon::VolumeZero,
+        VolumeState::Low => Icon::Volume,
+        VolumeState::High => Icon::VolumeHigh,
+    };
     draw(frame, icon, center, size, STROKE, color, clip);
-}
-
-/// 绘制「静音」图标，中心在 `center`，外形约 `size` 逻辑像素。
-pub fn volume_off(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color, clip: Rect) {
-    draw(frame, Icon::VolumeOff, center, size, STROKE, color, clip);
 }
 
 /// 绘制「循环播放」图标，中心在 `center`，外形约 `size` 逻辑像素。
@@ -924,4 +978,57 @@ pub fn music_note(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: C
 /// 绘制「视频」圆角方框带播放三角形图标，中心在 `center`，外形约 `size` 逻辑像素。
 pub fn play_square(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color, clip: Rect) {
     draw(frame, Icon::PlaySquare, center, size, STROKE, color, clip);
+}
+
+/// 以统一尺寸绘制 SVG 库中的图标，供验收页比较源稿和应用渲染。
+#[cfg(test)]
+pub(crate) fn draw_catalogue_icon(
+    frame: &mut Frame<'_>,
+    icon: UiIcon,
+    center: (f32, f32),
+    color: Color,
+    clip: Rect,
+) {
+    draw(frame, icon, center, 16.0, STROKE, color, clip);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn svg_strokes_are_clipped_to_their_own_canvas() {
+        use cpui_render::Renderer;
+
+        let background = Color::hex(0xffffff);
+        let foreground = Color::hex(0);
+        let outer = Rect::new(0.0, 0.0, 48.0, 48.0);
+        let center = (24.0, 24.0);
+        for scale in [1.0, 2.0] {
+            let mut renderer = Renderer::offscreen(outer.w, outer.h, scale, background).unwrap();
+            // 加粗描边，使它跨过画布边缘。外层允许绘制到整个 48×48 区域。
+            for (angle, inside, outside) in
+                [(0.0, (13, 24), (8, 24)), (FRAC_PI_2, (24, 13), (24, 8))]
+            {
+                assert!(renderer.draw(|frame| {
+                    draw_turned(
+                        frame,
+                        Icon::Minus,
+                        center,
+                        18.0,
+                        angle,
+                        24.0,
+                        foreground,
+                        outer,
+                    );
+                }));
+                let image = renderer.snapshot().unwrap();
+                let scale = scale as usize;
+                let pixel =
+                    |(x, y)| image.pixels[y * scale * image.width as usize + x * scale] & 0xffffff;
+                assert_eq!(pixel(inside), 0);
+                assert_eq!(pixel(outside), 0xffffff);
+            }
+        }
+    }
 }

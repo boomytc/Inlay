@@ -824,6 +824,24 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         x = ui_text_small(frame, app, x, bar, &vim, p.text, left) + 16.0;
     }
 
+    // 即使请求行被删除、滚出视口或切到其他标签，仍可取消发送。
+    let stop = Rect::new(x - BUTTON_PAD, bar.y, 24.0, bar.h);
+    if app.http_busy() && stop.right() <= left.right() {
+        let item = StatusItem::HttpCancel;
+        let hovered = app.pointer.hover == Hover::Status(item);
+        draw_button(frame, p, stop, left, hovered, false);
+        let ink = if hovered { p.text } else { p.text_muted };
+        icons::cancel_progress(
+            frame,
+            super::center(stop),
+            app.animations_on().then(icons::spin_turn),
+            ink,
+            stop,
+        );
+        status_hits.push((stop, item));
+        x = stop.right() + BUTTON_PAD;
+    }
+
     // 消息放不下时从中间截短，悬停时提示全文；可用宽度不超过 `MIN_TEXT` 时不显示。
     let room = left.right() - x;
     app.hits.status_message = None;

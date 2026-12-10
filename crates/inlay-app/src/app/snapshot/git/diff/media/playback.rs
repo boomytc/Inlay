@@ -1,6 +1,80 @@
 //! 音视频差异独立双播放器、单活互斥、同步播放与回退测试。
 
 use super::*;
+use crate::app::input::keyboard::EditorKey;
+use crate::app::preview::media::VolumeState;
+
+#[test]
+fn synchronized_loop_survives_late_loading_and_retry() {
+    let _connections = remote_test();
+    let dir = sample_folder("media-diff-late-loop")
+        .canonicalize()
+        .unwrap();
+    std::fs::write(dir.join("left.wav"), make_wav(1.5)).unwrap();
+    std::fs::write(dir.join("right.wav"), make_wav(2.5)).unwrap();
+    let target = loopback("media-diff-late-loop-host");
+    let remote = inlay_backend::virtual_path(&target, dir.as_os_str().as_encoded_bytes());
+    let mut app = blank_app(false);
+    app.config.remote_enabled = Some(true);
+    app.open_folder(&remote);
+    app.compare_files(&remote.join("left.wav"), &remote.join("right.wav"));
+    assert!(wait_until(Duration::from_secs(3), || {
+        app.poll_file_compares();
+        app.editor.active().is_some_and(|doc| doc.diff.is_some())
+    }));
+
+    let click_target = |app: &mut App, target| {
+        paint(app);
+        let (rect, _) = app
+            .hits
+            .diff
+            .iter()
+            .find(|(_, hit)| *hit == target)
+            .unwrap();
+        click(app, (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
+    };
+    let wait_ready = |app: &mut App, side: usize| {
+        assert!(wait_until(Duration::from_secs(4), || {
+            app.advance_diff_media();
+            app.poll_diff_media();
+            app.diff.media.players.sides[side]
+                .as_ref()
+                .is_some_and(|player| player.is_ready())
+        }));
+    };
+    let looping = |app: &App, side: usize| {
+        app.diff.media.players.sides[side]
+            .as_ref()
+            .unwrap()
+            .session
+            .looping
+    };
+
+    click_target(&mut app, DiffTarget::MediaFetch(LEFT));
+    wait_ready(&mut app, LEFT);
+    assert!(app.diff.media.players.sides[RIGHT].is_none());
+    click_target(&mut app, DiffTarget::MediaSyncToggle);
+    click_target(&mut app, DiffTarget::MediaControl(LEFT, MediaControl::Loop));
+    assert!(looping(&app, LEFT));
+
+    click_target(&mut app, DiffTarget::MediaFetch(RIGHT));
+    wait_ready(&mut app, RIGHT);
+    assert!(looping(&app, LEFT) && looping(&app, RIGHT));
+
+    app.diff.media.players.sides[RIGHT].as_mut().unwrap().failed = Some("解码失败".to_owned());
+    click_target(&mut app, DiffTarget::MediaRetryPlayer(RIGHT));
+    wait_ready(&mut app, RIGHT);
+    assert!(looping(&app, LEFT) && looping(&app, RIGHT));
+
+    click_target(
+        &mut app,
+        DiffTarget::MediaControl(RIGHT, MediaControl::Loop),
+    );
+    assert!(!looping(&app, LEFT) && !looping(&app, RIGHT));
+    drop(app);
+    inlay_backend::remote::disconnect(&target);
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
 #[test]
 fn audio_diff_supports_single_active_mutex_and_sync_playback() {
@@ -33,6 +107,97 @@ fn audio_diff_supports_single_active_mutex_and_sync_playback() {
                 .is_some_and(|p| !p.loading)
     }));
     paint(&mut app);
+
+    let loop_target = DiffTarget::MediaControl(RIGHT, MediaControl::Loop);
+    let (rect, _) = app
+        .hits
+        .diff
+        .iter()
+        .copied()
+        .find(|(_, hit)| *hit == loop_target)
+        .unwrap();
+    check_media_loop_button(&mut app, rect, Hover::Diff(loop_target), "loop-diff");
+
+    app.frame.renderer = Some(offscreen(&app, (900.0, SIZE.1), SCALE));
+    app.relayout();
+    paint(&mut app);
+    let button = |app: &App, side| {
+        app.hits
+            .diff
+            .iter()
+            .find(|(_, hit)| *hit == DiffTarget::MediaControl(side, MediaControl::Loop))
+            .map(|(rect, _)| *rect)
+    };
+    let left = button(&app, LEFT).unwrap();
+    let right = button(&app, RIGHT).unwrap();
+    assert!(left.right() < right.x);
+    let looping = |app: &App, side: usize| {
+        app.diff.media.players.sides[side]
+            .as_ref()
+            .unwrap()
+            .session
+            .looping
+    };
+    app.focus = Focus::Tree;
+    click(&mut app, (right.x + right.w * 0.5, right.y + right.h * 0.5));
+    assert_eq!(app.focus, Focus::Editor);
+    assert!(looping(&app, RIGHT));
+    assert!(!looping(&app, LEFT));
+    app.overlays.tooltip.warm_active = true;
+    shoot_icon_state_if_asked(&mut app, "audio-diff-narrow-loop");
+
+    let loop_key = EditorKey {
+        key: &Key::Character("l".into()),
+        text: Some("l"),
+        repeat: false,
+    };
+    app.on_mouse_move(left.x + left.w * 0.5, left.y + left.h * 0.5);
+    paint(&mut app);
+    assert_eq!(crate::view::tests::tooltip(&app).unwrap().1, "开启循环");
+    app.on_key_editor(&loop_key, false);
+    assert!(looping(&app, LEFT) && looping(&app, RIGHT));
+    app.on_key_editor(&loop_key, false);
+    assert!(!looping(&app, LEFT) && looping(&app, RIGHT));
+    app.on_mouse_move(right.x + right.w * 0.5, right.y + right.h * 0.5);
+    paint(&mut app);
+    assert_eq!(crate::view::tests::tooltip(&app).unwrap().1, "关闭循环");
+    app.on_key_editor(&loop_key, false);
+    assert!(!looping(&app, RIGHT));
+    app.on_key_editor(&loop_key, false);
+    assert!(looping(&app, RIGHT));
+
+    // 连播放与循环两枚按钮都放不下时，按键仍作用于上次交互的一侧。
+    app.frame.renderer = Some(offscreen(&app, (120.0, SIZE.1), SCALE));
+    app.relayout();
+    paint(&mut app);
+    assert!(button(&app, RIGHT).is_none());
+    app.on_key_editor(&loop_key, false);
+    assert!(!looping(&app, RIGHT));
+    assert!(!looping(&app, LEFT));
+    app.frame.renderer = Some(offscreen(&app, SIZE, SCALE));
+    app.relayout();
+
+    // 差异页和普通预览按同一规则呈现零音量、低音量和显式静音。
+    for (volume, state) in [(0.005, VolumeState::Low), (0.0, VolumeState::Zero)] {
+        app.set_diff_media_volume(LEFT, volume);
+        paint(&mut app);
+        let target = DiffTarget::MediaControl(LEFT, MediaControl::Mute(state));
+        let (rect, _) = app
+            .hits
+            .diff
+            .iter()
+            .find(|(_, hit)| *hit == target)
+            .unwrap();
+        let at = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        app.on_mouse_move(at.0, at.1);
+        assert_eq!(crate::view::tests::tooltip(&app).unwrap().1, "静音");
+        app.press_diff(target);
+        paint(&mut app);
+        assert!(app.hits.diff.iter().any(|(_, hit)| *hit
+            == DiffTarget::MediaControl(LEFT, MediaControl::Mute(VolumeState::Muted))));
+        assert!(!app.diff.media.players.sides[RIGHT].as_ref().unwrap().muted);
+    }
+    app.set_diff_media_volume(LEFT, 1.0);
 
     // 1. 默认单活互斥：播放左侧后，再播放右侧会自动暂停左侧。
     app.press_diff(DiffTarget::MediaControl(LEFT, MediaControl::TogglePlay));
@@ -87,6 +252,10 @@ fn audio_diff_supports_single_active_mutex_and_sync_playback() {
     );
     assert!(app.diff.media.players.sides[LEFT].as_ref().unwrap().muted);
     assert!(!app.diff.media.players.sides[RIGHT].as_ref().unwrap().muted);
+    app.on_key_editor(&loop_key, false);
+    assert!(looping(&app, LEFT) && looping(&app, RIGHT));
+    app.on_key_editor(&loop_key, false);
+    assert!(!looping(&app, LEFT) && !looping(&app, RIGHT));
     assert!(
         app.diff.media.players.sides[LEFT]
             .as_ref()

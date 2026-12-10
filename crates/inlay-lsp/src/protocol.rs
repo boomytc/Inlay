@@ -26,6 +26,13 @@ pub struct Diagnostic {
     pub tags: DiagnosticTags,
 }
 
+impl Diagnostic {
+    /// 客户端用于呈现和统计的级别，服务器未标明级别时按警告处理。
+    pub fn effective_severity(&self) -> Severity {
+        self.severity.unwrap_or(Severity::Warning)
+    }
+}
+
 /// 诊断的附加标记，对应协议的 `DiagnosticTag`。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DiagnosticTags {
@@ -226,8 +233,8 @@ impl std::fmt::Debug for OriginalItem {
     }
 }
 
-/// 诊断级别。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 诊断级别，从重到轻排序。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Severity {
     /// 错误。
     Error,

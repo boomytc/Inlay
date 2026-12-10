@@ -29,7 +29,7 @@ pub(super) struct Problem {
     /// 诊断说明。
     message: String,
     /// 诊断级别；条数超过上限时先舍去级别低的。
-    severity: Option<Severity>,
+    severity: Severity,
 }
 
 impl App {
@@ -216,6 +216,7 @@ impl App {
             MenuEntry::Item(MenuCommand::LspStop, running),
             MenuEntry::Item(MenuCommand::LspRestart, eligible && (running || failed)),
         ];
+        let problems = MenuEntry::Item(MenuCommand::LspProblems, self.lsp_running());
         if full {
             entries.push(MenuEntry::Separator);
             match logged.as_slice() {
@@ -230,10 +231,7 @@ impl App {
                     logged.first() == Some(&true),
                 )),
             }
-            entries.extend([
-                MenuEntry::Item(MenuCommand::LspProblems, self.lsp_running()),
-                MenuEntry::Separator,
-            ]);
+            entries.extend([problems, MenuEntry::Separator]);
             // 已启用的项目不会再询问：此时提供停用，未启用时提供不再询问。
             if running || self.lsp_approved(id) {
                 entries.push(MenuEntry::Item(MenuCommand::LspRevoke, true));
@@ -242,6 +240,9 @@ impl App {
             }
             entries
         } else if eligible {
+            if !self.status_bar_shown() {
+                entries.extend([MenuEntry::Separator, problems]);
+            }
             vec![MenuEntry::Submenu(t!("lsp-menu").into(), entries)]
         } else {
             Vec::new()
@@ -376,7 +377,7 @@ impl App {
                             revision: Some(doc.revision),
                             encoding: caps.encoding,
                             message: item.message.clone(),
-                            severity: item.severity,
+                            severity: item.effective_severity(),
                         });
                     }
                 } else {
@@ -392,7 +393,7 @@ impl App {
                             revision: None,
                             encoding: caps.encoding,
                             message: item.message.clone(),
-                            severity: item.severity,
+                            severity: item.effective_severity(),
                         });
                     }
                 }
@@ -400,7 +401,7 @@ impl App {
         }
         drop(hub);
         if problems.len() > MENU_PROBLEMS {
-            problems.sort_by_key(|problem| rank(problem.severity));
+            problems.sort_by_key(|problem| problem.severity);
         }
         self.lsp.problems_hidden = problems.len().saturating_sub(MENU_PROBLEMS);
         problems.truncate(MENU_PROBLEMS);
@@ -420,7 +421,8 @@ impl App {
                     MenuTarget::LspProblems,
                     (rect.x - MENU_TITLE_INSET, rect.y),
                 );
-                self.align_popup(rect.x, None);
+                let bar = self.layout.status;
+                self.align_popup(rect.x, Some((bar.y, bar.bottom())));
             }
             None => {
                 let at = (self.layout.editor.right(), self.layout.editor.bottom());
@@ -480,16 +482,24 @@ impl App {
         )
     }
 
-    /// 返回问题的说明和行号，沿用编译问题的两行标签。
+    /// 返回问题的级别、说明和行号。
     pub(in crate::app) fn lsp_problem_label(&self, i: usize) -> MenuLabel {
         let Some(problem) = self.lsp.problems.get(i) else {
             return MenuLabel::plain("");
         };
         MenuLabel {
-            title: problem.message.clone(),
+            title: t!(
+                "lsp-diagnostic-message",
+                severity = diagnostic_label(problem.severity),
+                message = problem.message.as_str(),
+            ),
             subtitle: Some(t!("lsp-problem-line", line = problem.position.line + 1)),
             tooltip: None,
         }
+    }
+
+    pub(in crate::app) fn lsp_problem_severity(&self, i: usize) -> Option<Severity> {
+        self.lsp.problems.get(i).map(|problem| problem.severity)
     }
 
     /// 打开问题所在的源码并定位到对应的字符。
@@ -616,16 +626,6 @@ fn state_tip(state: &LspState<'_>) -> Option<String> {
         ),
         _ => return None,
     })
-}
-
-/// 返回诊断级别的先后：错误在前，提示在后。未标明级别的按错误处理，与协议对客户端的建议一致。
-fn rank(severity: Option<Severity>) -> u8 {
-    match severity {
-        None | Some(Severity::Error) => 0,
-        Some(Severity::Warning) => 1,
-        Some(Severity::Information) => 2,
-        Some(Severity::Hint) => 3,
-    }
 }
 
 #[cfg(test)]

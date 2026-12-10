@@ -25,6 +25,53 @@ pub(super) mod scrollbar;
 pub(super) mod sticky;
 pub(super) mod symbols;
 
+/// 行号左侧各类标记的列。绘制和窗口布局共用这套相对坐标。
+pub(crate) struct GutterMarks {
+    pub(crate) width: f32,
+    pub(crate) quick_fix_x: f32,
+    pub(crate) diagnostic_x: f32,
+    pub(crate) latex_x: f32,
+    pub(crate) bookmark_x: f32,
+}
+
+impl GutterMarks {
+    pub(crate) const MARK_WIDTH: f32 = 12.0;
+
+    pub(crate) fn new(doc: Option<&inlay_editor::Document>) -> Self {
+        let mut width = GUTTER_PADDING;
+        let mut reserve = |needed, slot| {
+            let x = width;
+            if needed {
+                width += slot;
+                x
+            } else {
+                0.0
+            }
+        };
+        let lsp = doc.is_some_and(inlay_editor::Document::lsp_attached);
+        let quick_fix_x = reserve(
+            lsp && doc.is_some_and(http::is_request_file),
+            GUTTER_PADDING,
+        );
+        let diagnostic_x = reserve(lsp, Self::MARK_WIDTH);
+        let latex_x = reserve(
+            doc.is_some_and(|d| d.preview_kind() == Some(inlay_editor::PreviewKind::Latex)),
+            Self::MARK_WIDTH,
+        );
+        let bookmark_x = reserve(
+            doc.is_some_and(|d| !d.bookmark_lines().is_empty()),
+            Self::MARK_WIDTH,
+        );
+        Self {
+            width,
+            quick_fix_x,
+            diagnostic_x,
+            latex_x,
+            bookmark_x,
+        }
+    }
+}
+
 /// 编辑区跨帧复用的缓存和待采用的计算结果。
 pub(crate) struct EditorCaches {
     /// 粘滞滚动的计算缓存：钉住的行未变化时不重新计算。

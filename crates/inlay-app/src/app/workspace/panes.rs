@@ -458,7 +458,11 @@ impl App {
             self.with_pane(pane, |app| {
                 elsewhere |= inside;
                 app.pointer.hover = if inside {
-                    app.hover_at(x, y)
+                    // 行号栏的 HTTP 按钮在本窗格画完后才生成命中区域。
+                    match hover {
+                        Hover::HttpRun(target) if target.pane == pane => hover,
+                        _ => app.hover_at(x, y),
+                    }
                 } else {
                     Hover::None
                 };

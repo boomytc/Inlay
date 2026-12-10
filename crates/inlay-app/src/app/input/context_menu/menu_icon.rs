@@ -1,5 +1,10 @@
 //! 菜单项左边的图标：各命令使用的图标种类、图标位的尺寸，以及绘制为菜单使用的图像。
 
+use cpui_render::Color;
+use inlay_lsp::Severity;
+
+#[cfg(target_os = "macos")]
+use super::present::submenu_lead;
 use super::*;
 
 /// 标签列表菜单的图标边长（逻辑像素）。
@@ -24,6 +29,8 @@ pub(crate) enum MenuIcon {
     File(icons::FileGlyph, [u32; 2]),
     /// 顶部路径导航栏符号下拉菜单中的符号种类图标。
     Symbol(inlay_editor::symbols::SymbolKind),
+    /// 「查看问题」中的语言服务器诊断级别。
+    Diagnostic(Severity),
 }
 
 impl MenuIcon {
@@ -33,7 +40,59 @@ impl MenuIcon {
             MenuIcon::Tab(_) | MenuIcon::File(..) | MenuIcon::Symbol(_) => {
                 (TAB_LIST_ICON, TAB_LIST_ICON)
             }
-            MenuIcon::Folder | MenuIcon::Folders | MenuIcon::Server => MENU_ICON,
+            MenuIcon::Folder | MenuIcon::Folders | MenuIcon::Server | MenuIcon::Diagnostic(_) => {
+                MENU_ICON
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) fn is_template(self) -> bool {
+        matches!(self, Self::Diagnostic(_))
+    }
+}
+
+/// 系统菜单项的自有数据，弹出菜单时借给 `AppKit`。
+#[cfg(target_os = "macos")]
+pub(super) struct PreparedMenuItem {
+    label: MenuLabel,
+    /// 快捷键的按键字符和修饰键位。
+    key: (String, usize),
+    icon: Option<(MenuIcon, Snapshot)>,
+    enabled: bool,
+    checked: bool,
+    /// 按住 `⌥` 时代替前一项（[`MenuEntry::Alternate`]）。
+    alternate: bool,
+    tag: isize,
+    children: Vec<Option<PreparedMenuItem>>,
+}
+
+#[cfg(target_os = "macos")]
+impl PreparedMenuItem {
+    pub(super) fn item(&self) -> crate::macos::MenuItem<'_> {
+        crate::macos::MenuItem {
+            title: &self.label.title,
+            subtitle: self.label.subtitle.as_deref(),
+            tooltip: self.label.tooltip.as_deref(),
+            icon: self
+                .icon
+                .as_ref()
+                .map(|(kind, image)| crate::macos::MenuIcon {
+                    image,
+                    size: kind.size(),
+                    template: kind.is_template(),
+                }),
+            key: &self.key.0,
+            modifiers: self.key.1,
+            enabled: self.enabled,
+            checked: self.checked,
+            alternate: self.alternate,
+            tag: self.tag,
+            submenu: self
+                .children
+                .iter()
+                .map(|c| c.as_ref().map(PreparedMenuItem::item))
+                .collect(),
         }
     }
 }
@@ -55,6 +114,7 @@ impl App {
                 .get(i)
                 .map(|folder| self.recent_menu_icon(folder)),
             MenuCommand::GroupFolder(..) => Some(MenuIcon::Folder),
+            MenuCommand::LspProblem(i) => self.lsp_problem_severity(i).map(MenuIcon::Diagnostic),
             MenuCommand::ShowTab(i) | MenuCommand::CompareWithTab(i) => {
                 self.editor.documents.get(i).map(|_| MenuIcon::Tab(i))
             }
@@ -97,6 +157,7 @@ impl App {
         icon: MenuIcon,
         (x, y): (f32, f32),
         clip: Rect,
+        diagnostic_ink: Option<Color>,
     ) {
         let (w, h) = icon.size();
         match icon {
@@ -118,6 +179,13 @@ impl App {
                 // 符号图标与文件图标同为 12 × 15。
                 icons::symbol(frame, (x + 2.0, y + 0.5), glyph, color, clip);
             }
+            MenuIcon::Diagnostic(severity) => icons::diagnostic_mark(
+                frame,
+                (x + w / 2.0, y + h / 2.0),
+                severity,
+                diagnostic_ink.unwrap_or_else(|| self.palette.diagnostic_color(severity)),
+                clip,
+            ),
             MenuIcon::Tab(i) => {
                 let Some(doc) = self.editor.documents.get(i) else {
                     return;
@@ -148,23 +216,83 @@ impl App {
         }
     }
 
-    /// 返回菜单项 `command` 的图标的逻辑尺寸（宽，高）；没有图标时为 [`MENU_ICON`]。
-    #[cfg(target_os = "macos")]
-    pub(in crate::app) fn menu_icon_size(&self, command: MenuCommand) -> (f32, f32) {
-        (self.menu_icon_kind(command)).map_or(MENU_ICON, MenuIcon::size)
-    }
-
-    /// 把菜单项 `command` 的图标画成图片，交给系统菜单；没有图标或没有渲染器时为 `None`。
+    /// 返回菜单项的图标和渲染后的位图，供系统菜单使用。
     #[cfg(any(target_os = "macos", test))]
-    pub(in crate::app) fn menu_icon(&mut self, command: MenuCommand) -> Option<Snapshot> {
+    pub(in crate::app) fn menu_icon(
+        &mut self,
+        command: MenuCommand,
+    ) -> Option<(MenuIcon, Snapshot)> {
         let icon = self.menu_icon_kind(command)?;
         let (w, h) = icon.size();
         let clip = Rect::new(0.0, 0.0, w, h);
         let mut renderer = self.frame.renderer.take()?;
+        let template_ink = icon.is_template().then(|| Color::hex(0));
         let image = renderer.draw_transparent(w, h, |frame| {
-            self.draw_menu_icon(frame, icon, (0.0, 0.0), clip);
+            self.draw_menu_icon(frame, icon, (0.0, 0.0), clip, template_ink);
         });
         self.frame.renderer = Some(renderer);
-        Some(image)
+        Some((icon, image))
+    }
+
+    /// 先算好各菜单项需要的数据（标题、快捷键、图标、是否打勾），再借给系统菜单。
+    ///
+    /// 菜单项按显示顺序从 1 起编号，和 [`MenuEntry::command_at`] 数的一样。
+    /// `numbered` 是已经编到的号。
+    #[cfg(target_os = "macos")]
+    pub(super) fn prepare_menu(
+        &mut self,
+        entries: &[MenuEntry],
+        context: Context,
+        numbered: &mut isize,
+    ) -> Vec<Option<PreparedMenuItem>> {
+        use crate::macos::key_equivalent;
+
+        entries
+            .iter()
+            .map(|entry| match entry {
+                MenuEntry::Item(command, enabled) | MenuEntry::Alternate(command, enabled) => {
+                    Some(PreparedMenuItem {
+                        tag: {
+                            *numbered += 1;
+                            *numbered
+                        },
+                        label: self.menu_label(*command),
+                        key: command
+                            .shortcut(context)
+                            .and_then(key_equivalent)
+                            .unwrap_or_default(),
+                        icon: self.menu_icon(*command),
+                        enabled: *enabled,
+                        checked: self.menu_checked(*command),
+                        alternate: matches!(entry, MenuEntry::Alternate(..)),
+                        children: Vec::new(),
+                    })
+                }
+                MenuEntry::Submenu(title, items) => Some(PreparedMenuItem {
+                    label: self.submenu_label(title, items),
+                    key: Default::default(),
+                    icon: submenu_lead(items).and_then(|c| self.menu_icon(c)),
+                    enabled: true,
+                    checked: false,
+                    alternate: false,
+                    tag: 0,
+                    children: self.prepare_menu(items, context, numbered),
+                }),
+                MenuEntry::Separator => None,
+            })
+            .collect()
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    pub(in crate::app) fn inspect_native_problem_menu(
+        &mut self,
+        inspect: impl FnOnce(&[Option<crate::macos::MenuItem<'_>>]),
+    ) {
+        let prepared = self.prepare_menu(&self.lsp_problem_menu(), Context::Other, &mut 0);
+        let items: Vec<_> = prepared
+            .iter()
+            .map(|row| row.as_ref().map(PreparedMenuItem::item))
+            .collect();
+        inspect(&items);
     }
 }

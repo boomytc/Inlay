@@ -3,6 +3,7 @@
 //! 这些测试都带有 `#[ignore]`，需要手动运行；输出目录见 [`shoot`]。
 
 mod settings;
+mod ui_icons;
 
 use super::*;
 

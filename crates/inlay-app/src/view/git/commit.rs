@@ -949,7 +949,11 @@ fn draw_card(
             Head::Detached(_) => None,
         })
     {
-        let base = t!("git-commit-message-placeholder-branch", key = key, branch = "");
+        let base = t!(
+            "git-commit-message-placeholder-branch",
+            key = key,
+            branch = ""
+        );
         let base_w = frame.measure(Font::ui(app.fonts.ui), &base);
         let branch_room = area.w - base_w;
         if branch_room >= 24.0 {
@@ -1109,8 +1113,7 @@ fn draw_card(
     caret
 }
 
-/// 绘制「生成提交信息」：无底色的图标按钮，悬停时铺底色；生成期间图标换为转动的圆弧，按钮保持
-/// 按下时的底色。
+/// 绘制「生成提交信息」按钮，生成期间保留停止方块与按下时的底色。
 fn draw_generate_button(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
     let p = &*app.palette;
     let running = app.git.commit.generating.running();
@@ -1123,7 +1126,13 @@ fn draw_generate_button(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
     };
     let clip = clip.intersect(rect);
     match running {
-        true => icons::spinner(frame, center(rect), 5.0, icons::spin_turn(), color, clip),
+        true => icons::cancel_progress(
+            frame,
+            center(rect),
+            app.animations_on().then(icons::spin_turn),
+            color,
+            clip,
+        ),
         false => icons::sparkle(frame, center(rect), color, clip),
     }
 }

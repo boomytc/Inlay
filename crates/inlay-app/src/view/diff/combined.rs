@@ -502,7 +502,7 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rec
         match hit {
             CombinedHit::View => icons::files(frame, c, 1.0, p.text, rect),
             CombinedHit::Layout if app.editor.diff_unified => icons::split(frame, c, color, rect),
-            CombinedHit::Layout => icons::single_column(frame, c, color, rect),
+            CombinedHit::Layout => icons::diff_inline(frame, c, color, rect),
             CombinedHit::Collapse if app.combined_collapses() => {
                 icons::expand_all(frame, c, color, rect);
             }

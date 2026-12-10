@@ -1,4 +1,4 @@
-//! 诊断卡片：与悬停说明相同的卡片，依次是各条诊断（级别圆点、说明、来源与编号）、指针所指
+//! 诊断卡片：依次是各条诊断（级别标记及文字、说明、来源与编号）、指针所指
 //! 名字的说明，以及打开代码操作菜单的「快速修复」。各部分之间以细线分隔。
 
 use std::cell::RefMut;
@@ -6,6 +6,7 @@ use std::cell::RefMut;
 use super::*;
 use crate::app::hits::DiagnosticCardHit;
 use crate::app::lsp::card::{DiagnosticCard, EntryKey, EntryLayout, EntryLine};
+use crate::app::lsp::diagnostic_label;
 use crate::app::lsp::hover::{HoverLine, TipLayout};
 use crate::app::lsp::tip::{TipCard, TipHit, TipSection, TipSource};
 use crate::keymap::Action;
@@ -23,6 +24,8 @@ const DETAIL_LINE: f32 = TIP_LINE;
 ///
 /// 取自调参：各条诊断可以区分，卡片不显得松散。
 const ENTRY_GAP: f32 = 4.0;
+/// 诊断图标宽 12，其后留出 4 逻辑像素。
+const MARK_ROOM: f32 = 16.0;
 
 /// 绘制挂在 `card.at` 处的诊断卡片，返回卡片的位置和命中范围；位置不在屏幕上时不绘制。
 ///
@@ -39,11 +42,10 @@ pub(super) fn draw_diagnostic_card(
         return None;
     }
     let anchor = language_anchor(app, card.at)?;
-    let mark = 2.0 * PROBLEM_DOT;
     let max_w = TOOLTIP_MAX_WIDTH.min(app.layout.window.w - 8.0);
     let p = &*app.palette;
     let (font, small) = (Font::ui(app.fonts.ui), app.fonts.ui_small);
-    let room = (max_w - 2.0 * PAD_X - mark).max(1.0);
+    let room = (max_w - 2.0 * PAD_X - MARK_ROOM).max(1.0);
     let top_pad = pad_y(LINE_HEIGHT);
     // 有「快速修复」时末尾是一行菜单项，离卡片下边 `FOOTER_PAD`。
     let footer = if fix {
@@ -73,7 +75,7 @@ pub(super) fn draw_diagnostic_card(
             )
         })
         .filter(|layout| !layout.rows.is_empty());
-    let mut width = entries.width + mark;
+    let mut width = entries.width + MARK_ROOM;
     if let Some(layout) = &layout {
         width = width.max(layout.width);
     }
@@ -103,7 +105,7 @@ pub(super) fn draw_diagnostic_card(
     let rect = language_rect(app, anchor, false, (w, h));
     let view = Rect::new(rect.x, rect.y + top_pad, rect.w, view_h);
     let fix_rect = Rect::new(rect.x, rect.bottom() - FOOTER_PAD - ROW, rect.w, ROW);
-    let text_x = rect.x + PAD_X + mark;
+    let text_x = rect.x + PAD_X + MARK_ROOM;
     // 卡片的细边框外沿紧挨诊断所在的行，指针从诊断移到卡片上时不经过卡片以外。
     let zone = Rect::new(rect.x, rect.y - EDGE, rect.w, rect.h + 2.0 * EDGE);
     let stamp = entries.stamp
@@ -178,7 +180,7 @@ pub(super) fn draw_diagnostic_card(
     Some((card_hit, hit))
 }
 
-/// 在 `clip` 内绘制各条诊断：级别圆点、说明和来源；`rect` 为卡片，`text_x` 为文字的起点，
+/// 在 `clip` 内绘制各条诊断：级别标记、说明和来源；`rect` 为卡片，`text_x` 为文字的起点，
 /// `top` 为第一行的上沿（窗口坐标，已减去滚动距离）。
 fn draw_entries(
     app: &App,
@@ -202,12 +204,17 @@ fn draw_entries(
             .and_then(|text| text.get(row.bytes.clone()))
             .unwrap_or("");
         match *line {
-            EntryLine::Message(_, dot) => {
-                if let Some(severity) = dot {
+            EntryLine::Message(_, severity) => {
+                if let Some(severity) = severity {
                     let cy = icon_center_y(app, band, app.fonts.ui);
-                    let r = PROBLEM_DOT / 2.0;
-                    let dot = Rect::new(rect.x + PAD_X, cy - r, PROBLEM_DOT, PROBLEM_DOT);
-                    frame.rect_clipped(dot, r, severity_color(p, severity), clip);
+                    let center = (rect.x + PAD_X + 6.0, cy);
+                    icons::diagnostic_mark(
+                        frame,
+                        center,
+                        severity,
+                        p.diagnostic_color(severity),
+                        clip,
+                    );
                 }
                 ui_text(frame, app, text_x, band, text, p.text, clip);
             }
@@ -344,10 +351,18 @@ fn lay_out_entries(
     };
     for (i, entry) in card.entries.iter().enumerate() {
         let gap = if i > 0 { ENTRY_GAP } else { 0.0 };
-        let rows = add(layout, &entry.message, (font, LINE_HEIGHT, gap));
+        let severity = entry.severity;
+        let label = diagnostic_label(severity);
+        let message = t!(
+            "lsp-diagnostic-message",
+            severity = label,
+            message = entry.message.as_str()
+        );
+        let rows = add(layout, &message, (font, LINE_HEIGHT, gap));
         for (j, row) in rows.into_iter().enumerate() {
-            let dot = (j == 0).then_some(entry.severity);
-            layout.lines.push(EntryLine::Message(row, dot));
+            layout
+                .lines
+                .push(EntryLine::Message(row, (j == 0).then_some(severity)));
         }
         if let Some(text) = &entry.detail {
             for row in add(layout, text, (small, DETAIL_LINE, 0.0)) {

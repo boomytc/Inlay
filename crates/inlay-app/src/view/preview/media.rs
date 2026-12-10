@@ -10,14 +10,14 @@ use inlay_preview::image::Pixels;
 use inlay_preview::media::{MediaInfo, MediaKind};
 
 use crate::app::preview::media::{
-    MarkdownMediaHit, MediaControl, MediaControlHit, MediaPhase, MediaThumbSlot, downloading_label,
-    format_duration, format_speed,
+    MarkdownMediaHit, MediaControl, MediaControlHit, MediaPhase, MediaThumbSlot, VolumeState,
+    downloading_label, format_duration, format_speed,
 };
 use crate::app::{App, Hover, PlaceholderAction};
 use crate::icons;
 use crate::theme::{RADIUS_POPUP, RADIUS_ROW};
 use crate::view::editor::draw_waiting;
-use crate::view::{ellipsize, ui_text, ui_text_small};
+use crate::view::{draw_loop_button, ellipsize, ui_text, ui_text_small};
 
 /// 独立标签页底部控制栏高度（逻辑像素）。
 const CONTROL_BAR_H: f32 = 52.0;
@@ -539,7 +539,8 @@ pub(in crate::view) fn draw_control_bar(
         format_duration(state.duration_secs)
     );
     let time_w = frame.measure(Font::ui(app.fonts.ui_small), &time_text);
-    if right - left > time_w + 80.0 {
+    let controls_room = 2.0 * (btn_size + gap) + 16.0;
+    if right - left > time_w + gap + 2.0 + controls_room {
         let time_rect = Rect::new(left, btn_y, time_w, btn_size);
         ui_text_small(
             frame,
@@ -553,35 +554,24 @@ pub(in crate::view) fn draw_control_bar(
         left = time_rect.right() + gap + 2.0;
     }
 
-    // 3. 右侧按可用宽度依次放：循环、倍速、音量条、静音按钮
-    if right - left >= 210.0 {
+    // 3. 右侧先保留循环，倍速和音量条仅在还有空间时显示。
+    if right - left >= btn_size {
         let loop_rect = Rect::new(right - btn_size, btn_y, btn_size, btn_size);
         let loop_hit = MediaControlHit {
             embedded,
             control: MediaControl::Loop,
         };
-        let loop_color = if state.looping {
-            app.palette.accent
-        } else {
-            text_muted
-        };
-        draw_icon_button(
-            app,
+        draw_loop_button(
             frame,
+            &app.palette,
             loop_rect,
             clip,
-            loop_hit,
-            state.interactive,
-            |frame, _| {
-                icons::repeat(
-                    frame,
-                    (loop_rect.x + btn_size / 2.0, cy),
-                    13.0,
-                    loop_color,
-                    clip,
-                );
-            },
+            state.looping,
+            state.interactive && app.pointer.hover == Hover::MediaControl(loop_hit),
         );
+        if state.interactive {
+            push_control_hit(app, loop_rect, clip, loop_hit);
+        }
         right = loop_rect.x - gap;
     }
 
@@ -631,34 +621,18 @@ pub(in crate::view) fn draw_control_bar(
         right = vol_rect.x - 4.0;
     }
 
-    if right - left >= 75.0 {
+    if right - left >= btn_size {
         let mute_rect = Rect::new(right - btn_size, btn_y, btn_size, btn_size);
+        let volume = VolumeState::new(state.volume, state.muted);
         let mute_hit = MediaControlHit {
             embedded,
-            control: MediaControl::Mute,
+            control: MediaControl::Mute(volume),
         };
-        draw_icon_button(
-            app,
-            frame,
-            mute_rect,
-            clip,
-            mute_hit,
-            state.interactive,
-            |frame, color| {
-                if state.muted || state.volume <= 0.001 {
-                    icons::volume_off(frame, (mute_rect.x + btn_size / 2.0, cy), 13.0, color, clip);
-                } else {
-                    icons::volume(
-                        frame,
-                        (mute_rect.x + btn_size / 2.0, cy),
-                        13.0,
-                        state.volume >= 0.5,
-                        color,
-                        clip,
-                    );
-                }
-            },
-        );
+        let hovered = state.interactive && app.pointer.hover == Hover::MediaControl(mute_hit);
+        draw_volume_button(frame, &app.palette, mute_rect, clip, 13.0, volume, hovered);
+        if state.interactive {
+            push_control_hit(app, mute_rect, clip, mute_hit);
+        }
         right = mute_rect.x - gap;
     }
 
@@ -690,6 +664,28 @@ fn push_control_hit(app: &mut App, rect: Rect, clip: Rect, hit: MediaControlHit)
     if clamped.w > 0.0 && clamped.h > 0.0 {
         app.hits.media_controls.push((clamped, hit));
     }
+}
+
+/// 独立、内嵌与差异播放器沿用同一套静音按钮外观。
+pub(in crate::view) fn draw_volume_button(
+    frame: &mut Frame<'_>,
+    p: &crate::theme::Palette,
+    rect: Rect,
+    clip: Rect,
+    size: f32,
+    volume: VolumeState,
+    hovered: bool,
+) {
+    let muted = volume == VolumeState::Muted;
+    super::super::draw_button(frame, p, rect, clip, hovered, muted);
+    let color = if muted {
+        p.accent
+    } else if hovered {
+        p.text
+    } else {
+        p.text_muted
+    };
+    icons::volume(frame, super::super::center(rect), size, volume, color, clip);
 }
 
 fn draw_icon_button(

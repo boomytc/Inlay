@@ -504,6 +504,17 @@ impl Palette {
 }
 
 impl Palette {
+    /// 诊断标记和下划线共用的级别颜色。
+    pub(crate) fn diagnostic_color(&self, severity: inlay_lsp::Severity) -> Color {
+        use inlay_lsp::Severity;
+        match severity {
+            Severity::Error => self.error,
+            Severity::Warning => self.warning,
+            Severity::Information => self.accent,
+            Severity::Hint => self.text_muted,
+        }
+    }
+
     /// 返回语法标记 `kind` 对应的颜色。
     pub fn token(&self, kind: TokenKind) -> Color {
         match kind {

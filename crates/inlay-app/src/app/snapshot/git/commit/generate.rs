@@ -78,6 +78,47 @@ fn the_generated_message_fills_the_box_and_can_be_undone() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn generating_commit_message_can_be_cancelled_from_its_button() {
+    let Some((mut app, root)) = git_app("git-generate-cancel", false) else {
+        return;
+    };
+    app.config.git_generate_commit_message = Some(true);
+    app.run_action(Action::ShowCommit);
+    app.git.commit.message.set_text("草稿");
+    let (_, cancel) = app.git.commit.generating.begin();
+    paint(&mut app);
+
+    let button = app.commit_parts().generate.unwrap();
+    let at = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+    app.on_mouse_move(at.0, at.1);
+    for (animations, screenshot) in [
+        (true, "git-generate-and-cancel"),
+        (false, "git-generate-and-cancel-reduced-motion"),
+    ] {
+        app.config.ui_animations = Some(animations);
+        app.overlays.tooltip.warm_active = true;
+        shoot_if_asked(&mut app, screenshot);
+        assert_eq!(app.pointer.hover, Hover::Commit(CommitTarget::Generate));
+        assert!(near(pixel(&app, at), app.palette.text));
+        assert_eq!(
+            app.overlays.tooltip.last.borrow().as_ref().unwrap().1,
+            "停止生成"
+        );
+    }
+
+    click(&mut app, at);
+    assert!(!app.git.commit.generating.running());
+    assert!(cancel.is_cancelled());
+    assert_eq!(app.git.commit.message.text(), "草稿");
+    paint(&mut app);
+    assert_eq!(
+        app.overlays.tooltip.last.borrow().as_ref().unwrap().1,
+        "生成提交信息"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// 未选择任何更改时提示并且不发送请求；请求失败时提示原因，信息框的内容不变。
 #[test]
 fn failures_and_empty_commits_are_reported() {

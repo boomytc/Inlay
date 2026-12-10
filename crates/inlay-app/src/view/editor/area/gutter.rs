@@ -1,9 +1,12 @@
-//! 一行在行号栏里的部分：行号、Git 改动标记、逐行追溯、书签和问题圆点、`.http` 文件发送请求的
+//! 一行在行号栏里的部分：行号、Git 改动标记、逐行追溯、书签和诊断标记、`.http` 文件发送请求的
 //! 按钮和折叠箭头。
 
 use inlay_i18n::t;
+use inlay_lsp::Severity;
 
 use super::*;
+use crate::app::editor::GutterMarks;
+use crate::view::center;
 
 impl Screen<'_> {
     /// 行号；有光标的行颜色深一些。
@@ -109,86 +112,94 @@ impl Screen<'_> {
         );
     }
 
-    /// 书签绘制在行号左侧的空白处（开着逐行追溯时在那一栏右边），没有书签时画 LaTeX 的错误红点。
+    /// 在独立的列绘制书签。
     pub(super) fn draw_bookmark(&self, frame: &mut Frame<'_>, row: &Row<'_>) {
         if self.doc.bookmarks().contains(row.line) {
-            let center = self.bookmark_center(row);
-            icons::bookmark(frame, center, self.app.palette.accent, self.gutter);
-        } else if self.problems.binary_search(&row.line).is_ok() {
-            self.draw_problem_dot(frame, row, self.app.palette.error);
+            let cell = self.gutter_cell(row, self.gutter_marks.bookmark_x, GutterMarks::MARK_WIDTH);
+            icons::bookmark(frame, center(cell), self.app.palette.accent, self.gutter);
         }
     }
 
-    /// 在书签栏位置显示可执行操作，并返回灯泡的命中框。
-    ///
-    /// 灯泡占用问题圆点的位置：该行有诊断时按其中最严重的一条着色，与圆点的颜色相同，没有诊断时
-    /// 用强调色。
+    /// 显示可执行操作，并返回灯泡的命中框。该行有诊断时沿用最高严重级别的颜色。
     pub(super) fn draw_quick_fix(&self, frame: &mut Frame<'_>, row: &Row<'_>) -> Rect {
-        let at = self.bookmark_center(row);
+        let button = self.gutter_cell(row, self.gutter_marks.quick_fix_x, GUTTER_PADDING);
         let line = row.line..row.line + 1;
         let worst = (self.doc.lsp_diagnostics(line))
-            .map(|(_, diagnostic)| diagnostic.severity)
-            .max_by_key(|&severity| severity_rank(severity));
+            .map(|(_, diagnostic)| diagnostic.effective_severity())
+            .min();
         let p = &*self.app.palette;
-        let color = worst.map_or(p.accent, |severity| severity_color(p, severity));
-        icons::quick_fix(frame, at, color, self.gutter);
+        let color = worst.map_or(p.accent, |severity| p.diagnostic_color(severity));
+        icons::quick_fix(frame, center(button), color, self.gutter);
+        button.intersect(self.gutter)
+    }
+
+    fn gutter_cell(&self, row: &Row<'_>, x: f32, width: f32) -> Rect {
         Rect::new(
-            at.0 - GUTTER_PADDING / 2.0,
+            self.gutter.x + self.blame_w + x,
             row.gutter_y,
-            GUTTER_PADDING,
+            width,
             self.lh,
         )
     }
 
-    /// 返回本行书签的中心：行号左侧的空白处，开着逐行追溯时在那一栏右边。
-    fn bookmark_center(&self, row: &Row<'_>) -> (f32, f32) {
-        (
-            self.gutter.x + self.blame_w + GUTTER_PADDING / 2.0 + 1.0,
-            row.gutter_y + self.lh / 2.0,
-        )
-    }
-
-    /// 在书签的位置绘制颜色为 `color`、直径为 [`PROBLEM_DOT`] 的问题圆点，返回圆点所在的一格
-    /// （宽 [`GUTTER_PADDING`]、高一行），供悬停时显示说明。
-    pub(super) fn draw_problem_dot(
+    /// 绘制诊断级别，并返回实际可见的命中区域。
+    pub(super) fn draw_problem_mark(
         &self,
         frame: &mut Frame<'_>,
         row: &Row<'_>,
-        color: Color,
+        x: f32,
+        severity: Severity,
     ) -> Rect {
-        let center = self.bookmark_center(row);
-        let r = PROBLEM_DOT / 2.0;
-        let dot = Rect::new(center.0 - r, center.1 - r, PROBLEM_DOT, PROBLEM_DOT);
-        frame.rect_clipped(dot, r, color, self.gutter);
-        Rect::new(
-            self.gutter.x + self.blame_w,
-            row.gutter_y,
-            GUTTER_PADDING,
-            self.lh,
-        )
+        let cell = self.gutter_cell(row, x, GutterMarks::MARK_WIDTH);
+        let clip = cell.intersect(self.gutter);
+        let color = self.app.palette.diagnostic_color(severity);
+        icons::diagnostic_mark(frame, center(cell), severity, color, clip);
+        clip
     }
 
-    /// `.http` 文件中请求行的发送按钮，位于书签的位置（该行有书签时不画），位置记入 `hits`。
+    /// LaTeX 状态点与 LSP 诊断、书签使用独立的列。
+    pub(super) fn draw_latex_problem(
+        &self,
+        frame: &mut Frame<'_>,
+        row: &Row<'_>,
+        hits: &mut LineHits,
+    ) {
+        if self.problems.binary_search(&row.line).is_ok() {
+            let rect =
+                self.draw_problem_mark(frame, row, self.gutter_marks.latex_x, Severity::Error);
+            if rect.w > 0.0 && rect.h > 0.0 {
+                hits.push((rect, row.line));
+            }
+        }
+    }
+
+    /// `.http` 文件中请求行的发送按钮，位置记入 `hits`。
     ///
-    /// 发送中的请求转动（关闭动画效果时是静止的停止方块），点击即取消；刚结束的请求显示结果
-    /// （成功为对勾，失败为叉），随后淡回发送按钮。
-    pub(super) fn draw_http_run(&self, frame: &mut Frame<'_>, row: &Row<'_>, hits: &mut LineHits) {
-        use crate::app::editor::http::RunMark;
+    /// 发送中显示停止方块，点击即取消。刚结束的请求显示结果，随后淡回发送按钮。
+    pub(super) fn draw_http_run(
+        &self,
+        frame: &mut Frame<'_>,
+        row: &Row<'_>,
+        hits: &mut Vec<crate::app::editor::http::HttpRunHit>,
+    ) {
+        use crate::app::editor::http::{HttpRunHit, HttpRunTarget, RunMark};
 
         let Some(requests) = &self.http_requests else {
             return;
         };
-        if requests.binary_search(&row.line).is_err() || self.doc.bookmarks().contains(row.line) {
+        if requests.binary_search(&row.line).is_err() {
             return;
         }
         let (app, p, gutter) = (self.app, &*self.app.palette, self.gutter);
-        let button = Rect::new(
-            gutter.x + self.blame_w,
-            row.gutter_y,
-            GUTTER_PADDING,
-            self.lh,
-        );
-        if app.pointer.hover == Hover::HttpRun(row.line) {
+        let button = self.gutter_cell(row, 0.0, GUTTER_PADDING);
+        let visible = button.intersect(gutter);
+        let target = HttpRunTarget {
+            pane: app.editor.panes.focused,
+            doc: self.doc.id,
+            line: row.line,
+        };
+        let (x, y) = app.mouse_position();
+        if app.pointer.hover == Hover::HttpRun(target) && visible.contains(x, y) {
             frame.rect_clipped(button.inset(1.0, 1.0), RADIUS_ROW, p.hover, gutter);
         }
         let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
@@ -196,13 +207,13 @@ impl Screen<'_> {
             .filter(|&(line, _)| line == row.line)
             .map(|(_, mark)| mark);
         match mark {
-            Some(RunMark::Running) if app.animations_on() => {
-                icons::spinner(frame, center, 4.0, icons::spin_turn(), p.git_added, gutter);
-            }
-            Some(RunMark::Running) => {
-                let stop = Rect::new(center.0 - 3.5, center.1 - 3.5, 7.0, 7.0);
-                frame.rect_clipped(stop, 1.0, p.git_added, gutter);
-            }
+            Some(RunMark::Running) => icons::cancel_progress(
+                frame,
+                center,
+                app.animations_on().then(icons::spin_turn),
+                p.git_added,
+                gutter,
+            ),
             Some(RunMark::Done { ok, shown }) => {
                 frame.with_opacity(1.0 - shown, |frame| {
                     icons::play_solid(frame, center, p.git_added, gutter);
@@ -214,7 +225,14 @@ impl Screen<'_> {
             }
             None => icons::play_solid(frame, center, p.git_added, gutter),
         }
-        hits.push((button, row.line));
+        if visible.w > 0.0 && visible.h > 0.0 {
+            hits.push(HttpRunHit {
+                target,
+                revision: self.doc.revision,
+                rect: visible,
+                running: mark == Some(RunMark::Running),
+            });
+        }
     }
 
     /// 折叠箭头：已折叠的行、鼠标在行号栏上时可折叠的行，以及动画中转动的那一个。

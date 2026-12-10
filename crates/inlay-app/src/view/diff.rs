@@ -421,7 +421,7 @@ fn draw_header(
             DiffTarget::Layout if view.is_unified() => {
                 icons::split(frame, c, p.text_muted, rect);
             }
-            DiffTarget::Layout => icons::single_column(frame, c, p.text_muted, rect),
+            DiffTarget::Layout => icons::diff_inline(frame, c, p.text_muted, rect),
             DiffTarget::Combined if combined_on => icons::files(frame, c, 1.0, p.text, rect),
             DiffTarget::Combined => icons::files(frame, c, 1.0, p.text_muted, rect),
             _ if view.collapses() => icons::expand_all(frame, c, p.text_muted, rect),

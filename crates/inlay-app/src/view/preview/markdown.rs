@@ -1323,7 +1323,7 @@ fn draw_toc(app: &mut App, frame: &mut Frame<'_>, area: Rect, pad: f32) {
                 (false, false) => p.text_dim,
             };
             let center = (pin.x + pin.w / 2.0, pin.y + pin.h / 2.0);
-            crate::icons::pin(frame, center, color, reveal);
+            crate::icons::pin(frame, center, pinned, color, reveal);
             if live {
                 hits.insert(0, (pin, TocTarget::Pin));
             }

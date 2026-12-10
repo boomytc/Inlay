@@ -22,6 +22,7 @@ inlay-syntax.workspace = true
 roxmltree.workspace = true
 # 对比预览页中导出旧版线性图标参考。
 cpui-icons.workspace = true
+tempfile = "3"
 
 [lints]
 workspace = true

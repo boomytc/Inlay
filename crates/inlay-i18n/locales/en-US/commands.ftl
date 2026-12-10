@@ -310,6 +310,7 @@ cmd-select-python-interpreter = Select Python Interpreter
 cmd-stop-configuration = Stop Current Configuration
 cmd-edit-run-configurations = Edit Run Configurations
 cmd-send-http-request = Send Request
+cmd-cancel-http-request = Cancel HTTP Request
 cmd-clear-terminal = Terminal: Clear
 cmd-terminal-copy = Terminal: Copy
 cmd-terminal-paste = Terminal: Paste

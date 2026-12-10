@@ -32,8 +32,9 @@ use crate::editing::scopes::{self, FoldRange, Scope, ScopeMemo};
 use crate::navigation::bookmarks::Bookmarks;
 use content::Content;
 use editorconfig::FileConfig;
-pub use edits::ByteEdit;
 use edits::EditLog;
+pub(crate) use edits::TextAnchors;
+pub use edits::{ByteEdit, TextAnchor};
 use encoding::{self as charset, Encoding, UTF8_BOM, utf16_text, utf16_unmarked};
 use inlay_preview::image::Picture;
 use inlay_preview::table::Table;
@@ -567,6 +568,7 @@ pub struct Document {
     pub(crate) folds: Folds,
     /// 书签，按行号从小到大排列；文本变化时随之移动。
     pub(crate) bookmarks: Bookmarks,
+    pub(crate) anchors: TextAnchors,
     /// 模态编辑层的标记与修改列表；文本变化时随之移动。
     pub(crate) marks: Marks,
     /// 其他窗格里这个文档的视图状态；文本变化时随之移动。
@@ -693,6 +695,7 @@ impl Document {
             grown: Vec::new(),
             folds: Folds::default(),
             bookmarks: Bookmarks::default(),
+            anchors: TextAnchors::default(),
             marks: Marks::default(),
             parked: Parked::default(),
             align_columns: true,
@@ -1407,6 +1410,7 @@ impl Document {
             text: &mut self.text,
             folds: &mut self.folds,
             bookmarks: &mut self.bookmarks,
+            anchors: &mut self.anchors,
             whole: &mut self.whole,
             marks: &mut self.marks,
             parked: &mut self.parked,

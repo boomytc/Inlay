@@ -493,6 +493,7 @@ define_actions! {
     EditRunConfigurations => (Group::View, t!("cmd-edit-run-configurations"), "Edit Run Configurations", Module::Terminal),
     /// 发送 `.http` 文件中光标所在的请求（见 `App::send_http_request`）。
     SendHttpRequest => (Group::View, t!("cmd-send-http-request"), "Rest Client: Send Request"),
+    CancelHttpRequest => (Group::View, t!("cmd-cancel-http-request"), "Rest Client: Cancel HTTP Request"),
     ClearTerminal => (Group::View, t!("cmd-clear-terminal"), "Terminal: Clear", Module::Terminal),
     /// 复制终端的选区。
     TerminalCopy => (Group::View, t!("cmd-terminal-copy"), "Terminal: Copy", Module::Terminal),

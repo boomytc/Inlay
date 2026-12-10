@@ -475,7 +475,7 @@ impl App {
             self.log_key(event.key);
             return;
         }
-        // 「未提交的更改」：当前段里有光标或选区时按键交给它，否则滚动整个标签。
+        // 合并差异：当前段有光标或选区时交给文本处理，激活的媒体段也可响应自己的按键。
         if self.combined_active() {
             if self.combined_caret()
                 && self
@@ -484,7 +484,9 @@ impl App {
             {
                 return;
             }
-            self.diff_key(event.key, cmd);
+            if !self.diff_media_key(event.key) {
+                self.diff_key(event.key, cmd);
+            }
             return;
         }
         if self.hex_active() {

@@ -56,6 +56,7 @@ impl Screen<'_> {
             long_hits,
             inline_blame_hit,
             http_hits,
+            latex_hits,
             lsp_hits,
             inlay_hits,
             faded,
@@ -166,7 +167,7 @@ impl Screen<'_> {
             prefix: std::cell::OnceCell::new(),
         };
 
-        self.draw_gutter(frame, &row, number, (lsp_actions, http_hits));
+        self.draw_gutter(frame, &row, number, (lsp_actions, http_hits, latex_hits));
         self.draw_guides(
             frame,
             &row,
@@ -201,14 +202,18 @@ impl Screen<'_> {
         self.draw_carets(frame, &row, ime_cursor, caret);
     }
 
-    /// 在行号栏中绘制行 `row` 的行号、改动标记、作者、书签或快速修复灯泡、HTTP 请求按钮和折叠
+    /// 在行号栏中绘制行 `row` 的行号、改动标记、作者、书签、快速修复灯泡、HTTP 请求按钮和折叠
     /// 箭头；`number` 是复用的行号文字缓冲。
     fn draw_gutter(
         &self,
         frame: &mut Frame<'_>,
         row: &Row<'_>,
         number: &mut String,
-        (lsp_actions, http_hits): (&mut Option<Rect>, &mut LineHits),
+        (lsp_actions, http_hits, latex_hits): (
+            &mut Option<Rect>,
+            &mut Vec<crate::app::editor::http::HttpRunHit>,
+            &mut LineHits,
+        ),
     ) {
         let line_numbers = self.app.line_numbers_shown();
         if line_numbers {
@@ -219,9 +224,9 @@ impl Screen<'_> {
         if line_numbers {
             if self.doc.lsp_attached() && self.lsp_action == Some(row.line) {
                 *lsp_actions = Some(self.draw_quick_fix(frame, row));
-            } else {
-                self.draw_bookmark(frame, row);
             }
+            self.draw_bookmark(frame, row);
+            self.draw_latex_problem(frame, row, latex_hits);
             self.draw_http_run(frame, row, http_hits);
             self.draw_fold_arrow(frame, row);
         }
@@ -1173,12 +1178,12 @@ pub(in crate::view::editor) fn active_guide(
 }
 
 impl Screen<'_> {
-    /// 只查询本行的诊断，沿当前断行和显示列绘制波浪下划线，在行号栏绘制最严重一条的问题圆点，并
+    /// 只查询本行的诊断，沿当前断行和显示列绘制波浪下划线，在行号栏绘制最严重一条的级别标记，并
     /// 记录两者的命中区域。
     ///
     /// 范围为空的诊断至少绘制一笔波浪线（[`CURLY_STEP`]）。标为弃用的范围加删除线（见
     /// [`Self::draw_strike`]）；标为未使用或弃用、级别低于警告的诊断不绘制波浪线（未使用的文字由
-    /// [`Self::faded_columns`] 变淡）。隐藏行号或本行有书签时不绘制圆点。`tokens` 为本行的词法
+    /// [`Self::faded_columns`] 变淡）。隐藏行号时不绘制级别标记。`tokens` 为本行的词法
     /// 标记（相对 `row.chars`）。
     fn draw_lsp_diagnostics(
         &self,
@@ -1188,13 +1193,13 @@ impl Screen<'_> {
     ) {
         let p = &*self.app.palette;
         let (doc, line) = (self.doc.id, row.line);
-        let mut gutter: Option<(u8, Color, usize)> = None;
+        let mut gutter = None;
         let diagnostics = self.doc.lsp_diagnostics(line..line + 1).enumerate();
         for (nth, (range, diagnostic)) in diagnostics {
-            let priority = severity_rank(diagnostic.severity);
-            let color = severity_color(p, diagnostic.severity);
-            if gutter.is_none_or(|(old, _, _)| priority > old) {
-                gutter = Some((priority, color, nth));
+            let severity = diagnostic.effective_severity();
+            let color = p.diagnostic_color(severity);
+            if gutter.is_none_or(|(old, _)| severity < old) {
+                gutter = Some((severity, nth));
             }
             let start = range.start.max(row.line_start);
             let end = range.end.min(row.line_end);
@@ -1202,10 +1207,7 @@ impl Screen<'_> {
                 continue;
             }
             let tags = diagnostic.tags;
-            let severe = !matches!(
-                diagnostic.severity,
-                Some(Severity::Information | Severity::Hint)
-            );
+            let severe = matches!(severity, Severity::Error | Severity::Warning);
             let curly = severe || !(tags.unnecessary || tags.deprecated);
             if tags.deprecated {
                 self.draw_strike(frame, (row, tokens), start..end);
@@ -1234,13 +1236,13 @@ impl Screen<'_> {
                 });
             });
         }
-        // 灯泡占用同一位置，该行有可用操作时只显示灯泡，灯泡按圆点的颜色着色。
-        if let Some((_, color, nth)) = gutter
+        if let Some((severity, nth)) = gutter
             && self.app.line_numbers_shown()
-            && !self.doc.bookmarks().contains(row.line)
-            && self.lsp_action != Some(row.line)
         {
-            let rect = self.draw_problem_dot(frame, row, color);
+            let rect = self.draw_problem_mark(frame, row, self.gutter_marks.diagnostic_x, severity);
+            if rect.w <= 0.0 || rect.h <= 0.0 {
+                return;
+            }
             hits.push(DiagnosticHit {
                 rect,
                 doc,
@@ -1295,9 +1297,9 @@ impl Screen<'_> {
         let line = row.line;
         for (range, diagnostic) in self.doc.lsp_diagnostics(line..line + 1) {
             if !diagnostic.tags.unnecessary
-                || !matches!(
-                    diagnostic.severity,
-                    Some(Severity::Information | Severity::Hint)
+                || matches!(
+                    diagnostic.effective_severity(),
+                    Severity::Error | Severity::Warning
                 )
             {
                 continue;

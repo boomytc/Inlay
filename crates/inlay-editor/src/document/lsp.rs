@@ -63,10 +63,10 @@ impl ProblemLines {
         let mut lines = Self::default();
         let mut current: Option<(usize, bool)> = None;
         for (range, item) in items {
-            let error = match item.severity {
-                Some(Severity::Error) => true,
-                Some(Severity::Warning) | None => false,
-                Some(Severity::Information | Severity::Hint) => continue,
+            let error = match item.effective_severity() {
+                Severity::Error => true,
+                Severity::Warning => false,
+                Severity::Information | Severity::Hint => continue,
             };
             let line = text.char_to_line(range.start.min(text.len_chars()));
             current = match current {

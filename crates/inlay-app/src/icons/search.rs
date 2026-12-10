@@ -242,7 +242,7 @@ pub fn replace_one(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip
     draw(frame, Icon::Replace, center, 12.0, RING_STROKE, color, clip);
 }
 
-/// 绘制「全部替换」图标，12×12：与「替换」相同，框下方多一道线，表示叠放。
+/// 绘制「全部替换」图标，约 12×12：箭头指向上下两个分开的目标框。
 pub fn replace_all(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(
         frame,

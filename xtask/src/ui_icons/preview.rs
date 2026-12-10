@@ -168,6 +168,12 @@ struct Meta {
     legacy_text: Option<&'static str>,
 }
 
+fn html_text(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 const fn cpui_meta(
     title: &'static str,
     group: &'static str,
@@ -197,24 +203,28 @@ const fn lang_meta(title: &'static str, reason: &'static str, legacy: &'static s
 fn meta_of(stem: &str) -> Meta {
     use IconName as I;
     match stem {
-        "inline-math" => cpui_meta("行内公式 InlineMath", "9 组语义重绘", "原 |×| 易被误认为绝对值/行列式；改为直观的带角标公式 x²", I::InlineMath),
-        "highlight" => cpui_meta("高亮文本 Highlight", "9 组语义重绘", "原带底线 A 易与「字体颜色」混淆；改为斜握荧光笔与底色带", I::Highlight),
-        "code-block" => cpui_meta("代码块 CodeBlock", "9 组语义重绘", "原与行内代码共用 </> 无法区分；改为带微填充圆角框内的 </>", I::Code),
-        "worktree" => cpui_meta("工作树 Worktree", "9 组语义重绘", "原双框连线与流程图 Diagram 撞脸；改为带标签的目录分叉隐喻", I::Worktree),
-        "folders" => cpui_meta("多目录/项目 Folders", "9 组语义重绘", "原丢掉了目录标签与折叠卡片雷同；改为清晰双层带 tab 叠放目录", I::Folders),
-        "compare" => cpui_meta("并排比较 Compare", "9 组语义重绘", "原两栏极短横线缩小时近乎杂点；改为左 -（微填充）右 + 的 Diff 分栏", I::Compare),
-        "callout" => cpui_meta("提示块 Callout", "9 组语义重绘", "原大圆角方框里的 i 与 Info 难分；改为左侧粗竖条 + 内容卡，呼应实际排版", I::Callout),
-        "table-of-contents" => cpui_meta("文章目录 TOC", "9 组语义重绘", "原四道缩进线与 Format 几乎双胞胎；改为层级实心圆点 + 缩进大纲", I::TableOfContents),
-        "open-files" => cpui_meta("仅已打开文件 OpenFiles", "9 组语义重绘", "原复用 FileOpen 折角纸+右上箭头；改为多标签页编辑器轮廓", I::FileOpen),
-        "external-link" => cpui_meta("外部打开 External", "9 组语义重绘", "原用裸 ArrowUpRight 与 Git 推送箭头同形；改为带框出角箭头", I::ArrowUpRight),
+        "inline-math" => cpui_meta("行内公式 InlineMath", "语义重绘", "原 |×| 易被误认为绝对值/行列式；改为直观的带角标公式 x²", I::InlineMath),
+        "highlight" => cpui_meta("高亮文本 Highlight", "语义重绘", "原带底线 A 易与「字体颜色」混淆；改为斜握荧光笔与底色带", I::Highlight),
+        "code-block" => cpui_meta("代码块 CodeBlock", "语义重绘", "原与行内代码共用 </> 无法区分；改为带微填充圆角框内的 </>", I::Code),
+        "worktree" => cpui_meta("工作树 Worktree", "语义重绘", "原双框连线与流程图 Diagram 撞脸；改为带标签的目录分叉隐喻", I::Worktree),
+        "folders" => cpui_meta("多目录/项目 Folders", "语义重绘", "原丢掉了目录标签与折叠卡片雷同；改为清晰双层带 tab 叠放目录", I::Folders),
+        "compare" => cpui_meta("并排比较 Compare", "语义重绘", "原两栏极短横线缩小时近乎杂点；改为左 -（微填充）右 + 的 Diff 分栏", I::Compare),
+        "callout" => cpui_meta("提示块 Callout", "语义重绘", "原大圆角方框里的 i 与 Info 难分；改为左侧粗竖条 + 内容卡，呼应实际排版", I::Callout),
+        "table-of-contents" => cpui_meta("文章目录 TOC", "语义重绘", "原四道缩进线与 Format 几乎双胞胎；改为层级实心圆点 + 缩进大纲", I::TableOfContents),
+        "open-files" => cpui_meta("仅已打开文件 OpenFiles", "语义重绘", "原复用 FileOpen 折角纸+右上箭头；改为多标签页编辑器轮廓", I::FileOpen),
+        "external-link" => cpui_meta("外部打开 External", "语义重绘", "原用裸 ArrowUpRight 与 Git 推送箭头同形；改为带框出角箭头", I::ArrowUpRight),
         "sidebar" => cpui_meta("侧栏展开 Sidebar", "窗框家族", "圆角收敛为 r=2.5，左侧栏区域铺 14% 微填充，位置一目了然", I::Sidebar),
         "sidebar-collapsed" => cpui_meta("侧栏收起 SidebarCollapsed", "窗框家族", "同框体 r=2.5，保持空白内腔 + 短收起把手，与展开态形成清晰对比", I::SidebarCollapsed),
-        "panel-bottom" => cpui_meta("底部面板 PanelBottom", "窗框家族", "同套窗框与 r=2.5 圆角，底部面板区铺 14% 微填充", I::PanelBottom),
-        "panel-right" => cpui_meta("右侧面板 PanelRight", "窗框家族", "同套窗框与 r=2.5 圆角，右侧面板区铺 14% 微填充", I::PanelRight),
+        "panel-bottom" => cpui_meta("底部面板 PanelBottom", "窗框家族", "窗框内靠下的实心短条标出停靠位置", I::PanelBottom),
+        "panel-right" => cpui_meta("右侧面板 PanelRight", "窗框家族", "窗框内靠右的实心短条标出停靠位置", I::PanelRight),
         "panel-bottom-to-editor" => cpui_meta("底部面板移至编辑区", "窗框家族", "底部面板微填充 + 居中向上移出箭头（x=12）", I::PanelBottomToEditor),
         "panel-right-to-editor" => cpui_meta("右侧面板移至编辑区", "窗框家族", "右侧面板微填充 + 居中向左移出箭头（y=12）", I::PanelRightToEditor),
         "split-view" => cpui_meta("左右分栏 SplitView", "窗框家族", "中线严格对齐 x=12（消除 11.69 偏移），右侧预览区铺微填充", I::SplitView),
-        "single-column" => cpui_meta("上下单栏 SingleColumn", "窗框家族", "中线严格对齐 y=12，下半部分铺微填充", I::SingleColumn),
+        "split-rows" => cpui_meta("上下分栏 SplitRows", "窗框家族", "横线分成上下两个窗格，下半部分铺微填充", I::SingleColumn),
+        "diff-inline" => cpui_meta("行内差异 InlineDiff", "窗框家族", "单窗格内连续排列文本行", I::SingleColumn),
+        "bookmark" => cpui_meta("行号栏书签 Bookmark", "编辑与预览", "实心缎带和 V 形缺口保留在 7×11 逻辑像素内", I::Bookmark),
+        "pin" => cpui_meta("目录未固定 Pin", "编辑与预览", "倾斜的图钉轮廓", I::Pin),
+        "pin-filled" => cpui_meta("目录已固定 PinFilled", "编辑与预览", "直立实心图钉", I::Pin),
         "floating-window" => cpui_meta("悬浮对话框 FloatingWindow", "窗框家族", "r=2.5 外框内嵌 r=1.5 居中浮窗卡片并铺 14% 微填充", I::FloatingWindow),
         "folder" => cpui_meta("目录 Folder", "目录与文件母版", "统一 r=2.2 圆角与平滑斜肩标签，主体铺 14% 微填充", I::Folder),
         "folder-open" => cpui_meta("展开目录 FolderOpen", "目录与文件母版", "与 Folder 对齐标签比例与宽幅，前翻盖铺 14% 微填充", I::FolderOpen),
@@ -230,12 +240,12 @@ fn meta_of(stem: &str) -> Meta {
         "keyboard" => cpui_meta("快捷键 Keyboard", "实心替换 Hack", "用 8 个实心圆角键帽取代 16 条 0.3 格短线 hack，外壳铺微填充", I::Keyboard),
         "lang-rs" => lang_meta("Rust 语言缩写 RS", "将 4×6 硬折线重绘为带真实圆弧与 S 曲线的定制矢量字标", "RS"),
         "lang-ts" => lang_meta("TypeScript 语言缩写 TS", "将硬折线重绘为平滑 S 曲线，字宽与重心统一", "TS"),
-        "lang-cpp" => lang_meta("C++ 语言缩写 C++", "将八边形切角 C 重绘为圆润弧线 C 与对齐双加号", "C++"),
+        "lang-cpp" => lang_meta("C++ 语言缩写 C++", "实心十字在整数和半像素位置保留横臂与留白", "C++"),
         "git-branch" => cpui_meta("Git 分支 GitBranch", "Git 核心与拓扑", "补齐主干顶节点形成均衡三节点拓扑，圆点铺 14% 微填充，与 Worktree/Commit 成套", I::GitBranch),
         "commit" => cpui_meta("Git 提交 Commit", "Git 核心与拓扑", "居中提交节点铺 14% 微填充，与 GitBranch、Fetch/Pull/Push 共享同一节点语言", I::Commit),
         "cloud" => cpui_meta("远程分支 Cloud", "Git 核心与拓扑", "平滑云朵轮廓 + 14% 微填充，在 9px 徽章下更稳重易认", I::Cloud),
         "tag" => cpui_meta("标签 Tag", "Git 核心与拓扑", "圆润左尖端 + 实心挂孔点 + 14% 牌面微填充，小尺寸不糊", I::Tag),
-        "git-fetch" => cpui_meta("获取 GitFetch", "Git 同步三件套", "独立点线向下箭头 + 底部提交节点，统一同步栏空闲获取与分支选择器获取操作，不再与 Sync 混用", I::Sync),
+        "git-fetch" => cpui_meta("获取 GitFetch", "Git 同步三件套", "云朵表示远端引用，底部沿用提交节点", I::Sync),
         "git-pull" => cpui_meta("拉取 GitPull", "Git 同步三件套", "实线向下箭头落入提交节点，统一同步栏与分支/历史列表的拉取隐喻", I::ArrowDownLeft),
         "git-push" => cpui_meta("推送 GitPush", "Git 同步三件套", "实线向上箭头从提交节点升起，统一推送隐喻且不再与外链箭头撞形", I::ArrowUpRight),
         "download-line" => cpui_meta("下载 DownloadLine", "通用操作", "保留清晰通用下载箭头与底托盘（用于应用更新与引导页下载）", I::DownloadLine),
@@ -266,7 +276,7 @@ fn meta_of(stem: &str) -> Meta {
         "filter" => cpui_meta("筛选 Filter", "搜索与替换工具栏", "漏斗主体铺 14% 微填充，圆角收口更利落", I::Filter),
         "clear-results" => cpui_meta("清除结果 ClearResults", "搜索与替换工具栏", "三道阶梯结果线与右下清除叉号，保持纯线条清晰度", I::ClearResults),
         "replace" => cpui_meta("替换 Replace", "搜索与替换工具栏", "目标圆角框铺 14% 微填充，弧形引入箭头过渡更自然", I::Replace),
-        "replace-all" => cpui_meta("全部替换 ReplaceAll", "搜索与替换工具栏", "与 Replace 严格对齐的叠层目标框与引入箭头", I::ReplaceAll),
+        "replace-all" => cpui_meta("全部替换 ReplaceAll", "搜索与替换工具栏", "侧向箭头和两个分开的目标框", I::ReplaceAll),
         "settings" => cpui_meta("通用设置 Settings", "设置栏与状态提示", "双滑轨精确断开于圆滑块处，滑块圆环铺 14% 微填充", I::Settings),
         "code" => cpui_meta("代码 Code", "设置栏与状态提示", "纯线条 </> 与带框 CodeBlock 明确区分行内与代码块", I::Code),
         "markdown" => cpui_meta("Markdown 设置", "设置栏与状态提示", "对齐 Keyboard 的 18×13 r=2.5 外框并铺 14% 微填充", I::Markdown),
@@ -290,15 +300,15 @@ fn meta_of(stem: &str) -> Meta {
         "calendar" => cpui_meta("日期 Calendar", "Markdown 写作栏", "顶部标题栏铺 14% 微填充 + 双装订环 + 实心日期点阵", I::Calendar),
         // Batch 4: 剩余 10 个圆润语言缩写 + 文件树/大纲/媒体 + 35 个纯线条微符号
         "lang-c" => lang_meta("C 语言缩写 C", "单字母圆弧 C 居中重绘，告别八边形折线", "C"),
-        "lang-csharp" => lang_meta("C# 语言缩写 C#", "圆弧 C 与斜井号平衡配重，告别硬折线", "C#"),
+        "lang-csharp" => lang_meta("C# 语言缩写 C#", "拉开 C 和井号，放大井号内部留白", "C#"),
         "lang-js" => lang_meta("JavaScript 语言缩写 JS", "圆润 J 弯钩 + 平滑 S 曲线，字宽与 RS/TS 统一", "JS"),
         "lang-py" => lang_meta("Python 语言缩写 PY", "真实圆弧 P 肚与对称 Y 分叉", "PY"),
         "lang-go" => lang_meta("Go 语言缩写 GO", "圆弧 G 与平滑椭圆 O，彻底替代八边形切角", "GO"),
         "lang-kt" => lang_meta("Kotlin 语言缩写 KT", "居中对齐的 K 与 T 矢量字标", "KT"),
         "lang-rb" => lang_meta("Ruby 语言缩写 RB", "真实圆弧 R 与双圆肚 B，告别 18 笔折线", "RB"),
         "lang-sw" => lang_meta("Swift 语言缩写 SW", "平滑 S 曲线配均衡折翼 W", "SW"),
-        "lang-ets" => lang_meta("ArkTS 语言缩写 ETS", "三字母紧凑排版与平滑 S 曲线，对齐 C++ 字高", "ETS"),
-        "lang-tex" => lang_meta("TeX 语言缩写 TEX", "三字母紧凑矢量字标，对齐 C++/ETS 字高", "TEX"),
+        "lang-ets" => lang_meta("ArkTS 语言缩写 ETS", "三字母独立排布，应用内略细的笔画保留留白", "ETS"),
+        "lang-tex" => lang_meta("TeX 语言缩写 TEX", "三字母独立排布，应用内略细的笔画保留留白", "TEX"),
         "award" => cpui_meta("许可证 Award", "文件树类型与大纲", "圆章铺 14% 微填充 + 清晰双飘带", I::Award),
         "coffee" => cpui_meta("Java 咖啡 Coffee", "文件树类型与大纲", "杯身铺 14% 微填充 + 圆润手柄与热气曲线", I::Coffee),
         "cube" => cpui_meta("包/模块 Cube", "文件树类型与大纲", "等轴立方体轮廓铺 14% 微填充，清晰区分包与普通文件", I::Cube),
@@ -317,6 +327,7 @@ fn meta_of(stem: &str) -> Meta {
         "volume" => cpui_meta("音量 Volume", "媒体控件", "扬声器主体铺 14% 微填充 + 单道声波弧", I::Volume),
         "volume-high" => cpui_meta("高音量 VolumeHigh", "媒体控件", "扬声器主体铺 14% 微填充 + 双道同心声波弧", I::VolumeHigh),
         "volume-off" => cpui_meta("静音 VolumeOff", "媒体控件", "扬声器主体铺 14% 微填充 + 右侧静音叉号", I::VolumeOff),
+        "volume-zero" => cpui_meta("零音量 VolumeZero", "媒体控件", "只有扬声器主体，零音量仍可切换静音", I::Volume),
         "chevron-right" => cpui_meta("右箭头 ChevronRight", "纯线条微符号", "12 格精确跨度纯描边箭头，自有 SVG 唯一真源", I::ChevronRight),
         "chevron-up-down" => cpui_meta("上下下拉 ChevronUpDown", "纯线条微符号", "12×16 精确比例上下对尖（渲染 6×8），纯描边", I::ChevronUpDown),
         "chevrons-left" => cpui_meta("向左采用 ChevronsLeft", "纯线条微符号", "对称双左尖，与 ChevronsRight 严格镜像", I::ChevronsLeft),
@@ -357,7 +368,23 @@ fn meta_of(stem: &str) -> Meta {
 }
 
 /// 生成交互式对比与多尺寸验收 HTML 预览页。
-pub(super) fn build_preview_html(icons: &[ParsedIcon], file_icons_dir: &Path) -> String {
+pub(super) fn build_preview_html(
+    icons: &[ParsedIcon],
+    file_icons_dir: &Path,
+    assets_url: &str,
+) -> Result<String, String> {
+    let capture_figures = |prefix: &str, description: &str| {
+        let mut figures = String::new();
+        for (file, label) in super::captures(prefix) {
+            let _ = writeln!(
+                figures,
+                r#"<figure><figcaption>{label}</figcaption><a href="{assets_url}/{file}"><img loading="lazy" src="{assets_url}/{file}" alt="{description} · {label}"></a></figure>"#
+            );
+        }
+        figures
+    };
+    let captures = capture_figures(super::STATE_CAPTURE, "常用图标与状态");
+    let catalogue_captures = capture_figures(super::CATALOGUE_CAPTURE, "全部 UI SVG 的应用渲染");
     let mut ui_cards = String::new();
     for icon in icons {
         let meta = meta_of(&icon.stem);
@@ -384,17 +411,17 @@ pub(super) fn build_preview_html(icons: &[ParsedIcon], file_icons_dir: &Path) ->
       <div class="sizes">
         <div class="cell"><span class="box s12">{before_svg}</span><small>12px</small></div>
         <div class="cell"><span class="box s16">{before_svg}</span><small>16px</small></div>
-        <div class="cell"><span class="box s24">{before_svg}</span><small>24px (2×)</small></div>
-        <div class="cell"><span class="box s48">{before_svg}</span><small>48px (4×)</small></div>
+        <div class="cell"><span class="box s24">{before_svg}</span><small>24px</small></div>
+        <div class="cell"><span class="box s48">{before_svg}</span><small>48px</small></div>
       </div>
     </div>
     <div class="col after">
-      <div class="col-label">改后 After（轻双色 SVG）</div>
+      <div class="col-label">当前 SVG 源稿</div>
       <div class="sizes">
         <div class="cell"><span class="box s12">{after_svg}</span><small>12px</small></div>
         <div class="cell"><span class="box s16">{after_svg}</span><small>16px</small></div>
-        <div class="cell"><span class="box s24">{after_svg}</span><small>24px (2×)</small></div>
-        <div class="cell"><span class="box s48">{after_svg}</span><small>48px (4×)</small></div>
+        <div class="cell"><span class="box s24">{after_svg}</span><small>24px</small></div>
+        <div class="cell"><span class="box s48">{after_svg}</span><small>48px</small></div>
       </div>
     </div>
   </div>
@@ -402,7 +429,7 @@ pub(super) fn build_preview_html(icons: &[ParsedIcon], file_icons_dir: &Path) ->
             group = meta.group,
             title = meta.title,
             stem = icon.stem,
-            reason = meta.reason,
+            reason = html_text(meta.reason),
         );
     }
 
@@ -496,10 +523,12 @@ pub(super) fn build_preview_html(icons: &[ParsedIcon], file_icons_dir: &Path) ->
     let doc_count = docs.len();
     let mut doc_cards = String::new();
     for (stem, title, desc) in docs {
-        let large =
-            std::fs::read_to_string(file_icons_dir.join(format!("{stem}.svg"))).unwrap_or_default();
-        let small = std::fs::read_to_string(file_icons_dir.join(format!("{stem}-small.svg")))
-            .unwrap_or_default();
+        let read = |name: String| {
+            let path = file_icons_dir.join(name);
+            std::fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))
+        };
+        let large = read(format!("{stem}.svg"))?;
+        let small = read(format!("{stem}-small.svg"))?;
 
         let _ = writeln!(
             doc_cards,
@@ -526,11 +555,12 @@ pub(super) fn build_preview_html(icons: &[ParsedIcon], file_icons_dir: &Path) ->
     </div>
   </div>
 </article>"#,
+            desc = html_text(desc),
         );
     }
 
     let ui_count = icons.len();
-    format!(
+    Ok(format!(
         r##"<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -606,6 +636,12 @@ pub(super) fn build_preview_html(icons: &[ParsedIcon], file_icons_dir: &Path) ->
     grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
     gap: 16px;
   }}
+  .captures {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: 16px; }}
+  .captures figure {{ margin: 0; }}
+  .captures figcaption {{ margin-bottom: 6px; color: var(--muted); font-size: 12px; }}
+  .captures img {{ display: block; width: 100%; max-width: 560px; height: auto; border-radius: 9px; }}
+  .catalogue-captures {{ grid-template-columns: 1fr; }}
+  .catalogue-captures img {{ max-width: 1068px; }}
   .card {{
     background: var(--surface);
     border: 1px solid var(--border);
@@ -661,7 +697,7 @@ pub(super) fn build_preview_html(icons: &[ParsedIcon], file_icons_dir: &Path) ->
 <header>
   <div class="title-wrap">
     <h1>Inlay 图标库验收预览（{ui_count} 个 UI SVG + {doc_count} 组系统文档 SVG）</h1>
-    <p>左列为原版（cpui-icons / 折线字母），右列为新版轻双色（Duotone）SVG；下方为暖纸炭墨系统文档图标多尺寸预览</p>
+    <p>应用渲染截图、UI SVG 源稿和系统文档图标</p>
   </div>
   <div class="controls">
     <button id="themeBtn" onclick="toggleTheme()">切换深色主题</button>
@@ -677,11 +713,21 @@ pub(super) fn build_preview_html(icons: &[ParsedIcon], file_icons_dir: &Path) ->
   </div>
 </header>
 <main>
-  <h2>一、产品内 UI 小图标（{ui_count} 个全集）</h2>
+  <h2>应用渲染验收</h2>
+  <p>截图使用 Inlay 默认主题和界面图标的逻辑尺寸。点击图片查看原始像素。</p>
+  <section class="captures">
+    {captures}
+  </section>
+  <h2>全部 UI SVG 的应用渲染</h2>
+  <p>使用应用渲染器将每个 SVG 按统一尺寸绘制。</p>
+  <section class="captures catalogue-captures">
+    {catalogue_captures}
+  </section>
+  <h2>UI SVG 源稿（{ui_count} 个）</h2>
   <section class="grid">
     {ui_cards}
   </section>
-  <h2>二、系统级文档图标（{doc_count} 组全集）</h2>
+  <h2>系统文档图标（{doc_count} 组）</h2>
   <section class="grid">
     {doc_cards}
   </section>
@@ -702,5 +748,5 @@ pub(super) fn build_preview_html(icons: &[ParsedIcon], file_icons_dir: &Path) ->
 </body>
 </html>
 "##
-    )
+    ))
 }

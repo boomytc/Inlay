@@ -47,7 +47,8 @@ cargo xtask syntax --bless
 cargo xtask ui-icons
 # 只检查 UI 图标生成文件是否需要重新生成，不修改文件。
 cargo xtask ui-icons --check
-# 生成 UI 与桌面文档图标的交互式验收预览页（默认输出到 target/ui-icons-preview.html）。
+# 生成图标验收页，在 1×、2× 深浅主题下渲染常用图标状态和全部 UI SVG（默认输出到 target/ui-icons-preview.html）。
+# 截图保存在预览页同名的 .assets 目录中。
 cargo xtask ui-icons --preview
 # 使用本机 Vim 9.1 录制 Vim 兼容对照用例。
 cargo xtask vim-fixtures

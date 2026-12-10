@@ -163,6 +163,8 @@ pub struct MenuIcon<'a> {
     pub image: &'a Snapshot,
     /// 图标的逻辑尺寸（宽，高）。
     pub size: (f32, f32),
+    /// 只取图像的遮罩，由 `AppKit` 按菜单的状态决定前景色。
+    pub template: bool,
 }
 
 /// `NSEventModifierFlagShift`：Shift 键。
@@ -348,6 +350,9 @@ pub(super) fn icon_image(icon: &MenuIcon<'_>) -> Option<Retained<AnyObject>> {
         ];
         let image = Retained::from_raw(image)?;
         let () = msg_send![&*image, addRepresentation: &*rep];
+        if icon.template {
+            let () = msg_send![&*image, setTemplate: true];
+        }
         Some(image)
     }
 }

@@ -1,7 +1,7 @@
 //! UI 图标 SVG 解析与路径规范化：将基本形状与路径指令统一转为 24×24 绝对坐标命令。
 
 use std::f32::consts::{FRAC_PI_2, TAU};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use roxmltree::{Document, Node};
 
@@ -24,19 +24,29 @@ pub(super) struct ParsedIcon {
     pub(super) variant: String,
     /// 原始 SVG 文本（用于预览页）。
     pub(super) svg_source: String,
-    /// 轻双色微填充层。
-    pub(super) tint: Vec<Cmd>,
-    /// 100% 实心填充层。
-    pub(super) solid: Vec<Cmd>,
-    /// 描边层。
-    pub(super) stroke: Vec<Cmd>,
+    /// 按 SVG 文档顺序存放，每个图元独立填充和描边。
+    pub(super) shapes: Vec<Shape>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Fill {
+    None,
+    Tint,
+    Solid,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Shape {
+    pub(super) commands: Vec<Cmd>,
+    pub(super) fill: Fill,
+    pub(super) stroke: bool,
 }
 
 /// 继承自祖先节点的绘制属性。
 #[derive(Debug, Clone, Copy)]
 struct Style {
     fill_on: bool,
-    fill_opacity: f32,
+    tint: bool,
     stroke_on: bool,
 }
 
@@ -44,29 +54,103 @@ impl Default for Style {
     fn default() -> Self {
         Self {
             fill_on: false,
-            fill_opacity: 1.0,
+            tint: false,
             stroke_on: true,
         }
     }
 }
 
 impl Style {
-    fn resolve(self, node: Node<'_, '_>) -> Self {
+    fn resolve(self, node: Node<'_, '_>) -> Result<Self, String> {
         let mut next = self;
         if let Some(fill) = node.attribute("fill") {
-            next.fill_on = !fill.trim().eq_ignore_ascii_case("none");
+            next.fill_on = paint_on("fill", fill)?;
         }
-        if let Some(op) = node
-            .attribute("fill-opacity")
-            .and_then(|v| v.trim().parse::<f32>().ok())
-        {
-            next.fill_opacity = op;
+        if let Some(opacity) = node.attribute("fill-opacity") {
+            next.tint = match parse_f32(opacity, "fill-opacity")? {
+                0.14 => true,
+                1.0 => false,
+                _ => return Err(format!("fill-opacity={opacity:?} 只能是 0.14 或 1")),
+            };
         }
         if let Some(stroke) = node.attribute("stroke") {
-            next.stroke_on = !stroke.trim().eq_ignore_ascii_case("none");
+            next.stroke_on = paint_on("stroke", stroke)?;
         }
-        next
+        Ok(next)
     }
+}
+
+fn paint_on(name: &str, value: &str) -> Result<bool, String> {
+    match value.trim() {
+        "none" => Ok(false),
+        "currentColor" => Ok(true),
+        _ => Err(format!("{name}={value:?} 只能是 none 或 currentColor")),
+    }
+}
+
+fn validate_attributes(node: Node<'_, '_>, geometry: &[&str]) -> Result<(), String> {
+    for attr in node.attributes() {
+        let name = attr.name();
+        if attr.namespace().is_some()
+            || !(geometry.contains(&name) || matches!(name, "fill" | "fill-opacity" | "stroke"))
+        {
+            return Err(format!(
+                "<{}> 不支持属性 {name}={:?}",
+                node.tag_name().name(),
+                attr.value()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_root(root: Node<'_, '_>) -> Result<(), String> {
+    if root.tag_name().name() != "svg"
+        || root.tag_name().namespace() != Some("http://www.w3.org/2000/svg")
+    {
+        return Err("根元素必须是 SVG 命名空间中的 <svg>".to_owned());
+    }
+    validate_attributes(
+        root,
+        &[
+            "viewBox",
+            "width",
+            "height",
+            "stroke-width",
+            "stroke-linecap",
+            "stroke-linejoin",
+        ],
+    )?;
+    let view_box = root.attribute("viewBox").ok_or("<svg> 缺少 viewBox")?;
+    if !view_box
+        .split_ascii_whitespace()
+        .map(|part| parse_f32(part, "viewBox"))
+        .eq([Ok(0.0), Ok(0.0), Ok(24.0), Ok(24.0)])
+    {
+        return Err(format!("viewBox={view_box:?} 必须为 0 0 24 24"));
+    }
+    for name in ["width", "height"] {
+        if let Some(size) = root.attribute(name)
+            && parse_f32(size, name)? != 24.0
+        {
+            return Err(format!("{name}={size:?} 必须为 24"));
+        }
+    }
+    for (name, expected) in [
+        ("stroke-width", "1.75"),
+        ("stroke-linecap", "round"),
+        ("stroke-linejoin", "round"),
+    ] {
+        if root.attribute(name) != Some(expected) {
+            return Err(format!("<svg> 必须设置 {name}={expected:?}"));
+        }
+    }
+    for name in ["fill", "stroke"] {
+        if root.attribute(name).is_none() {
+            return Err(format!("<svg> 缺少 {name}"));
+        }
+    }
+    Ok(())
 }
 
 /// 把 `kebab-case` 转换为 `PascalCase`。
@@ -84,11 +168,14 @@ fn to_pascal_case(stem: &str) -> String {
 
 /// 读取并解析 `ui-icons/` 下的全部 SVG 文件（按文件名排序）。
 pub(super) fn load_all(dir: &Path) -> Result<Vec<ParsedIcon>, String> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|ext| ext == "svg"))
-        .collect();
+    let error = |e: std::io::Error| format!("{}: {e}", dir.display());
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(error)? {
+        let path = entry.map_err(error)?.path();
+        if path.extension().is_some_and(|ext| ext == "svg") {
+            files.push(path);
+        }
+    }
     files.sort();
     files.iter().map(|p| parse_svg_file(p)).collect()
 }
@@ -100,50 +187,61 @@ fn parse_svg_file(path: &Path) -> Result<ParsedIcon, String> {
         .and_then(|s| s.to_str())
         .ok_or_else(|| format!("无效文件名：{}", path.display()))?
         .to_owned();
-    let variant = to_pascal_case(&stem);
     let svg_source =
         std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let doc = Document::parse(&svg_source)
-        .map_err(|e| format!("{} XML 解析失败：{e}", path.display()))?;
+    parse_svg(stem, svg_source).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn parse_svg(stem: String, svg_source: String) -> Result<ParsedIcon, String> {
+    let doc = Document::parse(&svg_source).map_err(|e| format!("XML 解析失败：{e}"))?;
     let root = doc.root_element();
-    if root.tag_name().name() != "svg" {
-        return Err(format!("{} 根元素不是 <svg>", path.display()));
-    }
+    validate_root(root)?;
 
-    let root_style = Style::default().resolve(root);
-    let mut tint = Vec::new();
-    let mut solid = Vec::new();
-    let mut stroke = Vec::new();
-    collect_node(root, root_style, &mut tint, &mut solid, &mut stroke)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let root_style = Style::default().resolve(root)?;
+    let mut shapes = Vec::new();
+    collect_node(root, root_style, &mut shapes)?;
 
-    if tint.is_empty() && solid.is_empty() && stroke.is_empty() {
-        return Err(format!("{} 不含任何可绘制几何图元", path.display()));
+    if shapes.is_empty() {
+        return Err("不含任何可绘制几何图元".to_owned());
     }
 
     Ok(ParsedIcon {
+        variant: to_pascal_case(&stem),
         stem,
-        variant,
         svg_source,
-        tint,
-        solid,
-        stroke,
+        shapes,
     })
 }
 
 fn collect_node(
     node: Node<'_, '_>,
     inherited: Style,
-    tint: &mut Vec<Cmd>,
-    solid: &mut Vec<Cmd>,
-    stroke: &mut Vec<Cmd>,
+    shapes: &mut Vec<Shape>,
 ) -> Result<(), String> {
     for child in node.children().filter(|n| n.is_element()) {
-        let style = inherited.resolve(child);
-        let tag = child.tag_name().name();
+        let name = child.tag_name();
+        let tag = name.name();
+        if name.namespace() != node.tag_name().namespace() {
+            return Err(format!("<{tag}> 必须使用 SVG 命名空间"));
+        }
+        let geometry: &[&str] = match tag {
+            "g" | "title" | "desc" => &[],
+            "path" => &["d"],
+            "line" => &["x1", "y1", "x2", "y2"],
+            "rect" => &["x", "y", "width", "height", "rx", "ry"],
+            "circle" => &["cx", "cy", "r"],
+            "ellipse" => &["cx", "cy", "rx", "ry"],
+            "polyline" | "polygon" => &["points"],
+            other => return Err(format!("不支持的 SVG 元素 <{other}>")),
+        };
+        validate_attributes(child, geometry)?;
+        let style = inherited.resolve(child)?;
         if tag == "g" {
-            collect_node(child, style, tint, solid, stroke)?;
+            collect_node(child, style, shapes)?;
             continue;
+        }
+        if child.children().any(|node| node.is_element()) {
+            return Err(format!("<{tag}> 不支持子元素"));
         }
         let cmds = match tag {
             "path" => {
@@ -195,18 +293,20 @@ fn collect_node(
                 let points = child.attribute("points").ok_or("缺少 points 属性")?;
                 poly_cmds(points, tag == "polygon")?
             }
-            "title" | "desc" | "defs" => continue,
-            other => return Err(format!("不支持的 SVG 元素 <{other}>")),
+            "title" | "desc" => continue,
+            _ => unreachable!("已校验 SVG 元素"),
         };
-        if style.fill_on {
-            if style.fill_opacity < 0.5 {
-                tint.extend_from_slice(&cmds);
-            } else {
-                solid.extend_from_slice(&cmds);
-            }
-        }
-        if style.stroke_on {
-            stroke.extend_from_slice(&cmds);
+        let fill = match (style.fill_on, style.tint) {
+            (false, _) => Fill::None,
+            (true, true) => Fill::Tint,
+            (true, false) => Fill::Solid,
+        };
+        if !cmds.is_empty() && (fill != Fill::None || style.stroke_on) {
+            shapes.push(Shape {
+                commands: cmds,
+                fill,
+                stroke: style.stroke_on,
+            });
         }
     }
     Ok(())
@@ -222,7 +322,9 @@ fn attr_f32(node: Node<'_, '_>, name: &str, default: f32) -> Result<f32, String>
 fn parse_f32(raw: &str, name: &str) -> Result<f32, String> {
     raw.trim()
         .parse::<f32>()
-        .map_err(|_| format!("属性 {name}={raw:?} 不是合法数字"))
+        .ok()
+        .filter(|value| value.is_finite())
+        .ok_or_else(|| format!("{name}={raw:?} 必须是有限数字"))
 }
 
 /// 生成圆或椭圆（用 4 段三次贝塞尔曲线逼近）。
@@ -322,6 +424,9 @@ fn parse_path_d(d: &str) -> Result<Vec<Cmd>, String> {
             break;
         }
         let ch = scanner.peek_char().ok_or("路径意外结束")?;
+        if cmds.is_empty() && !matches!(ch, 'M' | 'm') {
+            return Err(format!("路径必须以 M 或 m 开头：{d:?}"));
+        }
         let cmd = if ch.is_ascii_alphabetic() {
             scanner.bump();
             ch
@@ -649,6 +754,88 @@ impl<'a> PathScanner<'a> {
         }
         let s = std::str::from_utf8(&self.bytes[start..self.pos])
             .map_err(|_| "路径含非 UTF-8 字符".to_owned())?;
-        s.parse::<f32>().map_err(|_| format!("非法坐标数字 {s:?}"))
+        parse_f32(s, "坐标")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROOT: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">"#;
+
+    #[test]
+    fn rejects_svg_changes_the_runtime_cannot_render() {
+        let path = r#"<path d="M4 4H10"/>"#;
+        let cases = [
+            (ROOT.replace("24 24", "48 48"), path, "viewBox"),
+            (ROOT.replace("1.75", "3"), path, "stroke-width"),
+            (
+                ROOT.to_owned(),
+                r#"<path transform="translate(4 5)" d="M4 4H10"/>"#,
+                "transform",
+            ),
+            (
+                ROOT.to_owned(),
+                r#"<g opacity="0"><path d="M4 4H10"/></g>"#,
+                "opacity",
+            ),
+            (
+                ROOT.to_owned(),
+                r#"<path style="display:none" d="M4 4H10"/>"#,
+                "style",
+            ),
+            (
+                ROOT.to_owned(),
+                r#"<path clip-path="url(#clip)" d="M4 4H10"/>"#,
+                "clip-path",
+            ),
+            (
+                ROOT.to_owned(),
+                r#"<path fill="red" d="M4 4H10V10Z"/>"#,
+                "fill",
+            ),
+            (
+                ROOT.to_owned(),
+                r#"<path fill-opacity="0.3" d="M4 4H10V10Z"/>"#,
+                "fill-opacity",
+            ),
+            (
+                ROOT.to_owned(),
+                r#"<path d="M4 4H10"><animate attributeName="d"/></path>"#,
+                "子元素",
+            ),
+            (ROOT.to_owned(), r#"<path d="L4 4H10"/>"#, "M 或 m"),
+        ];
+        for (root, shape, expected) in cases {
+            let error =
+                parse_svg("probe".to_owned(), format!("{root}{shape}</svg>")).expect_err(expected);
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn keeps_overlapping_paints_separate_and_in_document_order() {
+        let source = format!(
+            r#"{ROOT}<g fill="currentColor" fill-opacity="0.14">
+               <rect x="3" y="4" width="13" height="12" stroke="none"/>
+               <path d="M8 8H12V12Z" fill-opacity="1"/>
+               <g><rect x="8" y="8" width="13" height="12" stroke="none"/></g>
+               </g></svg>"#
+        );
+        let icon = parse_svg("probe".to_owned(), source).unwrap();
+        let paints: Vec<_> = icon
+            .shapes
+            .iter()
+            .map(|shape| (shape.commands[0], shape.fill, shape.stroke))
+            .collect();
+        assert_eq!(
+            paints,
+            [
+                (Cmd::Move(3.0, 4.0), Fill::Tint, false),
+                (Cmd::Move(8.0, 8.0), Fill::Solid, true),
+                (Cmd::Move(8.0, 8.0), Fill::Tint, false),
+            ]
+        );
     }
 }

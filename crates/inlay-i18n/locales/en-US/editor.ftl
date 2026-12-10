@@ -303,6 +303,8 @@ editor-definition-in-dependencies = “{ $name }” isn’t defined in the proje
 
 editor-http-sending = Sending request…
 editor-http-cancel = Cancel Request
+editor-http-send-cancels-current = Cancel Request at Cursor
+editor-http-send-replacing-current = Send Request and Stop the Running Request
 editor-http-cancelled = Request canceled
 editor-http-received = Received { $status } in { $millis } ms
 editor-http-failed = Couldn’t send the request: { $error }

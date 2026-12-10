@@ -666,7 +666,8 @@ impl App {
             || (self.overlays.picker.open && self.picker_indexing())
             || ((self.git.branch.running.is_some() || self.git.branch.finished.is_some())
                 && (self.commit_shown() || self.status_bar_shown()))
-            || ((self.commit_refreshing() || self.git.commit.generating.running())
+            || ((self.commit_refreshing()
+                || (self.git.commit.generating.running() && self.animations_on()))
                 && self.commit_shown())
     }
 }

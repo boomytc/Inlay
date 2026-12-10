@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, mpsc};
 
+use cpui_render::Rect;
 use inlay_core::Lines;
 use inlay_editor::format::Cancel;
 use inlay_editor::latex::{self, Compiled, Job, Missing, Problem, Progress, Toolchain};
@@ -25,10 +26,16 @@ const ROOT_SEARCH_DEPTH: usize = 3;
 const MAX_CANDIDATE_BYTES: usize = 1 << 20;
 /// 错误列表的菜单最多列出的项数。
 const MENU_PROBLEMS: usize = 20;
-/// 行号栏里错误红点的点击范围：中心左右各多宽（逻辑像素）。
-const PROBLEM_HIT: f32 = 7.0;
 /// 分栏对齐时基线往上让出的距离（bp）。
 const SYNC_LEAD: f32 = 12.0;
+
+/// 当前编辑器帧显示的诊断标记。
+pub(crate) struct LatexProblemHit {
+    pub(crate) doc: DocumentId,
+    pub(crate) revision: u64,
+    pub(crate) rect: Rect,
+    pub(crate) line: usize,
+}
 
 /// 各文档的编译。
 pub(crate) struct LatexBuilds {
@@ -587,50 +594,38 @@ impl App {
         self.show_source_line(&file, problem.line.unwrap_or(1));
     }
 
-    /// 返回窗口坐标 (`x`, `y`) 处错误红点所在的行（从 0 起）。
-    pub(in crate::app) fn latex_problem_at(&self, x: f32, y: f32) -> Option<usize> {
-        if !self.line_numbers_shown() {
-            return None;
-        }
-        let doc = self.editor.active()?;
-        let l = self.layout;
-        let center = l.gutter.x + self.blame_width() + crate::theme::GUTTER_PADDING / 2.0 + 1.0;
-        if (x - center).abs() > PROBLEM_HIT || y < l.text.y || y > l.text.bottom() {
-            return None;
-        }
-        let lh = self.fonts.line_height;
-        let row = (f64::from((y - l.text.y) / lh) + doc.scroll_line).floor() as usize;
-        let line = doc.line_of_row(row);
-        let lines = self.latex_problem_lines(doc.id);
-        lines.binary_search(&line).is_ok().then_some(line)
+    fn latex_problem_hit(&self, x: f32, y: f32) -> Option<&LatexProblemHit> {
+        let doc = self.editor.active().filter(|doc| {
+            self.line_numbers_shown() && doc.preview_kind() == Some(PreviewKind::Latex)
+        })?;
+        self.hits.latex_problems.iter().find(|mark| {
+            mark.doc == doc.id && mark.revision == doc.revision && mark.rect.contains(x, y)
+        })
     }
 
-    /// 返回第 `line` 行（从 0 起）错误红点的位置和说明。
-    pub(crate) fn latex_problem_tip(&self, line: usize) -> Option<(cpui_render::Rect, String)> {
-        if !self.line_numbers_shown() {
-            return None;
-        }
-        let doc = self.editor.active()?;
-        let path = doc.path.as_deref()?;
-        let messages: Vec<&str> = (self.preview.latex.builds.values())
-            .flat_map(|b| &b.problems)
-            .filter(|p| p.file.as_deref() == Some(path) && p.line == Some(line + 1))
-            .map(|p| p.message.as_str())
-            .collect();
-        if messages.is_empty() {
-            return None;
-        }
-        let (l, lh) = (self.layout, self.fonts.line_height);
-        let center = l.gutter.x + self.blame_width() + crate::theme::GUTTER_PADDING / 2.0 + 1.0;
-        let y = l.text.y + (doc.row_of(line) as f64 - doc.scroll_line) as f32 * lh;
-        let rect = cpui_render::Rect::new(center - PROBLEM_HIT, y, PROBLEM_HIT * 2.0, lh);
-        let mut unique: Vec<&str> = Vec::new();
-        for message in messages {
-            if !unique.contains(&message) {
-                unique.push(message);
+    /// 返回窗口坐标 (`x`, `y`) 处仍有效的编译错误所在行。
+    pub(in crate::app) fn latex_problem_at(&self, x: f32, y: f32) -> Option<usize> {
+        let mark = self.latex_problem_hit(x, y)?;
+        let path = self.editor.active()?.path.as_deref()?;
+        self.latex_problems_on_line(mark.doc, path, mark.line)
+            .next()
+            .map(|_| mark.line)
+    }
+
+    /// 用指针所在窗格的标记作为提示的锚点。
+    pub(crate) fn latex_problem_tip(&self, line: usize) -> Option<(Rect, String)> {
+        let (x, y) = self.mouse_position();
+        let mark = self
+            .latex_problem_hit(x, y)
+            .filter(|mark| mark.line == line)?;
+        let path = self.editor.active()?.path.as_deref()?;
+        let mut messages = Vec::new();
+        for problem in self.latex_problems_on_line(mark.doc, path, line) {
+            if !messages.contains(&problem.message.as_str()) {
+                messages.push(problem.message.as_str());
             }
         }
-        Some((rect, unique.join("\n")))
+        (!messages.is_empty()).then(|| (mark.rect, messages.join("\n")))
     }
 
     /// 把光标移到第 `line` 行（从 0 起）的开头。
@@ -651,18 +646,43 @@ impl App {
         let Some(path) = doc.path.as_deref() else {
             return Vec::new();
         };
-        let mut lines: Vec<usize> = (self.preview.latex.builds.iter())
-            .flat_map(|(&build_id, build)| {
-                build.problems.iter().filter(move |p| match &p.file {
-                    Some(file) => file == path,
-                    None => build_id == id,
-                })
-            })
+        let mut lines: Vec<usize> = self
+            .latex_problems_for(id, path)
             .filter_map(|p| p.line.map(|l| l.saturating_sub(1)))
             .collect();
         lines.sort_unstable();
         lines.dedup();
         lines
+    }
+
+    fn latex_problems_for<'a>(
+        &'a self,
+        id: DocumentId,
+        path: &'a Path,
+    ) -> impl Iterator<Item = &'a Problem> {
+        self.preview
+            .latex
+            .builds
+            .iter()
+            .flat_map(move |(&build_id, build)| {
+                build
+                    .problems
+                    .iter()
+                    .filter(move |problem| match &problem.file {
+                        Some(file) => file == path,
+                        None => build_id == id,
+                    })
+            })
+    }
+
+    fn latex_problems_on_line<'a>(
+        &'a self,
+        doc: DocumentId,
+        path: &'a Path,
+        line: usize,
+    ) -> impl Iterator<Item = &'a Problem> {
+        self.latex_problems_for(doc, path)
+            .filter(move |p| p.line.is_some_and(|n| n.saturating_sub(1) == line))
     }
 
     /// 分栏时让 PDF 对齐左侧顶端那一行；每次绘制前调用。

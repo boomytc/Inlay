@@ -1,6 +1,7 @@
 //! 合并差异视图中内嵌图片、SVG 与音视频的端到端测试。
 
 use super::*;
+use crate::app::input::keyboard::EditorKey;
 
 #[test]
 fn combined_diff_inline_media_scroll_single_active_and_auto_pause() {
@@ -64,6 +65,55 @@ fn combined_diff_inline_media_scroll_single_active_and_auto_pause() {
             .as_ref()
             .is_some_and(|cp| !cp.loading && cp.session.snapshot.playing)
     }));
+    paint(&mut app);
+    let loop_target = DiffTarget::MediaControl(RIGHT, MediaControl::Loop);
+    let loop_button = |app: &App| {
+        app.combined_tab()
+            .unwrap()
+            .section_hits
+            .iter()
+            .find(|(i, _)| *i == audio_idx)
+            .and_then(|(_, hits)| hits.iter().find(|(_, hit)| *hit == loop_target))
+            .map(|(rect, _)| *rect)
+            .unwrap()
+    };
+    let rect = loop_button(&app);
+    check_media_loop_button(
+        &mut app,
+        rect,
+        Hover::Diff(loop_target),
+        "loop-combined-diff",
+    );
+
+    app.frame.renderer = Some(offscreen(&app, (900.0, SIZE.1), SCALE));
+    app.relayout();
+    paint(&mut app);
+    let rect = loop_button(&app);
+    app.focus = Focus::Tree;
+    click(&mut app, (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
+    assert_eq!(app.focus, Focus::Editor);
+    let looping = |app: &App| {
+        app.diff
+            .media
+            .combined_player
+            .as_ref()
+            .unwrap()
+            .session
+            .looping
+    };
+    assert_eq!(app.combined_tab().unwrap().current, Some(audio_idx));
+    assert!(looping(&app));
+    app.overlays.tooltip.warm_active = true;
+    shoot_icon_state_if_asked(&mut app, "combined-audio-diff-narrow-loop");
+    let loop_key = EditorKey {
+        key: &Key::Character("l".into()),
+        text: Some("l"),
+        repeat: false,
+    };
+    app.on_key_editor(&loop_key, false);
+    assert!(!looping(&app));
+    app.on_key_editor(&loop_key, false);
+    assert!(looping(&app));
 
     // 3. 将该音视频段滚出视口后重绘，内嵌单活播放器自动暂停！
     let combined_doc = app.combined_tab().unwrap().doc;
@@ -85,6 +135,8 @@ fn combined_diff_inline_media_scroll_single_active_and_auto_pause() {
             .snapshot
             .playing
     );
+    app.on_key_editor(&loop_key, false);
+    assert!(looping(&app), "快捷键不能切换已滚出视口的播放器");
 
     // 4. 从段头一键打开独立图片差异标签。
     let img_idx = app

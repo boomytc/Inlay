@@ -45,37 +45,6 @@ use crate::app::{BraceKey, Focus, MARK_W, PlaceholderAction, fold_column, mark_x
 use crate::layout::{GIT_LANE, MARK_LANE, Ruler, editor_content_height};
 use crate::system;
 
-/// 行号栏里问题圆点的直径（逻辑像素，6）：LaTeX 编译出错的行和带语言服务器诊断的行。
-///
-/// 与书签标记同宽，放在书签的位置；诊断说明卡片中的级别圆点同样大小。
-pub(in crate::view) const PROBLEM_DOT: f32 = 6.0;
-
-/// 返回诊断级别的轻重，数值越大越严重；一行有多条诊断时，行号栏按最严重的一条着色。
-///
-/// 未标明级别的诊断按警告处理。
-pub(in crate::view) fn severity_rank(severity: Option<inlay_lsp::Severity>) -> u8 {
-    use inlay_lsp::Severity;
-    match severity {
-        Some(Severity::Error) => 3,
-        Some(Severity::Warning) | None => 2,
-        Some(Severity::Information) => 1,
-        Some(Severity::Hint) => 0,
-    }
-}
-
-/// 返回诊断级别在行号栏问题圆点和诊断说明中的颜色。
-///
-/// 未标明级别的诊断按警告着色。
-pub(in crate::view) fn severity_color(p: &Palette, severity: Option<inlay_lsp::Severity>) -> Color {
-    use inlay_lsp::Severity;
-    match severity {
-        Some(Severity::Error) => p.error,
-        Some(Severity::Warning) | None => p.warning,
-        Some(Severity::Information) => p.accent,
-        Some(Severity::Hint) => p.text_muted,
-    }
-}
-
 /// 每帧最多解析括号对的行数（行）。
 ///
 /// 取自调参：跳到长文件靠后的位置时解析分多帧完成，期间界面保持响应。

@@ -2,18 +2,21 @@
 //! 响应显示在只读的「响应」标签页中。
 //!
 //! 请求的解析与发送见 `inlay_editor::http`；同一时间只有一个请求在发送，再发送其他请求时取消前一个，
-//! 再发送同一个请求即取消它。发送期间请求行的按钮转动，结束后显示结果并淡回常态。
+//! 再发送同一个请求即取消它。停止按钮跟随原请求，状态栏和命令面板也能取消后台请求。
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use inlay_editor::Document;
 use inlay_editor::http::{self, Request, Response, SendError};
+use inlay_editor::panes::PaneId;
 use inlay_editor::shell::Cancel;
+use inlay_editor::{Document, TextAnchor};
 use inlay_i18n::t;
+use ropey::Rope;
 
 use super::*;
 
@@ -42,10 +45,7 @@ type RequestLines = (u64, Rc<[usize]>);
 
 /// 正在发送的请求。
 struct Running {
-    /// 请求所在的文档。
-    doc: DocumentId,
-    /// 请求行的行号（从 0 起）。
-    line: usize,
+    origin: RequestOrigin,
     /// 响应标签页的标题。
     title: String,
     /// 取消入口。
@@ -56,14 +56,86 @@ struct Running {
 
 /// 刚结束的请求。
 pub(in crate::app) struct Finished {
-    /// 请求所在的文档。
-    doc: DocumentId,
-    /// 请求行的行号（从 0 起）。
-    line: usize,
+    origin: RequestOrigin,
     /// 是否成功：收到了状态码小于 400 的响应。
     ok: bool,
     /// 淡回常态的动画时钟。
     pub(in crate::app) clock: Clock,
+}
+
+/// 原请求的起点和已发送的内容。两者仍与当前文档吻合时，行上的按钮才代表该请求。
+struct RequestOrigin {
+    doc: DocumentId,
+    start: TextAnchor,
+    sent: Arc<Request>,
+    matching: RefCell<(u64, Option<RequestLocation>)>,
+}
+
+#[derive(Clone)]
+struct RequestLocation {
+    line: usize,
+    block: Range<usize>,
+}
+
+impl RequestOrigin {
+    fn location(&self, doc: &Document) -> Option<RequestLocation> {
+        let at = self.start.position()?;
+        if self.doc != doc.id || !is_request_file(doc) || at >= doc.text().end_pos() {
+            return None;
+        }
+        let mut matching = self.matching.borrow_mut();
+        if matching.0 != doc.revision {
+            matching.0 = doc.revision;
+            matching.1 = doc.text().rope().and_then(|rope| {
+                let line = rope.char_to_line(at);
+                let (block, current) = http::request_in_block(rope, line)?;
+                let line = current.line;
+                (at == request_start(rope, line) && self.matches_payload(&current))
+                    .then_some(RequestLocation { line, block })
+            });
+        }
+        matching.1.clone()
+    }
+
+    fn matches_payload(&self, current: &Request) -> bool {
+        let Request {
+            line: _,
+            method,
+            url,
+            headers,
+            body,
+        } = self.sent.as_ref();
+        *method == current.method
+            && *url == current.url
+            && *headers == current.headers
+            && *body == current.body
+    }
+}
+
+fn request_start(rope: &Rope, line: usize) -> usize {
+    rope.line_to_char(line)
+        + rope
+            .line(line)
+            .chars()
+            .take_while(|c| c.is_whitespace())
+            .count()
+}
+
+/// 窗格中请求按钮的位置。不同窗格可以同时显示同一文档的同一请求。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HttpRunTarget {
+    pub(crate) pane: PaneId,
+    pub(crate) doc: DocumentId,
+    pub(crate) line: usize,
+}
+
+/// 一帧绘制出的请求按钮，保留绘制时的文档版本和操作状态。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct HttpRunHit {
+    pub(crate) target: HttpRunTarget,
+    pub(crate) revision: u64,
+    pub(crate) rect: cpui_render::Rect,
+    pub(crate) running: bool,
 }
 
 /// 请求行的按钮在行号栏中的样子。
@@ -83,22 +155,70 @@ pub(crate) enum RunMark {
 impl App {
     /// 文档 `doc` 中正在发送或刚结束的请求：（请求行的行号，按钮的样子）；没有时返回 `None`。
     pub(crate) fn http_mark(&self, doc: DocumentId) -> Option<(usize, RunMark)> {
-        if let Some(running) = self.http.running.as_ref().filter(|r| r.doc == doc) {
-            return Some((running.line, RunMark::Running));
-        }
-        let finished = self.http.finished.as_ref().filter(|f| f.doc == doc)?;
-        let shown = finished.clock.between(1.0, 0.0);
-        let mark = RunMark::Done {
-            ok: finished.ok,
-            shown,
+        let doc = self.editor.document(doc)?;
+        let (origin, mark) = if let Some(running) = &self.http.running {
+            (&running.origin, RunMark::Running)
+        } else {
+            let finished = self.http.finished.as_ref()?;
+            let mark = RunMark::Done {
+                ok: finished.ok,
+                shown: finished.clock.between(1.0, 0.0),
+            };
+            (&finished.origin, mark)
         };
-        Some((finished.line, mark))
+        let line = origin.location(doc)?.line;
+        Some((line, mark))
     }
 
     /// 当前文档第 `line` 行的请求是否正在发送。
     pub(crate) fn http_sending(&self, line: usize) -> bool {
-        let doc = self.editor.active().map(|d| d.id);
-        (self.http.running.as_ref()).is_some_and(|r| Some(r.doc) == doc && r.line == line)
+        self.editor
+            .active()
+            .and_then(|doc| self.http.running.as_ref()?.origin.location(doc))
+            .is_some_and(|location| location.line == line)
+    }
+
+    /// 光标所在的请求再次执行时会停止当前发送；用于显示命令的实际效果。
+    pub(crate) fn http_send_at_caret_cancels(&self) -> bool {
+        self.editor.active().is_some_and(|doc| {
+            self.http.running.as_ref().is_some_and(|running| {
+                running
+                    .origin
+                    .location(doc)
+                    .is_some_and(|at| at.block.contains(&doc.text().line_of(doc.selection.head)))
+            })
+        })
+    }
+
+    /// 悬停与点击共用命中判定，忽略编辑或任务状态变化后尚未重绘的按钮。
+    pub(crate) fn http_run_at(&self, x: f32, y: f32) -> Option<HttpRunHit> {
+        if !self.line_numbers_shown() {
+            return None;
+        }
+        let focused = self.editor.panes.focused;
+        let pane = self.pane_at(x, y).map_or(focused, |pane| pane.id);
+        let doc = if pane == focused {
+            self.editor.active()?
+        } else {
+            self.editor
+                .document(self.editor.panes.other(pane)?.active?)?
+        };
+        if !is_request_file(doc) {
+            return None;
+        }
+        let hit = self.hits.http_runs.iter().copied().find(|hit| {
+            hit.target.pane == pane
+                && hit.target.doc == doc.id
+                && hit.revision == doc.revision
+                && hit.rect.contains(x, y)
+        })?;
+        let running = self
+            .http
+            .running
+            .as_ref()
+            .and_then(|running| running.origin.location(doc))
+            .is_some_and(|location| location.line == hit.target.line);
+        (hit.running == running).then_some(hit)
     }
 
     /// 请求按钮是否在动画中：发送中且开着动画效果时转动，结束后淡回常态。
@@ -142,17 +262,14 @@ impl App {
         let request = doc
             .text()
             .rope()
-            .and_then(|rope| http::request_at(rope, line));
-        let Some(request) = request else {
+            .and_then(|rope| http::request_in_block(rope, line).map(|parsed| (rope, parsed)));
+        let Some((rope, (block, request))) = request else {
             self.flash(t!("editor-http-no-request"));
             return true;
         };
-        let doc_id = doc.id;
         // 再发送正在发送的请求即取消它。
-        let same = |r: &Running| r.doc == doc_id && r.line == request.line;
-        if let Some(running) = self.http.running.take_if(|r| same(r)) {
-            running.cancel.cancel();
-            self.flash(t!("editor-http-cancelled"));
+        if self.http_sending(request.line) {
+            self.cancel_http_request();
             return true;
         }
         if let Some(name) = undefined_variable(&request) {
@@ -160,11 +277,28 @@ impl App {
             self.notify(NoticeKind::Error, message);
             return true;
         }
+        let doc_id = doc.id;
+        let revision = doc.revision;
+        let at = request_start(rope, request.line);
+        let location = RequestLocation {
+            line: request.line,
+            block,
+        };
+        let request = Arc::new(request);
+        let origin = RequestOrigin {
+            doc: doc_id,
+            start: self
+                .editor
+                .document_mut(doc_id)
+                .unwrap()
+                .track_character(at),
+            sent: Arc::clone(&request),
+            matching: RefCell::new((revision, Some(location))),
+        };
         if let Some(running) = self.http.running.take() {
             running.cancel.cancel();
         }
         self.http.finished = None;
-        let line = request.line;
         let title = t!(
             "editor-http-response-title",
             request = format!("{} {}", request.method, request.url)
@@ -182,19 +316,27 @@ impl App {
             }
         });
         self.http.running = Some(Running {
-            doc: doc_id,
-            line,
+            origin,
             title,
             cancel,
             receive,
         });
         self.clear_flash();
+        self.refresh_http_commands();
         true
     }
 
     /// 是否有请求正在发送：状态栏显示「正在发送请求…」，测试中据此等待结果。
-    pub(in crate::app) fn http_busy(&self) -> bool {
+    pub(crate) fn http_busy(&self) -> bool {
         self.http.running.is_some()
+    }
+
+    pub(in crate::app) fn cancel_http_request(&mut self) {
+        if let Some(running) = self.http.running.take() {
+            running.cancel.cancel();
+            self.flash(t!("editor-http-cancelled"));
+            self.refresh_http_commands();
+        }
     }
 
     /// 接收后台送回的响应：在「响应」标签页中显示，失败时提示原因。
@@ -211,15 +353,14 @@ impl App {
         let ok = match &result {
             Ok(response) => response.status < 400,
             Err(SendError::Cancelled) => {
+                self.refresh_http_commands();
                 self.request_redraw();
                 return;
             }
             Err(_) => false,
         };
-        let (doc, line) = (running.doc, running.line);
         self.http.finished = (self.clock(RESULT_FADE)).map(|clock| Finished {
-            doc,
-            line,
+            origin: running.origin,
             ok,
             clock,
         });
@@ -231,7 +372,14 @@ impl App {
                 self.notify(NoticeKind::Error, t!("editor-http-failed", error = error));
             }
         }
+        self.refresh_http_commands();
         self.request_redraw();
+    }
+
+    fn refresh_http_commands(&mut self) {
+        if self.overlays.picker.open && self.picker_lists_commands() {
+            self.picker_refresh();
+        }
     }
 
     /// 在标题为 `title` 的只读标签页中显示响应 `response`，并在状态栏提示状态和用时。
@@ -250,7 +398,7 @@ impl App {
 /// 文档是否为 `.http` 请求文件：按 HTTP 着色、不是输出标签页。
 ///
 /// 显示响应的标签页同样按 HTTP 着色，其中没有可发送的请求。
-fn is_request_file(doc: &Document) -> bool {
+pub(super) fn is_request_file(doc: &Document) -> bool {
     doc.title.is_none() && doc.highlighter.language().id == "http"
 }
 

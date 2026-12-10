@@ -815,11 +815,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         if app.pointer.hover == Hover::TerminalHeader(HeaderHit::Split) {
             frame.rect_clipped(split, RADIUS_ROW, p.hover, header);
         }
-        if app.terminal_group_right() {
-            icons::single_column(frame, center(split), p.text_muted, header);
-        } else {
-            icons::split(frame, center(split), p.text_muted, header);
-        }
+        draw_terminal_split(app, frame, center(split), header);
         hits.push((split, HeaderHit::Split));
     }
     if !actions {
@@ -888,6 +884,16 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
         draw_run_buttons(app, frame, run, header, &mut hits);
     }
     app.hits.terminal = hits;
+}
+
+/// 工具栏和竖向标签列表共用当前终端面板的窗格方向。
+fn draw_terminal_split(app: &App, frame: &mut Frame<'_>, center: (f32, f32), clip: Rect) {
+    let draw = if app.terminal_group_right() {
+        icons::split_rows
+    } else {
+        icons::split
+    };
+    draw(frame, center, app.palette.text_muted, clip);
 }
 
 /// 配置名按钮最宽多少（逻辑像素），约容纳 8 个汉字；更长的名字截短。

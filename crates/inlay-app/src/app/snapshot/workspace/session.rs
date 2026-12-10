@@ -405,7 +405,7 @@ fn switching_folders_keeps_each_folders_tabs() {
 
     // 图标与文件树中的目录图标相同，颜色也相同：轻双色线条风格，底边是实色的线，主体内部带低透明度
     // 微填充，右上角（标签右边）透明。
-    let folder = app.menu_icon(MenuCommand::OpenRecent(b_index)).unwrap();
+    let (_, folder) = app.menu_icon(MenuCommand::OpenRecent(b_index)).unwrap();
     let (w, h) = (folder.width as usize, folder.height as usize);
     assert_eq!((w, h), (30, 24));
     let channel = |v: f32| (v * 255.0).round() as u32;

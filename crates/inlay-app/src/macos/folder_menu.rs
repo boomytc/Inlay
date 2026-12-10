@@ -137,6 +137,7 @@ unsafe fn fill(menu: &AnyObject, dir: &Path) {
                         icon_image(&MenuIcon {
                             image,
                             size: (16.0, 16.0),
+                            template: false,
                         })
                     });
                     if let Some(icon) = icon {

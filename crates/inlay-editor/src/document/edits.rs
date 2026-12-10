@@ -6,12 +6,21 @@
 
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Weak};
 
+use inlay_core::Lines;
 use inlay_core::edit::Change;
 
 use super::Document;
 
 impl Document {
+    /// 跟踪一个字符。其前方有插入时跟随原字符，原字符被替换或文本被整体换入时失效。
+    pub fn track_character(&mut self, at: usize) -> TextAnchor {
+        debug_assert!(at < self.text.end_pos());
+        self.anchors.track(at)
+    }
+
     /// 返回从版本 `revision` 至今的改动合并成的一处字节改动，范围覆盖其间的每次改动。
     ///
     /// 版本未变、早于最近 64 次改动、其间某次改动有多处（多个光标），或发生了编辑以外的变化
@@ -44,6 +53,64 @@ impl Document {
     /// 无法确定与版本未变时的返回值同 [`Document::unchanged_lines_since`]。
     pub fn unchanged_chars_since(&self, revision: u64) -> usize {
         self.edits.unchanged_since(revision, self.revision).1
+    }
+}
+
+/// 随文档编辑移动的临时字符位置。最后一个句柄释放后，文档不再跟踪该位置。
+#[derive(Debug)]
+pub struct TextAnchor(Arc<AtomicUsize>);
+
+impl TextAnchor {
+    /// 当前字符的偏移；文档或原字符消失后返回 `None`。
+    pub fn position(&self) -> Option<usize> {
+        let at = self.0.load(Ordering::Relaxed);
+        (at != usize::MAX).then_some(at)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct TextAnchors(Vec<Weak<AtomicUsize>>);
+
+impl Drop for TextAnchors {
+    fn drop(&mut self) {
+        self.invalidate();
+    }
+}
+
+impl TextAnchors {
+    fn track(&mut self, at: usize) -> TextAnchor {
+        self.0.retain(|anchor| anchor.strong_count() > 0);
+        let anchor = Arc::new(AtomicUsize::new(at));
+        self.0.push(Arc::downgrade(&anchor));
+        TextAnchor(anchor)
+    }
+
+    pub(crate) fn edit(&mut self, start: usize, removed: usize, inserted: &str) {
+        if self.0.is_empty() {
+            return;
+        }
+        let inserted = inserted.chars().count();
+        self.0.retain(|weak| {
+            let Some(anchor) = weak.upgrade() else {
+                return false;
+            };
+            let at = anchor.load(Ordering::Relaxed);
+            if at < start {
+                return true;
+            }
+            if at < start + removed {
+                anchor.store(usize::MAX, Ordering::Relaxed);
+                return false;
+            }
+            anchor.store(at - removed + inserted, Ordering::Relaxed);
+            true
+        });
+    }
+
+    pub(crate) fn invalidate(&mut self) {
+        for anchor in self.0.drain(..).filter_map(|weak| weak.upgrade()) {
+            anchor.store(usize::MAX, Ordering::Relaxed);
+        }
     }
 }
 

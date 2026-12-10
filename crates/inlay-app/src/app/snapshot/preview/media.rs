@@ -11,7 +11,7 @@ use super::*;
 use crate::app::Hover;
 use crate::app::PlaceholderAction;
 use crate::app::input::keyboard::EditorKey;
-use crate::app::preview::media::{MediaControl, MediaControlHit, MediaPhase};
+use crate::app::preview::media::{MediaControl, MediaControlHit, MediaPhase, VolumeState};
 use crate::app::snapshot::remote::{loopback, remote_test};
 use crate::keymap::Action;
 
@@ -79,6 +79,42 @@ fn standalone_local_audio_plays_persists_volume_and_releases_on_tab_switch() {
             .iter()
             .any(|(_, h)| !h.embedded && h.control == MediaControl::TogglePlay)
     );
+    #[cfg(unix)]
+    {
+        let (rect, hit) = app
+            .hits
+            .media_controls
+            .iter()
+            .copied()
+            .find(|(_, h)| !h.embedded && h.control == MediaControl::Loop)
+            .unwrap();
+        check_media_loop_button(&mut app, rect, Hover::MediaControl(hit), "loop-standalone");
+    }
+
+    app.frame.renderer = Some(offscreen(&app, (520.0, SIZE.1), SCALE));
+    app.relayout();
+    paint(&mut app);
+    let loop_rect = app
+        .hits
+        .media_controls
+        .iter()
+        .find(|(_, h)| !h.embedded && h.control == MediaControl::Loop)
+        .unwrap()
+        .0;
+    app.focus = Focus::Tree;
+    click(
+        &mut app,
+        (
+            loop_rect.x + loop_rect.w * 0.5,
+            loop_rect.y + loop_rect.h * 0.5,
+        ),
+    );
+    assert_eq!(app.focus, Focus::Editor);
+    assert!(app.preview.media.session.looping);
+    assert!(app.media_key(&Key::Character("l".into())));
+    assert!(!app.preview.media.session.looping);
+    app.frame.renderer = Some(offscreen(&app, SIZE, SCALE));
+    app.relayout();
 
     // 快捷键播放/暂停与音量持久化，以及暂停态 Seek 不回跳。
     assert!(!app.preview.media.session.snapshot.playing);
@@ -99,6 +135,33 @@ fn standalone_local_audio_plays_persists_volume_and_releases_on_tab_switch() {
     assert!((app.media_volume() - 0.95).abs() < 0.01);
     assert!(app.media_key(&Key::Character("m".into())));
     assert!(app.media_muted());
+
+    app.set_media_volume(0.0);
+    for (state, muted) in [
+        (VolumeState::Zero, false),
+        (VolumeState::Muted, true),
+        (VolumeState::Zero, false),
+    ] {
+        paint(&mut app);
+        let (button, _) = app
+            .hits
+            .media_controls
+            .iter()
+            .find(|(_, hit)| hit.control == MediaControl::Mute(state) && !hit.embedded)
+            .expect("音量按钮应显示当前静音状态");
+        let at = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+        app.on_mouse_move(at.0, at.1);
+        #[cfg(unix)]
+        assert_eq!(
+            crate::view::tests::tooltip(&app).unwrap().1,
+            if muted { "取消静音" } else { "静音" },
+        );
+        assert_eq!(app.media_muted(), muted);
+        app.on_mouse_down(MouseButton::Left);
+        app.on_mouse_up(MouseButton::Left);
+        assert_eq!(app.media_volume(), 0.0);
+        assert_ne!(app.media_muted(), muted);
+    }
 
     // `.avi` 扩展名按音视频文件打开而非文本或普通二进制提示。
     app.open_path(&avi);
@@ -199,6 +262,61 @@ fn markdown_embedded_media_activates_and_releases_when_scrolled_out() {
     paint(&mut app);
     assert!(app.preview.media.embedded.is_some());
     assert!(app.preview.markdown.focused);
+    #[cfg(unix)]
+    {
+        let (rect, hit) = app
+            .hits
+            .media_controls
+            .iter()
+            .copied()
+            .find(|(_, h)| h.embedded && h.control == MediaControl::Loop)
+            .unwrap();
+        check_media_loop_button(&mut app, rect, Hover::MediaControl(hit), "loop-markdown");
+    }
+
+    app.frame.renderer = Some(offscreen(&app, (520.0, SIZE.1), SCALE));
+    app.relayout();
+    paint(&mut app);
+    let loop_rect = app
+        .hits
+        .media_controls
+        .iter()
+        .find(|(_, h)| h.embedded && h.control == MediaControl::Loop)
+        .unwrap()
+        .0;
+    let at = (
+        loop_rect.x + loop_rect.w * 0.5,
+        loop_rect.y + loop_rect.h * 0.5,
+    );
+    click(&mut app, at);
+    let looping = |app: &App| app.preview.media.embedded.as_ref().unwrap().session.looping;
+    assert!(looping(&app));
+    click(&mut app, at);
+    assert!(!looping(&app));
+    app.frame.renderer = Some(offscreen(&app, SIZE, SCALE));
+    app.relayout();
+
+    app.set_media_volume(0.0);
+    paint(&mut app);
+    let zero = MediaControlHit {
+        embedded: true,
+        control: MediaControl::Mute(VolumeState::Zero),
+    };
+    let (button, _) = app
+        .hits
+        .media_controls
+        .iter()
+        .find(|(_, hit)| *hit == zero)
+        .unwrap();
+    let at = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+    click(&mut app, at);
+    paint(&mut app);
+    assert!(
+        app.hits.media_controls.iter().any(|(_, hit)| hit.embedded
+            && matches!(hit.control, MediaControl::Mute(VolumeState::Muted)))
+    );
+    click(&mut app, at);
+    assert!(!app.preview.media.embedded.as_ref().unwrap().muted);
 
     // 可编辑实时预览下不抢占输入键，只读预览下按空格优先控制内嵌媒体而不翻页滚动。
     assert!(!app.media_key(&Key::Named(NamedKey::Space)));

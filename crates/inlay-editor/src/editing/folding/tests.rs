@@ -512,6 +512,7 @@ fn prop_tracked_edits_keep_parked_and_marks_in_sync() {
             text: &mut d.text,
             folds: &mut d.folds,
             bookmarks: &mut d.bookmarks,
+            anchors: &mut d.anchors,
             whole: &mut d.whole,
             marks: &mut d.marks,
             parked: &mut d.parked,

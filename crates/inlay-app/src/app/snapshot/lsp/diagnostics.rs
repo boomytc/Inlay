@@ -44,6 +44,74 @@ pub(super) fn hover_card(app: &mut App) {
     paint(app);
 }
 
+#[test]
+fn diagnostic_card_labels_every_severity_and_keeps_the_gutter_hit() {
+    use inlay_lsp::{Diagnostic, Position, PositionEncoding, Range, Severity, SyncKind};
+
+    let dir = sample_folder("lsp-card-severity");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let doc = app.editor.active_mut().unwrap();
+    doc.attach_lsp(1, PositionEncoding::Utf16, SyncKind::None)
+        .unwrap();
+    let diagnostics = [
+        Severity::Error,
+        Severity::Warning,
+        Severity::Information,
+        Severity::Hint,
+    ]
+    .into_iter()
+    .map(|severity| Diagnostic {
+        range: Range {
+            start: Position {
+                line: 0,
+                character: 0,
+            },
+            end: Position {
+                line: 0,
+                character: 1,
+            },
+        },
+        severity: Some(severity),
+        message: "示例内容".to_owned(),
+        source: None,
+        code: None,
+        tags: Default::default(),
+    })
+    .collect();
+    assert!(doc.set_lsp_diagnostics(1, doc.revision, diagnostics));
+    paint(&mut app);
+    let rect = app
+        .hits
+        .lsp_diagnostics
+        .iter()
+        .find(|hit| hit.gutter)
+        .unwrap()
+        .rect;
+    app.pointer.cursor_inside = true;
+    app.on_mouse_move(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    app.overlays.tooltip.warm_active = true;
+    shoot_if_asked(&mut app, "diagnostic-card-severities");
+    assert!(app.hits.lsp_diagnostic_card.is_some());
+    let layout = app.lsp_entry_layout(0).borrow();
+    let text: Vec<_> = layout
+        .map
+        .paras
+        .iter()
+        .filter_map(Option::as_deref)
+        .collect();
+    assert_eq!(
+        text,
+        [
+            "错误：示例内容",
+            "警告：示例内容",
+            "信息：示例内容",
+            "提示：示例内容"
+        ]
+    );
+    drop(layout);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 指针所指的诊断与名字的说明合并为一张卡片：诊断在上，「快速修复」在末尾；点「快速修复」
 /// 时光标移到诊断处，按类别分组的代码操作菜单直接打开。
 #[test]
@@ -60,7 +128,7 @@ fn diagnostic_card_merges_hover_and_opens_quick_fixes() {
     let fix = hit.fix.unwrap();
     assert!(!app.lsp_tip_layout().borrow().rows.is_empty());
 
-    // 级别圆点在第一行，说明的代码在其下，「快速修复」在最后。
+    // 级别标记在第一行，说明的代码在其下，「快速修复」在最后。
     let p = &*app.palette;
     let top = Rect::new(hit.card.x, hit.card.y, hit.card.w, 28.0);
     assert!(count(&app, top, p.error) > 0);

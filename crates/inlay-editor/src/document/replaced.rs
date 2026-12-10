@@ -54,6 +54,7 @@ impl Document {
             text: &mut self.text,
             folds: &mut self.folds,
             bookmarks: &mut self.bookmarks,
+            anchors: &mut self.anchors,
             whole: &mut self.whole,
             marks: &mut self.marks,
             parked: &mut self.parked,
@@ -99,6 +100,7 @@ impl Document {
             return;
         };
         std::mem::swap(&mut self.text, saved);
+        self.anchors.invalidate();
         self.reset_lsp_text();
         self.whole.forget();
         self.clear_folds();

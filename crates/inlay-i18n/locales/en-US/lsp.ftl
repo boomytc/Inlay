@@ -39,6 +39,11 @@ lsp-log-name = “{ $server }” Log
 lsp-problems = Show Problems
 lsp-no-problems = No problems reported by language servers
 lsp-problem-line = Line { $line }
+lsp-severity-error = Error
+lsp-severity-warning = Warning
+lsp-severity-information = Information
+lsp-severity-hint = Hint
+lsp-diagnostic-message = { $severity }: { $message }
 lsp-problems-hidden = { $count ->
     [one] { $count } more problem not listed
    *[other] { $count } more problems not listed

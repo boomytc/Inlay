@@ -205,7 +205,7 @@ fn measure(app: &App, frame: &mut Frame<'_>, rows: &[PopupRow], lead: f32) -> (f
         };
         w = w.max(lead + text + RIGHT_PAD);
     }
-    (w.clamp(WIDTH.0, WIDTH.1), h)
+    (w.ceil().clamp(WIDTH.0, WIDTH.1), h)
 }
 
 /// 图标那一列的宽度：有一行带图标时为 [`ICON_COLUMN`]，否则为 0，文字紧接打勾的一列。
@@ -363,7 +363,7 @@ fn draw_level(
             let (ink, dim) = if hovered {
                 band_ink(p)
             } else if enabled {
-                (p.text, p.text_dim)
+                (p.text, p.text_muted)
             } else {
                 (p.text_dim, p.text_dim)
             };
@@ -376,11 +376,11 @@ fn draw_level(
                 let (w, h) = icon.size();
                 let cy = icon_center_y(app, title_row, app.fonts.ui);
                 let at = (rect.x + check + (ICON_COLUMN - 6.0 - w) / 2.0, cy - h / 2.0);
-                app.draw_menu_icon(frame, icon, at, clip);
+                app.draw_menu_icon(frame, icon, at, clip, hovered.then_some(ink));
             }
             let text_x = rect.x + check + icons;
             let right = rect.right() - RIGHT_PAD;
-            let mut room = right - text_x;
+            let mut room = rect.w - check - icons - RIGHT_PAD;
             if !key.is_empty() {
                 let w = frame.measure(Font::ui(app.fonts.ui_small), key);
                 ui_text_small(frame, app, right - w, title_row, key, dim, clip);

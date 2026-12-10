@@ -212,7 +212,7 @@ fn draw_group_head(app: &mut App, frame: &mut Frame<'_>, i: usize, row: Rect, cl
     }
     let cy = row.y + row.h / 2.0;
     let color = if active { p.text } else { p.text_muted };
-    icons::split(frame, (row.x + 14.0, cy), p.text_muted, row.intersect(clip));
+    draw_terminal_split(app, frame, (row.x + 14.0, cy), hit);
     let text = Rect::new(
         row.x + 26.0,
         row.y,

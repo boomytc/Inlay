@@ -253,12 +253,30 @@ fn compiled_pdfs_replace_the_reading_view() {
     // 出错时仍显示这次写出的 PDF；右上角写错误数，行号栏标出第 4 行，点击跳过去。
     assert_eq!(app.latex_status(), Some(("1 个错误".to_owned(), true)));
     assert_eq!(app.latex_problem_lines(id), [3]);
-    // 悬停在行号栏的红点上：说明这一行的错误。
-    let (l, lh) = (app.layout, app.fonts.line_height);
-    let dot = (
-        l.gutter.x + app.blame_width() + crate::theme::GUTTER_PADDING / 2.0 + 1.0,
-        l.text.y + 3.5 * lh - app.editor.active().unwrap().scroll_line as f32 * lh,
-    );
+    // 同一行的书签与错误红点同时显示，只有错误区域响应诊断操作。
+    app.jump_to(3, 0, 0);
+    assert!(app.run_action(crate::keymap::Action::ToggleBookmark));
+    paint(&mut app);
+    let rect = app
+        .hits
+        .latex_problems
+        .iter()
+        .find(|mark| mark.line == 3)
+        .unwrap()
+        .rect;
+    let dot = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    let marks = crate::app::editor::GutterMarks::new(app.editor.active());
+    let bookmark_x = app.layout.gutter.x
+        + app.blame_width()
+        + marks.bookmark_x
+        + crate::app::editor::GutterMarks::MARK_WIDTH / 2.0;
+    assert!(near(pixel(&app, dot), app.palette.error));
+    assert!(near(
+        pixel(&app, (bookmark_x, dot.1 - 2.0)),
+        app.palette.accent
+    ));
+    assert_eq!(app.latex_problem_at(bookmark_x, dot.1), None);
+    shoot_if_asked(&mut app, "latex-bookmark-and-error");
     app.on_mouse_move(dot.0, dot.1);
     assert_eq!(app.pointer.hover, Hover::LatexProblem(3));
     let (_, tip) = app.latex_problem_tip(3).unwrap();
@@ -307,6 +325,31 @@ fn compiled_pdfs_replace_the_reading_view() {
     assert_eq!(app.latex_status().map(|s| s.1), Some(false));
     wait_for_latex(&mut app);
     assert!(app.latex_pdf().is_some());
+
+    app.set_preview_mode(PreviewMode::Source);
+    app.scroll_text_to(0.0);
+    assert!(app.run_action(crate::keymap::Action::SplitRight));
+    paint(&mut app);
+    let mut marks: Vec<_> = app
+        .hits
+        .latex_problems
+        .iter()
+        .filter_map(|mark| (mark.doc == id && mark.line == 3).then_some(mark.rect))
+        .collect();
+    assert_eq!(marks.len(), 2);
+    marks.sort_by(|a, b| a.x.total_cmp(&b.x));
+    for rect in marks {
+        app.on_mouse_move(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        assert_eq!(app.pointer.hover, Hover::LatexProblem(3));
+        let (anchor, tip) = app.in_hovered_pane(|app| app.latex_problem_tip(3)).unwrap();
+        assert_eq!(anchor, rect);
+        assert!(tip.contains("Undefined control sequence"));
+    }
+    app.overlays.tooltip.warm_active = true;
+    shoot_icon_state_if_asked(&mut app, "latex-split-diagnostic");
+    let (x, y) = app.mouse_position();
+    app.run(Command::Insert("\n".to_owned()));
+    assert_eq!(app.latex_problem_at(x, y), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

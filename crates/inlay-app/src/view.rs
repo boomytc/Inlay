@@ -927,6 +927,27 @@ fn draw_button(
     }
 }
 
+/// 独立、Markdown 内嵌和差异播放器共用的循环开关。
+pub(crate) fn draw_loop_button(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    clip: Rect,
+    looping: bool,
+    hovered: bool,
+) {
+    let clip = clip.intersect(rect);
+    draw_button(frame, p, rect, clip, hovered, looping);
+    let color = if looping {
+        p.accent
+    } else if hovered {
+        p.text
+    } else {
+        p.text_muted
+    };
+    crate::icons::repeat(frame, center(rect), 12.0, color, clip);
+}
+
 /// 绘制选项开关（`Aa`、`ab`、`.*`）的底色：打开时用淡强调色，悬停时再叠加一层浅色。
 fn draw_toggle(
     frame: &mut Frame<'_>,

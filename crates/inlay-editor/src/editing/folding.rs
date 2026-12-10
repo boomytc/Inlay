@@ -732,6 +732,8 @@ pub(crate) struct Tracked<'a> {
     pub folds: &'a mut Folds,
     /// 需要随修改移动的书签。
     pub bookmarks: &'a mut Bookmarks,
+    /// 临时字符位置，例如正在发送的 HTTP 请求行。
+    pub anchors: &'a mut crate::document::TextAnchors,
     /// 需要随修改移动的显示整行的行。
     pub whole: &'a mut WholeLines,
     /// 需要随修改移动的模态编辑层的标记与修改列表。
@@ -770,6 +772,7 @@ impl Drop for Tracked<'_> {
 impl EditBuffer for Tracked<'_> {
     /// 替换文本并更新跟踪的位置。接入语言服务器时，先按修改前的文本记录同步范围。
     fn replace(&mut self, start: usize, removed: usize, inserted: &str) {
+        self.anchors.edit(start, removed, inserted);
         if let Some(lsp) = self.lsp {
             lsp.edit(self.text.rope(), start, removed, inserted);
         }

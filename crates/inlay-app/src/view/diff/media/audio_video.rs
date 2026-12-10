@@ -14,12 +14,12 @@ use super::{
     draw_status_with_action, split_panes,
 };
 use crate::app::diff::media::av_side_meta;
-use crate::app::preview::media::{MediaControl, format_duration, format_speed};
+use crate::app::preview::media::{MediaControl, VolumeState, format_duration, format_speed};
 use crate::app::{App, DiffTarget, Hover};
 use crate::icons;
 use crate::theme::RADIUS_POPUP;
-use crate::view::preview::media::fit_rect;
-use crate::view::{center, draw_button, ellipsize, ui_text, ui_text_small};
+use crate::view::preview::media::{draw_volume_button, fit_rect};
+use crate::view::{center, draw_button, draw_loop_button, ellipsize, ui_text, ui_text_small};
 
 /// 独立音视频差异底部控制栏的高度（逻辑像素）。
 const AV_BAR_H: f32 = 44.0;
@@ -672,20 +672,12 @@ fn draw_diff_control_bar(
     }
     left = play_rect.right() + gap;
 
-    // 右端（从右往左）：循环（宽栏）、倍速（非紧凑）、音量条（宽栏）、静音
-    if !st.compact && bar.w >= 320.0 {
+    // 右端先保留循环状态，窄栏优先省去倍速和音量条。
+    if right - btn_sz >= left {
         let loop_rect = Rect::new(right - btn_sz, btn_y, btn_sz, btn_sz);
         let target = DiffTarget::MediaControl(side, MediaControl::Loop);
         let hover = st.interactive && app.pointer.hover == Hover::Diff(target);
-        draw_button(frame, p, loop_rect, bar_clip, hover, st.looping);
-        let ink = if st.looping {
-            p.accent
-        } else if hover {
-            p.text
-        } else {
-            p.text_muted
-        };
-        icons::repeat(frame, center(loop_rect), 12.0, ink, bar_clip);
+        draw_loop_button(frame, p, loop_rect, bar_clip, st.looping, hover);
         if st.interactive {
             hits.push((loop_rect.intersect(bar_clip), target));
         }
@@ -759,28 +751,10 @@ fn draw_diff_control_bar(
     // 静音按钮（窄栏宽度不足以容下播放+静音时跳过，避免两按钮重叠）
     if right - btn_sz >= left {
         let mute_rect = Rect::new(right - btn_sz, btn_y, btn_sz, btn_sz);
-        let mute_target = DiffTarget::MediaControl(side, MediaControl::Mute);
+        let volume = VolumeState::new(st.volume, st.muted);
+        let mute_target = DiffTarget::MediaControl(side, MediaControl::Mute(volume));
         let mute_hover = st.interactive && app.pointer.hover == Hover::Diff(mute_target);
-        draw_button(frame, p, mute_rect, bar_clip, mute_hover, st.muted);
-        let mute_ink = if st.muted {
-            p.text_dim
-        } else if mute_hover {
-            p.text
-        } else {
-            p.text_muted
-        };
-        if st.muted || st.volume <= 0.01 {
-            icons::volume_off(frame, center(mute_rect), 12.0, mute_ink, bar_clip);
-        } else {
-            icons::volume(
-                frame,
-                center(mute_rect),
-                12.0,
-                st.volume > 0.5,
-                mute_ink,
-                bar_clip,
-            );
-        }
+        draw_volume_button(frame, p, mute_rect, bar_clip, 12.0, volume, mute_hover);
         if st.interactive {
             hits.push((mute_rect.intersect(bar_clip), mute_target));
         }

@@ -13,8 +13,8 @@ use winit::keyboard::{Key, NamedKey};
 use super::fetch::{DiffFfmpegEvent, DiffFfmpegInstall};
 use crate::app::preview::media::ffmpeg;
 use crate::app::preview::media::session::{MediaCommand, MediaSession, MediaStart};
-use crate::app::preview::media::{MediaControl, SPEEDS};
-use crate::app::{App, UserEvent};
+use crate::app::preview::media::{MediaControl, SPEEDS, VolumeState};
+use crate::app::{App, DiffTarget, Focus, Hover, UserEvent};
 
 /// 方向键快进/快退步长（秒）。
 const SEEK_STEP_SECS: f64 = 5.0;
@@ -52,6 +52,8 @@ pub(crate) struct StandaloneDiffPlayers {
     pub(crate) active_side: usize,
     /// 开启同步播放前各侧的静音状态，用于关闭同步时还原。
     pre_sync_muted: Option<[bool; 2]>,
+    /// 同步期间的循环状态。延迟加载或重试的播放器也继承它。
+    synced_looping: bool,
 }
 
 impl StandaloneDiffPlayers {
@@ -66,12 +68,20 @@ impl StandaloneDiffPlayers {
         self.sides = [None, None];
         self.active_side = RIGHT;
         self.pre_sync_muted = None;
+        self.synced_looping = false;
     }
 
     pub(crate) fn pause_all(&mut self) {
         for side in self.sides.iter_mut().flatten() {
             side.session.send(MediaCommand::Pause);
             side.session.snapshot.playing = false;
+        }
+    }
+
+    fn set_synced_looping(&mut self, looping: bool) {
+        self.synced_looping = looping;
+        for side in self.sides.iter_mut().flatten() {
+            side.session.set_looping(looping);
         }
     }
 }
@@ -91,6 +101,12 @@ pub(crate) struct CombinedMediaPlayer {
     pub(crate) offer_ffmpeg: bool,
     pub(crate) muted: bool,
     pub(crate) visible: bool,
+}
+
+impl CombinedMediaPlayer {
+    fn is_ready(&self) -> bool {
+        !self.loading && !self.transcoding && self.failed.is_none()
+    }
 }
 
 impl App {
@@ -155,6 +171,7 @@ impl App {
         let global_muted = self.media_muted();
         let shell = self.format.formatter.shell().clone();
         let proxy = self.link.proxy.clone();
+        let looping = sync && self.diff.media.players.synced_looping;
 
         for side in [LEFT, RIGHT] {
             match &sides[side] {
@@ -168,7 +185,7 @@ impl App {
                         } else {
                             global_muted
                         };
-                        let mut session = MediaSession::with_looping(false);
+                        let mut session = MediaSession::default();
                         session.start(MediaStart {
                             path: path.clone(),
                             temp: None,
@@ -177,7 +194,7 @@ impl App {
                             shell: shell.clone(),
                             volume,
                             muted,
-                            looping: false,
+                            looping,
                             autoplay: false,
                             proxy: proxy.clone(),
                         });
@@ -407,6 +424,7 @@ impl App {
             let anchor_looping = self.diff.media.players.sides[active]
                 .as_ref()
                 .is_some_and(|p| p.session.looping);
+            self.diff.media.players.set_synced_looping(anchor_looping);
             let global_muted = self.media_muted();
             for side in [LEFT, RIGHT] {
                 if let Some(p) = &mut self.diff.media.players.sides[side] {
@@ -415,8 +433,6 @@ impl App {
                     p.session.send(MediaCommand::SetMuted(muted));
                     p.session.rate = anchor_rate;
                     p.session.send(MediaCommand::SetRate(anchor_rate));
-                    p.session.looping = anchor_looping;
-                    p.session.send(MediaCommand::SetLooping(anchor_looping));
                     let dur = p.session.info.map_or(0.0, |i| i.duration_secs);
                     let target = if dur > 0.0 {
                         anchor_pos.clamp(0.0, dur)
@@ -464,6 +480,7 @@ impl App {
 
     /// 独立音视频差异或合并差异内嵌音视频的控件点击处理。
     pub(crate) fn press_diff_media_control(&mut self, side: usize, control: MediaControl) {
+        self.focus = Focus::Editor;
         if let Some(section_id) = self.combined_inside_id() {
             self.press_combined_media_control(section_id, side, control);
             return;
@@ -574,7 +591,7 @@ impl App {
                     }
                 }
             }
-            MediaControl::Mute => {
+            MediaControl::Mute(_) => {
                 if let Some(p) = &mut self.diff.media.players.sides[side] {
                     p.muted = !p.muted;
                     p.session.send(MediaCommand::SetMuted(p.muted));
@@ -600,15 +617,11 @@ impl App {
                 }
             }
             MediaControl::Loop => {
-                let next = self.diff.media.players.sides[side]
-                    .as_ref()
-                    .is_some_and(|p| !p.session.looping);
-                let targets: &[usize] = if sync { &[LEFT, RIGHT] } else { &[side] };
-                for &s in targets {
-                    if let Some(p) = &mut self.diff.media.players.sides[s] {
-                        p.session.looping = next;
-                        p.session.send(MediaCommand::SetLooping(next));
-                    }
+                let players = &mut self.diff.media.players;
+                if sync {
+                    players.set_synced_looping(!players.synced_looping);
+                } else if let Some(player) = &mut players.sides[side] {
+                    player.session.set_looping(!player.session.looping);
                 }
             }
             MediaControl::SeekTrack
@@ -709,7 +722,7 @@ impl App {
                 && cp.side == side
             {
                 cp.session.send(MediaCommand::SetVolume(vol));
-                if vol > 0.0 && cp.muted {
+                if cp.muted {
                     cp.muted = false;
                     cp.session.send(MediaCommand::SetMuted(false));
                 }
@@ -720,7 +733,7 @@ impl App {
         if let Some(p) = &mut self.diff.media.players.sides[side] {
             p.volume = vol;
             p.session.send(MediaCommand::SetVolume(vol));
-            if vol > 0.0 && p.muted {
+            if p.muted {
                 p.muted = false;
                 p.session.send(MediaCommand::SetMuted(false));
             }
@@ -815,7 +828,7 @@ impl App {
                     .media
                     .combined_player
                     .as_ref()
-                    .is_some_and(|cp| !cp.loading && !cp.transcoding && cp.failed.is_none());
+                    .is_some_and(CombinedMediaPlayer::is_ready);
                 if !ready {
                     return;
                 }
@@ -840,7 +853,7 @@ impl App {
                     }
                 }
             }
-            MediaControl::Mute => {
+            MediaControl::Mute(_) => {
                 if let Some(cp) = &mut self.diff.media.combined_player {
                     cp.muted = !cp.muted;
                     cp.session.send(MediaCommand::SetMuted(cp.muted));
@@ -859,9 +872,7 @@ impl App {
             }
             MediaControl::Loop => {
                 if let Some(cp) = &mut self.diff.media.combined_player {
-                    cp.session.looping = !cp.session.looping;
-                    cp.session
-                        .send(MediaCommand::SetLooping(cp.session.looping));
+                    cp.session.set_looping(!cp.session.looping);
                 }
             }
             _ => {}
@@ -911,27 +922,38 @@ impl App {
         }
     }
 
-    /// 处理独立音视频差异标签的键盘快捷键（空格播放/暂停、左右方向键 ±5s、上下调节音量、`M` 静音）。
+    /// 合并差异的 `L` 作用于选中的可见播放器。独立差异优先让 `L` 操作悬停的循环按钮，
+    /// 其余情况使用最近交互的一侧。
     pub(crate) fn diff_media_key(&mut self, key: &Key) -> bool {
-        if self.combined_active() {
-            return false;
-        }
-        let is_av = self
-            .editor
-            .active()
-            .and_then(|d| d.diff.as_deref())
-            .and_then(|v| v.media.as_ref())
-            .is_some_and(MediaDiff::is_audio_video);
-        if !is_av {
-            return false;
-        }
         if self.pointer.modifiers.control_key()
             || self.pointer.modifiers.alt_key()
             || self.pointer.modifiers.super_key()
         {
             return false;
         }
+        let loop_key = matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("l"));
+        if self.combined_active() {
+            return loop_key && self.toggle_current_combined_media_loop();
+        }
+        let is_av = self.editor.active().is_some_and(|doc| {
+            doc.diff.as_deref().is_some_and(|view| {
+                self.diff.media.players.matches(doc.id, view)
+                    && view.media.as_ref().is_some_and(MediaDiff::is_audio_video)
+            })
+        });
+        if !is_av {
+            return false;
+        }
         let mut side = self.diff.media.players.active_side;
+        if loop_key
+            && let Hover::Diff(target @ DiffTarget::MediaControl(hovered, MediaControl::Loop)) =
+                self.pointer.hover
+            && self.hits.diff.iter().any(|(rect, hit)| {
+                *hit == target && rect.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+            })
+        {
+            side = hovered;
+        }
         if !self.diff.media.players.sides[side]
             .as_ref()
             .is_some_and(DiffSidePlayer::is_ready)
@@ -973,10 +995,32 @@ impl App {
                 self.set_diff_media_volume(side, vol - VOLUME_STEP);
             }
             Key::Character(c) if c.eq_ignore_ascii_case("m") => {
-                self.press_diff_media_control(side, MediaControl::Mute);
+                if let Some(player) = &self.diff.media.players.sides[side] {
+                    let volume = VolumeState::new(player.volume, player.muted);
+                    self.press_diff_media_control(side, MediaControl::Mute(volume));
+                }
             }
+            _ if loop_key => self.press_diff_media_control(side, MediaControl::Loop),
             _ => return false,
         }
+        true
+    }
+
+    fn toggle_current_combined_media_loop(&mut self) -> bool {
+        let Some(player) = self.diff.media.combined_player.as_ref() else {
+            return false;
+        };
+        let on_current_section = self.combined_tab().is_some_and(|tab| {
+            tab.doc == player.doc
+                && tab
+                    .current
+                    .and_then(|i| tab.sections.get(i))
+                    .is_some_and(|section| section.id == player.section_id && !section.folded)
+        });
+        if !on_current_section || !player.visible || !player.is_ready() {
+            return false;
+        }
+        self.press_combined_media_control(player.section_id, player.side, MediaControl::Loop);
         true
     }
 

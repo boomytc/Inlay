@@ -974,6 +974,7 @@ impl Document {
             let kind = PreviewKind::of(self.highlighter.language());
             self.readonly |= kind != Some(PreviewKind::Markdown);
         }
+        self.anchors.invalidate();
         self.text = loaded.text;
         self.reset_lsp_text();
         self.whole.forget();

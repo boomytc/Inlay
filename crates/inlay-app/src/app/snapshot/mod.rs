@@ -440,16 +440,20 @@ fn tree_row_center(app: &App, index: usize) -> (f32, f32) {
 /// 目录取环境变量 `INLAY_SNAPSHOT_DIR`；未设置时使用系统临时目录下的 `inlay-snapshots`。
 fn shoot(app: &mut App, name: &str) {
     paint(app);
-    let renderer = app.frame.renderer.take().unwrap();
+    save_snapshot(
+        app.frame.renderer.as_ref().unwrap().snapshot().unwrap(),
+        name,
+    );
+}
 
+fn save_snapshot(image: &Snapshot, name: &str) {
     let dir = std::env::var_os("INLAY_SNAPSHOT_DIR").map_or_else(
         || std::env::temp_dir().join("inlay-snapshots"),
         PathBuf::from,
     );
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{name}.png"));
-    write_png(&path, renderer.snapshot().unwrap()).unwrap();
-    app.frame.renderer = Some(renderer);
+    write_png(&path, image).unwrap();
     eprintln!("{}", path.display());
 }
 
@@ -463,6 +467,57 @@ fn shoot_if_asked(app: &mut App, name: &str) {
     } else {
         paint(app);
     }
+}
+
+/// 在相同逻辑尺寸下，以默认深浅主题和两种像素密度截图，再恢复测试原来的渲染环境。
+fn shoot_icon_state_if_asked(app: &mut App, name: &str) {
+    if std::env::var_os("INLAY_SNAPSHOT_DIR").is_none() {
+        paint(app);
+        return;
+    }
+    let original = app.frame.renderer.take().unwrap();
+    let size = original.logical_size();
+    let palette = Arc::clone(&app.palette);
+    for (theme, dark) in [("light", false), ("dark", true)] {
+        app.palette = Arc::clone(&app.themes.list(dark)[0].palette);
+        for scale in [1.0, 2.0] {
+            app.frame.renderer = Some(offscreen(app, size, scale));
+            shoot(app, &format!("{name}-{theme}-{scale}x"));
+        }
+    }
+    app.palette = palette;
+    app.frame.renderer = Some(original);
+    paint(app);
+}
+
+#[cfg(unix)]
+fn check_media_loop_button(app: &mut App, button: Rect, target: Hover, screenshot: &str) {
+    let assert_tip = |app: &App, expected: &str| {
+        let tip = app.overlays.tooltip.last.borrow();
+        assert_eq!(
+            tip.as_ref().map(|(_, label, _)| label.as_str()),
+            Some(expected)
+        );
+    };
+    let at = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+    let background = (button.x + 4.0, at.1);
+    app.on_mouse_move(at.0, at.1);
+    app.overlays.tooltip.warm_active = true;
+    paint(app);
+    assert_eq!(app.pointer.hover, target);
+    assert_tip(app, "开启循环");
+    let off = pixel(app, background);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    shoot_if_asked(app, screenshot);
+    assert_eq!(app.pointer.hover, target);
+    assert_tip(app, "关闭循环");
+    assert_ne!(pixel(app, background), off, "开启后应显示选中底色");
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    paint(app);
+    assert_tip(app, "开启循环");
+    assert_eq!(pixel(app, background), off);
 }
 
 /// 创建全局搜索测试用的目录：在 [`sample_folder`] 的基础上，`src/main.rs`、`src/config.rs`、

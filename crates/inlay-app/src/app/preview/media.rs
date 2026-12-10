@@ -23,7 +23,7 @@ use inlay_preview::media::{MediaInfo, MediaKind, PlaybackSnapshot};
 use tempfile::TempPath;
 use winit::keyboard::{Key, NamedKey};
 
-use crate::app::{App, UserEvent};
+use crate::app::{App, Focus, UserEvent};
 
 /// 可选的播放倍速档位。
 pub(crate) const SPEEDS: [f32; 6] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
@@ -46,7 +46,7 @@ pub(crate) enum MediaControl {
     /// 进度条轨道。
     SeekTrack,
     /// 静音 / 取消静音。
-    Mute,
+    Mute(VolumeState),
     /// 音量条轨道。
     VolumeTrack,
     /// 切换播放倍速。
@@ -57,6 +57,56 @@ pub(crate) enum MediaControl {
     Download,
     /// 取消远端文件下载。
     CancelDownload,
+}
+
+impl MediaControl {
+    /// 播放按钮和循环按钮的提示随会话更新，鼠标停在原处也能看到下一步操作。
+    pub(crate) fn tooltip(self, session: Option<&MediaSession>) -> Option<&'static str> {
+        Some(match self {
+            Self::TogglePlay if session.is_some_and(|s| s.snapshot.playing) => {
+                t!("preview-media-pause")
+            }
+            Self::TogglePlay => t!("preview-media-play"),
+            Self::Mute(volume) => volume.mute_label(),
+            Self::Speed => t!("preview-media-speed"),
+            Self::Loop => {
+                if session?.looping {
+                    t!("preview-media-loop-off")
+                } else {
+                    t!("preview-media-loop-on")
+                }
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// 媒体音量按钮显示的状态。静音独立于音量滑块的位置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VolumeState {
+    Muted,
+    Zero,
+    Low,
+    High,
+}
+
+impl VolumeState {
+    pub(crate) fn new(volume: f32, muted: bool) -> Self {
+        match (muted, volume) {
+            (true, _) => Self::Muted,
+            (_, v) if v <= 0.0 => Self::Zero,
+            (_, v) if v >= 0.5 => Self::High,
+            _ => Self::Low,
+        }
+    }
+
+    fn mute_label(self) -> &'static str {
+        if self == Self::Muted {
+            t!("preview-media-unmute")
+        } else {
+            t!("preview-media-mute")
+        }
+    }
 }
 
 /// 媒体控件命中标识，区分独立标签页播放器与 Markdown 内嵌播放器。
@@ -899,9 +949,7 @@ impl App {
         } else {
             &mut self.preview.media.session
         };
-        let next = !session.looping;
-        session.looping = next;
-        session.send(MediaCommand::SetLooping(next));
+        session.set_looping(!session.looping);
         self.request_redraw();
     }
 
@@ -1032,6 +1080,7 @@ impl App {
         rect: Rect,
         x: f32,
     ) -> Option<crate::app::Drag> {
+        self.focus = Focus::Editor;
         if hit.embedded {
             self.preview.markdown.focused = true;
         }
@@ -1040,7 +1089,7 @@ impl App {
                 self.toggle_media_play(hit.embedded);
                 None
             }
-            MediaControl::Mute => {
+            MediaControl::Mute(_) => {
                 self.toggle_media_mute(hit.embedded);
                 None
             }

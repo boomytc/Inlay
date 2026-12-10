@@ -45,7 +45,7 @@ impl App {
         }
         let digits = self.line_count().max(1).ilog10() as usize + 1;
         let numbers = digits.max(2) as f32 * self.metrics.cell;
-        numbers + 2.0 * GUTTER_PADDING + self.blame_width()
+        numbers + GUTTER_PADDING + GutterMarks::new(self.editor.active()).width + self.blame_width()
     }
 
     /// 是否在编辑区左侧显示行号。隐藏时行号栏只保留改动标记栏，不画折叠箭头和书签。

@@ -26,7 +26,7 @@ pub(crate) struct InlaySpot {
     pub(crate) part: usize,
 }
 
-/// 诊断下划线或问题圆点的命中范围，以及读取该诊断所需的位置。
+/// 诊断下划线或级别标记的命中范围，以及读取该诊断所需的位置。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DiagnosticHit {
     /// 命中范围。
@@ -37,7 +37,7 @@ pub(crate) struct DiagnosticHit {
     pub(crate) line: usize,
     /// 诊断在 `Document::lsp_diagnostics` 给出的该行诊断中的序号（从 0 起）。
     pub(crate) nth: usize,
-    /// 是否为行号栏的问题圆点：圆点代表整行的诊断，下划线只代表它所标的一条及与之重叠的诊断。
+    /// 是否为行号栏的标记：标记代表整行的诊断，下划线只代表它所标的一条及与之重叠的诊断。
     pub(crate) gutter: bool,
 }
 
@@ -221,8 +221,10 @@ pub struct Hits {
     pub(crate) keys_parts: Vec<(Rect, crate::layout::SettingsPart)>,
     /// 标签页切换列表中各行的位置和行号（见 `SwitchList::rows`）。
     pub(crate) tab_switch: Vec<(Rect, usize)>,
-    /// `.http` 文件行号栏中发送请求的按钮的位置和请求行的行号（从 0 起）。
-    pub(crate) http_runs: Vec<(Rect, usize)>,
+    /// `.http` 文件行号栏中发送请求的按钮，按文档记录位置和请求行。
+    pub(crate) http_runs: Vec<crate::app::editor::http::HttpRunHit>,
+    /// 本帧实际显示的 LaTeX 诊断点，供悬停及点击使用。
+    pub(crate) latex_problems: Vec<crate::app::preview::latex::LatexProblemHit>,
 }
 
 impl Hits {
@@ -299,6 +301,7 @@ impl Hits {
             keys_parts,
             tab_switch,
             http_runs,
+            latex_problems,
         } = self;
         lsp_diagnostics.clear();
         inlays.clear();
@@ -370,5 +373,6 @@ impl Hits {
         keys_parts.clear();
         tab_switch.clear();
         http_runs.clear();
+        latex_problems.clear();
     }
 }

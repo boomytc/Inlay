@@ -3,6 +3,7 @@
 //! 文件中任意位置的 `@名字 = 值` 定义变量，请求中的 `{{名字}}` 替换为它的值；没有定义的变量
 //! 保留原样。请求行是 `方法 网址 [协议版本]`，只写网址时为 `GET`。
 
+use std::ops::Range;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -90,6 +91,11 @@ pub fn request_lines(text: &Rope) -> Vec<usize> {
 ///
 /// 耗时与文件的行数成正比。
 pub fn request_at(text: &Rope, line: usize) -> Option<Request> {
+    request_in_block(text, line).map(|(_, request)| request)
+}
+
+/// 返回包含第 `line` 行的请求块及解析后的请求。范围包含块内的注释、请求头和正文。
+pub fn request_in_block(text: &Rope, line: usize) -> Option<(Range<usize>, Request)> {
     let block = blocks(text)
         .into_iter()
         .find(|block| block.contains(&line))?;
@@ -122,13 +128,14 @@ pub fn request_at(text: &Rope, line: usize) -> Option<Request> {
     while body.last().is_some_and(|l| l.trim().is_empty()) {
         body.pop();
     }
-    Some(Request {
+    let request = Request {
         line: start,
         method,
         url: fill(&url),
         headers,
         body: fill(&body.join("\n")),
-    })
+    };
+    Some((block, request))
 }
 
 /// 用 `curl` 发送请求 `request`，跟随重定向，返回最终的响应。

@@ -31,8 +31,8 @@ const MESSAGE_CHARS: usize = 1_200;
 /// 卡片中的一条诊断。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CardEntry {
-    /// 诊断级别，服务器未标明时为 `None`。
-    pub(crate) severity: Option<Severity>,
+    /// 呈现的诊断级别。
+    pub(crate) severity: Severity,
     /// 诊断说明，最多 [`MESSAGE_CHARS`] 个字符。
     pub(crate) message: String,
     /// 来源与编号，写作 `rustc(E0425)`；两者都没有时为 `None`。
@@ -49,7 +49,7 @@ impl CardEntry {
             (None, None) => None,
         };
         Self {
-            severity: diagnostic.severity,
+            severity: diagnostic.effective_severity(),
             message: message.chars().take(MESSAGE_CHARS).collect(),
             detail,
         }
@@ -75,7 +75,7 @@ impl DiagnosticCard {
     /// 收集第 `line` 行中与 `span` 相交的诊断；`span` 为 `None` 时收集整行。该处没有诊断时返回
     /// `None`。
     ///
-    /// 级别相同的诊断保持起点顺序。未标明级别的诊断按警告排列，与行号栏的圆点一致。
+    /// 级别相同的诊断保持起点顺序。未标明级别的诊断按警告排列，与行号栏的标记一致。
     pub(crate) fn collect(doc: &Document, line: usize, span: Option<Range<usize>>) -> Option<Self> {
         let mut found: Vec<_> = doc
             .lsp_diagnostics(line..line + 1)
@@ -83,7 +83,7 @@ impl DiagnosticCard {
                 (span.as_ref()).is_none_or(|s| range.start <= s.end && range.end >= s.start)
             })
             .collect();
-        found.sort_by_key(|(_, item)| order(item.severity));
+        found.sort_by_key(|(_, item)| item.effective_severity());
         let first = found.first()?;
         Some(Self {
             doc: doc.id,
@@ -102,22 +102,12 @@ impl DiagnosticCard {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for entry in &self.entries {
-            order(entry.severity).hash(&mut hasher);
+            entry.severity.hash(&mut hasher);
             entry.message.hash(&mut hasher);
             entry.detail.hash(&mut hasher);
         }
         self.hidden.hash(&mut hasher);
         hasher.finish()
-    }
-}
-
-/// 返回诊断级别在卡片中的先后：错误在前，提示在后，未标明级别的按警告排列。
-fn order(severity: Option<Severity>) -> u8 {
-    match severity {
-        Some(Severity::Error) => 0,
-        Some(Severity::Warning) | None => 1,
-        Some(Severity::Information) => 2,
-        Some(Severity::Hint) => 3,
     }
 }
 
@@ -130,7 +120,7 @@ struct CardKey {
     revision: u64,
     /// 诊断所在的行（从 0 起）。
     line: usize,
-    /// 下划线所标诊断的字符范围；行号栏的圆点代表整行，为 `None`。
+    /// 下划线所标诊断的字符范围；行号栏的标记代表整行，为 `None`。
     span: Option<Range<usize>>,
 }
 
@@ -149,7 +139,7 @@ pub(crate) struct EntryKey {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum EntryLine {
     /// 说明的一行：在 [`EntryLayout::map`] 中的行序号；每条诊断的首行带级别。
-    Message(usize, Option<Option<Severity>>),
+    Message(usize, Option<Severity>),
     /// 来源与编号，或未列出的条数：在 [`EntryLayout::map`] 中的行序号。
     Detail(usize),
 }
@@ -165,7 +155,7 @@ pub(crate) struct EntryLayout {
     pub(crate) lines: Vec<EntryLine>,
     /// 各行文字的位置。
     pub(crate) map: TextMap,
-    /// 最宽一行的宽度（逻辑像素，不含级别圆点）。
+    /// 最宽一行的宽度（逻辑像素，不含级别标记）。
     pub(crate) width: f32,
 }
 

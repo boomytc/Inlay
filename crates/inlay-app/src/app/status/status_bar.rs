@@ -50,6 +50,8 @@ pub enum StatusItem {
     ReadOnly,
     /// 有未经查看即收起的警告或出错时的提醒：点击列出最近的提示。
     Notices,
+    /// 取消正在发送的 HTTP 请求。
+    HttpCancel,
 }
 
 /// 返回状态栏上显示的缩进文案，例如「空格: 4」「制表符长度: 4」。
@@ -82,6 +84,9 @@ impl App {
         }
         if item == StatusItem::Notices {
             return self.open_notice_history();
+        }
+        if item == StatusItem::HttpCancel {
+            return self.cancel_http_request();
         }
         // 面板开着时点在面板外先关掉它（`click_picker`），再点击一次才展开：点分支名就是开和关。
         if item == StatusItem::Branch {
@@ -135,6 +140,7 @@ impl App {
                 | StatusItem::GitPanel
                 | StatusItem::Remote
                 | StatusItem::Notices
+                | StatusItem::HttpCancel
                 | StatusItem::Settings
                 | StatusItem::Update,
                 _,

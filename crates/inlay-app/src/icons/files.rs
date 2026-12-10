@@ -270,5 +270,16 @@ pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: 
         FileGlyph::Project => (Icon::Folders, (cx, cy + 0.4), 13.2),
         FileGlyph::Plain => (Icon::File, (cx, cy), page),
     };
-    draw(frame, icon, center, extent, STROKE, color, clip);
+    // 密集字标在 1× 下会因半像素偏移丢失横笔的对比度；固定到横笔居中的像素网格。
+    let (center, width) = match icon {
+        Icon::LangCpp | Icon::LangCsharp | Icon::LangEts | Icon::LangTex => {
+            let scale = frame.scale();
+            let x = (center.0 * scale).round() / scale;
+            let y = ((center.1 * scale - 0.5).round() + 0.5) / scale;
+            let width = if icon == Icon::LangCpp { STROKE } else { 0.95 };
+            ((x, y), width)
+        }
+        _ => (center, STROKE),
+    };
+    draw(frame, icon, center, extent, width, color, clip);
 }

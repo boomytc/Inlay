@@ -888,6 +888,15 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::keymap::Action;
     use crate::layout::with_key;
     match app.pointer.hover {
+        Hover::Status(item @ crate::app::StatusItem::HttpCancel) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            app.http_busy().then(|| {
+                (
+                    rect,
+                    with_key(t!("editor-http-cancel"), Some(Action::CancelHttpRequest)),
+                )
+            })
+        }
         Hover::TerminalHeader(hit) => terminal_tips::header_tip(app, hit),
         Hover::Status(item @ crate::app::StatusItem::Notices) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
@@ -1174,7 +1183,6 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::LatexStatus => Some((app.hits.latex_status, app.latex_status_tip()?)),
         Hover::LatexProblem(line) => app.latex_problem_tip(line),
         Hover::MediaControl(hit) => {
-            use crate::app::preview::media::MediaControl;
             let (rect, _) = app
                 .hits
                 .media_controls
@@ -1182,40 +1190,12 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 .rev()
                 .find(|(_, h)| *h == hit)
                 .copied()?;
-            let playing = if hit.embedded {
-                app.preview
-                    .media
-                    .embedded
-                    .as_ref()
-                    .is_some_and(|e| e.session.snapshot.playing)
+            let session = if hit.embedded {
+                app.preview.media.embedded.as_ref().map(|e| &e.session)
             } else {
-                app.preview.media.session.snapshot.playing
+                Some(&app.preview.media.session)
             };
-            let muted = if hit.embedded {
-                app.media_muted() || app.preview.media.embedded.as_ref().is_some_and(|e| e.muted)
-            } else {
-                app.media_muted()
-            };
-            let label = match hit.control {
-                MediaControl::TogglePlay => {
-                    if playing {
-                        t!("preview-media-pause")
-                    } else {
-                        t!("preview-media-play")
-                    }
-                }
-                MediaControl::Mute => {
-                    if muted {
-                        t!("preview-media-unmute")
-                    } else {
-                        t!("preview-media-mute")
-                    }
-                }
-                MediaControl::Speed => t!("preview-media-speed"),
-                MediaControl::Loop => t!("preview-media-loop"),
-                _ => return None,
-            };
-            Some((rect, label.to_owned()))
+            Some((rect, hit.control.tooltip(session)?.to_owned()))
         }
         Hover::Change(target) => {
             use crate::app::ChangeTarget;
@@ -1324,43 +1304,24 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 DiffTarget::ImageZoomReset => t!("git-diff-image-zoom-reset").to_owned(),
                 DiffTarget::MediaSyncToggle => t!("git-diff-media-sync-tip").to_owned(),
                 DiffTarget::MediaControl(side, control) => {
-                    use crate::app::preview::media::MediaControl;
-                    let (playing, muted) =
-                        if app.combined_active() {
-                            let hovered_sec_id = app.combined_tab().and_then(|t| {
-                                t.hovered.and_then(|i| t.sections.get(i)).map(|s| s.id)
-                            });
-                            if let Some(cp) = app.diff.media.combined_player.as_ref().filter(|cp| {
-                                Some(cp.section_id) == hovered_sec_id && cp.side == side
-                            }) {
-                                (cp.session.snapshot.playing, cp.muted)
-                            } else {
-                                (false, app.media_muted())
-                            }
-                        } else if let Some(p) = app.diff.media.players.sides[side].as_ref() {
-                            (p.session.snapshot.playing, p.muted)
-                        } else {
-                            (false, app.media_muted())
-                        };
-                    match control {
-                        MediaControl::TogglePlay => {
-                            if playing {
-                                t!("preview-media-pause").to_owned()
-                            } else {
-                                t!("preview-media-play").to_owned()
-                            }
-                        }
-                        MediaControl::Mute => {
-                            if muted {
-                                t!("preview-media-unmute").to_owned()
-                            } else {
-                                t!("preview-media-mute").to_owned()
-                            }
-                        }
-                        MediaControl::Speed => t!("preview-media-speed").to_owned(),
-                        MediaControl::Loop => t!("preview-media-loop").to_owned(),
-                        _ => return None,
-                    }
+                    let session = if app.combined_active() {
+                        let hovered = app.combined_tab().and_then(|tab| {
+                            tab.hovered.and_then(|i| tab.sections.get(i)).map(|s| s.id)
+                        });
+                        app.diff
+                            .media
+                            .combined_player
+                            .as_ref()
+                            .filter(|player| {
+                                Some(player.section_id) == hovered && player.side == side
+                            })
+                            .map(|player| &player.session)
+                    } else {
+                        app.diff.media.players.sides[side]
+                            .as_ref()
+                            .map(|player| &player.session)
+                    };
+                    control.tooltip(session)?.to_owned()
                 }
                 _ if app.editor.active()?.diff.as_deref()?.collapses() => {
                     t!("workspace-tip-expand-unchanged").to_owned()

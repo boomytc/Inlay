@@ -310,6 +310,7 @@ cmd-select-python-interpreter = 选择 Python 解释器
 cmd-stop-configuration = 停止当前配置
 cmd-edit-run-configurations = 编辑运行配置
 cmd-send-http-request = 发送请求
+cmd-cancel-http-request = 取消 HTTP 请求
 cmd-clear-terminal = 终端：清除
 cmd-terminal-copy = 终端：复制
 cmd-terminal-paste = 终端：粘贴

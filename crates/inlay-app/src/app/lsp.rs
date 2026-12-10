@@ -31,7 +31,9 @@ use std::rc::Rc;
 
 use inlay_editor::{Document, DocumentId};
 use inlay_i18n::t;
-use inlay_lsp::{Capabilities, Client, Diagnostics, ProgressToken, ProgressValue, RequestError};
+use inlay_lsp::{
+    Capabilities, Client, Diagnostics, ProgressToken, ProgressValue, RequestError, Severity,
+};
 
 use super::{App, UserEvent};
 pub(crate) use completion::{CompletionRow, symbol_kind};
@@ -980,11 +982,22 @@ fn counts(diagnostics: &Diagnostics) -> (usize, usize) {
     diagnostics
         .items
         .iter()
-        .fold((0, 0), |(errors, warnings), item| match item.severity {
-            Some(inlay_lsp::Severity::Error) => (errors + 1, warnings),
-            Some(inlay_lsp::Severity::Warning) => (errors, warnings + 1),
-            _ => (errors, warnings),
+        .fold((0, 0), |(errors, warnings), item| {
+            match item.effective_severity() {
+                Severity::Error => (errors + 1, warnings),
+                Severity::Warning => (errors, warnings + 1),
+                Severity::Information | Severity::Hint => (errors, warnings),
+            }
         })
+}
+
+pub(crate) fn diagnostic_label(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => t!("lsp-severity-error"),
+        Severity::Warning => t!("lsp-severity-warning"),
+        Severity::Information => t!("lsp-severity-information"),
+        Severity::Hint => t!("lsp-severity-hint"),
+    }
 }
 
 /// 发送一组编辑，并记住与协议版本对应的编辑器版本。

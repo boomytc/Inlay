@@ -1,6 +1,7 @@
 //! 鼠标悬停的目标，用于绘制悬停效果；以及哪些目标悬停片刻后显示提示。
 
 use super::*;
+use crate::app::editor::http::HttpRunTarget;
 
 /// 鼠标悬停的目标，用于绘制悬停效果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,8 +121,8 @@ pub enum Hover {
     Gutter,
     /// 已折叠行末尾的 `⋯`，参数是行号（从 0 起）。
     Folded(usize),
-    /// `.http` 文件行号栏中发送请求的按钮，参数是请求行的行号（从 0 起）。
-    HttpRun(usize),
+    /// `.http` 文件行号栏中发送或取消请求的按钮。
+    HttpRun(HttpRunTarget),
     /// 超长行截断说明中的「显示整行」，参数是行号（从 0 起）。
     LongLine(usize),
     /// 滚动条的可点击区域。
@@ -178,6 +179,7 @@ impl Hover {
                         | StatusItem::GitPanel
                         | StatusItem::Remote
                         | StatusItem::Notices
+                        | StatusItem::HttpCancel
                         | StatusItem::Lsp
                         | StatusItem::Settings
                 )
@@ -318,7 +320,7 @@ impl Hover {
                         | DiffTarget::MediaControl(
                             _,
                             crate::app::preview::media::MediaControl::TogglePlay
-                                | crate::app::preview::media::MediaControl::Mute
+                                | crate::app::preview::media::MediaControl::Mute(_)
                                 | crate::app::preview::media::MediaControl::Speed
                                 | crate::app::preview::media::MediaControl::Loop
                         )
@@ -333,7 +335,7 @@ impl Hover {
                 | Hover::LspDiagnostic(_)
                 | Hover::MediaControl(crate::app::preview::media::MediaControlHit {
                     control: crate::app::preview::media::MediaControl::TogglePlay
-                        | crate::app::preview::media::MediaControl::Mute
+                        | crate::app::preview::media::MediaControl::Mute(_)
                         | crate::app::preview::media::MediaControl::Speed
                         | crate::app::preview::media::MediaControl::Loop,
                     ..

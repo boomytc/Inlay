@@ -60,6 +60,16 @@ impl Generating {
         self.running.is_some()
     }
 
+    /// 登记新任务，返回工作线程用来报告结果和响应取消的句柄。
+    pub(in crate::app) fn begin(&mut self) -> (u64, Cancel) {
+        debug_assert!(self.running.is_none());
+        let id = self.next;
+        self.next += 1;
+        let cancel = Cancel::default();
+        self.running = Some((id, cancel.clone()));
+        (id, cancel)
+    }
+
     /// 切换仓库时调用：取消正在进行的生成，保留编号。
     pub(super) fn carried(self) -> Generating {
         if let Some((_, cancel)) = &self.running {
@@ -107,11 +117,7 @@ impl App {
             Some(Head::Branch(name)) => Some(name.clone()),
             _ => None,
         };
-        let generating = &mut self.git.commit.generating;
-        let id = generating.next;
-        generating.next += 1;
-        let cancel = Cancel::default();
-        generating.running = Some((id, cancel.clone()));
+        let (id, cancel) = self.git.commit.generating.begin();
         let sender = self.git.commit.results.0.clone();
         self.run_git_job(move |git, root| {
             let failed = |message| (message, false);

@@ -5,50 +5,9 @@ use inlay_i18n::t;
 
 use crate::app::preview::images::is_picture_file;
 
+#[cfg(target_os = "macos")]
+use super::menu_icon::PreparedMenuItem;
 use super::*;
-
-/// 菜单中一项需要的数据，由 `Prepared` 持有，弹出菜单时借给系统菜单。
-#[cfg(target_os = "macos")]
-struct Prepared {
-    label: MenuLabel,
-    /// 快捷键的按键字符和修饰键位。
-    key: (String, usize),
-    icon: Option<Snapshot>,
-    /// 图标的逻辑尺寸（宽，高）。
-    icon_size: (f32, f32),
-    enabled: bool,
-    checked: bool,
-    /// 按住 `⌥` 时代替前一项（[`MenuEntry::Alternate`]）。
-    alternate: bool,
-    tag: isize,
-    children: Vec<Option<Prepared>>,
-}
-
-#[cfg(target_os = "macos")]
-impl Prepared {
-    fn item(&self) -> crate::macos::MenuItem<'_> {
-        crate::macos::MenuItem {
-            title: &self.label.title,
-            subtitle: self.label.subtitle.as_deref(),
-            tooltip: self.label.tooltip.as_deref(),
-            icon: self.icon.as_ref().map(|image| crate::macos::MenuIcon {
-                image,
-                size: self.icon_size,
-            }),
-            key: &self.key.0,
-            modifiers: self.key.1,
-            enabled: self.enabled,
-            checked: self.checked,
-            alternate: self.alternate,
-            tag: self.tag,
-            submenu: self
-                .children
-                .iter()
-                .map(|c| c.as_ref().map(Prepared::item))
-                .collect(),
-        }
-    }
-}
 
 /// 子菜单 `items` 这一行用谁的图标：第一项打开整个目录组时用它的，其余子菜单没有图标。
 pub(super) fn submenu_lead(items: &[MenuEntry]) -> Option<MenuCommand> {
@@ -1370,7 +1329,7 @@ impl App {
         if let Some(window) = self.window.handle.clone() {
             let items: Vec<_> = prepared
                 .iter()
-                .map(|p| p.as_ref().map(Prepared::item))
+                .map(|row| row.as_ref().map(PreparedMenuItem::item))
                 .collect();
             // 界面的逻辑像素乘以界面缩放倍数得到 `AppKit` 的点。
             let zoom = f64::from(self.zoom());
@@ -1385,57 +1344,6 @@ impl App {
             // 菜单关闭后才返回，系统跟踪菜单时收走了这次按下的松开：它保持的布局到此结束。
             self.end_pane_hold_after_press();
         }
-    }
-
-    /// 先算好各菜单项需要的数据（标题、快捷键、图标、是否打勾），再借给系统菜单。
-    ///
-    /// 菜单项按显示顺序从 1 起编号，和 [`MenuEntry::command_at`] 数的一样。
-    /// `numbered` 是已经编到的号。
-    #[cfg(target_os = "macos")]
-    fn prepare_menu(
-        &mut self,
-        entries: &[MenuEntry],
-        context: Context,
-        numbered: &mut isize,
-    ) -> Vec<Option<Prepared>> {
-        use crate::macos::key_equivalent;
-
-        entries
-            .iter()
-            .map(|entry| match entry {
-                MenuEntry::Item(command, enabled) | MenuEntry::Alternate(command, enabled) => {
-                    Some(Prepared {
-                        tag: {
-                            *numbered += 1;
-                            *numbered
-                        },
-                        label: self.menu_label(*command),
-                        key: command
-                            .shortcut(context)
-                            .and_then(key_equivalent)
-                            .unwrap_or_default(),
-                        icon: self.menu_icon(*command),
-                        icon_size: self.menu_icon_size(*command),
-                        enabled: *enabled,
-                        checked: self.menu_checked(*command),
-                        alternate: matches!(entry, MenuEntry::Alternate(..)),
-                        children: Vec::new(),
-                    })
-                }
-                MenuEntry::Submenu(title, items) => Some(Prepared {
-                    label: self.submenu_label(title, items),
-                    key: Default::default(),
-                    icon: submenu_lead(items).and_then(|c| self.menu_icon(c)),
-                    icon_size: submenu_lead(items).map_or(MENU_ICON, |c| self.menu_icon_size(c)),
-                    enabled: true,
-                    checked: false,
-                    alternate: false,
-                    tag: 0,
-                    children: self.prepare_menu(items, context, numbered),
-                }),
-                MenuEntry::Separator => None,
-            })
-            .collect()
     }
 
     /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，按工具栏中的顺序排列。

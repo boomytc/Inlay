@@ -15,6 +15,7 @@ fn icon_images_keep_the_pixels_and_the_size() {
     let icon = MenuIcon {
         image: &pixels,
         size: (1.0, 0.5),
+        template: false,
     };
     let image = icon_image(&icon).unwrap();
 
@@ -43,6 +44,14 @@ fn icon_images_keep_the_pixels_and_the_size() {
         };
         assert_eq!(pixel(0), [0x2e, 0x9e, 0x5b, 255]);
         assert_eq!(pixel(1)[3], 0);
+
+        let template = icon_image(&MenuIcon {
+            template: true,
+            ..icon
+        })
+        .unwrap();
+        let is_template: bool = msg_send![&*template, isTemplate];
+        assert!(is_template);
     }
 }
 
@@ -153,6 +162,7 @@ fn panel_messages_match_appkit_signatures() {
         "@@:{CGSize=dd}"
     );
     assert_eq!(encoding(c"NSImage", sel!(addRepresentation:), true), "v@:@");
+    assert_eq!(encoding(c"NSImage", sel!(setTemplate:), true), bool_setter);
 
     // 确认框。
     for name in [sel!(setMessageText:), sel!(setInformativeText:)] {
