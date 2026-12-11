@@ -1,7 +1,7 @@
-//! Linux 上运行期通过 `dlopen` 动态加载系统 GStreamer（`libgstreamer-1.0`、`libgstapp-1.0`、
+//! Linux 上运行期通过 `dlopen` 动态加载系统 `GStreamer`（`libgstreamer-1.0`、`libgstapp-1.0`、
 //! `libgobject-2.0`、`libglib-2.0`）播放音视频并从 `appsink` 拉取 RGBA 帧。
 //!
-//! 系统未安装 GStreamer 或缺少解码插件时不会崩溃，而是返回给用户看的清晰原因。
+//! 系统未安装 `GStreamer` 或缺少解码插件时不会崩溃，而是返回给用户看的清晰原因。
 
 #![allow(unsafe_code)] // `dlopen` / `dlsym` 动态符号解析及 GStreamer C ABI 调用
 
