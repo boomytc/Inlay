@@ -628,7 +628,8 @@ fn arc_to_cubics(
         dtheta += TAU;
     }
 
-    let segments = (dtheta.abs() / FRAC_PI_2).ceil().max(1.0) as usize;
+    // 减去极小容差，避免 acos() 在不同平台 libm 间 1-ULP 偏差把整 180°/90° 圆弧多进位一段。
+    let segments = ((dtheta.abs() / FRAC_PI_2) - 1e-6).ceil().max(1.0) as usize;
     let step = dtheta / segments as f32;
 
     for i in 0..segments {

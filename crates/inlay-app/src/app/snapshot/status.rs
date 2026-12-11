@@ -153,7 +153,7 @@ fn every_crumb_opens_sibling_folder_below_top_bar() {
     let outside_sibling = outside_dir.join("other.txt");
     std::fs::write(&outside_file, "outside\n").unwrap();
     std::fs::write(&outside_sibling, "other\n").unwrap();
-    let outside_canon = outside_file.canonicalize().unwrap();
+    let outside_canon = inlay_config::files::canonicalize(&outside_file).unwrap();
     app.open_path(&outside_canon);
     paint(&mut app);
     let outside_crumbs = app.crumbs();
