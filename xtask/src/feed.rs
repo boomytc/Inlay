@@ -1,6 +1,5 @@
-//! Linux 版（AppImage）和 Windows 版（安装包）的 appcast：`appcast-linux.xml`、
-//! `appcast-linux-arm64.xml`、`appcast-windows.xml`、`appcast-windows-arm64.xml`。
-//! 应用内更新读取本平台的那一个，从其中取更新包与签名。
+//! Linux 版（AppImage）和 Windows 版（NSIS 安装包）的 appcast：`appcast-linux.xml` 与
+//! `appcast-windows.xml`。应用内更新读取本平台的那一个，从其中取更新包与签名。
 //!
 //! 每个更新包一项，文件名须为 `inlay-<版本>-<架构>.AppImage` 或 `inlay-<版本>-<架构>-setup.exe`。
 //! 更新包和 appcast 都用 `sign_update` 签名（EdDSA），`sign_update` 把 appcast 的签名写在文件末尾的
@@ -21,13 +20,11 @@ pub enum Platform {
 }
 
 impl Platform {
-    /// 架构 `arch` 的应用内更新请求的 appcast 文件名；Linux 和 Windows 的两种架构各有一份。
-    fn feed_file(self, arch: &str) -> &'static str {
-        match (self, arch) {
-            (Self::Linux, "aarch64") => "appcast-linux-arm64.xml",
-            (Self::Linux, _) => "appcast-linux.xml",
-            (Self::Windows, "aarch64") => "appcast-windows-arm64.xml",
-            (Self::Windows, _) => "appcast-windows.xml",
+    /// 应用内更新请求的 appcast 文件名（只发布主流 x64 桌面包）。
+    fn feed_file(self) -> &'static str {
+        match self {
+            Self::Linux => "appcast-linux.xml",
+            Self::Windows => "appcast-windows.xml",
         }
     }
 
@@ -85,11 +82,7 @@ pub fn write(
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .ok_or_else(|| format!("{} 没有文件名", file.display()))?;
-        let suffix = if platform == Platform::Windows && name.ends_with(".msi") {
-            ".msi"
-        } else {
-            platform.suffix()
-        };
+        let suffix = platform.suffix();
         let (version, arch) = parse_name(&name, suffix)
             .ok_or_else(|| format!("{name} 不是 inlay-<版本>-<架构>{suffix}"))?;
         let (signature, length) = sign(&sign_update, file)?;
@@ -102,19 +95,13 @@ pub fn write(
         });
     }
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let mut names: Vec<&str> = (packages.iter())
-        .map(|package| platform.feed_file(&package.arch))
-        .collect();
+    let mut names: Vec<&str> = std::iter::once(platform.feed_file()).collect();
     names.sort_unstable();
     names.dedup();
     let mut written = Vec::new();
     for name in names {
-        let listed: Vec<Package> = (packages.iter())
-            .filter(|package| platform.feed_file(&package.arch) == name)
-            .cloned()
-            .collect();
         let path = out.join(name);
-        let feed = feed(platform, &listed, base.trim_end_matches('/'));
+        let feed = feed(platform, &packages, base.trim_end_matches('/'));
         std::fs::write(&path, &feed).map_err(|e| e.to_string())?;
         sign_feed(&sign_update, &path)?;
         written.push(path);
@@ -133,11 +120,6 @@ fn parse_name(name: &str, suffix: &str) -> Option<(String, String)> {
         .or_else(|| rest.strip_suffix("-windows-x64"))
     {
         (version, "x86_64")
-    } else if let Some(version) = rest
-        .strip_suffix("-linux-arm64")
-        .or_else(|| rest.strip_suffix("-windows-arm64"))
-    {
-        (version, "aarch64")
     } else {
         rest.rsplit_once('-')?
     };
@@ -232,8 +214,10 @@ fn feed(platform: Platform, packages: &[Package], base: &str) -> String {
                 arch = escape(&p.arch),
                 sig = escape(&p.signature),
                 installer = if platform == Platform::Windows {
-                    if p.name.ends_with(".msi") { " installer=\"msi\"" } else { " installer=\"nsis\"" }
-                } else { "" },
+                    " installer=\"nsis\""
+                } else {
+                    ""
+                },
             )
         })
         .collect();

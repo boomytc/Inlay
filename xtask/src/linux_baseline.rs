@@ -19,10 +19,9 @@ fn setting(name: &str) -> String {
 
 #[test]
 fn every_package_declares_the_same_oldest_glibc() {
-    let floor = setting("GLIBC_FLOOR");
-    // deb 的依赖取自这个变量，Arch 的写在 PKGBUILD 里；rpm 的由 rpmbuild 从程序得出。
+    let _ = setting("GLIBC_FLOOR");
+    // deb 的依赖取自这个变量。
     assert!(release_file("package.sh").contains("libc6 (>= $GLIBC_FLOOR)"));
-    assert!(release_file("arch/PKGBUILD").contains(&format!("'glibc>={floor}'")));
 }
 
 #[test]

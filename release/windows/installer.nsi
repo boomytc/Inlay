@@ -65,8 +65,8 @@ LangString InlayRunning ${LANG_SIMPCHINESE} "Inlay 正在运行。请关闭所�
 ; Types inlay can open, listed under Applications\inlay.exe\SupportedTypes: inlay appears in
 ; "Open with" > "Choose another app" for them. Nothing is written under the types themselves unless
 ; the optional file types section is selected, so Windows keeps their default program and icon and
-; does not ask which program to use; scripts still run on double-click. Keep this list the same as
-; FileTypes in installer.wxs.
+; does not ask which program to use; scripts still run on double-click. Keep this list
+; sorted alphabetically and verified by xtask::file_types tests.
 ; Registry keys ignore case; upper case gives the "JSON File" name the shell shows for a type.
 ; The second argument names the type's document icon in the icons folder (release/windows/icons).
 !macro ForEachFileType Action

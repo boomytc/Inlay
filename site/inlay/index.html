@@ -57,33 +57,11 @@
         "dl.mac.note": "提示：首次打开若遇访达提示，可在「系统设置 -> 隐私与安全性」中点击仍要打开。",
         "dl.win.x64s.title": "Windows x64 安装程序",
         "dl.win.x64s.arch": "标准桌面安装版，支持应用内签名验证自动更新",
-        "dl.win.x64m.title": "Windows x64 MSI 安装包",
-        "dl.win.x64m.arch": "适合企业部署或批量静默安装",
-        "dl.win.x64z.title": "Windows x64 便携版 (.zip)",
-        "dl.win.x64z.arch": "解压即用，不写入安装器注册项",
-        "dl.win.arm64s.title": "Windows ARM64 安装程序",
-        "dl.win.arm64s.arch": "适用于 ARM64 Windows 设备",
-        "dl.win.arm64m.title": "Windows ARM64 MSI 安装包",
-        "dl.win.arm64m.arch": "ARM64 设备批量部署 MSI 包",
-        "dl.win.arm64z.title": "Windows ARM64 便携版 (.zip)",
-        "dl.win.arm64z.arch": "ARM64 解压即用压缩包",
         "dl.win.note": "提示：终端功能需要 Windows 10 1809 及以上版本的 ConPTY 支持。",
         "dl.lin.x64ai.title": "Linux x86_64 AppImage",
         "dl.lin.x64ai.arch": "单文件便携运行，支持应用内签名自动更新",
         "dl.lin.x64deb.title": "Linux x86_64 (.deb)",
         "dl.lin.x64deb.arch": "适用于 Ubuntu / Debian 发行版",
-        "dl.lin.x64rpm.title": "Linux x86_64 (.rpm)",
-        "dl.lin.x64rpm.arch": "适用于 Fedora / RHEL / openSUSE",
-        "dl.lin.x64arch.title": "Linux x86_64 (.pkg.tar.zst)",
-        "dl.lin.x64arch.arch": "适用于 Arch Linux，可通过 pacman -U 安装",
-        "dl.lin.arm64ai.title": "Linux ARM64 AppImage",
-        "dl.lin.arm64ai.arch": "单文件 ARM64 / aarch64 运行包",
-        "dl.lin.arm64deb.title": "Linux ARM64 (.deb)",
-        "dl.lin.arm64deb.arch": "Ubuntu / Debian ARM64 安装包",
-        "dl.lin.arm64rpm.title": "Linux ARM64 (.rpm)",
-        "dl.lin.arm64rpm.arch": "Fedora / RHEL ARM64 安装包",
-        "dl.lin.arm64arch.title": "Linux ARM64 (.pkg.tar.zst)",
-        "dl.lin.arm64arch.arch": "Arch Linux aarch64 安装包",
         "dl.lin.note": "提示：原生支持 Wayland 与 X11；在 Linux 上预览音视频需要系统安装 GStreamer（可按需安装内置 FFmpeg）。",
         "dl.btn": "下载",
         "notes.title": "更新日志",
@@ -141,33 +119,11 @@
         "dl.mac.note": "Note: If Gatekeeper prompts on first launch, allow opening from System Settings -> Privacy & Security.",
         "dl.win.x64s.title": "Windows x64 Installer",
         "dl.win.x64s.arch": "Desktop installer with signed in-app auto-updates",
-        "dl.win.x64m.title": "Windows x64 MSI Package",
-        "dl.win.x64m.arch": "MSI installer for managed or silent deployment",
-        "dl.win.x64z.title": "Windows x64 Portable (.zip)",
-        "dl.win.x64z.arch": "Portable archive with no installer registry entries",
-        "dl.win.arm64s.title": "Windows ARM64 Installer",
-        "dl.win.arm64s.arch": "Native installer for ARM64 Windows devices",
-        "dl.win.arm64m.title": "Windows ARM64 MSI Package",
-        "dl.win.arm64m.arch": "Native ARM64 MSI installer",
-        "dl.win.arm64z.title": "Windows ARM64 Portable (.zip)",
-        "dl.win.arm64z.arch": "Portable ARM64 archive",
         "dl.win.note": "Note: The integrated terminal requires Windows 10 1809 or newer for ConPTY.",
         "dl.lin.x64ai.title": "Linux x86_64 AppImage",
         "dl.lin.x64ai.arch": "Portable single-file bundle with signed in-app updates",
         "dl.lin.x64deb.title": "Linux x86_64 (.deb)",
         "dl.lin.x64deb.arch": "Package for Ubuntu and Debian",
-        "dl.lin.x64rpm.title": "Linux x86_64 (.rpm)",
-        "dl.lin.x64rpm.arch": "Package for Fedora, RHEL, and openSUSE",
-        "dl.lin.x64arch.title": "Linux x86_64 (.pkg.tar.zst)",
-        "dl.lin.x64arch.arch": "Arch Linux package installed via pacman -U",
-        "dl.lin.arm64ai.title": "Linux ARM64 AppImage",
-        "dl.lin.arm64ai.arch": "Portable single-file aarch64 bundle",
-        "dl.lin.arm64deb.title": "Linux ARM64 (.deb)",
-        "dl.lin.arm64deb.arch": "Ubuntu / Debian ARM64 package",
-        "dl.lin.arm64rpm.title": "Linux ARM64 (.rpm)",
-        "dl.lin.arm64rpm.arch": "Fedora / RHEL ARM64 package",
-        "dl.lin.arm64arch.title": "Linux ARM64 (.pkg.tar.zst)",
-        "dl.lin.arm64arch.arch": "Arch Linux aarch64 package",
         "dl.lin.note": "Note: Native Wayland and X11 windowing. Audio/video playback on Linux uses system GStreamer with optional FFmpeg download.",
         "dl.btn": "Download",
         "notes.title": "Release Notes",
@@ -410,7 +366,7 @@
             <h2 data-i18n="dl.title">下载 Inlay</h2>
             <p data-i18n="dl.sub">优先由 dl.amazingboom.app 分发并附带 Ed25519 签名，同时同步镜像至 GitHub Releases。</p>
           </div>
-          <div class="dl-status num-tabular" data-dl-status>v0.0.035</div>
+          <div class="dl-status num-tabular" data-dl-status>v0.0.036</div>
         </div>
 
         <div class="tabs" data-tabs data-download-tabs>
@@ -427,16 +383,16 @@
                   <div class="dl-title" data-i18n="dl.mac.arm.title">macOS (Apple Silicon)</div>
                   <div class="dl-arch" data-i18n="dl.mac.arm.arch">M1 / M2 / M3 / M4 通用 DMG 镜像，内置 Sparkle 自动更新</div>
                 </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-macos-arm64.dmg</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-macos-arm64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-macos-arm64.dmg</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-macos-arm64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
               </div>
               <div class="dl-row" data-asset-id="macos-x64">
                 <div>
                   <div class="dl-title" data-i18n="dl.mac.x64.title">macOS (Intel)</div>
                   <div class="dl-arch" data-i18n="dl.mac.x64.arch">x86_64 架构 DMG 镜像，内置 Sparkle 自动更新</div>
                 </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-macos-x64.dmg</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-macos-x64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-macos-x64.dmg</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-macos-x64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
               </div>
             </div>
             <p class="dl-note" data-i18n="dl.mac.note">提示：首次打开若遇访达提示，可在「系统设置 -> 隐私与安全性」中点击仍要打开。</p>
@@ -449,48 +405,8 @@
                   <div class="dl-title" data-i18n="dl.win.x64s.title">Windows x64 安装程序</div>
                   <div class="dl-arch" data-i18n="dl.win.x64s.arch">标准桌面安装版，支持应用内签名验证自动更新</div>
                 </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-windows-x64-setup.exe</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-windows-x64-setup.exe" data-asset-link data-i18n="dl.btn">下载</a>
-              </div>
-              <div class="dl-row" data-asset-id="win-x64-msi">
-                <div>
-                  <div class="dl-title" data-i18n="dl.win.x64m.title">Windows x64 MSI 安装包</div>
-                  <div class="dl-arch" data-i18n="dl.win.x64m.arch">适合企业部署或批量静默安装</div>
-                </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-windows-x64.msi</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-windows-x64.msi" data-asset-link data-i18n="dl.btn">下载</a>
-              </div>
-              <div class="dl-row" data-asset-id="win-x64-zip">
-                <div>
-                  <div class="dl-title" data-i18n="dl.win.x64z.title">Windows x64 便携版 (.zip)</div>
-                  <div class="dl-arch" data-i18n="dl.win.x64z.arch">解压即用，不写入安装器注册项</div>
-                </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-windows-x64-portable.zip</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-windows-x64-portable.zip" data-asset-link data-i18n="dl.btn">下载</a>
-              </div>
-              <div class="dl-row" data-asset-id="win-arm64-setup">
-                <div>
-                  <div class="dl-title" data-i18n="dl.win.arm64s.title">Windows ARM64 安装程序</div>
-                  <div class="dl-arch" data-i18n="dl.win.arm64s.arch">适用于 ARM64 Windows 设备</div>
-                </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-windows-arm64-setup.exe</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-windows-arm64-setup.exe" data-asset-link data-i18n="dl.btn">下载</a>
-              </div>
-              <div class="dl-row" data-asset-id="win-arm64-msi">
-                <div>
-                  <div class="dl-title" data-i18n="dl.win.arm64m.title">Windows ARM64 MSI 安装包</div>
-                  <div class="dl-arch" data-i18n="dl.win.arm64m.arch">ARM64 设备批量部署 MSI 包</div>
-                </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-windows-arm64.msi</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-windows-arm64.msi" data-asset-link data-i18n="dl.btn">下载</a>
-              </div>
-              <div class="dl-row" data-asset-id="win-arm64-zip">
-                <div>
-                  <div class="dl-title" data-i18n="dl.win.arm64z.title">Windows ARM64 便携版 (.zip)</div>
-                  <div class="dl-arch" data-i18n="dl.win.arm64z.arch">ARM64 解压即用压缩包</div>
-                </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-windows-arm64-portable.zip</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-windows-arm64-portable.zip" data-asset-link data-i18n="dl.btn">下载</a>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-windows-x64-setup.exe</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-windows-x64-setup.exe" data-asset-link data-i18n="dl.btn">下载</a>
               </div>
             </div>
             <p class="dl-note" data-i18n="dl.win.note">提示：终端功能需要 Windows 10 1809 及以上版本的 ConPTY 支持。</p>
@@ -503,64 +419,16 @@
                   <div class="dl-title" data-i18n="dl.lin.x64ai.title">Linux x86_64 AppImage</div>
                   <div class="dl-arch" data-i18n="dl.lin.x64ai.arch">单文件便携运行，支持应用内签名自动更新</div>
                 </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-linux-x64.AppImage</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-linux-x64.AppImage" data-asset-link data-i18n="dl.btn">下载</a>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-linux-x64.AppImage</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-linux-x64.AppImage" data-asset-link data-i18n="dl.btn">下载</a>
               </div>
               <div class="dl-row" data-asset-id="linux-x64-deb">
                 <div>
                   <div class="dl-title" data-i18n="dl.lin.x64deb.title">Linux x86_64 (.deb)</div>
                   <div class="dl-arch" data-i18n="dl.lin.x64deb.arch">适用于 Ubuntu / Debian 发行版</div>
                 </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-linux-x64.deb</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-linux-x64.deb" data-asset-link data-i18n="dl.btn">下载</a>
-              </div>
-              <div class="dl-row" data-asset-id="linux-x64-rpm">
-                <div>
-                  <div class="dl-title" data-i18n="dl.lin.x64rpm.title">Linux x86_64 (.rpm)</div>
-                  <div class="dl-arch" data-i18n="dl.lin.x64rpm.arch">适用于 Fedora / RHEL / openSUSE</div>
-                </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-linux-x64.rpm</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-linux-x64.rpm" data-asset-link data-i18n="dl.btn">下载</a>
-              </div>
-              <div class="dl-row" data-asset-id="linux-x64-arch">
-                <div>
-                  <div class="dl-title" data-i18n="dl.lin.x64arch.title">Linux x86_64 (.pkg.tar.zst)</div>
-                  <div class="dl-arch" data-i18n="dl.lin.x64arch.arch">适用于 Arch Linux，可通过 pacman -U 安装</div>
-                </div>
-                <div class="dl-file"><span data-asset-filename>inlay-0.0.035-1-x86_64.pkg.tar.zst</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/inlay-0.0.035-1-x86_64.pkg.tar.zst" data-asset-link data-i18n="dl.btn">下载</a>
-              </div>
-              <div class="dl-row" data-asset-id="linux-arm64-appimage">
-                <div>
-                  <div class="dl-title" data-i18n="dl.lin.arm64ai.title">Linux ARM64 AppImage</div>
-                  <div class="dl-arch" data-i18n="dl.lin.arm64ai.arch">单文件 ARM64 / aarch64 运行包</div>
-                </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-linux-arm64.AppImage</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-linux-arm64.AppImage" data-asset-link data-i18n="dl.btn">下载</a>
-              </div>
-              <div class="dl-row" data-asset-id="linux-arm64-deb">
-                <div>
-                  <div class="dl-title" data-i18n="dl.lin.arm64deb.title">Linux ARM64 (.deb)</div>
-                  <div class="dl-arch" data-i18n="dl.lin.arm64deb.arch">Ubuntu / Debian ARM64 安装包</div>
-                </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-linux-arm64.deb</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-linux-arm64.deb" data-asset-link data-i18n="dl.btn">下载</a>
-              </div>
-              <div class="dl-row" data-asset-id="linux-arm64-rpm">
-                <div>
-                  <div class="dl-title" data-i18n="dl.lin.arm64rpm.title">Linux ARM64 (.rpm)</div>
-                  <div class="dl-arch" data-i18n="dl.lin.arm64rpm.arch">Fedora / RHEL ARM64 安装包</div>
-                </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-linux-arm64.rpm</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-linux-arm64.rpm" data-asset-link data-i18n="dl.btn">下载</a>
-              </div>
-              <div class="dl-row" data-asset-id="linux-arm64-arch">
-                <div>
-                  <div class="dl-title" data-i18n="dl.lin.arm64arch.title">Linux ARM64 (.pkg.tar.zst)</div>
-                  <div class="dl-arch" data-i18n="dl.lin.arm64arch.arch">Arch Linux aarch64 安装包</div>
-                </div>
-                <div class="dl-file"><span data-asset-filename>inlay-0.0.035-1-aarch64.pkg.tar.zst</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/inlay-0.0.035-1-aarch64.pkg.tar.zst" data-asset-link data-i18n="dl.btn">下载</a>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-linux-x64.deb</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-linux-x64.deb" data-asset-link data-i18n="dl.btn">下载</a>
               </div>
             </div>
             <p class="dl-note" data-i18n="dl.lin.note">提示：原生支持 Wayland 与 X11；在 Linux 上预览音视频需要系统安装 GStreamer（可按需安装内置 FFmpeg）。</p>

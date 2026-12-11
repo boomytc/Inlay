@@ -1,14 +1,9 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('installers', 'portable')][string]$Phase,
-    [string]$Target = 'x86_64-pc-windows-msvc'
+    [ValidateSet('x86_64-pc-windows-msvc')][string]$Target = 'x86_64-pc-windows-msvc'
 )
 $ErrorActionPreference = 'Stop'
-$targets = @{
-    'x86_64-pc-windows-msvc'  = @{ Platform = 'windows-x64'; WixArch = 'x64'; WatchTarget = 'x86_64-unknown-linux-musl' }
-    'aarch64-pc-windows-msvc' = @{ Platform = 'windows-arm64'; WixArch = 'arm64'; WatchTarget = 'aarch64-unknown-linux-musl' }
-}
-$targetInfo = $targets[$Target]
-if (-not $targetInfo) { throw "unsupported Windows target: $Target" }
+$platform = 'windows-x64'
+$watchTarget = 'x86_64-unknown-linux-musl'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $version = (& node "$PSScriptRoot/../common/version.mjs").Trim()
 if ($LASTEXITCODE -ne 0) { throw 'cannot read the VERSION file' }
@@ -17,7 +12,7 @@ if ($config.version -ne $version) { throw 'build configuration does not match th
 $release = "$root/target/$Target/release"
 $bundle = "$release/bundle"
 $stage = "$bundle/stage"
-$stem = "Inlay-$version-$($targetInfo.Platform)"
+$stem = "Inlay-$version-$platform"
 New-Item -ItemType Directory -Force $stage | Out-Null
 foreach ($name in @('inlay.exe', 'inlay-pty.exe', 'conpty.dll', 'OpenConsole.exe')) {
     if (-not (Test-Path "$release/$name")) { throw "missing $name" }
@@ -33,35 +28,16 @@ Copy-Item "$PSScriptRoot/path.ps1" $stage -Force
 # Document icons for the file types, one per group of types (see installer.nsi).
 New-Item -ItemType Directory -Force "$stage/icons" | Out-Null
 Copy-Item "$PSScriptRoot/icons/*.ico" "$stage/icons" -Force
-Copy-Item "$root/target/$($targetInfo.WatchTarget)/release/inlay-watch" $stage -Force
-if ($Phase -eq 'portable') {
-    $portable = "$bundle/portable"
-    New-Item -ItemType Directory -Force $portable | Out-Null
-    # A data folder beside inlay.exe keeps settings and state out of the user profile; the readme
-    # inside also keeps Compress-Archive from dropping the folder as empty.
-    New-Item -ItemType Directory -Force "$stage/data" | Out-Null
-    Copy-Item "$PSScriptRoot/portable-data-readme.txt" "$stage/data/README.txt" -Force
-    # Enumerate the files: installer markers never enter a portable archive.
-    Compress-Archive -Path "$stage/inlay.exe", "$stage/inlay-pty.exe", "$stage/conpty.dll", "$stage/OpenConsole.exe", "$stage/inlay-watch", "$stage/bin", "$stage/data", "$stage/inlay.ico" -DestinationPath "$portable/$stem-portable.zip" -Force
-    return
-}
+Copy-Item "$root/target/$watchTarget/release/inlay-watch" $stage -Force
 
-New-Item -ItemType Directory -Force "$stage/nsis", "$stage/msi", "$bundle/nsis", "$bundle/msi" | Out-Null
+New-Item -ItemType Directory -Force "$stage/nsis", "$bundle/nsis" | Out-Null
 [IO.File]::WriteAllText("$stage/nsis/inlay-installation", "nsis`n")
-[IO.File]::WriteAllText("$stage/msi/inlay-installation", "msi`n")
 $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-$wix = "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin"
-if (-not (Test-Path $makensis) -or -not (Test-Path "$wix/candle.exe")) { throw 'NSIS 3.11 and WiX 3.14.1 are required' }
-$numericVersion = (($config.msiVersion.Split('.') + @('0', '0', '0', '0'))[0..3] -join '.')
+if (-not (Test-Path $makensis)) { throw 'NSIS 3.11 is required' }
+$numericVersion = (($config.numericVersion.Split('.') + @('0', '0', '0', '0'))[0..3] -join '.')
 $nsis = "$bundle/nsis/$stem-setup.exe"
 $nsisArgs = @('/V2', '/INPUTCHARSET', 'UTF8', "/DVERSION=$version", "/DVIVERSION=$numericVersion", "/DSOURCE=$stage", "/DOUT_FILE=$nsis")
 if ($env:WINDOWS_CERTIFICATE_THUMBPRINT) { $nsisArgs += "/DSIGN_SCRIPT=$PSScriptRoot/sign.ps1" }
 & $makensis @nsisArgs "$root/release/windows/installer.nsi"
 if ($LASTEXITCODE -ne 0) { throw "makensis failed with $LASTEXITCODE" }
-
-$msi = "$bundle/msi/$stem.msi"
-& "$wix/candle.exe" -nologo -arch $targetInfo.WixArch "-dVersion=$($config.msiVersion)" "-dSource=$stage" -out "$stage/installer.wixobj" "$root/release/windows/installer.wxs"
-if ($LASTEXITCODE -ne 0) { throw "candle failed with $LASTEXITCODE" }
-& "$wix/light.exe" -nologo -ext WixUIExtension -out $msi "$stage/installer.wixobj"
-if ($LASTEXITCODE -ne 0) { throw "light failed with $LASTEXITCODE" }
-& "$PSScriptRoot/sign.ps1" -Target $Target -FilePath @($nsis, $msi)
+& "$PSScriptRoot/sign.ps1" -Target $Target -FilePath @($nsis)

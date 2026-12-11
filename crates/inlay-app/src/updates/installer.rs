@@ -1,7 +1,7 @@
-//! Windows：按安装包留下的标记区分 NSIS、MSI，便携版不检查更新。
+//! Windows：按安装包留下的标记区分 NSIS 安装与未安装副本，只有 NSIS 安装版支持应用内自动更新。
 //!
-//! 更新包通过签名核对后交给独立的 PowerShell 进程；它等应用退出后运行相应的静默安装命令，
-//! 要求过重新启动时再启动新版本。MSI 的计算机级安装在需要时请求提升权限。
+//! 更新包通过签名核对后交给独立的 PowerShell 进程；它等应用退出后运行 NSIS 静默安装命令，
+//! 要求过重新启动时再启动新版本。
 //!
 //! 核对和安装之间更新包一直放在临时目录里：核对时记下内容的摘要，更新进程安装前以不允许
 //! 写入和删除的方式打开它、再比对一次，安装结束才放开。安装后主程序没有变化（静默安装会
@@ -25,12 +25,8 @@ use super::{Item, cannot_write, download, verify};
 
 /// appcast 中本平台更新包的系统名称。
 pub const OS: &str = "windows";
-/// Windows 的更新清单；两种架构各有一份，`x86_64` 沿用原来的名字，每种安装包各有一项。
-pub const FEED_FILE: &str = if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
-    "appcast-windows-arm64.xml"
-} else {
-    "appcast-windows.xml"
-};
+/// Windows 的更新清单（仅包含主流 NSIS 安装包）。
+pub const FEED_FILE: &str = "appcast-windows.xml";
 
 /// 通过了签名核对的更新包和它内容的 SHA-256（小写十六进制）；只记在内存里。
 static VERIFIED: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
@@ -41,53 +37,25 @@ fn digest(bytes: &[u8]) -> String {
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// 安装包在主程序旁写入的安装类型。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
-    /// 当前用户的 NSIS 安装。
-    Nsis,
-    /// 计算机级 MSI 安装。
-    Msi,
+/// 读取主程序旁的标记，判断是否为 NSIS 安装包安装的版本。
+fn installed_at(exe: &Path) -> bool {
+    let Some(dir) = exe.parent() else {
+        return false;
+    };
+    std::fs::read_to_string(dir.join("inlay-installation"))
+        .is_ok_and(|marker| marker.trim() == "nsis")
 }
 
-impl Kind {
-    /// appcast 中的安装类型名称。
-    pub(super) fn name(self) -> &'static str {
-        match self {
-            Self::Nsis => "nsis",
-            Self::Msi => "msi",
-        }
-    }
-
-    /// 下载到本地的安装包扩展名。
-    fn extension(self) -> &'static str {
-        match self {
-            Self::Nsis => "exe",
-            Self::Msi => "msi",
-        }
-    }
-}
-
-/// 读取主程序旁的标记；没有标记或类型不认识时视为便携版。
-fn kind_at(exe: &Path) -> Option<Kind> {
-    let marker = std::fs::read_to_string(exe.parent()?.join("inlay-installation")).ok()?;
-    match marker.trim() {
-        "nsis" => Some(Kind::Nsis),
-        "msi" => Some(Kind::Msi),
-        _ => None,
-    }
-}
-
-/// 当前运行程序的安装类型。
-pub(super) fn current_kind() -> Option<Kind> {
-    kind_at(&std::env::current_exe().ok()?)
-}
-
-/// 正在运行的已安装程序；便携版返回 `None`。
-pub fn locate() -> Option<PathBuf> {
+/// 当前运行程序是否由 NSIS 安装包安装。
+pub(super) fn is_installed() -> bool {
     std::env::current_exe()
         .ok()
-        .filter(|exe| kind_at(exe).is_some())
+        .is_some_and(|exe| installed_at(&exe))
+}
+
+/// 正在运行的已安装程序；非 NSIS 安装副本返回 `None`。
+pub fn locate() -> Option<PathBuf> {
+    std::env::current_exe().ok().filter(|exe| installed_at(exe))
 }
 
 /// 下载并核对安装包，下载期间把已下载的百分比交给 `progress`；失败时删除整个临时目录。
@@ -100,22 +68,23 @@ pub fn prepare(
     key: &VerifyingKey,
     progress: &dyn Fn(u8),
 ) -> Result<PathBuf, String> {
-    let kind = kind_at(exe).ok_or_else(|| t!("settings-updates-error-location").to_owned())?;
+    if !installed_at(exe) {
+        return Err(t!("settings-updates-error-location").to_owned());
+    }
     let dir = std::env::temp_dir().join("inlay-update");
-    prepare_in(&dir, item, key, kind, progress)
+    prepare_in(&dir, item, key, progress)
 }
 
-/// [`prepare`]，显式指定输出目录和安装类型，供隔离测试使用。
+/// [`prepare`]，显式指定输出目录，供隔离测试使用。
 fn prepare_in(
     dir: &Path,
     item: &Item,
     key: &VerifyingKey,
-    kind: Kind,
     progress: &dyn Fn(u8),
 ) -> Result<PathBuf, String> {
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).map_err(|e| cannot_write(dir, &e))?;
-    let setup = dir.join(format!("inlay-setup.{}", kind.extension()));
+    let setup = dir.join("inlay-setup.exe");
     let result = download(&item.url, &setup, item.length, progress).and_then(|()| {
         let bytes = std::fs::read(&setup).map_err(|e| e.to_string())?;
         verify(item, &bytes, key)?;
@@ -142,7 +111,9 @@ fn prepare_in(
 pub fn after_exit(setup: &Path, relaunch: bool) {
     let result = (|| -> Result<(), String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let kind = kind_at(&exe).ok_or_else(|| t!("settings-updates-error-location").to_owned())?;
+        if !installed_at(&exe) {
+            return Err(t!("settings-updates-error-location").to_owned());
+        }
         // 只安装这次运行中核对过的那一个：摘要交给更新进程，它在安装前再比对一次。
         let verified = VERIFIED.lock().unwrap_or_else(PoisonError::into_inner);
         let digest = (verified.as_ref())
@@ -157,7 +128,6 @@ pub fn after_exit(setup: &Path, relaunch: bool) {
             .env("INLAY_UPDATE_SETUP", setup)
             .env("INLAY_UPDATE_SHA256", digest)
             .env("INLAY_UPDATE_EXE", exe)
-            .env("INLAY_UPDATE_KIND", kind.name())
             .env("INLAY_UPDATE_RELAUNCH", if relaunch { "1" } else { "0" })
             .creation_flags(0x0800_0000)
             .stdin(Stdio::null())

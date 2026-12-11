@@ -1,4 +1,4 @@
-//! `installer` 的测试：区分安装版与便携版的标记，校验通过的安装包保留到退出时使用。
+//! `installer` 的测试：区分 NSIS 安装版与未安装副本，校验通过的安装包保留到退出时使用。
 
 use ed25519_dalek::{Signer, SigningKey};
 
@@ -6,20 +6,16 @@ use super::super::tests::{LocalHttpServer, can_test_loopback_curl};
 use super::*;
 
 #[test]
-fn markers_distinguish_installed_and_portable_copies() {
+fn markers_distinguish_installed_and_unmanaged_copies() {
     let dir = std::env::temp_dir().join(format!("inlay-installation-kind-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join("inlay.exe");
     let marker = dir.join("inlay-installation");
     let _ = std::fs::remove_file(&marker);
-    assert_eq!(kind_at(&exe), None);
-    for (text, expected) in [
-        ("nsis\n", Some(Kind::Nsis)),
-        ("msi\r\n", Some(Kind::Msi)),
-        ("unknown", None),
-    ] {
+    assert!(!installed_at(&exe));
+    for (text, expected) in [("nsis\n", true), ("msi\r\n", false), ("unknown", false)] {
         std::fs::write(&marker, text).unwrap();
-        assert_eq!(kind_at(&exe), expected);
+        assert_eq!(installed_at(&exe), expected);
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -48,15 +44,12 @@ fn a_verified_installer_is_kept_for_exit() {
     };
 
     let other = SigningKey::from_bytes(&[9; 32]).verifying_key();
-    assert!(prepare_in(&dir, &item, &other, Kind::Nsis, &|_| {}).is_err());
+    assert!(prepare_in(&dir, &item, &other, &|_| {}).is_err());
     assert!(!dir.exists());
 
-    let setup = prepare_in(&dir, &item, &key.verifying_key(), Kind::Nsis, &|_| {}).unwrap();
+    let setup = prepare_in(&dir, &item, &key.verifying_key(), &|_| {}).unwrap();
     assert_eq!(std::fs::read(&setup).unwrap(), bytes);
     assert_eq!(setup.extension().unwrap(), "exe");
-    let setup = prepare_in(&dir, &item, &key.verifying_key(), Kind::Msi, &|_| {}).unwrap();
-    assert_eq!(setup.extension().unwrap(), "msi");
-    assert_eq!(std::fs::read(&setup).unwrap(), bytes);
     // 核对过的内容的摘要记了下来，安装前由更新进程再比对。
     let verified = VERIFIED.lock().unwrap().clone();
     let sha256 = "8c2c3f289557cbc430c7b0b40c01a0a0b535fa68c1abdff3cecf6d2d8eb5a7d2";

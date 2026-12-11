@@ -1,3 +1,10 @@
+## 0.0.036 · 2026-12-11
+
+### Improvements
+
+- Streamlined desktop builds to mainstream targets (macOS Apple Silicon / Intel, Windows x64 NSIS installer, Linux x86_64 AppImage and .deb) while keeping all remote SSH server builds.
+- Removed unused packaging and updater branches to speed up release CI.
+
 ## 0.0.035 · 2026-12-11
 
 ### Improvements

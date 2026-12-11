@@ -9,8 +9,8 @@ Inlay 是一款使用 Rust 与原生 GPU 渲染（`cpui-render`）构建的跨�
 推荐前往 [Inlay 下载中心（amazingboom.app/inlay）](https://amazingboom.app/inlay/#downloads) 获取对应系统的安装包，或从 [GitHub Releases](https://github.com/boomytc/Inlay/releases) 下载：
 
 - **macOS**：`Inlay-<version>-macos-arm64.dmg`（Apple Silicon）、`Inlay-<version>-macos-x64.dmg`（Intel），内置 Sparkle 自动更新。
-- **Windows**：`Inlay-<version>-windows-x64-setup.exe` / `.msi` / `-portable.zip`（同时提供 `windows-arm64` 构建）。
-- **Linux**：`AppImage`、`.deb`、`.rpm` 与 Arch `.pkg.tar.zst`（支持 `x86_64` 与 `arm64`）。
+- **Windows**：`Inlay-<version>-windows-x64-setup.exe`（标准安装程序，支持应用内签名验证自动更新）。
+- **Linux**：`Inlay-<version>-linux-x64.AppImage`（支持应用内自动更新）与 `Inlay-<version>-linux-x64.deb`（Ubuntu / Debian）。
 
 > 提示：Inlay 安装包与更新清单均附带 Ed25519 签名验证，托管于 `dl.amazingboom.app/inlay`。
 

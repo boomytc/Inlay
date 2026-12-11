@@ -1,5 +1,5 @@
-//! 应用内更新（macOS 以外的平台）：以 AppImage 运行时（`appimage`）、由安装包安装时
-//! （`installer`）检查新版本，下载核对后安装。其他安装方式（deb、rpm、Arch 包、Windows 便携版）
+//! 应用内更新（macOS 以外的平台）：以 AppImage 运行时（`appimage`）、由 NSIS 安装包安装时
+//! （`installer`）检查新版本，下载核对后安装。其他安装方式（deb、社区包管理器等）
 //! 同样检查，找到新版本时只提醒，由下载页或包管理器取得（[`Delivery`]）。
 //!
 //! 更新通道和 EdDSA 公钥在构建时由 `INLAY_UPDATE_CHANNELS`、`INLAY_UPDATE_PUBLIC_KEY` 给出，两者
@@ -77,13 +77,13 @@ struct Hooks {
 /// 找到新版本以后怎样取得它。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
-    /// 由应用下载、核对后安装：AppImage 和 Windows 的安装包。
+    /// 由应用下载、核对后安装：AppImage 和 Windows 的 NSIS 安装包。
     Install,
-    /// 由 pacman 从 Inlay 的软件源更新：Arch 包。
+    /// 由 pacman 从软件源更新：社区 Arch 包。
     Pacman,
-    /// 由 Scoop 更新：Scoop 装的 Windows 便携版。
+    /// 由 Scoop 更新：Scoop 装的副本。
     Scoop,
-    /// 只提醒，从下载页取得：deb、rpm 和 Windows 便携版。
+    /// 只提醒，从下载页取得：deb 及未安装副本。
     Download,
 }
 
@@ -564,7 +564,7 @@ fn cannot_write(dir: &Path, error: &io::Error) -> String {
 /// `length` 和 `sparkle:edSignature`。
 pub fn newest(xml: &str, arch: &str) -> Option<Item> {
     #[cfg(windows)]
-    let installer = platform::current_kind().map(|kind| kind.name());
+    let installer = platform::is_installed().then_some("nsis");
     #[cfg(not(windows))]
     let installer = None;
     newest_for_installer(xml, arch, installer)
@@ -604,10 +604,10 @@ pub fn newer(version: &str, current: &str) -> bool {
     inlay_config::compare_versions(version, current).is_gt()
 }
 
-/// 是否由安装程序装在当前用户之下（NSIS 安装包）；MSI 装在全机之下，便携版没有安装。
+/// 是否由 NSIS 安装包装在当前用户之下。
 #[cfg(windows)]
 pub(crate) fn installed_per_user() -> bool {
-    matches!(installer::current_kind(), Some(installer::Kind::Nsis))
+    installer::is_installed()
 }
 
 #[cfg(unix)]

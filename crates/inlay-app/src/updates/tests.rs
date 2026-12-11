@@ -228,7 +228,7 @@ fn installation_type_selects_its_own_payload() {
     let xml = appcast(&[
         tagged("1.2.3-beta.4", "nsis", "https://x/nsis-beta"),
         tagged("1.2.3", "nsis", "https://x/nsis-stable"),
-        tagged("1.2.3", "msi", "https://x/msi"),
+        tagged("1.2.3", "other", "https://x/other"),
         tagged("9.9.9", "unknown", "https://x/unknown"),
     ]);
     assert_eq!(
@@ -237,13 +237,7 @@ fn installation_type_selects_its_own_payload() {
             .url,
         "https://x/nsis-stable"
     );
-    assert_eq!(
-        newest_for_installer(&xml, "x86_64", Some("msi"))
-            .unwrap()
-            .url,
-        "https://x/msi"
-    );
-    assert!(newest_for_installer(&xml, "aarch64", Some("msi")).is_none());
+    assert!(newest_for_installer(&xml, "aarch64", Some("nsis")).is_none());
     assert!(newest_for_installer(&xml, "x86_64", Some("inno")).is_none());
 }
 
@@ -263,19 +257,9 @@ fn release_appcast_matches_packages() {
     let bytes = std::fs::read(bundle.join("updates").join(FEED_FILE)).unwrap();
     let xml =
         std::str::from_utf8(signed_part(&bytes, &key).expect("signed release appcast")).unwrap();
-    #[cfg(all(windows, target_arch = "aarch64"))]
-    let packages = [
-        (Some("nsis"), "nsis", "windows-arm64-setup.exe"),
-        (Some("msi"), "msi", "windows-arm64.msi"),
-    ];
-    #[cfg(all(windows, not(target_arch = "aarch64")))]
-    let packages = [
-        (Some("nsis"), "nsis", "windows-x64-setup.exe"),
-        (Some("msi"), "msi", "windows-x64.msi"),
-    ];
-    #[cfg(all(not(windows), target_arch = "aarch64"))]
-    let packages = [(None, "appimage", "linux-arm64.AppImage")];
-    #[cfg(all(not(windows), not(target_arch = "aarch64")))]
+    #[cfg(windows)]
+    let packages = [(Some("nsis"), "nsis", "windows-x64-setup.exe")];
+    #[cfg(not(windows))]
     let packages = [(None, "appimage", "linux-x64.AppImage")];
     for (installer, directory, suffix) in packages {
         let item = newest_for_installer(xml, std::env::consts::ARCH, installer).unwrap();

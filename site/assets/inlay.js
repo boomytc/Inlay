@@ -2,15 +2,13 @@
   const DL_BASE = "https://dl.amazingboom.app/inlay";
   const GH_LATEST_API = "https://api.github.com/repos/boomytc/Inlay/releases/latest";
   const GH_RELEASES_PAGE = "https://github.com/boomytc/Inlay/releases";
-  const FALLBACK_VERSION = "0.0.035";
+  const FALLBACK_VERSION = "0.0.036";
 
   const APPCAST_FEEDS = [
     "appcast-macos-arm64.xml",
     "appcast-macos-x86_64.xml",
     "appcast-windows.xml",
-    "appcast-windows-arm64.xml",
     "appcast-linux.xml",
-    "appcast-linux-arm64.xml",
   ];
 
   function buildCatalog(version) {
@@ -18,19 +16,8 @@
       { id: "macos-arm64", os: "macos", filename: `Inlay-${version}-macos-arm64.dmg` },
       { id: "macos-x64", os: "macos", filename: `Inlay-${version}-macos-x64.dmg` },
       { id: "win-x64-setup", os: "windows", filename: `Inlay-${version}-windows-x64-setup.exe` },
-      { id: "win-x64-msi", os: "windows", filename: `Inlay-${version}-windows-x64.msi` },
-      { id: "win-x64-zip", os: "windows", filename: `Inlay-${version}-windows-x64-portable.zip` },
-      { id: "win-arm64-setup", os: "windows", filename: `Inlay-${version}-windows-arm64-setup.exe` },
-      { id: "win-arm64-msi", os: "windows", filename: `Inlay-${version}-windows-arm64.msi` },
-      { id: "win-arm64-zip", os: "windows", filename: `Inlay-${version}-windows-arm64-portable.zip` },
       { id: "linux-x64-appimage", os: "linux", filename: `Inlay-${version}-linux-x64.AppImage` },
       { id: "linux-x64-deb", os: "linux", filename: `Inlay-${version}-linux-x64.deb` },
-      { id: "linux-x64-rpm", os: "linux", filename: `Inlay-${version}-linux-x64.rpm` },
-      { id: "linux-x64-arch", os: "linux", filename: `inlay-${version}-1-x86_64.pkg.tar.zst` },
-      { id: "linux-arm64-appimage", os: "linux", filename: `Inlay-${version}-linux-arm64.AppImage` },
-      { id: "linux-arm64-deb", os: "linux", filename: `Inlay-${version}-linux-arm64.deb` },
-      { id: "linux-arm64-rpm", os: "linux", filename: `Inlay-${version}-linux-arm64.rpm` },
-      { id: "linux-arm64-arch", os: "linux", filename: `inlay-${version}-1-aarch64.pkg.tar.zst` },
     ];
   }
 
@@ -199,18 +186,16 @@
       };
     }
     if (client.os === "windows") {
-      const arch = client.arch === "arm64" ? "arm64" : "x64";
       return {
-        filename: `Inlay-${version}-windows-${arch}-setup.exe`,
-        zhLabel: `下载 Inlay Windows (${arch})`,
-        enLabel: `Download Inlay for Windows (${arch})`,
+        filename: `Inlay-${version}-windows-x64-setup.exe`,
+        zhLabel: "下载 Inlay Windows (x64)",
+        enLabel: "Download Inlay for Windows (x64)",
       };
     }
-    const arch = client.arch === "arm64" ? "arm64" : "x64";
     return {
-      filename: `Inlay-${version}-linux-${arch}.AppImage`,
-      zhLabel: `下载 Inlay Linux (${arch} AppImage)`,
-      enLabel: `Download Inlay for Linux (${arch} AppImage)`,
+      filename: `Inlay-${version}-linux-x64.AppImage`,
+      zhLabel: "下载 Inlay Linux (x86_64 AppImage)",
+      enLabel: "Download Inlay for Linux (x86_64 AppImage)",
     };
   }
 
@@ -417,7 +402,7 @@
       },
       {
         label: zh ? "切换到 Windows 下载" : "Show Windows Installers",
-        sub: "EXE / MSI",
+        sub: "EXE",
         run: () => {
           dlTabs?.__selectTabByKey?.("windows");
           document.querySelector("#downloads")?.scrollIntoView();
@@ -425,7 +410,7 @@
       },
       {
         label: zh ? "切换到 Linux 下载" : "Show Linux Packages",
-        sub: "AppImage / deb / rpm / Arch",
+        sub: "AppImage / deb",
         run: () => {
           dlTabs?.__selectTabByKey?.("linux");
           document.querySelector("#downloads")?.scrollIntoView();

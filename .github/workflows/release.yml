@@ -222,9 +222,6 @@ jobs:
           - platform: linux-x64
             target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
-          - platform: linux-arm64
-            target: aarch64-unknown-linux-gnu
-            os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
     env:
       INLAY_UPDATE_CHANNELS: ${{ needs.prepare.outputs.update_channels }}
@@ -246,7 +243,7 @@ jobs:
       - name: Install Linux packaging helpers
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends desktop-file-utils rpm
+          sudo apt-get install -y --no-install-recommends desktop-file-utils
           node release/linux/download-tools.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -257,12 +254,10 @@ jobs:
           cargo xtask icons target/${{ matrix.target }}/release/bundle/icons
           bash release/linux/verify-baseline.sh target/${{ matrix.target }}/release/inlay target/${{ matrix.target }}/release/inlay-pty
 
-      - name: Package deb, AppImage, RPM, Arch, and appcast
+      - name: Package deb, AppImage, and appcast
         run: |
           set -euo pipefail
           bash release/linux/package.sh ${{ matrix.target }}
-          bash release/linux/rpm/package.sh ${{ matrix.target }}
-          bash release/linux/arch/package.sh ${{ matrix.target }}
           node release/common/sign-updates.mjs \
             --platform ${{ matrix.platform }} \
             --bundle target/${{ matrix.target }}/release/bundle
@@ -288,10 +283,6 @@ jobs:
             target: x86_64-pc-windows-msvc
             watch_target: x86_64-unknown-linux-musl
             os: windows-latest
-          - platform: windows-arm64
-            target: aarch64-pc-windows-msvc
-            watch_target: aarch64-unknown-linux-musl
-            os: windows-11-arm
     runs-on: ${{ matrix.os }}
     env:
       INLAY_UPDATE_CHANNELS: ${{ needs.prepare.outputs.update_channels }}
@@ -320,7 +311,7 @@ jobs:
           name: build-config
           path: ${{ runner.temp }}
 
-      - name: Install NSIS 3.11 and WiX 3.14.1
+      - name: Install NSIS 3.11
         shell: pwsh
         run: |
           $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
@@ -335,16 +326,8 @@ jobs:
               if ($proc.ExitCode -ne 0) { throw "NSIS setup failed with $($proc.ExitCode)" }
             }
           }
-          $wixBin = "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin"
-          if (-not (Test-Path "$wixBin/candle.exe")) {
-            $wixZip = Join-Path $env:RUNNER_TEMP "wix314-binaries.zip"
-            Invoke-WebRequest -Uri "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip" -OutFile $wixZip
-            New-Item -ItemType Directory -Force -Path $wixBin | Out-Null
-            Expand-Archive -Path $wixZip -DestinationPath $wixBin -Force
-            Remove-Item $wixZip -Force
-          }
-          if (-not (Test-Path $makensis) -or -not (Test-Path "$wixBin/candle.exe")) {
-            throw "NSIS or WiX missing after install"
+          if (-not (Test-Path $makensis)) {
+            throw "NSIS missing after install"
           }
 
       - name: Build Windows binaries, WSL watch helper, and icons
@@ -357,11 +340,10 @@ jobs:
           cargo xtask icons target/${{ matrix.target }}/release/bundle/icons
           & release/windows/conpty.ps1 -Destination target/${{ matrix.target }}/release -Target ${{ matrix.target }}
 
-      - name: Package installers, portable zip, and appcast
+      - name: Package NSIS installer and appcast
         shell: pwsh
         run: |
-          & release/windows/package.ps1 -Phase installers -Target ${{ matrix.target }}
-          & release/windows/package.ps1 -Phase portable -Target ${{ matrix.target }}
+          & release/windows/package.ps1 -Target ${{ matrix.target }}
           & release/windows/verify.ps1 -Target ${{ matrix.target }}
           node release/common/sign-updates.mjs --platform ${{ matrix.platform }} --bundle target/${{ matrix.target }}/release/bundle
           if ($LASTEXITCODE -ne 0) { throw "sign-updates failed with $LASTEXITCODE" }

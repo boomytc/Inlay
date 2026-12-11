@@ -1,4 +1,4 @@
-//! 安装包声明的文件类型的测试：两种 Windows 安装包的列表和各类型的图标一致，常用类型都在，
+//! 安装包声明的文件类型的测试：Windows 安装包的列表和各类型的图标一致，常用类型都在，
 //! 双击即运行的类型不注册。
 
 use std::path::{Path, PathBuf};
@@ -29,37 +29,9 @@ pub(crate) fn nsis_types() -> Vec<String> {
     entries.into_iter().map(|(kind, _)| kind).collect()
 }
 
-/// `installer.wxs` 按图标分组列出的各项：（扩展名，文档图标的名称）。分组写成
-/// `<?define MarkdownTypes = MD?>`，图标的名称是分组名的小写。
-fn wix_entries() -> Vec<(String, String)> {
-    let source = release_file("windows/installer.wxs");
-    let groups = source.lines().filter_map(|line| {
-        let (name, list) = line.strip_prefix("<?define ")?.split_once("Types = ")?;
-        (name != "File").then(|| (name.to_lowercase(), list.trim_end_matches("?>")))
-    });
-    groups
-        .flat_map(|(icon, list)| {
-            let kinds = list.split(';').map(str::to_owned);
-            kinds.map(move |kind| (kind, icon.clone()))
-        })
-        .collect()
-}
-
 #[test]
-fn both_windows_installers_register_the_same_types() {
-    // 两种安装包的类型及其图标相同：一个按字母列出，一个按图标分组列出。
+fn windows_installer_registers_all_common_types() {
     let entries = nsis_entries("ForEachFileType");
-    let mut grouped = wix_entries();
-    grouped.sort();
-    assert_eq!(entries, grouped);
-    // `FileTypes` 是各个分组的合并，新增的分组须加入其中。
-    let source = release_file("windows/installer.wxs");
-    let (_, rest) = source.split_once("<?define FileTypes = ").unwrap();
-    let (all, _) = rest.split_once("?>").unwrap();
-    for (_, icon) in &entries {
-        let group = format!("$(var.{}{}Types)", icon[..1].to_uppercase(), &icon[1..]);
-        assert!(all.contains(&group), "FileTypes 缺少 {group}");
-    }
     // 每个图标都随安装包提供。
     for (kind, icon) in &entries {
         let file = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -135,13 +107,7 @@ fn the_linux_mime_type_matches_project_files() {
     // 文档图标随包装进图标主题，按类型名找到。
     assert!(mime.contains("<icon name=\"application-x-inlay-project\"/>"));
     let icon = "icons/hicolor/scalable/mimetypes/application-x-inlay-project.svg";
-    for script in [
-        "linux/package.sh",
-        "linux/rpm/inlay.spec",
-        "linux/arch/PKGBUILD",
-    ] {
-        let text = release_file(script);
-        assert!(text.contains("mime/packages/inlay.xml"), "{script}");
-        assert!(text.contains(icon), "{script}");
-    }
+    let text = release_file("linux/package.sh");
+    assert!(text.contains("mime/packages/inlay.xml"), "linux/package.sh");
+    assert!(text.contains(icon), "linux/package.sh");
 }

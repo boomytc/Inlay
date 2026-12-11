@@ -8,8 +8,7 @@ $root = (Resolve-Path "$PSScriptRoot/../..").Path
 if (-not $FilePath.Count) {
     $FilePath = @("$root/target/$Target/release/inlay.exe", "$root/target/$Target/release/inlay-pty.exe")
 }
-$arches = if ($Target -eq 'aarch64-pc-windows-msvc') { @('arm64', 'x64') } else { @('x64', 'arm64') }
-$signtool = foreach ($arch in $arches) {
+$signtool = foreach ($arch in @('x64', 'arm64')) {
     Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\$arch\signtool.exe" -ErrorAction SilentlyContinue |
         Where-Object { $_.Directory.Parent.Name -as [version] } |
         Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1

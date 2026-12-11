@@ -4,7 +4,6 @@ $ErrorActionPreference = 'Stop'
 $ParentId = [int]$env:INLAY_UPDATE_PARENT
 $Setup = $env:INLAY_UPDATE_SETUP
 $Executable = $env:INLAY_UPDATE_EXE
-$Installer = $env:INLAY_UPDATE_KIND
 $Relaunch = $env:INLAY_UPDATE_RELAUNCH
 $Expected = $env:INLAY_UPDATE_SHA256
 $held = $null
@@ -29,25 +28,12 @@ try {
         throw 'the update package changed after it was verified'
     }
     $before = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
-    if ($Installer -eq 'msi') {
-        $parameters = @{
-            FilePath = "$env:SystemRoot/System32/msiexec.exe"
-            ArgumentList = "/i `"$Setup`" /qn /norestart INSTALLFOLDER=`"$directory`""
-            Wait = $true
-            PassThru = $true
-        }
-        $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-        if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $parameters.Verb = 'RunAs' }
-        $process = Start-Process @parameters
-    } else {
-        # NSIS requires /D to be last and unquoted; it consumes the remaining command line.
-        $process = Start-Process -FilePath $Setup -ArgumentList "/S /D=$directory" -Wait -PassThru
-    }
-    if ($process.ExitCode -notin @(0, 1641, 3010)) { throw "installer failed with $($process.ExitCode)" }
-    # The silent NSIS installer skips a file that is still in use and reports success all the
-    # same. Windows Installer replaces such a file at the next restart and reports 1641 or 3010.
+    # NSIS requires /D to be last and unquoted; it consumes the remaining command line.
+    $process = Start-Process -FilePath $Setup -ArgumentList "/S /D=$directory" -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "installer failed with $($process.ExitCode)" }
+    # The silent NSIS installer skips a file that is still in use and reports success all the same.
     $after = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
-    if ($Installer -ne 'msi' -and $process.ExitCode -eq 0 -and $after -eq $before) {
+    if ($after -eq $before) {
         throw 'the installer left the application unchanged'
     }
     $held.Dispose()

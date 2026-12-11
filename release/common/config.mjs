@@ -1,4 +1,4 @@
-// Release build inputs: update channel and public key, signing thumbprint, and MSI version.
+// Release build inputs: update channel and public key, signing thumbprint, and numeric version.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { publicKey, signingKey } from "./update-signing.mjs";
@@ -7,11 +7,11 @@ import { workspaceVersion } from "./version.mjs";
 export const version = () => workspaceVersion();
 const identifier = readFileSync(new URL("./bundle-id", import.meta.url), "utf8").trim();
 
-export function msiVersion(version) {
+export function numericVersion(version) {
   const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(version);
   if (!match) throw new Error(`not a semantic version: ${version}`);
   const [major, minor, patch] = match.slice(1, 4).map(Number);
-  if (major > 255 || minor > 255 || patch > 65535) throw new Error(`${version} exceeds the MSI limits (255.255.65535)`);
+  if (major > 255 || minor > 255 || patch > 65535) throw new Error(`${version} exceeds Windows version limits (255.255.65535)`);
   const core = `${major}.${minor}.${patch}`;
   if (!match[4]) return core;
   const numbers = match[4].split(".").filter((part) => /^\d+$/.test(part));
@@ -61,7 +61,7 @@ function releaseConfig({ version, thumbprint, key }) {
   if (thumbprint && !/^[0-9A-Fa-f]{40}$/.test(thumbprint)) throw new Error("--thumbprint must be a 40-digit SHA-1 certificate thumbprint");
   return {
     version, channel: channelOf(version), productName: "inlay", identifier,
-    msiVersion: msiVersion(version), certificateThumbprint: thumbprint?.toUpperCase() ?? "",
+    numericVersion: numericVersion(version), certificateThumbprint: thumbprint?.toUpperCase() ?? "",
     updateChannels: resolveUpdateChannels(version), updatePublicKey: publicKey(key),
   };
 }
