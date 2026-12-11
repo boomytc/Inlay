@@ -32,19 +32,47 @@ function resolveKey(url, env) {
   return raw;
 }
 
+function corsHeaders(request) {
+  const origin = request.headers.get("origin");
+  return {
+    "access-control-allow-origin": origin || "*",
+    "access-control-allow-methods": "GET, HEAD, OPTIONS",
+    "access-control-allow-headers": "Range, If-None-Match, If-Modified-Since",
+    "access-control-expose-headers": "Content-Length, Content-Range, ETag",
+    "access-control-max-age": "86400",
+    vary: "Origin",
+  };
+}
+
+function applyCors(headers, request) {
+  for (const [k, v] of Object.entries(corsHeaders(request))) {
+    headers.set(k, v);
+  }
+}
+
 export default {
   async fetch(request, env) {
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: corsHeaders(request),
+      });
+    }
+
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method Not Allowed", {
         status: 405,
-        headers: { Allow: "GET, HEAD" },
+        headers: { Allow: "GET, HEAD, OPTIONS", ...corsHeaders(request) },
       });
     }
 
     const url = new URL(request.url);
     const key = resolveKey(url, env);
     if (!key) {
-      return new Response("Not Found", { status: 404 });
+      return new Response("Not Found", {
+        status: 404,
+        headers: corsHeaders(request),
+      });
     }
 
     const object = await env.RELEASES.get(key, {
@@ -52,11 +80,15 @@ export default {
       onlyIf: request.headers,
     });
     if (!object) {
-      return new Response("Not Found", { status: 404 });
+      return new Response("Not Found", {
+        status: 404,
+        headers: corsHeaders(request),
+      });
     }
 
     const headers = new Headers();
     object.writeHttpMetadata(headers);
+    applyCors(headers, request);
     headers.set("etag", object.httpEtag);
     headers.set("accept-ranges", "bytes");
     headers.set("x-content-type-options", "nosniff");

@@ -319,6 +319,33 @@ jobs:
           name: build-config
           path: ${{ runner.temp }}
 
+      - name: Install NSIS 3.11 and WiX 3.14.1
+        shell: pwsh
+        run: |
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) {
+            if (Get-Command choco -ErrorAction SilentlyContinue) {
+              choco install nsis --version=3.11 -y --no-progress
+            }
+            if (-not (Test-Path $makensis)) {
+              $nsisSetup = Join-Path $env:RUNNER_TEMP "nsis-3.11-setup.exe"
+              Invoke-WebRequest -Uri "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11-setup.exe" -OutFile $nsisSetup
+              $proc = Start-Process -FilePath $nsisSetup -ArgumentList "/S" -Wait -PassThru
+              if ($proc.ExitCode -ne 0) { throw "NSIS setup failed with $($proc.ExitCode)" }
+            }
+          }
+          $wixBin = "${env:ProgramFiles(x86)}\WiX Toolset v3.14\bin"
+          if (-not (Test-Path "$wixBin/candle.exe")) {
+            $wixZip = Join-Path $env:RUNNER_TEMP "wix314-binaries.zip"
+            Invoke-WebRequest -Uri "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip" -OutFile $wixZip
+            New-Item -ItemType Directory -Force -Path $wixBin | Out-Null
+            Expand-Archive -Path $wixZip -DestinationPath $wixBin -Force
+            Remove-Item $wixZip -Force
+          }
+          if (-not (Test-Path $makensis) -or -not (Test-Path "$wixBin/candle.exe")) {
+            throw "NSIS or WiX missing after install"
+          }
+
       - name: Build Windows binaries, WSL watch helper, and icons
         shell: pwsh
         run: |

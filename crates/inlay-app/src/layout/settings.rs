@@ -279,8 +279,6 @@ define_settings! {
         Website => (_, t!("settings-website"), _),
         /// 「关于」页的源代码仓库链接。
         Repository => (_, t!("settings-repository"), _),
-        /// 「关于」页的赞助页链接。
-        Sponsor => (_, t!("settings-sponsor"), _),
         /// 「关于」页的开源许可：许可证名称，链接到许可证全文。
         License => (_, t!("settings-license"), _),
         /// 界面字体。

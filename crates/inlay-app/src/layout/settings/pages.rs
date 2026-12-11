@@ -471,18 +471,12 @@ impl SettingsPage {
                 group(t!("settings-group-updates"), vec![S::Updates]),
                 group(
                     t!("settings-group-links"),
-                    [
-                        S::ReleaseNotes,
-                        S::Website,
-                        S::Repository,
-                        S::Sponsor,
-                        S::License,
-                    ]
-                    .into_iter()
-                    .filter(|&setting| {
-                        setting != S::Repository || super::about_link(setting).is_some()
-                    })
-                    .collect(),
+                    [S::ReleaseNotes, S::Website, S::Repository, S::License]
+                        .into_iter()
+                        .filter(|&setting| {
+                            setting != S::Repository || super::about_link(setting).is_some()
+                        })
+                        .collect(),
                 ),
             ],
         }
@@ -632,7 +626,7 @@ impl Setting {
             S::Version | S::Updates | S::ReleaseNotes | S::Website | S::Repository => {
                 SettingsPage::About
             }
-            S::Sponsor | S::License => SettingsPage::About,
+            S::License => SettingsPage::About,
             S::Keymap | S::KeyMatches | S::KeySearch => SettingsPage::Keys,
         }
     }

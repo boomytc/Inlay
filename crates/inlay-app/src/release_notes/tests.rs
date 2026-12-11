@@ -113,11 +113,17 @@ fn each_language_has_its_own_changelog_and_page() {
         ),
         vec!["https://override.example.com/notes/en.md"]
     );
-    assert!(page(Locale::ZhCn).contains("/zh-cn/"));
-    assert!(!page(Locale::EnUs).contains("/zh-cn/"));
+    assert!(page(Locale::ZhCn).contains("lang=zh-cn"));
+    assert!(!page(Locale::EnUs).contains("lang=zh-cn"));
     // 下载页与更新日志同一页，不带跳到更新日志的锚点。
-    assert_eq!(downloads(Locale::ZhCn), "https://inlay.si/zh-cn/downloads");
-    assert_eq!(downloads(Locale::EnUs), "https://inlay.si/downloads");
+    assert_eq!(
+        downloads(Locale::ZhCn),
+        "https://amazingboom.app/inlay/?lang=zh-cn#downloads"
+    );
+    assert_eq!(
+        downloads(Locale::EnUs),
+        "https://amazingboom.app/inlay/?lang=en#downloads"
+    );
 }
 
 #[test]

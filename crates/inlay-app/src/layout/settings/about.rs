@@ -6,9 +6,6 @@ use super::Setting;
 use crate::layout::{SETTINGS_GLYPH_PAD, SETTINGS_LOGO};
 use cpui_render::Rect;
 
-/// 官网赞助页的地址：页面上列出各种赞助方式，渠道变化时不必改动应用。
-const SPONSOR_URL: &str = "https://inlay.si/sponsor";
-
 /// 链接文字与其后外链箭头之间的距离，加上箭头的宽度（逻辑像素）。
 pub const LINK_ICON_W: f32 = 6.0 + 9.0;
 
@@ -60,7 +57,7 @@ pub fn legal_line() -> String {
     t!("settings-legal", license = env!("CARGO_PKG_LICENSE"))
 }
 
-/// 返回「关于」页中链接的显示名（如「inlay.si」）；不是链接时返回 `None`。
+/// 返回「关于」页中链接的显示名（如「amazingboom.app/inlay」）；不是链接时返回 `None`。
 ///
 /// 官网和仓库取自 `Cargo.toml` 的 `homepage` 和 `repository`；许可一行显示同一文件里的
 /// `license` 标识。更新日志在应用内打开，显示「查看」。
@@ -79,7 +76,6 @@ pub fn about_link(setting: Setting) -> Option<String> {
     let url = match setting {
         Setting::Website => env!("CARGO_PKG_HOMEPAGE"),
         Setting::Repository => env!("CARGO_PKG_REPOSITORY"),
-        Setting::Sponsor => SPONSOR_URL,
         _ => return None,
     };
     (!url.is_empty()).then(|| url.to_owned())

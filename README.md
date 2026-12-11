@@ -1,66 +1,67 @@
-工具链由 `rust-toolchain.toml` 选择。
+# Inlay
 
-```bash
-# 构建内置终端所需的辅助进程 inlay-pty（直接用 cargo run 启动且需要内置终端时先运行）。
-cargo build --release -p inlay-pty
-# 日常开发启动 dev 版 Inlay（依赖包默认开启优化，编译快且保留溢出检查与行号回溯）。
+[产品官网与下载](https://amazingboom.app/inlay) · [GitHub Releases](https://github.com/boomytc/Inlay/releases) · [问题反馈](https://github.com/boomytc/Inlay/issues) · [English Notes](https://amazingboom.app/inlay/?lang=en)
+
+Inlay 是一款使用 Rust 与原生 GPU 渲染（`cpui-render`）构建的跨平台桌面工作区，适用于日常编程、技术写作、文档阅读与远程开发，支持 **macOS**、**Windows** 与 **Linux**。
+
+## 下载安装
+
+推荐前往 [Inlay 下载中心（amazingboom.app/inlay）](https://amazingboom.app/inlay/#downloads) 获取对应系统的安装包，或从 [GitHub Releases](https://github.com/boomytc/Inlay/releases) 下载：
+
+- **macOS**：`Inlay-<version>-macos-arm64.dmg`（Apple Silicon）、`Inlay-<version>-macos-x64.dmg`（Intel），内置 Sparkle 自动更新。
+- **Windows**：`Inlay-<version>-windows-x64-setup.exe` / `.msi` / `-portable.zip`（同时提供 `windows-arm64` 构建）。
+- **Linux**：`AppImage`、`.deb`、`.rpm` 与 Arch `.pkg.tar.zst`（支持 `x86_64` 与 `arm64`）。
+
+> 提示：Inlay 安装包与更新清单均附带 Ed25519 签名验证，托管于 `dl.amazingboom.app/inlay`。
+
+## 主要特性
+
+- **原生编辑体验**：Rust 文本引擎配合 GPU 绘制，内置多光标、正则查找替换、大纲导航与 Vim 键位模式。
+- **语言服务与配置迁移**：支持本地 LSP（诊断、补全、跳转定义、重命名与 Inlay Hints）、保存时格式化，并支持导入 VS Code 配色与快捷键方案。
+- **Markdown 与多格式预览**：支持分栏实时预览 Markdown（含公式、Mermaid 图表、`/` 斜杠命令与专注打字机模式）、LaTeX 编译预览，以及内置查看 PDF、EPUB、DOCX、XLSX/CSV、SVG、常见图片与音视频（Linux 上通过系统 GStreamer 播放，并可按需下载内置 FFmpeg）。
+- **Git 工作流与集成终端**：内置暂存区、分支与 Worktree、储藏管理、行末 Blame、内联与并排差异对比；集成伪终端（`inlay-pty`）支持底部/右侧停靠、Shell 集成命令分块及 Windows ConPTY / WSL 目录。
+- **SSH 远程与模块化开关**：支持连接 SSH 远程主机打开远端目录；可在设置中按需关闭 Git、终端、远程或语言服务模块；内置 16 套「晴昼 / 宣纸 / 夜航 / 远山」浅深色主题与简体中文 / English 界面。
+
+## 开源协议
+
+本项目基于 [GPL-3.0-or-later](LICENSE) 开源许可发布。
+
+---
+
+<details>
+<summary>开发者：从源码构建与常用检查命令</summary>
+
+需要对应 `rust-toolchain.toml` 指定的 Rust 工具链；使用 GitHub Releases 或官网分发的用户无需在本地运行以下打包命令。
+
+### 日常运行与验证
+
+```sh
+# 运行桌面应用
 cargo run
-# 临时关闭 fat LTO 与单单元代码生成来启动 release 版 Inlay（运行接近正式版且编译更快）。
-CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo run --release
-# 构建并启动完整 release 版 Inlay，恢复上次的编辑现场（含 fat LTO 与 codegen-units = 1，编译较慢）。
-cargo run --release
-# 启动 release 版 Inlay，打开指定的文件或目录。
-cargo run --release -- <路径>
 
-# 格式化工作区中的 Rust 代码。
-cargo fmt --all
-# 只检查工作区中的 Rust 代码是否符合格式要求，不修改文件。
-cargo fmt --all --check
-# 用 Clippy 检查工作区的所有构建目标，并将警告视为错误。
-cargo clippy --workspace --all-targets --locked -- -D warnings
-# 生成工作区的 API 文档，跳过依赖的文档，并将文档警告视为错误。
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
-
-# 根据相对 HEAD 的改动，只测试受影响的 crate。
+# 工作区测试与文件大小/依赖分层检查
 cargo xtask test
-# 测试工作区的所有 crate。
-cargo xtask test --all
-# 在受影响的 crate 中按测试名筛选并运行测试。
-cargo xtask test -- <测试名>
-# 生成测试与性能基准所需的大文件等样本到 target/samples/。
-cargo xtask samples
-# 构建 release 版并测量启动时间、内存占用和界面响应，核对性能预算。
-cargo xtask bench
-# 在 macOS 上构建 release 版并打包为临时签名的 target/release/bundle/inlay.app。
-cargo xtask app
-# 在 macOS 上构建 release 版并打包为 inlay.app 与安装用 .dmg。
-cargo xtask dmg
-# 构建各架构的远端服务进程到 target/remote-server/（本地打包测试远程连接前运行）。
-cargo xtask server
-# 根据语言定义重新生成语法元数据。
-cargo xtask syntax
-# 只检查语法元数据是否需要重新生成，不修改文件。
-cargo xtask syntax --check
-# 重新生成语法元数据，并同步重写高亮测试快照。
-cargo xtask syntax --bless
-# 从 UI 图标 SVG 重新生成静态矢量路径。
-cargo xtask ui-icons
-# 只检查 UI 图标生成文件是否需要重新生成，不修改文件。
-cargo xtask ui-icons --check
-# 生成图标验收页，在 1×、2× 深浅主题下渲染常用图标状态和全部 UI SVG（默认输出到 target/ui-icons-preview.html）。
-# 截图保存在预览页同名的 .assets 目录中。
-cargo xtask ui-icons --preview
-# 使用本机 Vim 9.1 录制 Vim 兼容对照用例。
-cargo xtask vim-fixtures
-# 使用本机 Vim 9.1 校验已录制的 Vim 兼容对照用例，不写入文件。
-cargo xtask vim-fixtures --check
-# 在 macOS 上清理 target/debug/deps 中未被可执行文件引用的 .rcgu.o 文件。
 cargo xtask tidy
+
+# 或分步执行工作区校验
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo doc --workspace --no-deps --locked
 ```
 
-`cargo xtask test` 只在 macOS 和 Linux 上可用。Windows 上测整个工作区：
+Windows 上通过 Git Shell / PowerShell 跑完整测试时，注意项目文件使用 LF 行尾；如需避免行尾转换干扰对比，可将 `core.autocrlf` 设为 `false`。
 
-```powershell
-# 按 Cargo.lock 测试整个工作区，某个测试目标失败后仍继续运行其余目标。
-cargo test --workspace --locked --no-fail-fast
+### 本地打包与应用构建
+
+```sh
+# 构建本地桌面应用包
+cargo xtask app
+
+# 构建远端 SSH 服务二进制（用于远程连接功能）
+cargo xtask server
 ```
+
+网页静态站点源码位于 `site/`（发布至 `amazingboom.app`），分发网关与 R2 上传脚本位于 `release/infra/`。
+
+</details>

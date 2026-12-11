@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Inlay · 原生代码编辑、文档排版与终端工作区</title>
+  <meta name="description" content="Inlay 是基于 Rust 与 GPU 渲染的原生桌面工作区，采用宣纸与笔墨灵感配色，集成代码编辑、Vim、LSP、Markdown 实时排版、多格式预览、Git 与 SSH 远程。">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500;700&display=swap">
+  <link rel="icon" type="image/png" href="/assets/inlay/favicon.png">
+  <link rel="stylesheet" href="/assets/site.css">
+  <link rel="stylesheet" href="/assets/inlay.css">
+  <script>
+    window.__PAGE_I18N = {
+      "zh-cn": {
+        __title: "Inlay · 原生代码编辑、文档排版与终端工作区",
+        "nav.features": "能力",
+        "nav.downloads": "下载",
+        "nav.changelog": "更新日志",
+        "nav.github": "GitHub",
+        "hero.before": "纸墨之间，",
+        "hero.after": "代码与文档同席。",
+        "hero.lead": "用 Rust 与原生 GPU 渲染打造轻量桌面工作区。内置 Vim、LSP、Markdown 实时排版、多格式预览、Git 与 SSH 远程连接。",
+        "tab.code": "代码与 LSP",
+        "tab.markdown": "Markdown 与排版",
+        "tab.git": "Git 与终端",
+        "wb.paper": "宣纸",
+        "wb.day": "晴昼",
+        "wb.night": "夜航",
+        "wb.slate": "远山",
+        "cap.title": "专注当下所写",
+        "cap.sub": "需要工程套件时全功能待命；只想安静写一段文字时，可将 Git、终端与语言服务一并收起。",
+        "c1.title": "原生编辑与语言智能",
+        "c1.body": "由 Rust 文本引擎与自研 GPU 绘制层（cpui-render）驱动，内置 Vim 模式、多光标与正则替换；接入本地 LSP 提供补全、跳转定义、重命名与 Inlay Hints，并支持导入 VS Code 配色与快捷键。",
+        "c2.title": "Markdown 排版与多格式阅览",
+        "c2.body": "分栏实时预览 Markdown、数学公式与 Mermaid 图表，支持斜杠（/）命令与专注打字机模式；内置 LaTeX 编译预览，并可直接翻阅 PDF、EPUB、DOCX、XLSX、CSV、SVG 与音视频。",
+        "c3.title": "内置 Git 与集成终端",
+        "c3.body": "支持暂存区、分支与 Worktree、储藏管理、内联与并排差异以及行末 Blame；集成伪终端（inlay-pty）支持分栏停靠、按命令分块输出、WSL 目录及自动识别 Python 环境。",
+        "c4.title": "SSH 远程目录与自由裁减",
+        "c4.body": "通过 SSH 连接远端主机并拉起轻量服务进程；自带「宣纸」「晴昼」「夜航」「远山」等 16 套柔和主题，支持配置导入导出与简体中文 / English 双语界面。",
+        "gal.title": "原生渲染桌面实景",
+        "gal.sub": "由 Inlay 图形引擎实际绘制，随页面浅深纸色同步切换。",
+        "gal.tab.md": "公式与排版预览",
+        "gal.tab.diff": "并排差异对比",
+        "gal.tab.term": "命令分块终端",
+        "gal.cap.md": "原生数学公式排版与表格渲染，不经过浏览器网页引擎。",
+        "gal.cap.diff": "丝滑弧线连接代码块改动，支持分块勾选暂存与行末提示。",
+        "gal.cap.term": "按命令自动分块记录退出状态与耗时，长输出可一键折叠。",
+        "dl.title": "下载 Inlay",
+        "dl.sub": "优先由 dl.amazingboom.app 分发并附带 Ed25519 签名，同时同步镜像至 GitHub Releases。",
+        "dl.mac.arm.title": "macOS (Apple Silicon)",
+        "dl.mac.arm.arch": "M1 / M2 / M3 / M4 通用 DMG 镜像，内置 Sparkle 自动更新",
+        "dl.mac.x64.title": "macOS (Intel)",
+        "dl.mac.x64.arch": "x86_64 架构 DMG 镜像，内置 Sparkle 自动更新",
+        "dl.mac.note": "提示：首次打开若遇访达提示，可在「系统设置 -> 隐私与安全性」中点击仍要打开。",
+        "dl.win.x64s.title": "Windows x64 安装程序",
+        "dl.win.x64s.arch": "标准桌面安装版，支持应用内签名验证自动更新",
+        "dl.win.x64m.title": "Windows x64 MSI 安装包",
+        "dl.win.x64m.arch": "适合企业部署或批量静默安装",
+        "dl.win.x64z.title": "Windows x64 便携版 (.zip)",
+        "dl.win.x64z.arch": "解压即用，不写入安装器注册项",
+        "dl.win.arm64s.title": "Windows ARM64 安装程序",
+        "dl.win.arm64s.arch": "适用于 ARM64 Windows 设备",
+        "dl.win.arm64m.title": "Windows ARM64 MSI 安装包",
+        "dl.win.arm64m.arch": "ARM64 设备批量部署 MSI 包",
+        "dl.win.arm64z.title": "Windows ARM64 便携版 (.zip)",
+        "dl.win.arm64z.arch": "ARM64 解压即用压缩包",
+        "dl.win.note": "提示：终端功能需要 Windows 10 1809 及以上版本的 ConPTY 支持。",
+        "dl.lin.x64ai.title": "Linux x86_64 AppImage",
+        "dl.lin.x64ai.arch": "单文件便携运行，支持应用内签名自动更新",
+        "dl.lin.x64deb.title": "Linux x86_64 (.deb)",
+        "dl.lin.x64deb.arch": "适用于 Ubuntu / Debian 发行版",
+        "dl.lin.x64rpm.title": "Linux x86_64 (.rpm)",
+        "dl.lin.x64rpm.arch": "适用于 Fedora / RHEL / openSUSE",
+        "dl.lin.x64arch.title": "Linux x86_64 (.pkg.tar.zst)",
+        "dl.lin.x64arch.arch": "适用于 Arch Linux，可通过 pacman -U 安装",
+        "dl.lin.arm64ai.title": "Linux ARM64 AppImage",
+        "dl.lin.arm64ai.arch": "单文件 ARM64 / aarch64 运行包",
+        "dl.lin.arm64deb.title": "Linux ARM64 (.deb)",
+        "dl.lin.arm64deb.arch": "Ubuntu / Debian ARM64 安装包",
+        "dl.lin.arm64rpm.title": "Linux ARM64 (.rpm)",
+        "dl.lin.arm64rpm.arch": "Fedora / RHEL ARM64 安装包",
+        "dl.lin.arm64arch.title": "Linux ARM64 (.pkg.tar.zst)",
+        "dl.lin.arm64arch.arch": "Arch Linux aarch64 安装包",
+        "dl.lin.note": "提示：原生支持 Wayland 与 X11；在 Linux 上预览音视频需要系统安装 GStreamer（可按需安装内置 FFmpeg）。",
+        "dl.btn": "下载",
+        "notes.title": "更新日志",
+        "notes.sub": "与内置更新日志面板同源，读取自 dl.amazingboom.app/inlay/notes 与最新版本说明。",
+        "notes.loading": "正在读取更新说明...",
+        "opensource.title": "自由开源，欢迎交流",
+        "opensource.sub": "Inlay 以 GPL-3.0-or-later 开源发布。欢迎在 GitHub 查阅源码、提交问题反馈或参与改进。",
+        "opensource.gh": "前往 GitHub 仓库",
+        "opensource.issues": "问题反馈",
+        "footer.copy": "Inlay · AmazingBoom 原生软件",
+        "footer.studio": "AmazingBoom 首页",
+        "footer.downloads": "全部下载",
+        "footer.license": "GPL-3.0 开源许可"
+      },
+      en: {
+        __title: "Inlay · Native Code, Markdown & Terminal Workspace",
+        "nav.features": "Features",
+        "nav.downloads": "Downloads",
+        "nav.changelog": "Release Notes",
+        "nav.github": "GitHub",
+        "hero.before": "Code and writing,",
+        "hero.after": "set in ink on one sheet.",
+        "hero.lead": "A restrained native workspace in Rust and GPU rendering. Built-in Vim, LSP, live Markdown typesetting, document viewers, Git, terminal, and SSH remote.",
+        "tab.code": "Code & LSP",
+        "tab.markdown": "Markdown & Typeset",
+        "tab.git": "Git & Terminal",
+        "wb.paper": "Paper",
+        "wb.day": "Day",
+        "wb.night": "Night",
+        "wb.slate": "Slate",
+        "cap.title": "Focused on the page in front of you",
+        "cap.sub": "Keep the full engineering workbench on hand, or switch off Git, terminal, and language servers when you only want to write.",
+        "c1.title": "Native Editing & Language Intelligence",
+        "c1.body": "Driven by a Rust text engine and custom GPU renderer (cpui-render). Includes Vim mode, multi-cursor, regex replace, local LSP diagnostics and refactoring, plus VS Code theme and keymap import.",
+        "c2.title": "Live Markdown & Document Reading",
+        "c2.body": "Split Markdown preview with math formulas, Mermaid diagrams, slash (/) commands, focus mode, and LaTeX compilation. Opens PDF, EPUB, DOCX, XLSX, CSV, SVG, images, and media inside native tabs.",
+        "c3.title": "Integrated Git & PTY Terminal",
+        "c3.body": "Inspect inline blame, staging areas, branch and worktree flows, stash history, and split/inline diffs. Built-in terminal (inlay-pty) supports command blocks, WSL folders, and Python environments.",
+        "c4.title": "Remote SSH & 16 Calibrated Themes",
+        "c4.body": "Work in remote SSH directories via a lightweight remote server binary. Ships with 16 soft paper and slate themes including Xuan Paper and Nightfall, exportable settings, and bilingual EN / 中文 UI.",
+        "gal.title": "Captured straight from Inlay",
+        "gal.sub": "Rendered by cpui-render and synchronized with the active light or dark paper theme.",
+        "gal.tab.md": "Markdown & Math",
+        "gal.tab.diff": "Side-by-Side Diff",
+        "gal.tab.term": "Command Blocks Terminal",
+        "gal.cap.md": "Native TeX math typesetting and structured Markdown blocks without a web view.",
+        "gal.cap.diff": "Curved hunk ribbons linking old and new lines with per-hunk staging checkboxes.",
+        "gal.cap.term": "Integrated PTY terminal grouping shell commands with timing and exit status badges.",
+        "dl.title": "Download Inlay",
+        "dl.sub": "Served via dl.amazingboom.app with Ed25519 update signatures and mirrored on GitHub Releases.",
+        "dl.mac.arm.title": "macOS (Apple Silicon)",
+        "dl.mac.arm.arch": "DMG disk image for Apple Silicon with Sparkle auto-updates",
+        "dl.mac.x64.title": "macOS (Intel)",
+        "dl.mac.x64.arch": "DMG disk image for x86_64 Macs with Sparkle auto-updates",
+        "dl.mac.note": "Note: If Gatekeeper prompts on first launch, allow opening from System Settings -> Privacy & Security.",
+        "dl.win.x64s.title": "Windows x64 Installer",
+        "dl.win.x64s.arch": "Desktop installer with signed in-app auto-updates",
+        "dl.win.x64m.title": "Windows x64 MSI Package",
+        "dl.win.x64m.arch": "MSI installer for managed or silent deployment",
+        "dl.win.x64z.title": "Windows x64 Portable (.zip)",
+        "dl.win.x64z.arch": "Portable archive with no installer registry entries",
+        "dl.win.arm64s.title": "Windows ARM64 Installer",
+        "dl.win.arm64s.arch": "Native installer for ARM64 Windows devices",
+        "dl.win.arm64m.title": "Windows ARM64 MSI Package",
+        "dl.win.arm64m.arch": "Native ARM64 MSI installer",
+        "dl.win.arm64z.title": "Windows ARM64 Portable (.zip)",
+        "dl.win.arm64z.arch": "Portable ARM64 archive",
+        "dl.win.note": "Note: The integrated terminal requires Windows 10 1809 or newer for ConPTY.",
+        "dl.lin.x64ai.title": "Linux x86_64 AppImage",
+        "dl.lin.x64ai.arch": "Portable single-file bundle with signed in-app updates",
+        "dl.lin.x64deb.title": "Linux x86_64 (.deb)",
+        "dl.lin.x64deb.arch": "Package for Ubuntu and Debian",
+        "dl.lin.x64rpm.title": "Linux x86_64 (.rpm)",
+        "dl.lin.x64rpm.arch": "Package for Fedora, RHEL, and openSUSE",
+        "dl.lin.x64arch.title": "Linux x86_64 (.pkg.tar.zst)",
+        "dl.lin.x64arch.arch": "Arch Linux package installed via pacman -U",
+        "dl.lin.arm64ai.title": "Linux ARM64 AppImage",
+        "dl.lin.arm64ai.arch": "Portable single-file aarch64 bundle",
+        "dl.lin.arm64deb.title": "Linux ARM64 (.deb)",
+        "dl.lin.arm64deb.arch": "Ubuntu / Debian ARM64 package",
+        "dl.lin.arm64rpm.title": "Linux ARM64 (.rpm)",
+        "dl.lin.arm64rpm.arch": "Fedora / RHEL ARM64 package",
+        "dl.lin.arm64arch.title": "Linux ARM64 (.pkg.tar.zst)",
+        "dl.lin.arm64arch.arch": "Arch Linux aarch64 package",
+        "dl.lin.note": "Note: Native Wayland and X11 windowing. Audio/video playback on Linux uses system GStreamer with optional FFmpeg download.",
+        "dl.btn": "Download",
+        "notes.title": "Release Notes",
+        "notes.sub": "Synchronized with the in-app release notes feed at dl.amazingboom.app/inlay/notes.",
+        "notes.loading": "Loading release notes...",
+        "opensource.title": "Open source under GPL-3.0",
+        "opensource.sub": "Inlay is free and open-source software under GPL-3.0-or-later. Read the source, file issues, or contribute on GitHub.",
+        "opensource.gh": "Open GitHub Repository",
+        "opensource.issues": "Report an Issue",
+        "footer.copy": "Inlay · AmazingBoom Native Software",
+        "footer.studio": "AmazingBoom Home",
+        "footer.downloads": "All Downloads",
+        "footer.license": "GPL-3.0 License"
+      }
+    };
+  </script>
+</head>
+<body>
+  <svg class="paper-grain" aria-hidden="true">
+    <filter id="xuan-paper">
+      <feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" stitchTiles="stitch" />
+      <feColorMatrix type="saturate" values="0" />
+    </filter>
+    <rect width="100%" height="100%" filter="url(#xuan-paper)" />
+  </svg>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/">AmazingBoom</a>
+        <span class="brand-sep" aria-hidden="true">/</span>
+        <a class="brand-sub" href="/inlay/">
+          <img class="theme-icon-light" src="/assets/inlay/favicon.png" alt="">
+          <img class="theme-icon-dark" src="/assets/inlay/icon-dark-256.png" alt="">
+          <span>Inlay</span>
+        </a>
+      </div>
+      <nav class="nav-links" aria-label="Primary">
+        <a class="nav-item nav-hide-mobile" href="#features" data-i18n="nav.features">能力</a>
+        <a class="nav-item" href="#downloads" data-i18n="nav.downloads">下载</a>
+        <a class="nav-item nav-hide-mobile" href="#changelog" data-i18n="nav.changelog">更新日志</a>
+        <a class="nav-item nav-hide-mobile" href="https://github.com/boomytc/Inlay" target="_blank" rel="noopener" data-i18n="nav.github">GitHub</a>
+        <div class="nav-actions">
+          <button class="ctrl-btn nav-hide-mobile" type="button" data-cmd-open aria-label="Command palette">⌘K</button>
+          <button class="ctrl-btn" type="button" data-theme-toggle>纸色：跟随系统</button>
+          <button class="ctrl-btn" type="button" data-lang-toggle>EN</button>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero-inlay">
+      <div class="wrap">
+        <div class="hero-centered">
+          <h1 class="hero-display">
+            <span data-i18n="hero.before">纸墨之间，</span><span class="inline-mark-wrap"><img class="inline-mark theme-icon-light" src="/assets/inlay/icon-light-256.png" alt="Inlay"><img class="inline-mark theme-icon-dark" src="/assets/inlay/icon-dark-256.png" alt="Inlay"></span><span data-i18n="hero.after">代码与文档同席。</span>
+          </h1>
+          <p class="hero-lead" data-i18n="hero.lead">用 Rust 与原生 GPU 渲染打造轻量桌面工作区。内置 Vim、LSP、Markdown 实时排版、多格式预览、Git 与 SSH 远程连接。</p>
+          <div class="hero-cta-wrap">
+            <a class="btn-seal" href="#downloads" data-hero-download>下载 Inlay</a>
+          </div>
+          <svg class="hero-brush-stroke" viewBox="0 0 320 14" fill="none" aria-hidden="true">
+            <path d="M3 7.6C72 3.8 148 10.6 226 6.2C264 4.1 294 7.0 317 5.8C295 9.1 258 9.6 220 9.0C144 12.8 68 6.4 6 9.8C2 9.4 1.5 8.2 3 7.6Z" fill="currentColor" />
+          </svg>
+        </div>
+
+        <div class="workbench-shell" data-tabs aria-label="Inlay workspace preview">
+          <div class="workbench-topbar">
+            <div class="workbench-topbar-left">
+              <div class="window-dots" aria-hidden="true">
+                <span class="window-dot"></span>
+                <span class="window-dot"></span>
+                <span class="window-dot"></span>
+              </div>
+              <div class="wb-theme-picker" role="radiogroup" aria-label="Workbench preview theme">
+                <button type="button" class="wb-theme-opt" role="radio" aria-checked="false" data-wb-theme-choice="paper" data-i18n="wb.paper">宣纸</button>
+                <button type="button" class="wb-theme-opt" role="radio" aria-checked="false" data-wb-theme-choice="day" data-i18n="wb.day">晴昼</button>
+                <button type="button" class="wb-theme-opt" role="radio" aria-checked="false" data-wb-theme-choice="night" data-i18n="wb.night">夜航</button>
+                <button type="button" class="wb-theme-opt" role="radio" aria-checked="false" data-wb-theme-choice="slate" data-i18n="wb.slate">远山</button>
+              </div>
+            </div>
+            <div class="workbench-tabs" role="tablist" aria-label="Workspace modes">
+              <button type="button" role="tab" id="wb-tab-code" aria-controls="wb-panel-code" aria-selected="true" tabindex="0" data-tab-key="code" data-i18n="tab.code">代码与 LSP</button>
+              <button type="button" role="tab" id="wb-tab-md" aria-controls="wb-panel-md" aria-selected="false" tabindex="-1" data-tab-key="markdown" data-i18n="tab.markdown">Markdown 与排版</button>
+              <button type="button" role="tab" id="wb-tab-git" aria-controls="wb-panel-git" aria-selected="false" tabindex="-1" data-tab-key="git" data-i18n="tab.git">Git 与终端</button>
+            </div>
+          </div>
+
+          <div class="workbench-body">
+            <aside class="workbench-tree" aria-label="Workspace files">
+              <div class="tree-row is-dir">crates/inlay-app</div>
+              <div class="tree-row is-active">  release_notes.rs</div>
+              <div class="tree-row">  updates.rs</div>
+              <div class="tree-row">  programs.rs</div>
+              <div class="tree-row is-dir">crates/inlay-typeset</div>
+              <div class="tree-row">  markdown.rs</div>
+              <div class="tree-row">  latex.rs</div>
+              <div class="tree-row is-dir">theme</div>
+              <div class="tree-row">  inlay_paper.rs</div>
+            </aside>
+
+            <div class="workbench-canvas">
+              <div class="workbench-panes">
+                <div class="workbench-panel" role="tabpanel" id="wb-panel-code" aria-labelledby="wb-tab-code" tabindex="-1">
+                  <div class="code-line"><span class="code-ln">1</span><span><span class="tok-kw">pub fn</span> <span class="tok-fn">channel_notes</span>(locale: <span class="tok-type">Locale</span>) -&gt; &amp;<span class="tok-kw">'static</span> <span class="tok-type">str</span> {</span></div>
+                  <div class="code-line"><span class="code-ln">2</span><span>    <span class="tok-cmt">// Hosted at dl.amazingboom.app/inlay</span></span></div>
+                  <div class="code-line"><span class="code-ln">3</span><span>    <span class="tok-kw">match</span> locale {</span><span class="blame-hint">boom · 2m ago</span></div>
+                  <div class="code-line"><span class="code-ln">4</span><span>        <span class="tok-type">Locale</span>::ZhCn =&gt; <span class="tok-str">"https://dl.amazingboom.app/inlay/notes/zh-cn.md"</span>,</span></div>
+                  <div class="code-line"><span class="code-ln">5</span><span>        <span class="tok-type">Locale</span>::EnUs =&gt; <span class="tok-str">"https://dl.amazingboom.app/inlay/notes/en.md"</span>,</span></div>
+                  <div class="code-line"><span class="code-ln">6</span><span>    }</span></div>
+                  <div class="code-line"><span class="code-ln">7</span><span>}</span></div>
+                  <div class="code-line"><span class="code-ln">8</span><span></span></div>
+                  <div class="code-line"><span class="code-ln">9</span><span><span class="tok-kw">pub fn</span> <span class="tok-fn">verify_ed25519</span>(bytes: &amp;[<span class="tok-type">u8</span>], sig: &amp;<span class="tok-type">Signature</span>) -&gt; <span class="tok-type">bool</span> {</span></div>
+                  <div class="code-line"><span class="code-ln">10</span><span>    public_key().<span class="tok-fn">verify_strict</span>(bytes, sig).<span class="tok-fn">is_ok</span>()</span></div>
+                  <div class="code-line"><span class="code-ln">11</span><span>}</span></div>
+                </div>
+
+                <div class="workbench-panel" role="tabpanel" id="wb-panel-md" aria-labelledby="wb-tab-md" tabindex="-1" hidden="until-found">
+                  <div class="md-split">
+                    <div>
+                      <div class="code-line"><span class="code-ln">1</span><span><span class="tok-kw"># Xuan Paper Typesetting</span></span></div>
+                      <div class="code-line"><span class="code-ln">2</span><span></span></div>
+                      <div class="code-line"><span class="code-ln">3</span><span>Type <span class="tok-type">/math</span> or reorder blocks.</span></div>
+                      <div class="code-line"><span class="code-ln">4</span><span></span></div>
+                      <div class="code-line"><span class="code-ln">5</span><span><span class="tok-str">$$</span></span></div>
+                      <div class="code-line"><span class="code-ln">6</span><span>T = \text{parse} + \text{typeset} + \text{gpu}</span></div>
+                      <div class="code-line"><span class="code-ln">7</span><span><span class="tok-str">$$</span></span></div>
+                      <div class="code-line"><span class="code-ln">8</span><span></span></div>
+                      <div class="code-line"><span class="code-ln">9</span><span><span class="tok-cmt">- PDF, EPUB, DOCX, XLSX, and LaTeX</span></span></div>
+                    </div>
+                    <div class="md-rendered">
+                      <h4>Xuan Paper Typesetting</h4>
+                      <p>Type <code>/math</code> or drag blocks directly in split view.</p>
+                      <div class="md-math">T = parse + typeset + gpu</div>
+                      <p style="margin-top: 0.7rem;">Paragraph spacing, line numbers, and headings stay calm and readable without browser layout reflow.</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="workbench-panel" role="tabpanel" id="wb-panel-git" aria-labelledby="wb-tab-git" tabindex="-1" hidden="until-found">
+                  <div class="code-line"><span class="code-ln git-minus">-</span><span class="tok-del">const BASE: &amp;str = "https://inlay.si/releases";</span></div>
+                  <div class="code-line"><span class="code-ln git-plus">+</span><span class="tok-str">const BASE: &amp;str = "https://dl.amazingboom.app/inlay";</span></div>
+                  <div class="term-divider">
+                    <div class="code-line"><span class="term-prompt">~/Inlay (main)</span><span> cargo test -p inlay-app --locked</span></div>
+                    <div class="code-line"><span>running 14 tests</span></div>
+                    <div class="code-line"><span class="term-ok">test result: ok. 14 passed; 0 failed (1.30s)</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="workbench-statusbar">
+                <div class="status-group">
+                  <span>git: main</span>
+                  <span data-wb-theme-status>Inlay 宣纸</span>
+                  <span>rust-analyzer · 0 errors</span>
+                </div>
+                <div class="status-group">
+                  <span>UTF-8</span>
+                  <span>LF</span>
+                  <span class="num-tabular">Ln 3, Col 18</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="wrap">
+        <div class="section-header">
+          <h2 data-i18n="cap.title">专注当下所写</h2>
+          <p data-i18n="cap.sub">需要工程套件时全功能待命；只想安静写一段文字时，可将 Git、终端与语言服务一并收起。</p>
+        </div>
+
+        <div class="cap-ledger">
+          <article class="cap-item">
+            <h3 data-i18n="c1.title">原生编辑与语言智能</h3>
+            <p data-i18n="c1.body">由 Rust 文本引擎与自研 GPU 绘制层（cpui-render）驱动，内置 Vim 模式、多光标与正则替换；接入本地 LSP 提供补全、跳转定义、重命名与 Inlay Hints，并支持导入 VS Code 配色与快捷键。</p>
+          </article>
+          <article class="cap-item">
+            <h3 data-i18n="c2.title">Markdown 排版与多格式阅览</h3>
+            <p data-i18n="c2.body">分栏实时预览 Markdown、数学公式与 Mermaid 图表，支持斜杠（/）命令与专注打字机模式；内置 LaTeX 编译预览，并可直接翻阅 PDF、EPUB、DOCX、XLSX、CSV、SVG 与音视频。</p>
+          </article>
+          <article class="cap-item">
+            <h3 data-i18n="c3.title">内置 Git 与集成终端</h3>
+            <p data-i18n="c3.body">支持暂存区、分支与 Worktree、储藏管理、内联与并排差异以及行末 Blame；集成伪终端（inlay-pty）支持分栏停靠、按命令分块输出、WSL 目录及自动识别 Python 环境。</p>
+          </article>
+          <article class="cap-item">
+            <h3 data-i18n="c4.title">SSH 远程目录与自由裁减</h3>
+            <p data-i18n="c4.body">通过 SSH 连接远端主机并拉起轻量服务进程；自带「宣纸」「晴昼」「夜航」「远山」等 16 套柔和主题，支持配置导入导出与简体中文 / English 双语界面。</p>
+          </article>
+        </div>
+
+        <div class="gallery-stage tabs" data-tabs>
+          <div class="gallery-head">
+            <div>
+              <h3 data-i18n="gal.title">原生渲染桌面实景</h3>
+              <p data-i18n="gal.sub">由 Inlay 图形引擎实际绘制，随页面浅深纸色同步切换。</p>
+            </div>
+            <div role="tablist" aria-label="Application screenshots">
+              <button type="button" role="tab" id="gal-tab-md" aria-controls="gal-panel-md" aria-selected="true" tabindex="0" data-i18n="gal.tab.md">公式与排版预览</button>
+              <button type="button" role="tab" id="gal-tab-diff" aria-controls="gal-panel-diff" aria-selected="false" tabindex="-1" data-i18n="gal.tab.diff">并排差异对比</button>
+              <button type="button" role="tab" id="gal-tab-term" aria-controls="gal-panel-term" aria-selected="false" tabindex="-1" data-i18n="gal.tab.term">命令分块终端</button>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="gal-panel-md" aria-labelledby="gal-tab-md" tabindex="-1">
+            <figure class="shot-frame" style="margin: 0;">
+              <img class="theme-icon-light" src="/assets/inlay/shot-markdown-light.webp" alt="Inlay Markdown and TeX math preview (light)">
+              <img class="theme-icon-dark" src="/assets/inlay/shot-markdown-dark.webp" alt="Inlay Markdown and TeX math preview (dark)">
+              <figcaption class="shot-caption" data-i18n="gal.cap.md">原生数学公式排版与表格渲染，不经过浏览器网页引擎。</figcaption>
+            </figure>
+          </div>
+
+          <div role="tabpanel" id="gal-panel-diff" aria-labelledby="gal-tab-diff" tabindex="-1" hidden="until-found">
+            <figure class="shot-frame" style="margin: 0;">
+              <img class="theme-icon-light" src="/assets/inlay/shot-diff-light.webp" alt="Inlay curved side-by-side Git diff (light)">
+              <img class="theme-icon-dark" src="/assets/inlay/shot-diff-dark.webp" alt="Inlay curved side-by-side Git diff (dark)">
+              <figcaption class="shot-caption" data-i18n="gal.cap.diff">丝滑弧线连接代码块改动，支持分块勾选暂存与行末提示。</figcaption>
+            </figure>
+          </div>
+
+          <div role="tabpanel" id="gal-panel-term" aria-labelledby="gal-tab-term" tabindex="-1" hidden="until-found">
+            <figure class="shot-frame" style="margin: 0;">
+              <img class="theme-icon-light" src="/assets/inlay/shot-terminal-light.webp" alt="Inlay integrated terminal with command blocks (light)">
+              <img class="theme-icon-dark" src="/assets/inlay/shot-terminal-dark.webp" alt="Inlay integrated terminal with command blocks (dark)">
+              <figcaption class="shot-caption" data-i18n="gal.cap.term">按命令自动分块记录退出状态与耗时，长输出可一键折叠。</figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="downloads">
+      <div class="wrap">
+        <div class="dl-header-bar">
+          <div class="section-header">
+            <h2 data-i18n="dl.title">下载 Inlay</h2>
+            <p data-i18n="dl.sub">优先由 dl.amazingboom.app 分发并附带 Ed25519 签名，同时同步镜像至 GitHub Releases。</p>
+          </div>
+          <div class="dl-status num-tabular" data-dl-status>v0.0.035</div>
+        </div>
+
+        <div class="tabs" data-tabs data-download-tabs>
+          <div role="tablist" aria-label="Operating system downloads">
+            <button type="button" role="tab" id="os-tab-macos" aria-controls="os-panel-macos" aria-selected="true" tabindex="0" data-tab-key="macos">macOS</button>
+            <button type="button" role="tab" id="os-tab-windows" aria-controls="os-panel-windows" aria-selected="false" tabindex="-1" data-tab-key="windows">Windows</button>
+            <button type="button" role="tab" id="os-tab-linux" aria-controls="os-panel-linux" aria-selected="false" tabindex="-1" data-tab-key="linux">Linux</button>
+          </div>
+
+          <div role="tabpanel" id="os-panel-macos" aria-labelledby="os-tab-macos" tabindex="-1">
+            <div class="dl-panel-body">
+              <div class="dl-row" data-asset-id="macos-arm64">
+                <div>
+                  <div class="dl-title" data-i18n="dl.mac.arm.title">macOS (Apple Silicon)</div>
+                  <div class="dl-arch" data-i18n="dl.mac.arm.arch">M1 / M2 / M3 / M4 通用 DMG 镜像，内置 Sparkle 自动更新</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-macos-arm64.dmg</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-macos-arm64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+              <div class="dl-row" data-asset-id="macos-x64">
+                <div>
+                  <div class="dl-title" data-i18n="dl.mac.x64.title">macOS (Intel)</div>
+                  <div class="dl-arch" data-i18n="dl.mac.x64.arch">x86_64 架构 DMG 镜像，内置 Sparkle 自动更新</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-macos-x64.dmg</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-macos-x64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+            </div>
+            <p class="dl-note" data-i18n="dl.mac.note">提示：首次打开若遇访达提示，可在「系统设置 -> 隐私与安全性」中点击仍要打开。</p>
+          </div>
+
+          <div role="tabpanel" id="os-panel-windows" aria-labelledby="os-tab-windows" tabindex="-1" hidden="until-found">
+            <div class="dl-panel-body">
+              <div class="dl-row" data-asset-id="win-x64-setup">
+                <div>
+                  <div class="dl-title" data-i18n="dl.win.x64s.title">Windows x64 安装程序</div>
+                  <div class="dl-arch" data-i18n="dl.win.x64s.arch">标准桌面安装版，支持应用内签名验证自动更新</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-windows-x64-setup.exe</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-windows-x64-setup.exe" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+              <div class="dl-row" data-asset-id="win-x64-msi">
+                <div>
+                  <div class="dl-title" data-i18n="dl.win.x64m.title">Windows x64 MSI 安装包</div>
+                  <div class="dl-arch" data-i18n="dl.win.x64m.arch">适合企业部署或批量静默安装</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-windows-x64.msi</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-windows-x64.msi" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+              <div class="dl-row" data-asset-id="win-x64-zip">
+                <div>
+                  <div class="dl-title" data-i18n="dl.win.x64z.title">Windows x64 便携版 (.zip)</div>
+                  <div class="dl-arch" data-i18n="dl.win.x64z.arch">解压即用，不写入安装器注册项</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-windows-x64-portable.zip</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-windows-x64-portable.zip" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+              <div class="dl-row" data-asset-id="win-arm64-setup">
+                <div>
+                  <div class="dl-title" data-i18n="dl.win.arm64s.title">Windows ARM64 安装程序</div>
+                  <div class="dl-arch" data-i18n="dl.win.arm64s.arch">适用于 ARM64 Windows 设备</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-windows-arm64-setup.exe</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-windows-arm64-setup.exe" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+              <div class="dl-row" data-asset-id="win-arm64-msi">
+                <div>
+                  <div class="dl-title" data-i18n="dl.win.arm64m.title">Windows ARM64 MSI 安装包</div>
+                  <div class="dl-arch" data-i18n="dl.win.arm64m.arch">ARM64 设备批量部署 MSI 包</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-windows-arm64.msi</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-windows-arm64.msi" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+              <div class="dl-row" data-asset-id="win-arm64-zip">
+                <div>
+                  <div class="dl-title" data-i18n="dl.win.arm64z.title">Windows ARM64 便携版 (.zip)</div>
+                  <div class="dl-arch" data-i18n="dl.win.arm64z.arch">ARM64 解压即用压缩包</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-windows-arm64-portable.zip</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-windows-arm64-portable.zip" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+            </div>
+            <p class="dl-note" data-i18n="dl.win.note">提示：终端功能需要 Windows 10 1809 及以上版本的 ConPTY 支持。</p>
+          </div>
+
+          <div role="tabpanel" id="os-panel-linux" aria-labelledby="os-tab-linux" tabindex="-1" hidden="until-found">
+            <div class="dl-panel-body">
+              <div class="dl-row" data-asset-id="linux-x64-appimage">
+                <div>
+                  <div class="dl-title" data-i18n="dl.lin.x64ai.title">Linux x86_64 AppImage</div>
+                  <div class="dl-arch" data-i18n="dl.lin.x64ai.arch">单文件便携运行，支持应用内签名自动更新</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-linux-x64.AppImage</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-linux-x64.AppImage" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+              <div class="dl-row" data-asset-id="linux-x64-deb">
+                <div>
+                  <div class="dl-title" data-i18n="dl.lin.x64deb.title">Linux x86_64 (.deb)</div>
+                  <div class="dl-arch" data-i18n="dl.lin.x64deb.arch">适用于 Ubuntu / Debian 发行版</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-linux-x64.deb</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-linux-x64.deb" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+              <div class="dl-row" data-asset-id="linux-x64-rpm">
+                <div>
+                  <div class="dl-title" data-i18n="dl.lin.x64rpm.title">Linux x86_64 (.rpm)</div>
+                  <div class="dl-arch" data-i18n="dl.lin.x64rpm.arch">适用于 Fedora / RHEL / openSUSE</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-linux-x64.rpm</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-linux-x64.rpm" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+              <div class="dl-row" data-asset-id="linux-x64-arch">
+                <div>
+                  <div class="dl-title" data-i18n="dl.lin.x64arch.title">Linux x86_64 (.pkg.tar.zst)</div>
+                  <div class="dl-arch" data-i18n="dl.lin.x64arch.arch">适用于 Arch Linux，可通过 pacman -U 安装</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>inlay-0.0.035-1-x86_64.pkg.tar.zst</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/inlay-0.0.035-1-x86_64.pkg.tar.zst" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+              <div class="dl-row" data-asset-id="linux-arm64-appimage">
+                <div>
+                  <div class="dl-title" data-i18n="dl.lin.arm64ai.title">Linux ARM64 AppImage</div>
+                  <div class="dl-arch" data-i18n="dl.lin.arm64ai.arch">单文件 ARM64 / aarch64 运行包</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-linux-arm64.AppImage</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-linux-arm64.AppImage" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+              <div class="dl-row" data-asset-id="linux-arm64-deb">
+                <div>
+                  <div class="dl-title" data-i18n="dl.lin.arm64deb.title">Linux ARM64 (.deb)</div>
+                  <div class="dl-arch" data-i18n="dl.lin.arm64deb.arch">Ubuntu / Debian ARM64 安装包</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-linux-arm64.deb</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-linux-arm64.deb" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+              <div class="dl-row" data-asset-id="linux-arm64-rpm">
+                <div>
+                  <div class="dl-title" data-i18n="dl.lin.arm64rpm.title">Linux ARM64 (.rpm)</div>
+                  <div class="dl-arch" data-i18n="dl.lin.arm64rpm.arch">Fedora / RHEL ARM64 安装包</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>Inlay-0.0.035-linux-arm64.rpm</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.035-linux-arm64.rpm" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+              <div class="dl-row" data-asset-id="linux-arm64-arch">
+                <div>
+                  <div class="dl-title" data-i18n="dl.lin.arm64arch.title">Linux ARM64 (.pkg.tar.zst)</div>
+                  <div class="dl-arch" data-i18n="dl.lin.arm64arch.arch">Arch Linux aarch64 安装包</div>
+                </div>
+                <div class="dl-file"><span data-asset-filename>inlay-0.0.035-1-aarch64.pkg.tar.zst</span><span class="dl-size" data-asset-size></span></div>
+                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/inlay-0.0.035-1-aarch64.pkg.tar.zst" data-asset-link data-i18n="dl.btn">下载</a>
+              </div>
+            </div>
+            <p class="dl-note" data-i18n="dl.lin.note">提示：原生支持 Wayland 与 X11；在 Linux 上预览音视频需要系统安装 GStreamer（可按需安装内置 FFmpeg）。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="changelog">
+      <div class="wrap">
+        <div class="section-header">
+          <h2 data-i18n="notes.title">更新日志</h2>
+          <p data-i18n="notes.sub">与内置更新日志面板同源，读取自 dl.amazingboom.app/inlay/notes 与最新版本说明。</p>
+        </div>
+        <div class="notes-sheet">
+          <div class="notes-prose" data-notes-content>
+            <p data-i18n="notes.loading">正在读取更新说明...</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="open-source">
+      <div class="wrap opensource-band">
+        <div class="section-header" style="margin-bottom: 0;">
+          <h2 data-i18n="opensource.title">自由开源，欢迎交流</h2>
+          <p data-i18n="opensource.sub">Inlay 以 GPL-3.0-or-later 开源发布。欢迎在 GitHub 查阅源码、提交问题反馈或参与改进。</p>
+        </div>
+
+        <div class="opensource-actions">
+          <svg class="seal-chop" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="28" height="28" rx="4" stroke="currentColor" stroke-width="2" />
+            <path d="M9 10H23M16 10V22M9 22H23" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+          </svg>
+          <a class="text-link" href="https://github.com/boomytc/Inlay/issues" target="_blank" rel="noopener" data-i18n="opensource.issues">问题反馈</a>
+          <a class="btn-seal" href="https://github.com/boomytc/Inlay" target="_blank" rel="noopener" data-i18n="opensource.gh">前往 GitHub 仓库</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-colophon">
+        <span data-i18n="footer.copy">Inlay · AmazingBoom 原生软件</span>
+      </div>
+      <div class="footer-links">
+        <a href="/" data-i18n="footer.studio">AmazingBoom 首页</a>
+        <a href="#downloads" data-i18n="footer.downloads">全部下载</a>
+        <a href="https://github.com/boomytc/Inlay/blob/main/LICENSE" target="_blank" rel="noopener" data-i18n="footer.license">GPL-3.0 开源许可</a>
+      </div>
+    </div>
+  </footer>
+
+  <script defer src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/gsap@3/dist/ScrollTrigger.min.js"></script>
+  <script defer src="/assets/site.js"></script>
+  <script defer src="/assets/inlay.js"></script>
+</body>
+</html>

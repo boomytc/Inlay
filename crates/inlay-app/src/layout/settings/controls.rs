@@ -201,11 +201,9 @@ impl Setting {
             Setting::KeySearch => SettingControl::Search,
             Setting::Version => SettingControl::Product,
             Setting::ThemePreview => SettingControl::Preview,
-            Setting::ReleaseNotes
-            | Setting::Website
-            | Setting::Repository
-            | Setting::Sponsor
-            | Setting::License => SettingControl::Link,
+            Setting::ReleaseNotes | Setting::Website | Setting::Repository | Setting::License => {
+                SettingControl::Link
+            }
             Setting::Updates | Setting::KeyMatches => SettingControl::Button,
             Setting::ExportSettings | Setting::ImportSettings => SettingControl::Button,
         }

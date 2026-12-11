@@ -1,0 +1,13 @@
+## 0.0.035 · 2026-12-11
+
+### Improvements
+
+- Switched in-app homepage and changelog links to `amazingboom.app/inlay`.
+- Installed required Windows packaging tools in release CI and removed sponsorship links from About settings.
+
+## 0.0.034 · 2026-12-11
+
+### Improvements
+
+- Switched default update feeds and release notes delivery to `dl.amazingboom.app/inlay`.
+- Improved cross-platform update fallback behavior and file metadata checks.

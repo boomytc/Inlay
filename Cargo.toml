@@ -9,7 +9,7 @@ rust-version = "1.89"
 publish = false
 license = "GPL-3.0-or-later"
 repository = "https://github.com/boomytc/Inlay"
-homepage = "https://inlay.si"
+homepage = "https://amazingboom.app/inlay"
 
 [workspace.dependencies]
 inlay-config = { path = "crates/inlay-config" }

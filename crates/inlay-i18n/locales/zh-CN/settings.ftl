@@ -414,7 +414,6 @@ settings-version-line = 版本 { $version }
 settings-legal = 原始代码 © 2026 Chenyme 和 DEEIX AI · 以 { $license } 发布，不提供任何担保
 settings-website = 官网
 settings-repository = 源代码
-settings-sponsor = 赞助
 settings-license = 开源许可
 settings-link-open-failed = 无法打开链接：{ $error }
 settings-version-info-copied = 已复制版本信息

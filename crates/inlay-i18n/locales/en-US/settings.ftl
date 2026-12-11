@@ -414,7 +414,6 @@ settings-version-line = Version { $version }
 settings-legal = Original code © 2026 Chenyme and DEEIX AI · Licensed under { $license }, without warranty
 settings-website = Website
 settings-repository = Source Code
-settings-sponsor = Sponsor
 settings-license = License
 settings-link-open-failed = Couldn’t open link: { $error }
 settings-version-info-copied = Copied version information

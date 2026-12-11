@@ -101,16 +101,16 @@ fn notes_urls(locale: Locale, explicit: Option<&str>, channels: &str) -> Vec<Str
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn downloads(locale: Locale) -> &'static str {
     match locale {
-        Locale::ZhCn => "https://inlay.si/zh-cn/downloads",
-        Locale::EnUs => "https://inlay.si/downloads",
+        Locale::ZhCn => "https://amazingboom.app/inlay/?lang=zh-cn#downloads",
+        Locale::EnUs => "https://amazingboom.app/inlay/?lang=en#downloads",
     }
 }
 
 /// 返回语言 `locale` 的、在浏览器中查看完整更新日志的页面地址。
 pub(crate) fn page(locale: Locale) -> &'static str {
     match locale {
-        Locale::ZhCn => "https://inlay.si/zh-cn/downloads#changelog",
-        Locale::EnUs => "https://inlay.si/downloads#changelog",
+        Locale::ZhCn => "https://amazingboom.app/inlay/?lang=zh-cn#changelog",
+        Locale::EnUs => "https://amazingboom.app/inlay/?lang=en#changelog",
     }
 }
 
