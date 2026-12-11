@@ -116,7 +116,7 @@ foreach ($kind in @('nsis', 'msi')) {
                 if ((& $inMenu) -ne $step[2]) { throw "nsis: after '$($step[0])' the context menu is not $($step[2])" }
             }
             # An installation without recorded choices keeps its actual shell registrations.
-            $process = Start-Process -FilePath $setup -ArgumentList "/S /CONTEXTMENU=1 /D=$directory" -Wait -PassThru
+            $process = Start-Process -FilePath $setup -ArgumentList "/S /FILETYPES=0 /CONTEXTMENU=1 /D=$directory" -Wait -PassThru
             if ($process.ExitCode -ne 0) { throw 'nsis: could not set up an earlier installation' }
             Remove-ItemProperty -LiteralPath 'HKCU:\Software\Inlay\NSIS' -Name 'ContextMenu', 'FileTypes'
             $process = Start-Process -FilePath $setup -ArgumentList "/S /D=$directory" -Wait -PassThru
