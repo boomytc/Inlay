@@ -21,7 +21,7 @@ pub use ignore::IgnoreKind;
 mod history;
 mod list;
 pub(crate) use history::HISTORY_LIST_KEEP;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use history::HISTORY_MIN;
 pub use history::HistoryTarget;
 pub(crate) use history::{CardState, HistoryLine};

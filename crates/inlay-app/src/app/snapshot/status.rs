@@ -371,26 +371,29 @@ fn breadcrumb_visibility_matches_view_types_and_setting() {
     paint(&mut app);
     assert_eq!(app.layout.breadcrumb.h, 0.0);
 
-    // 合并未提交更改汇总页不显示顶部路径栏。
-    if let Some((mut git, git_dir)) = super::git::git_app("breadcrumb-combined", true) {
-        assert!(git.run_action(crate::keymap::Action::GitShowAllChanges));
-        assert!(git.combined_active());
-        paint(&mut git);
-        assert_eq!(git.layout.breadcrumb.h, 0.0);
-        assert!(git.hits.crumbs.is_empty());
-        let _ = std::fs::remove_dir_all(&git_dir);
-    }
-
-    // 三栏合并审阅页不显示顶部路径栏。
-    if let Some((mut review, review_dir)) =
-        super::git::merge::merge_review_app("breadcrumb-review", false)
+    #[cfg(unix)]
     {
-        let id = review.editor.active().unwrap().id;
-        assert!(review.review_panes(id).is_some());
-        paint(&mut review);
-        assert_eq!(review.layout.breadcrumb.h, 0.0);
-        assert!(review.hits.crumbs.is_empty());
-        let _ = std::fs::remove_dir_all(&review_dir);
+        // 合并未提交更改汇总页不显示顶部路径栏。
+        if let Some((mut git, git_dir)) = super::git::git_app("breadcrumb-combined", true) {
+            assert!(git.run_action(crate::keymap::Action::GitShowAllChanges));
+            assert!(git.combined_active());
+            paint(&mut git);
+            assert_eq!(git.layout.breadcrumb.h, 0.0);
+            assert!(git.hits.crumbs.is_empty());
+            let _ = std::fs::remove_dir_all(&git_dir);
+        }
+
+        // 三栏合并审阅页不显示顶部路径栏。
+        if let Some((mut review, review_dir)) =
+            super::git::merge::merge_review_app("breadcrumb-review", false)
+        {
+            let id = review.editor.active().unwrap().id;
+            assert!(review.review_panes(id).is_some());
+            paint(&mut review);
+            assert_eq!(review.layout.breadcrumb.h, 0.0);
+            assert!(review.hits.crumbs.is_empty());
+            let _ = std::fs::remove_dir_all(&review_dir);
+        }
     }
 
     std::fs::remove_dir_all(&dir).unwrap();

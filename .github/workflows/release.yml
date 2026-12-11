@@ -359,7 +359,7 @@ jobs:
           merge-multiple: true
 
       - name: Publish two-phase to Cloudflare R2
-        if: ${{ inputs.publish_r2 != false && secrets.R2_ACCESS_KEY_ID != '' }}
+        if: ${{ inputs.publish_r2 != false }}
         env:
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_BUCKET: ${{ vars.R2_BUCKET || 'releases' }}
@@ -367,6 +367,10 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           set -euo pipefail
+          if [[ -z "${R2_ACCESS_KEY_ID:-}" || -z "${R2_SECRET_ACCESS_KEY:-}" || -z "${R2_ENDPOINT:-}" ]]; then
+            echo "Skipping R2 upload: R2 secrets are not configured"
+            exit 0
+          fi
           args=(--product inlay --channel "${{ needs.prepare.outputs.channel }}" --dir publish-assets)
           if [[ -d release/notes ]]; then
             args+=(--notes release/notes)

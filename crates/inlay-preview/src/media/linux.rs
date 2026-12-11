@@ -335,7 +335,7 @@ impl Player {
             } else {
                 super::kind_of(path).unwrap_or(MediaKind::Audio)
             };
-            player.info = MediaInfo {
+            let info = MediaInfo {
                 kind,
                 duration_secs,
                 width,
@@ -343,8 +343,9 @@ impl Player {
                 has_video,
                 has_audio: !has_video || super::kind_of(path) == Some(MediaKind::Video),
             };
+            player.info = info;
 
-            Ok((player, player.info, first))
+            Ok((player, info, first))
         }
     }
 

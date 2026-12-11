@@ -12,6 +12,7 @@ use crate::app::Hover;
 use crate::app::PlaceholderAction;
 use crate::app::input::keyboard::EditorKey;
 use crate::app::preview::media::{MediaControl, MediaControlHit, MediaPhase, VolumeState};
+#[cfg(unix)]
 use crate::app::snapshot::remote::{loopback, remote_test};
 use crate::keymap::Action;
 
@@ -181,6 +182,7 @@ fn standalone_local_audio_plays_persists_volume_and_releases_on_tab_switch() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(unix)]
 #[test]
 fn remote_media_shows_prompt_without_auto_downloading() {
     let _connections = remote_test();

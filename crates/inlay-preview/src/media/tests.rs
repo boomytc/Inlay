@@ -1,8 +1,7 @@
 use std::path::Path;
 
 use super::{
-    MediaKind, Player, bgra_to_rgba_scaled, first_frame, fit_size, format_label, is_media,
-    is_media_url, kind_of, supported,
+    MediaKind, bgra_to_rgba_scaled, fit_size, format_label, is_media, is_media_url, kind_of,
 };
 
 #[test]
@@ -73,6 +72,7 @@ fn bgra_to_rgba_converts_rotates_and_scales() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_audio_player_and_invalid_file() {
+    use super::{Player, first_frame, supported};
     assert!(supported());
 
     // 构造一个 0.2 秒的 8kHz 单声道 16-bit PCM WAV 文件。
