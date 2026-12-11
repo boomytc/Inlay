@@ -1,26 +1,125 @@
+<div align="center">
+
+<a href="https://amazingboom.app/inlay">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/icon-dark-256.png">
+    <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/icon-light-256.png">
+    <img src="site/assets/inlay/icon-light-256.png" alt="Inlay" width="88" height="88">
+  </picture>
+</a>
+
 # Inlay
 
-[产品官网与下载](https://amazingboom.app/inlay) · [GitHub Releases](https://github.com/boomytc/Inlay/releases) · [问题反馈](https://github.com/boomytc/Inlay/issues) · [English Notes](https://amazingboom.app/inlay/?lang=en)
+**纸墨之间，代码与文档同席。**
 
-Inlay 是一款使用 Rust 与原生 GPU 渲染（`cpui-render`）构建的跨平台桌面工作区，适用于日常编程、技术写作、文档阅读与远程开发，支持 **macOS**、**Windows** 与 **Linux**。
+基于 Rust 与自研绘制层（`cpui-render`）构建的跨平台原生桌面工作区，不依赖浏览器运行时。<br>
+适用于日常编程、技术写作、多格式文档阅读与 SSH 远程开发。
+
+<p>
+  <a href="https://github.com/boomytc/Inlay/releases"><img src="https://img.shields.io/github/v/release/boomytc/Inlay?style=flat-square&color=a4372b&label=Release&labelColor=241d17" alt="Latest Release"></a>
+  <a href="https://github.com/boomytc/Inlay/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/boomytc/Inlay/ci.yml?branch=main&style=flat-square&label=CI&labelColor=241d17" alt="CI Status"></a>
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-595046?style=flat-square&label=Platforms&labelColor=241d17" alt="Platforms">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/GPL--3.0--or--later-595046?style=flat-square&label=License&labelColor=241d17" alt="GPL-3.0-or-later"></a>
+</p>
+
+<p>
+  <a href="https://amazingboom.app/inlay">产品官网</a> ·
+  <a href="#实机预览">实机预览</a> ·
+  <a href="#核心能力">核心能力</a> ·
+  <a href="#下载安装">下载安装</a> ·
+  <a href="https://amazingboom.app/inlay/#changelog">更新日志</a> ·
+  <a href="https://github.com/boomytc/Inlay/issues">问题反馈</a> ·
+  <a href="README.en.md">English</a>
+</p>
+
+</div>
+
+---
+
+## 实机预览
+
+所有界面均由原生 Rust 绘制层直接渲染，以下实机截图随 GitHub 浅色/深色外观自动切换。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/shot-markdown-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/shot-markdown-light.webp">
+    <img src="site/assets/inlay/shot-markdown-light.webp" alt="Inlay 原生 Markdown 与数学公式排版预览" width="100%">
+  </picture>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/shot-diff-dark.webp">
+        <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/shot-diff-light.webp">
+        <img src="site/assets/inlay/shot-diff-light.webp" alt="Inlay 弧线并排差异与分块暂存">
+      </picture>
+      <br>
+      <sub>弧线并排差异对比与分块勾选暂存</sub>
+    </td>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/shot-terminal-dark.webp">
+        <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/shot-terminal-light.webp">
+        <img src="site/assets/inlay/shot-terminal-light.webp" alt="Inlay 集成命令分块终端">
+      </picture>
+      <br>
+      <sub>集成伪终端（inlay-pty）命令分块与长输出折叠</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 核心能力
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>原生编辑与语言智能</strong><br><br>
+      Rust 文本引擎配合 <code>cpui-render</code> 原生绘制，内置 Vim 键位模式、多光标、正则查找替换与大纲导航；接入本地 LSP 提供诊断、补全、跳转定义、重命名、保存格式化与 Inlay Hints，并支持导入 VS Code 配色与快捷键方案。
+    </td>
+    <td width="50%" valign="top">
+      <strong>Markdown 排版与多格式阅读</strong><br><br>
+      分栏实时预览 Markdown（含 TeX 数学公式、Mermaid 图表、<code>/</code> 斜杠命令与专注打字机模式）及 LaTeX 编译预览；内置原生标签页直接翻阅 PDF、EPUB、DOCX、XLSX/CSV、SVG、图片与音视频。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>内置 Git 与集成终端</strong><br><br>
+      内置暂存区、分支与 Worktree、储藏管理、行末 Blame 及内联/并排差异对比；集成伪终端（<code>inlay-pty</code>）支持底部/右侧停靠、Shell 命令分块耗时记录、Windows ConPTY / WSL 目录与 Python 环境识别。
+    </td>
+    <td width="50%" valign="top">
+      <strong>SSH 远程与模块化裁减</strong><br><br>
+      通过 SSH 连接远端主机并按需拉起轻量服务进程（<code>inlay-server</code>）；可在设置中随时关闭 Git、终端、远程或语言服务回归纯写作视图；内置 16 套「宣纸 / 晴昼 / 夜航 / 远山」浅深主题与简体中文 / English 双语界面。
+    </td>
+  </tr>
+</table>
+
+---
 
 ## 下载安装
 
-推荐前往 [Inlay 下载中心（amazingboom.app/inlay）](https://amazingboom.app/inlay/#downloads) 获取对应系统的安装包，或从 [GitHub Releases](https://github.com/boomytc/Inlay/releases) 下载：
+推荐前往 [Inlay 下载中心（amazingboom.app/inlay）](https://amazingboom.app/inlay/#downloads) 自动匹配当前系统下载，也可直接从 [GitHub Releases](https://github.com/boomytc/Inlay/releases) 获取安装包：
 
-- **macOS**：`Inlay-<version>-macos-arm64.dmg`（Apple Silicon）、`Inlay-<version>-macos-x64.dmg`（Intel），内置 Sparkle 自动更新。
-- **Windows**：`Inlay-<version>-windows-x64-setup.exe`（标准安装程序，支持应用内签名验证自动更新）。
-- **Linux**：`Inlay-<version>-linux-x64.AppImage`（支持应用内自动更新）与 `Inlay-<version>-linux-x64.deb`（Ubuntu / Debian）。
+| 平台 | 安装包格式 | 更新方式 | 说明 |
+| :--- | :--- | :--- | :--- |
+| **macOS (Apple Silicon)** | `Inlay-<version>-macos-arm64.dmg` | 内置 Sparkle 自动更新 | 适用于 M1 / M2 / M3 / M4 |
+| **macOS (Intel)** | `Inlay-<version>-macos-x64.dmg` | 内置 Sparkle 自动更新 | 适用于 x86_64 机型 |
+| **Windows (x64)** | `Inlay-<version>-windows-x64-setup.exe` | 应用内签名验证自动更新 | 终端需 Windows 10 1809+（ConPTY） |
+| **Linux (x86_64)** | `Inlay-<version>-linux-x64.AppImage` | 应用内签名验证自动更新 | 单文件便携运行，支持 Wayland / X11 |
+| **Linux (Ubuntu / Debian)** | `Inlay-<version>-linux-x64.deb` | 系统包管理更新 | 原生 Wayland / X11 支持 |
 
-> 提示：Inlay 安装包与更新清单均附带 Ed25519 签名验证，托管于 `dl.amazingboom.app/inlay`。
+> [!NOTE]
+> 所有正式安装包与更新清单均托管于 `dl.amazingboom.app/inlay` 并附带 Ed25519 签名验证，同时同步镜像至 GitHub Releases。
 
-## 主要特性
+> [!TIP]
+> - **macOS**：首次打开如遇访达提示，可在「系统设置 -> 隐私与安全性」中点击「仍要打开」。
+> - **Linux**：音视频预览依赖系统 GStreamer，必要时可在应用内按需下载内置 FFmpeg。
 
-- **原生编辑体验**：Rust 文本引擎配合 GPU 绘制，内置多光标、正则查找替换、大纲导航与 Vim 键位模式。
-- **语言服务与配置迁移**：支持本地 LSP（诊断、补全、跳转定义、重命名与 Inlay Hints）、保存时格式化，并支持导入 VS Code 配色与快捷键方案。
-- **Markdown 与多格式预览**：支持分栏实时预览 Markdown（含公式、Mermaid 图表、`/` 斜杠命令与专注打字机模式）、LaTeX 编译预览，以及内置查看 PDF、EPUB、DOCX、XLSX/CSV、SVG、常见图片与音视频（Linux 上通过系统 GStreamer 播放，并可按需下载内置 FFmpeg）。
-- **Git 工作流与集成终端**：内置暂存区、分支与 Worktree、储藏管理、行末 Blame、内联与并排差异对比；集成伪终端（`inlay-pty`）支持底部/右侧停靠、Shell 集成命令分块及 Windows ConPTY / WSL 目录。
-- **SSH 远程与模块化开关**：支持连接 SSH 远程主机打开远端目录；可在设置中按需关闭 Git、终端、远程或语言服务模块；内置 16 套「晴昼 / 宣纸 / 夜航 / 远山」浅深色主题与简体中文 / English 界面。
+---
 
 ## 开源协议
 
@@ -29,9 +128,9 @@ Inlay 是一款使用 Rust 与原生 GPU 渲染（`cpui-render`）构建的跨�
 ---
 
 <details>
-<summary>开发者：从源码构建与常用检查命令</summary>
+<summary><strong>开发者：仓库结构、源码构建与校验命令</strong></summary>
 
-需要对应 `rust-toolchain.toml` 指定的 Rust 工具链；使用 GitHub Releases 或官网分发的用户无需在本地运行以下打包命令。
+需要对应 [rust-toolchain.toml](rust-toolchain.toml) 指定的 Rust 工具链；直接安装使用的用户无需执行以下命令。
 
 ### 日常运行与验证
 
@@ -39,29 +138,38 @@ Inlay 是一款使用 Rust 与原生 GPU 渲染（`cpui-render`）构建的跨�
 # 运行桌面应用
 cargo run
 
-# 工作区测试与文件大小/依赖分层检查
+# 工作区测试与文件大小 / 依赖分层检查
 cargo xtask test
 cargo xtask tidy
 
-# 或分步执行工作区校验
+# 或分步执行完整校验
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo doc --workspace --no-deps --locked
 ```
 
-Windows 上通过 Git Shell / PowerShell 跑完整测试时，注意项目文件使用 LF 行尾；如需避免行尾转换干扰对比，可将 `core.autocrlf` 设为 `false`。
+> Windows 上通过 Git Bash / PowerShell 运行完整测试时，项目统一使用 LF 行尾，建议设置 `git config --global core.autocrlf false` 以避免行尾转换干扰。
 
-### 本地打包与应用构建
+### 本地打包与远端服务构建
 
 ```sh
 # 构建本地桌面应用包
 cargo xtask app
 
-# 构建远端 SSH 服务二进制（用于远程连接功能）
+# 构建远端 SSH 服务二进制（用于远程目录连接）
 cargo xtask server
 ```
 
-网页静态站点源码位于 `site/`（发布至 `amazingboom.app`），分发网关与 R2 上传脚本位于 `release/infra/`。
+### 仓库核心模块
+
+| 路径 | 职责 |
+| :--- | :--- |
+| `crates/inlay` / `crates/inlay-app` | 桌面入口、主界面编排、工作流、主题与自动更新 |
+| `crates/inlay-editor` / `crates/inlay-vim` | 文本引擎、编辑操作、多光标与 Vim 键位状态机 |
+| `crates/inlay-typeset` / `crates/inlay-preview` | Markdown / TeX 公式排版及 PDF / EPUB / Office / 音视频预览 |
+| `crates/inlay-syntax` / `crates/inlay-lsp` / `crates/inlay-search` | 词法高亮、语言服务客户端与全局正则搜索 |
+| `crates/inlay-pty` / `crates/inlay-server` / `crates/inlay-watch` | 伪终端分块、SSH 远端服务与文件系统监听 |
+| `site/` & `release/` | 官网静态站点（`amazingboom.app`）、跨平台打包与 R2 分发脚本 |
 
 </details>

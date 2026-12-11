@@ -1,0 +1,175 @@
+<div align="center">
+
+<a href="https://amazingboom.app/inlay/?lang=en">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/icon-dark-256.png">
+    <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/icon-light-256.png">
+    <img src="site/assets/inlay/icon-light-256.png" alt="Inlay" width="88" height="88">
+  </picture>
+</a>
+
+# Inlay
+
+**Code and writing, set in ink on one sheet.**
+
+A cross-platform native desktop workspace built in Rust with `cpui-render`, free of browser runtimes.<br>
+Designed for daily programming, technical writing, multi-format document reading, and remote SSH work.
+
+<p>
+  <a href="https://github.com/boomytc/Inlay/releases"><img src="https://img.shields.io/github/v/release/boomytc/Inlay?style=flat-square&color=a4372b&label=Release&labelColor=241d17" alt="Latest Release"></a>
+  <a href="https://github.com/boomytc/Inlay/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/boomytc/Inlay/ci.yml?branch=main&style=flat-square&label=CI&labelColor=241d17" alt="CI Status"></a>
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-595046?style=flat-square&label=Platforms&labelColor=241d17" alt="Platforms">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/GPL--3.0--or--later-595046?style=flat-square&label=License&labelColor=241d17" alt="GPL-3.0-or-later"></a>
+</p>
+
+<p>
+  <a href="https://amazingboom.app/inlay/?lang=en">Website</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#download">Download</a> ·
+  <a href="https://amazingboom.app/inlay/?lang=en#changelog">Release Notes</a> ·
+  <a href="https://github.com/boomytc/Inlay/issues">Issues</a> ·
+  <a href="README.md">简体中文</a>
+</p>
+
+</div>
+
+---
+
+## Screenshots
+
+Every pixel is rendered natively by Rust (`cpui-render`). All captures below automatically match your GitHub light or dark appearance.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/shot-markdown-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/shot-markdown-light.webp">
+    <img src="site/assets/inlay/shot-markdown-light.webp" alt="Inlay native Markdown and TeX math preview" width="100%">
+  </picture>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/shot-diff-dark.webp">
+        <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/shot-diff-light.webp">
+        <img src="site/assets/inlay/shot-diff-light.webp" alt="Inlay curved side-by-side Git diff">
+      </picture>
+      <br>
+      <sub>Curved side-by-side diff with per-hunk staging checkboxes</sub>
+    </td>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/shot-terminal-dark.webp">
+        <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/shot-terminal-light.webp">
+        <img src="site/assets/inlay/shot-terminal-light.webp" alt="Inlay integrated terminal with command blocks">
+      </picture>
+      <br>
+      <sub>Integrated PTY terminal (inlay-pty) with collapsible command blocks</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Features
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Native Editing &amp; Language Intelligence</strong><br><br>
+      Driven by a Rust text engine and <code>cpui-render</code> with Vim mode, multi-cursor, regex find/replace, and outline navigation. Connects to local LSP servers for diagnostics, completion, go-to-definition, rename, format-on-save, and inlay hints, plus VS Code theme and keymap import.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Live Markdown &amp; Multi-Format Reading</strong><br><br>
+      Split real-time Markdown preview with TeX math formulas, Mermaid diagrams, slash (<code>/</code>) commands, typewriter focus mode, and LaTeX compilation. Opens PDF, EPUB, DOCX, XLSX/CSV, SVG, images, and audio/video directly in native tabs.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Integrated Git &amp; Command-Block Terminal</strong><br><br>
+      Includes staging views, branches and worktrees, stash management, inline blame, and split/inline diffs. Built-in PTY terminal (<code>inlay-pty</code>) supports bottom/right docking, command-block timing and folding, Windows ConPTY / WSL folders, and Python environment detection.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Remote SSH &amp; Modular Workspace</strong><br><br>
+      Connect to remote hosts over SSH via a lightweight remote binary (<code>inlay-server</code>). Disable Git, terminal, remote, or LSP modules anytime for a distraction-free writing sheet. Ships with 16 calibrated Xuan Paper &amp; Nightfall themes and bilingual EN / 中文 UI.
+    </td>
+  </tr>
+</table>
+
+---
+
+## Download
+
+Visit the [Inlay Download Center (amazingboom.app/inlay)](https://amazingboom.app/inlay/?lang=en#downloads) for automatic platform detection, or grab packages directly from [GitHub Releases](https://github.com/boomytc/Inlay/releases):
+
+| Platform | Installer | Updates | Notes |
+| :--- | :--- | :--- | :--- |
+| **macOS (Apple Silicon)** | `Inlay-<version>-macos-arm64.dmg` | Built-in Sparkle auto-updates | M1 / M2 / M3 / M4 |
+| **macOS (Intel)** | `Inlay-<version>-macos-x64.dmg` | Built-in Sparkle auto-updates | x86_64 Macs |
+| **Windows (x64)** | `Inlay-<version>-windows-x64-setup.exe` | Signed in-app auto-updates | Terminal requires Windows 10 1809+ (ConPTY) |
+| **Linux (x86_64)** | `Inlay-<version>-linux-x64.AppImage` | Signed in-app auto-updates | Portable single-file bundle, Wayland & X11 |
+| **Linux (Ubuntu / Debian)** | `Inlay-<version>-linux-x64.deb` | System package manager | Native Wayland & X11 |
+
+> [!NOTE]
+> Release installers and update manifests are served from `dl.amazingboom.app/inlay` with Ed25519 signature verification and mirrored on GitHub Releases.
+
+> [!TIP]
+> - **macOS**: If Gatekeeper prompts on first launch, allow opening from **System Settings -> Privacy & Security**.
+> - **Linux**: Media playback uses system GStreamer, with optional on-demand FFmpeg download inside the app.
+
+---
+
+## License
+
+Inlay is licensed under [GPL-3.0-or-later](LICENSE).
+
+---
+
+<details>
+<summary><strong>Developers: Workspace Layout, Build &amp; Verification</strong></summary>
+
+Requires the Rust toolchain specified in [rust-toolchain.toml](rust-toolchain.toml). End users installing prebuilt packages do not need to run these commands.
+
+### Run & Verify
+
+```sh
+# Launch the desktop application
+cargo run
+
+# Workspace tests and file-size / layering checks
+cargo xtask test
+cargo xtask tidy
+
+# Or run individual checks
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo doc --workspace --no-deps --locked
+```
+
+> On Windows (Git Bash / PowerShell), the repository uses LF line endings. Set `git config --global core.autocrlf false` to avoid line-ending mismatches during tests.
+
+### Local Packaging & Remote Server Binary
+
+```sh
+# Build local desktop application bundle
+cargo xtask app
+
+# Build the remote SSH server binary
+cargo xtask server
+```
+
+### Workspace Layout
+
+| Path | Responsibility |
+| :--- | :--- |
+| `crates/inlay` / `crates/inlay-app` | Application entry point, UI shell, workflows, themes, and updater |
+| `crates/inlay-editor` / `crates/inlay-vim` | Text engine, multi-cursor editing, and Vim modal state machine |
+| `crates/inlay-typeset` / `crates/inlay-preview` | Markdown / TeX typesetting and PDF / EPUB / Office / media viewers |
+| `crates/inlay-syntax` / `crates/inlay-lsp` / `crates/inlay-search` | Syntax lexing, LSP client, and workspace regex search |
+| `crates/inlay-pty` / `crates/inlay-server` / `crates/inlay-watch` | PTY command blocks, SSH remote server, and file watching |
+| `site/` & `release/` | Static website (`amazingboom.app`), packaging, and R2 release scripts |
+
+</details>
