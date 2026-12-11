@@ -182,6 +182,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
+          rm -rf target/sparkle/*/x
           mode="adhoc"
           if [[ -n "${APPLE_CERTIFICATE:-}" ]]; then
             mode="apple"
@@ -363,8 +364,10 @@ jobs:
           & release/windows/package.ps1 -Phase portable -Target ${{ matrix.target }}
           & release/windows/verify.ps1 -Target ${{ matrix.target }}
           node release/common/sign-updates.mjs --platform ${{ matrix.platform }} --bundle target/${{ matrix.target }}/release/bundle
+          if ($LASTEXITCODE -ne 0) { throw "sign-updates failed with $LASTEXITCODE" }
           New-Item -ItemType Directory -Force staged | Out-Null
           node release/common/collect-assets.mjs --platform ${{ matrix.platform }} --bundle target/${{ matrix.target }}/release/bundle --out staged
+          if ($LASTEXITCODE -ne 0) { throw "collect-assets failed with $LASTEXITCODE" }
 
       - uses: actions/upload-artifact@v4
         with:

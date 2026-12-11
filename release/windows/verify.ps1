@@ -192,7 +192,9 @@ foreach ($kind in @('nsis', 'msi')) {
         Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
         & powershell.exe -NoProfile -NonInteractive -Command (Get-Content -LiteralPath $update -Raw)
         $status = $LASTEXITCODE
-        Remove-Item Env:INLAY_UPDATE_* -ErrorAction SilentlyContinue
+        foreach ($var in @('INLAY_UPDATE_PARENT', 'INLAY_UPDATE_SETUP', 'INLAY_UPDATE_SHA256', 'INLAY_UPDATE_EXE', 'INLAY_UPDATE_KIND', 'INLAY_UPDATE_RELAUNCH')) {
+            Remove-Item "Env:$var" -ErrorAction SilentlyContinue
+        }
         if ($status -ne 0) {
             if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Write-Host }
             throw "$kind updater failed"
