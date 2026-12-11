@@ -96,6 +96,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
       - uses: Swatinem/rust-cache@v2
 
       - name: Build remote server binaries
@@ -164,6 +166,7 @@ jobs:
           node-version: "22"
       - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.99.1
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
 
@@ -235,6 +238,8 @@ jobs:
         with:
           node-version: "22"
       - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
       - uses: Swatinem/rust-cache@v2
 
       - name: Install Linux packaging helpers
@@ -303,6 +308,7 @@ jobs:
           node-version: "22"
       - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.99.1
           targets: ${{ matrix.target }},${{ matrix.watch_target }}
       - uses: Swatinem/rust-cache@v2
 
