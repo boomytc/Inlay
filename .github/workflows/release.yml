@@ -35,9 +35,9 @@ jobs:
       update_channels: ${{ steps.meta.outputs.update_channels }}
       update_public_key: ${{ steps.meta.outputs.update_public_key }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
 
@@ -71,7 +71,7 @@ jobs:
             fs.appendFileSync(out, `version=${cfg.version}\nchannel=${cfg.channel}\nupdate_channels=${cfg.updateChannels}\nupdate_public_key=${cfg.updatePublicKey}\n`);
           ' "${RUNNER_TEMP}/build-config.json"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: build-config
           path: ${{ runner.temp }}/build-config.json
@@ -94,7 +94,7 @@ jobs:
             filter: windows
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.1
@@ -103,7 +103,7 @@ jobs:
       - name: Build remote server binaries
         run: cargo xtask server ${{ matrix.filter }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: remote-servers-${{ matrix.label }}
           path: target/remote-server/inlay-server-*
@@ -115,12 +115,12 @@ jobs:
     outputs:
       manifest: ${{ steps.manifest.outputs.manifest }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: remote-servers-*
           path: target/remote-server
@@ -134,7 +134,7 @@ jobs:
           echo "manifest=${line#INLAY_REMOTE_SERVERS=}" >> "$GITHUB_OUTPUT"
           node release/common/servers.mjs stage --dir target/remote-server --out staged-servers
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: staged-servers
           path: staged-servers/*
@@ -160,8 +160,8 @@ jobs:
       INLAY_UPDATE_PRIVATE_KEY: ${{ secrets.INLAY_UPDATE_PRIVATE_KEY }}
       INLAY_UPDATE_BASE_URL: ${{ vars.INLAY_UPDATE_BASE_URL }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - uses: dtolnay/rust-toolchain@master
@@ -207,7 +207,7 @@ jobs:
             --bundle target/${{ matrix.target }}/release/bundle \
             --out staged
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: staged-${{ matrix.platform }}
           path: staged/*
@@ -234,8 +234,8 @@ jobs:
       INLAY_UPDATE_BASE_URL: ${{ vars.INLAY_UPDATE_BASE_URL }}
       TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - uses: dtolnay/rust-toolchain@master
@@ -272,7 +272,7 @@ jobs:
             --bundle target/${{ matrix.target }}/release/bundle \
             --out staged
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: staged-${{ matrix.platform }}
           path: staged/*
@@ -305,8 +305,8 @@ jobs:
     steps:
       - name: Preserve LF line endings on Windows
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - uses: dtolnay/rust-toolchain@master
@@ -315,7 +315,7 @@ jobs:
           targets: ${{ matrix.target }},${{ matrix.watch_target }}
       - uses: Swatinem/rust-cache@v2
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: build-config
           path: ${{ runner.temp }}
@@ -369,7 +369,7 @@ jobs:
           node release/common/collect-assets.mjs --platform ${{ matrix.platform }} --bundle target/${{ matrix.target }}/release/bundle --out staged
           if ($LASTEXITCODE -ne 0) { throw "collect-assets failed with $LASTEXITCODE" }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: staged-${{ matrix.platform }}
           path: staged/*
@@ -379,12 +379,12 @@ jobs:
     needs: [prepare, servers-manifest, package-macos, package-linux, package-windows]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: staged-*
           path: publish-assets
@@ -411,7 +411,7 @@ jobs:
 
       - name: Create GitHub Release
         if: ${{ inputs.publish_github != false && startsWith(github.ref, 'refs/tags/v') }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: publish-assets/*
           prerelease: ${{ needs.prepare.outputs.channel == 'beta' }}
