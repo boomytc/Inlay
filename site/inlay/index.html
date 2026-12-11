@@ -23,6 +23,7 @@
         "hero.before": "纸墨之间，",
         "hero.after": "代码与文档同席。",
         "hero.lead": "用 Rust 与原生 GPU 渲染打造轻量桌面工作区。内置 Vim、LSP、Markdown 实时排版、多格式预览、Git 与 SSH 远程连接。",
+        "hero.meta": "GPL-3.0 开源，Ed25519 签名分发（macOS / Windows / Linux）",
         "tab.code": "代码与 LSP",
         "tab.markdown": "Markdown 与排版",
         "tab.git": "Git 与终端",
@@ -30,6 +31,10 @@
         "wb.day": "晴昼",
         "wb.night": "夜航",
         "wb.slate": "远山",
+        "wb.md.title": "宣纸排版预览",
+        "wb.md.p1": "在分栏视图中输入 /math 插入公式，或直接拖拽重组段落块。",
+        "wb.md.p2": "段落留白、行号与标题由原生图形引擎绘制，无浏览器重排抖动。",
+        "wb.git.stage": "勾选暂存当前代码块",
         "cap.title": "专注当下所写",
         "cap.sub": "需要工程套件时全功能待命；只想安静写一段文字时，可将 Git、终端与语言服务一并收起。",
         "c1.title": "原生编辑与语言智能",
@@ -39,12 +44,16 @@
         "c3.title": "内置 Git 与集成终端",
         "c3.body": "支持暂存区、分支与 Worktree、储藏管理、内联与并排差异以及行末 Blame；集成伪终端（inlay-pty）支持分栏停靠、按命令分块输出、WSL 目录及自动识别 Python 环境。",
         "c4.title": "SSH 远程目录与自由裁减",
-        "c4.body": "通过 SSH 连接远端主机并拉起轻量服务进程；自带「宣纸」「晴昼」「夜航」「远山」等 16 套柔和主题，支持配置导入导出与简体中文 / English 双语界面。",
+        "c4.body": "通过 SSH 连接远端主机并拉起轻量服务进程；自带宣纸、晴昼、夜航、远山等 16 套柔和主题，支持配置导入导出与简体中文 / English 双语界面。",
         "gal.title": "原生渲染桌面实景",
-        "gal.sub": "由 Inlay 图形引擎实际绘制，随页面浅深纸色同步切换。",
+        "gal.sub": "由 Inlay 图形引擎实际绘制。拖动中线即可在同一帧中对比浅深两套主题。",
         "gal.tab.md": "公式与排版预览",
         "gal.tab.diff": "并排差异对比",
         "gal.tab.term": "命令分块终端",
+        "gal.mode.light": "浅色",
+        "gal.mode.split": "对照",
+        "gal.mode.dark": "深色",
+        "gal.inspect": "全屏查看",
         "gal.cap.md": "原生数学公式排版与表格渲染，不经过浏览器网页引擎。",
         "gal.cap.diff": "丝滑弧线连接代码块改动，支持分块勾选暂存与行末提示。",
         "gal.cap.term": "按命令自动分块记录退出状态与耗时，长输出可一键折叠。",
@@ -84,7 +93,8 @@
         "nav.github": "GitHub",
         "hero.before": "Code and writing,",
         "hero.after": "set in ink on one sheet.",
-        "hero.lead": "A restrained native workspace in Rust and GPU rendering. Built-in Vim, LSP, live Markdown typesetting, document viewers, Git, terminal, and SSH remote.",
+        "hero.lead": "A lightweight native workspace in Rust and GPU rendering. Built-in Vim, LSP, live Markdown typesetting, document viewers, Git, terminal, and SSH remote.",
+        "hero.meta": "GPL-3.0 Open Source, Ed25519 Signed (macOS / Windows / Linux)",
         "tab.code": "Code & LSP",
         "tab.markdown": "Markdown & Typeset",
         "tab.git": "Git & Terminal",
@@ -92,6 +102,10 @@
         "wb.day": "Day",
         "wb.night": "Night",
         "wb.slate": "Slate",
+        "wb.md.title": "Xuan Paper Typesetting",
+        "wb.md.p1": "Type /math or drag blocks directly in live split view.",
+        "wb.md.p2": "Paragraph spacing, line numbers, and headings stay crisp without browser layout reflow.",
+        "wb.git.stage": "Stage this diff hunk",
         "cap.title": "Focused on the page in front of you",
         "cap.sub": "Keep the full engineering workbench on hand, or switch off Git, terminal, and language servers when you only want to write.",
         "c1.title": "Native Editing & Language Intelligence",
@@ -103,13 +117,17 @@
         "c4.title": "Remote SSH & 16 Calibrated Themes",
         "c4.body": "Work in remote SSH directories via a lightweight remote server binary. Ships with 16 soft paper and slate themes including Xuan Paper and Nightfall, exportable settings, and bilingual EN / 中文 UI.",
         "gal.title": "Captured straight from Inlay",
-        "gal.sub": "Rendered by cpui-render and synchronized with the active light or dark paper theme.",
+        "gal.sub": "Rendered natively by cpui-render. Drag the divider to compare light and dark themes pixel for pixel.",
         "gal.tab.md": "Markdown & Math",
         "gal.tab.diff": "Side-by-Side Diff",
         "gal.tab.term": "Command Blocks Terminal",
+        "gal.mode.light": "Light",
+        "gal.mode.split": "Split",
+        "gal.mode.dark": "Dark",
+        "gal.inspect": "Inspect",
         "gal.cap.md": "Native TeX math typesetting and structured Markdown blocks without a web view.",
         "gal.cap.diff": "Curved hunk ribbons linking old and new lines with per-hunk staging checkboxes.",
-        "gal.cap.term": "Integrated PTY terminal grouping shell commands with timing and exit status badges.",
+        "gal.cap.term": "Integrated PTY terminal grouping shell commands with timing and exit status indicators.",
         "dl.title": "Download Inlay",
         "dl.sub": "Served via dl.amazingboom.app with Ed25519 update signatures and mirrored on GitHub Releases.",
         "dl.mac.arm.title": "macOS (Apple Silicon)",
@@ -141,7 +159,7 @@
     };
   </script>
 </head>
-<body>
+<body data-brand="Inlay">
   <svg class="paper-grain" aria-hidden="true">
     <filter id="xuan-paper">
       <feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" stitchTiles="stitch" />
@@ -168,30 +186,48 @@
         <a class="nav-item nav-hide-mobile" href="https://github.com/boomytc/Inlay" target="_blank" rel="noopener" data-i18n="nav.github">GitHub</a>
         <div class="nav-actions">
           <button class="ctrl-btn nav-hide-mobile" type="button" data-cmd-open aria-label="Command palette">⌘K</button>
-          <button class="ctrl-btn" type="button" data-theme-toggle>纸色：跟随系统</button>
+          <button class="ctrl-btn" type="button" data-theme-toggle><span data-theme-label>纸色：跟随系统</span></button>
           <button class="ctrl-btn" type="button" data-lang-toggle>EN</button>
+          <button class="ctrl-btn nav-mobile-trigger" type="button" data-mobile-sheet-open aria-label="Menu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
+            </svg>
+          </button>
         </div>
       </nav>
     </div>
   </header>
 
   <main>
-    <section class="hero-inlay">
+    <section class="hero-stage" data-parallax-stage>
+      <div class="parallax-backdrop" aria-hidden="true">
+        <img class="parallax-layer parallax-scene-light theme-icon-light" src="/assets/inlay/layers/hero-scene-light.webp" alt="" data-parallax-plane data-parallax-depth="36" data-parallax-pointer="-6" data-parallax-scale="1.06" fetchpriority="high">
+        <img class="parallax-layer parallax-scene-dark theme-icon-dark" src="/assets/inlay/layers/hero-scene-dark.webp" alt="" data-parallax-plane data-parallax-depth="36" data-parallax-pointer="-6" data-parallax-scale="1.06" fetchpriority="high">
+        <img class="parallax-layer parallax-mid" src="/assets/inlay/layers/hero-mid.webp" alt="" data-parallax-plane data-parallax-depth="92" data-parallax-pointer="14" data-parallax-scale="1.08">
+        <img class="parallax-layer parallax-near" src="/assets/inlay/layers/hero-near.webp" alt="" data-parallax-plane data-parallax-depth="168" data-parallax-pointer="26" data-parallax-scale="1.10" data-parallax-offset-x="230">
+      </div>
+
       <div class="wrap">
         <div class="hero-centered">
           <h1 class="hero-display">
-            <span data-i18n="hero.before">纸墨之间，</span><span class="inline-mark-wrap"><img class="inline-mark theme-icon-light" src="/assets/inlay/icon-light-256.png" alt="Inlay"><img class="inline-mark theme-icon-dark" src="/assets/inlay/icon-dark-256.png" alt="Inlay"></span><span data-i18n="hero.after">代码与文档同席。</span>
+            <span class="hero-phrase"><span class="glyph-sweep" data-i18n="hero.before">纸墨之间，</span><span class="inline-mark-wrap"><img class="inline-mark theme-icon-light" src="/assets/inlay/icon-light-256.png" alt="Inlay"><img class="inline-mark theme-icon-dark" src="/assets/inlay/icon-dark-256.png" alt="Inlay"></span></span><span class="hero-phrase"><span class="glyph-sweep" data-i18n="hero.after">代码与文档同席。</span></span>
           </h1>
           <p class="hero-lead" data-i18n="hero.lead">用 Rust 与原生 GPU 渲染打造轻量桌面工作区。内置 Vim、LSP、Markdown 实时排版、多格式预览、Git 与 SSH 远程连接。</p>
           <div class="hero-cta-wrap">
-            <a class="btn-seal" href="#downloads" data-hero-download>下载 Inlay</a>
+            <a class="btn-seal" href="#downloads" data-hero-download>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                <path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span data-hero-dl-label>下载 Inlay</span>
+            </a>
+            <p class="hero-meta-note num-tabular"><span data-inlay-version>v0.0.036</span> · <span data-i18n="hero.meta">GPL-3.0 开源，Ed25519 签名分发（macOS / Windows / Linux）</span></p>
           </div>
           <svg class="hero-brush-stroke" viewBox="0 0 320 14" fill="none" aria-hidden="true">
             <path d="M3 7.6C72 3.8 148 10.6 226 6.2C264 4.1 294 7.0 317 5.8C295 9.1 258 9.6 220 9.0C144 12.8 68 6.4 6 9.8C2 9.4 1.5 8.2 3 7.6Z" fill="currentColor" />
           </svg>
         </div>
 
-        <div class="workbench-shell" data-tabs aria-label="Inlay workspace preview">
+        <div class="workbench-shell beam-frame" data-tabs aria-label="Inlay workspace preview">
           <div class="workbench-topbar">
             <div class="workbench-topbar-left">
               <div class="window-dots" aria-hidden="true">
@@ -199,11 +235,11 @@
                 <span class="window-dot"></span>
                 <span class="window-dot"></span>
               </div>
-              <div class="wb-theme-picker" role="radiogroup" aria-label="Workbench preview theme">
-                <button type="button" class="wb-theme-opt" role="radio" aria-checked="false" data-wb-theme-choice="paper" data-i18n="wb.paper">宣纸</button>
-                <button type="button" class="wb-theme-opt" role="radio" aria-checked="false" data-wb-theme-choice="day" data-i18n="wb.day">晴昼</button>
-                <button type="button" class="wb-theme-opt" role="radio" aria-checked="false" data-wb-theme-choice="night" data-i18n="wb.night">夜航</button>
-                <button type="button" class="wb-theme-opt" role="radio" aria-checked="false" data-wb-theme-choice="slate" data-i18n="wb.slate">远山</button>
+              <div class="segmented" data-segmented role="radiogroup" aria-label="Workbench preview theme">
+                <button type="button" role="radio" aria-checked="true" tabindex="0" data-wb-theme-choice="paper" data-i18n="wb.paper">宣纸</button>
+                <button type="button" role="radio" aria-checked="false" tabindex="-1" data-wb-theme-choice="day" data-i18n="wb.day">晴昼</button>
+                <button type="button" role="radio" aria-checked="false" tabindex="-1" data-wb-theme-choice="night" data-i18n="wb.night">夜航</button>
+                <button type="button" role="radio" aria-checked="false" tabindex="-1" data-wb-theme-choice="slate" data-i18n="wb.slate">远山</button>
               </div>
             </div>
             <div class="workbench-tabs" role="tablist" aria-label="Workspace modes">
@@ -215,76 +251,126 @@
 
           <div class="workbench-body">
             <aside class="workbench-tree" aria-label="Workspace files">
-              <div class="tree-row is-dir">crates/inlay-app</div>
-              <div class="tree-row is-active">  release_notes.rs</div>
-              <div class="tree-row">  updates.rs</div>
-              <div class="tree-row">  programs.rs</div>
-              <div class="tree-row is-dir">crates/inlay-typeset</div>
-              <div class="tree-row">  markdown.rs</div>
-              <div class="tree-row">  latex.rs</div>
-              <div class="tree-row is-dir">theme</div>
-              <div class="tree-row">  inlay_paper.rs</div>
+              <div class="tree-dir">crates/inlay-app</div>
+              <button type="button" class="tree-file" aria-current="true" data-tree-file="release_notes.rs" data-target-tab="code" data-cursor="Ln 3, Col 18" data-lsp="rust-analyzer · 0 errors">
+                <span>release_notes.rs</span>
+              </button>
+              <button type="button" class="tree-file" aria-current="false" data-tree-file="updates.rs" data-target-tab="git" data-cursor="Ln 12, Col 4" data-lsp="git diff · +1 -1">
+                <span>updates.rs</span><span class="tree-mod">M</span>
+              </button>
+              <div class="tree-dir">crates/inlay-typeset</div>
+              <button type="button" class="tree-file" aria-current="false" data-tree-file="markdown.rs" data-target-tab="markdown" data-cursor="Ln 6, Col 30" data-lsp="typeset · TeX OK">
+                <span>markdown.rs</span>
+              </button>
+              <div class="tree-dir">theme</div>
+              <button type="button" class="tree-file" aria-current="false" data-tree-file="inlay_paper.rs" data-target-tab="code" data-wb-theme-auto="paper" data-cursor="Ln 9, Col 12" data-lsp="theme · 16 presets">
+                <span>inlay_paper.rs</span>
+              </button>
             </aside>
 
             <div class="workbench-canvas">
               <div class="workbench-panes">
-                <div class="workbench-panel" role="tabpanel" id="wb-panel-code" aria-labelledby="wb-tab-code" tabindex="-1">
-                  <div class="code-line"><span class="code-ln">1</span><span><span class="tok-kw">pub fn</span> <span class="tok-fn">channel_notes</span>(locale: <span class="tok-type">Locale</span>) -&gt; &amp;<span class="tok-kw">'static</span> <span class="tok-type">str</span> {</span></div>
-                  <div class="code-line"><span class="code-ln">2</span><span>    <span class="tok-cmt">// Hosted at dl.amazingboom.app/inlay</span></span></div>
-                  <div class="code-line"><span class="code-ln">3</span><span>    <span class="tok-kw">match</span> locale {</span><span class="blame-hint">boom · 2m ago</span></div>
-                  <div class="code-line"><span class="code-ln">4</span><span>        <span class="tok-type">Locale</span>::ZhCn =&gt; <span class="tok-str">"https://dl.amazingboom.app/inlay/notes/zh-cn.md"</span>,</span></div>
-                  <div class="code-line"><span class="code-ln">5</span><span>        <span class="tok-type">Locale</span>::EnUs =&gt; <span class="tok-str">"https://dl.amazingboom.app/inlay/notes/en.md"</span>,</span></div>
-                  <div class="code-line"><span class="code-ln">6</span><span>    }</span></div>
-                  <div class="code-line"><span class="code-ln">7</span><span>}</span></div>
-                  <div class="code-line"><span class="code-ln">8</span><span></span></div>
-                  <div class="code-line"><span class="code-ln">9</span><span><span class="tok-kw">pub fn</span> <span class="tok-fn">verify_ed25519</span>(bytes: &amp;[<span class="tok-type">u8</span>], sig: &amp;<span class="tok-type">Signature</span>) -&gt; <span class="tok-type">bool</span> {</span></div>
-                  <div class="code-line"><span class="code-ln">10</span><span>    public_key().<span class="tok-fn">verify_strict</span>(bytes, sig).<span class="tok-fn">is_ok</span>()</span></div>
-                  <div class="code-line"><span class="code-ln">11</span><span>}</span></div>
-                </div>
-
-                <div class="workbench-panel" role="tabpanel" id="wb-panel-md" aria-labelledby="wb-tab-md" tabindex="-1" hidden="until-found">
-                  <div class="md-split">
-                    <div>
-                      <div class="code-line"><span class="code-ln">1</span><span><span class="tok-kw"># Xuan Paper Typesetting</span></span></div>
-                      <div class="code-line"><span class="code-ln">2</span><span></span></div>
-                      <div class="code-line"><span class="code-ln">3</span><span>Type <span class="tok-type">/math</span> or reorder blocks.</span></div>
-                      <div class="code-line"><span class="code-ln">4</span><span></span></div>
-                      <div class="code-line"><span class="code-ln">5</span><span><span class="tok-str">$$</span></span></div>
-                      <div class="code-line"><span class="code-ln">6</span><span>T = \text{parse} + \text{typeset} + \text{gpu}</span></div>
-                      <div class="code-line"><span class="code-ln">7</span><span><span class="tok-str">$$</span></span></div>
-                      <div class="code-line"><span class="code-ln">8</span><span></span></div>
-                      <div class="code-line"><span class="code-ln">9</span><span><span class="tok-cmt">- PDF, EPUB, DOCX, XLSX, and LaTeX</span></span></div>
-                    </div>
-                    <div class="md-rendered">
-                      <h4>Xuan Paper Typesetting</h4>
-                      <p>Type <code>/math</code> or drag blocks directly in split view.</p>
-                      <div class="md-math">T = parse + typeset + gpu</div>
-                      <p style="margin-top: 0.7rem;">Paragraph spacing, line numbers, and headings stay calm and readable without browser layout reflow.</p>
+                <div role="tabpanel" id="wb-panel-code" aria-labelledby="wb-tab-code" tabindex="-1">
+                  <div class="wb-panel-inner">
+                    <div class="code-line"><span class="code-ln">1</span><span><span class="tok-kw">pub fn</span> <span class="tok-fn lsp-sym" data-lsp-symbol data-lsp-signature="pub fn channel_notes(locale: Locale) -> &'static str" data-lsp-doc-zh="返回对应语种的更新说明地址，与官网更新日志同源。" data-lsp-doc-en="Returns the localized changelog URL shared by desktop and web.">channel_notes</span>(locale: <span class="tok-type">Locale</span>) -&gt; &amp;<span class="tok-kw">'static</span> <span class="tok-type">str</span> {</span></div>
+                    <div class="code-line"><span class="code-ln">2</span><span>    <span class="tok-cmt">// Hosted at dl.amazingboom.app/inlay</span></span></div>
+                    <div class="code-line is-highlight"><span class="code-ln">3</span><span>    <span class="tok-kw">match</span> locale {</span><span class="blame-hint">boom · 2m ago</span></div>
+                    <div class="code-line"><span class="code-ln">4</span><span>        <span class="tok-type">Locale</span>::ZhCn =&gt; <span class="tok-str">"https://dl.amazingboom.app/inlay/notes/zh-cn.md"</span>,</span></div>
+                    <div class="code-line"><span class="code-ln">5</span><span>        <span class="tok-type">Locale</span>::EnUs =&gt; <span class="tok-str">"https://dl.amazingboom.app/inlay/notes/en.md"</span>,</span></div>
+                    <div class="code-line"><span class="code-ln">6</span><span>    }</span></div>
+                    <div class="code-line"><span class="code-ln">7</span><span>}</span></div>
+                    <div class="code-line"><span class="code-ln">8</span><span></span></div>
+                    <div class="code-line"><span class="code-ln">9</span><span><span class="tok-kw">pub fn</span> <span class="tok-fn lsp-sym" data-lsp-symbol data-lsp-signature="pub fn verify_ed25519(bytes: &[u8], sig: &Signature) -> bool" data-lsp-doc-zh="在本地校验安装包与 appcast 的 Ed25519 签名，防篡改。" data-lsp-doc-en="Verifies installer and appcast Ed25519 signatures strictly before apply.">verify_ed25519</span>(bytes: &amp;[<span class="tok-type">u8</span>], sig: &amp;<span class="tok-type">Signature</span>) -&gt; <span class="tok-type">bool</span> {</span></div>
+                    <div class="code-line"><span class="code-ln">10</span><span>    <span class="tok-kw">let</span> key<span class="inlay-type-hint">: &amp;VerifyingKey</span> = public_key();</span></div>
+                    <div class="code-line"><span class="code-ln">11</span><span>    key.<span class="tok-fn">verify_strict</span>(bytes, sig).<span class="tok-fn">is_ok</span>()</span></div>
+                    <div class="code-line"><span class="code-ln">12</span><span>}</span></div>
+                    <div class="lsp-hover-card" data-lsp-card>
+                      <span data-lsp-sig>pub fn verify_ed25519(bytes: &amp;[u8], sig: &amp;Signature) -&gt; bool</span>
+                      <span class="lsp-hover-doc" data-lsp-doc>在本地校验安装包与 appcast 的 Ed25519 签名，防篡改。</span>
                     </div>
                   </div>
                 </div>
 
-                <div class="workbench-panel" role="tabpanel" id="wb-panel-git" aria-labelledby="wb-tab-git" tabindex="-1" hidden="until-found">
-                  <div class="code-line"><span class="code-ln git-minus">-</span><span class="tok-del">const BASE: &amp;str = "https://inlay.si/releases";</span></div>
-                  <div class="code-line"><span class="code-ln git-plus">+</span><span class="tok-str">const BASE: &amp;str = "https://dl.amazingboom.app/inlay";</span></div>
-                  <div class="term-divider">
-                    <div class="code-line"><span class="term-prompt">~/Inlay (main)</span><span> cargo test -p inlay-app --locked</span></div>
-                    <div class="code-line"><span>running 14 tests</span></div>
-                    <div class="code-line"><span class="term-ok">test result: ok. 14 passed; 0 failed (1.30s)</span></div>
+                <div role="tabpanel" id="wb-panel-md" aria-labelledby="wb-tab-md" tabindex="-1" hidden="until-found">
+                  <div class="wb-panel-inner">
+                    <div class="md-toolbar">
+                      <span class="md-path">crates/inlay-typeset/RICH.md</span>
+                      <button type="button" class="btn-ink" data-md-view-toggle>专注阅读视图</button>
+                    </div>
+                    <div class="md-split" data-md-split data-md-view="split">
+                      <div class="md-source">
+                        <div class="code-line"><span class="code-ln">1</span><span><span class="tok-kw"># Xuan Paper Typesetting</span></span></div>
+                        <div class="code-line"><span class="code-ln">2</span><span></span></div>
+                        <div class="code-line"><span class="code-ln">3</span><span>Type <span class="tok-type">/math</span> or reorder blocks.</span></div>
+                        <div class="code-line"><span class="code-ln">4</span><span></span></div>
+                        <div class="code-line"><span class="code-ln">5</span><span><span class="tok-str">$$</span></span></div>
+                        <div class="code-line"><span class="code-ln">6</span><span>T = \text{parse} + \text{typeset} + \text{gpu}</span></div>
+                        <div class="code-line"><span class="code-ln">7</span><span><span class="tok-str">$$</span></span></div>
+                        <div class="code-line"><span class="code-ln">8</span><span></span></div>
+                        <div class="code-line"><span class="code-ln">9</span><span><span class="tok-cmt">- PDF, EPUB, DOCX, XLSX, and LaTeX</span></span></div>
+                      </div>
+                      <div class="md-rendered">
+                        <h4 data-i18n="wb.md.title">宣纸排版预览</h4>
+                        <p data-i18n="wb.md.p1">在分栏视图中输入 /math 插入公式，或直接拖拽重组段落块。</p>
+                        <div class="md-math">T = parse + typeset + gpu</div>
+                        <p style="margin-top: 0.7rem;" data-i18n="wb.md.p2">段落留白、行号与标题由原生图形引擎绘制，无浏览器重排抖动。</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div role="tabpanel" id="wb-panel-git" aria-labelledby="wb-tab-git" tabindex="-1" hidden="until-found">
+                  <div class="wb-panel-inner">
+                    <div class="git-hunk-bar">
+                      <label class="git-stage-check">
+                        <input type="checkbox" checked data-hunk-stage>
+                        <span data-i18n="wb.git.stage">勾选暂存当前代码块</span>
+                      </label>
+                      <span class="git-stage-state num-tabular" data-hunk-state>已暂存 1 个变更块 (+1 -1)</span>
+                    </div>
+                    <div class="code-line is-del"><span class="code-ln git-minus">-</span><span class="tok-del">const BASE: &amp;str = "https://inlay.si/releases";</span></div>
+                    <div class="code-line is-add"><span class="code-ln git-plus">+</span><span class="tok-str">const BASE: &amp;str = "https://dl.amazingboom.app/inlay";</span></div>
+                    <div class="term-blocks">
+                      <div class="term-block" data-term-block data-collapsed="false">
+                        <button type="button" class="term-block-head" aria-expanded="true">
+                          <span><span class="term-prompt">$</span> cargo test -p inlay-app --locked</span>
+                          <span class="term-block-meta num-tabular"><span class="term-ok">ok · 1.30s</span><span data-term-fold>▾</span></span>
+                        </button>
+                        <div class="term-block-body">
+                          <div class="term-block-inner">
+                            <div class="code-line"><span>running 14 tests</span></div>
+                            <div class="code-line"><span class="term-ok">test result: ok. 14 passed; 0 failed</span></div>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="term-block" data-term-block data-collapsed="true">
+                        <button type="button" class="term-block-head" aria-expanded="false">
+                          <span><span class="term-prompt">$</span> git status -sb</span>
+                          <span class="term-block-meta num-tabular"><span>2 lines</span><span data-term-fold>▸</span></span>
+                        </button>
+                        <div class="term-block-body">
+                          <div class="term-block-inner">
+                            <div class="code-line"><span>## main...origin/main</span></div>
+                            <div class="code-line"><span class="term-ok">M  crates/inlay-app/src/updates.rs</span></div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
 
               <div class="workbench-statusbar">
                 <div class="status-group">
+                  <button type="button" class="vim-mode-btn" data-vim-toggle aria-label="Cycle Vim mode">NORMAL</button>
                   <span>git: main</span>
                   <span data-wb-theme-status>Inlay 宣纸</span>
-                  <span>rust-analyzer · 0 errors</span>
+                  <span data-wb-lsp>rust-analyzer · 0 errors</span>
                 </div>
                 <div class="status-group">
                   <span>UTF-8</span>
                   <span>LF</span>
-                  <span class="num-tabular">Ln 3, Col 18</span>
+                  <span class="num-tabular" data-wb-cursor>Ln 3, Col 18</span>
                 </div>
               </div>
             </div>
@@ -302,20 +388,40 @@
 
         <div class="cap-ledger">
           <article class="cap-item">
-            <h3 data-i18n="c1.title">原生编辑与语言智能</h3>
+            <div class="cap-item-head">
+              <svg class="cap-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="m8 9-4 3 4 3m8-6 4 3-4 3m-5 4 2-14" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <h3 data-i18n="c1.title">原生编辑与语言智能</h3>
+            </div>
             <p data-i18n="c1.body">由 Rust 文本引擎与自研 GPU 绘制层（cpui-render）驱动，内置 Vim 模式、多光标与正则替换；接入本地 LSP 提供补全、跳转定义、重命名与 Inlay Hints，并支持导入 VS Code 配色与快捷键。</p>
           </article>
           <article class="cap-item">
-            <h3 data-i18n="c2.title">Markdown 排版与多格式阅览</h3>
+            <div class="cap-item-head">
+              <svg class="cap-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M5 4h9l5 5v11H5V4Zm9 0v5h5M8 13h8M8 17h5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <h3 data-i18n="c2.title">Markdown 排版与多格式阅览</h3>
+            </div>
             <p data-i18n="c2.body">分栏实时预览 Markdown、数学公式与 Mermaid 图表，支持斜杠（/）命令与专注打字机模式；内置 LaTeX 编译预览，并可直接翻阅 PDF、EPUB、DOCX、XLSX、CSV、SVG 与音视频。</p>
           </article>
           <article class="cap-item">
-            <h3 data-i18n="c3.title">内置 Git 与集成终端</h3>
+            <div class="cap-item-head">
+              <svg class="cap-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M4 6h16v12H4V6Zm4 4 3 2-3 2m5 0h3" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <h3 data-i18n="c3.title">内置 Git 与集成终端</h3>
+            </div>
             <p data-i18n="c3.body">支持暂存区、分支与 Worktree、储藏管理、内联与并排差异以及行末 Blame；集成伪终端（inlay-pty）支持分栏停靠、按命令分块输出、WSL 目录及自动识别 Python 环境。</p>
           </article>
           <article class="cap-item">
-            <h3 data-i18n="c4.title">SSH 远程目录与自由裁减</h3>
-            <p data-i18n="c4.body">通过 SSH 连接远端主机并拉起轻量服务进程；自带「宣纸」「晴昼」「夜航」「远山」等 16 套柔和主题，支持配置导入导出与简体中文 / English 双语界面。</p>
+            <div class="cap-item-head">
+              <svg class="cap-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M4 7h16M4 12h16M4 17h10M18 15l2 2-2 2" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <h3 data-i18n="c4.title">SSH 远程目录与自由裁减</h3>
+            </div>
+            <p data-i18n="c4.body">通过 SSH 连接远端主机并拉起轻量服务进程；自带宣纸、晴昼、夜航、远山等 16 套柔和主题，支持配置导入导出与简体中文 / English 双语界面。</p>
           </article>
         </div>
 
@@ -323,36 +429,91 @@
           <div class="gallery-head">
             <div>
               <h3 data-i18n="gal.title">原生渲染桌面实景</h3>
-              <p data-i18n="gal.sub">由 Inlay 图形引擎实际绘制，随页面浅深纸色同步切换。</p>
+              <p data-i18n="gal.sub">由 Inlay 图形引擎实际绘制。拖动中线即可在同一帧中对比浅深两套主题。</p>
             </div>
-            <div role="tablist" aria-label="Application screenshots">
-              <button type="button" role="tab" id="gal-tab-md" aria-controls="gal-panel-md" aria-selected="true" tabindex="0" data-i18n="gal.tab.md">公式与排版预览</button>
-              <button type="button" role="tab" id="gal-tab-diff" aria-controls="gal-panel-diff" aria-selected="false" tabindex="-1" data-i18n="gal.tab.diff">并排差异对比</button>
-              <button type="button" role="tab" id="gal-tab-term" aria-controls="gal-panel-term" aria-selected="false" tabindex="-1" data-i18n="gal.tab.term">命令分块终端</button>
+            <div class="gallery-controls">
+              <div role="tablist" aria-label="Application screenshots">
+                <button type="button" role="tab" id="gal-tab-md" aria-controls="gal-panel-md" aria-selected="true" tabindex="0" data-tab-key="md" data-i18n="gal.tab.md">公式与排版预览</button>
+                <button type="button" role="tab" id="gal-tab-diff" aria-controls="gal-panel-diff" aria-selected="false" tabindex="-1" data-tab-key="diff" data-i18n="gal.tab.diff">并排差异对比</button>
+                <button type="button" role="tab" id="gal-tab-term" aria-controls="gal-panel-term" aria-selected="false" tabindex="-1" data-tab-key="term" data-i18n="gal.tab.term">命令分块终端</button>
+              </div>
+              <div class="segmented" data-segmented data-gallery-mode role="radiogroup" aria-label="Theme comparison view">
+                <button type="button" role="radio" aria-checked="false" tabindex="-1" data-gal-mode="light" data-i18n="gal.mode.light">浅色</button>
+                <button type="button" role="radio" aria-checked="true" tabindex="0" data-gal-mode="split" data-i18n="gal.mode.split">对照</button>
+                <button type="button" role="radio" aria-checked="false" tabindex="-1" data-gal-mode="dark" data-i18n="gal.mode.dark">深色</button>
+              </div>
             </div>
           </div>
 
           <div role="tabpanel" id="gal-panel-md" aria-labelledby="gal-tab-md" tabindex="-1">
-            <figure class="shot-frame" style="margin: 0;">
-              <img class="theme-icon-light" src="/assets/inlay/shot-markdown-light.webp" alt="Inlay Markdown and TeX math preview (light)">
-              <img class="theme-icon-dark" src="/assets/inlay/shot-markdown-dark.webp" alt="Inlay Markdown and TeX math preview (dark)">
-              <figcaption class="shot-caption" data-i18n="gal.cap.md">原生数学公式排版与表格渲染，不经过浏览器网页引擎。</figcaption>
+            <figure class="shot-frame">
+              <div class="compare-stage" data-compare-stage>
+                <img class="compare-img" data-shot-light src="/assets/inlay/shot-markdown-light.webp" alt="Inlay Markdown and TeX math preview (light)">
+                <div class="compare-dark-wrap">
+                  <img class="compare-img" data-shot-dark src="/assets/inlay/shot-markdown-dark.webp" alt="Inlay Markdown and TeX math preview (dark)">
+                </div>
+                <div class="compare-handle">
+                  <button type="button" class="compare-knob" role="slider" aria-label="Light and dark comparison position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="52">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <path d="m9 8-4 4 4 4m6-8 4 4-4 4" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <figcaption class="shot-footer">
+                <span class="shot-caption" data-i18n="gal.cap.md">原生数学公式排版与表格渲染，不经过浏览器网页引擎。</span>
+                <div class="shot-tools">
+                  <button type="button" class="btn-ink" data-lightbox-open data-i18n="gal.inspect">全屏查看</button>
+                </div>
+              </figcaption>
             </figure>
           </div>
 
           <div role="tabpanel" id="gal-panel-diff" aria-labelledby="gal-tab-diff" tabindex="-1" hidden="until-found">
-            <figure class="shot-frame" style="margin: 0;">
-              <img class="theme-icon-light" src="/assets/inlay/shot-diff-light.webp" alt="Inlay curved side-by-side Git diff (light)">
-              <img class="theme-icon-dark" src="/assets/inlay/shot-diff-dark.webp" alt="Inlay curved side-by-side Git diff (dark)">
-              <figcaption class="shot-caption" data-i18n="gal.cap.diff">丝滑弧线连接代码块改动，支持分块勾选暂存与行末提示。</figcaption>
+            <figure class="shot-frame">
+              <div class="compare-stage" data-compare-stage>
+                <img class="compare-img" data-shot-light src="/assets/inlay/shot-diff-light.webp" alt="Inlay curved side-by-side Git diff (light)">
+                <div class="compare-dark-wrap">
+                  <img class="compare-img" data-shot-dark src="/assets/inlay/shot-diff-dark.webp" alt="Inlay curved side-by-side Git diff (dark)">
+                </div>
+                <div class="compare-handle">
+                  <button type="button" class="compare-knob" role="slider" aria-label="Light and dark comparison position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="52">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <path d="m9 8-4 4 4 4m6-8 4 4-4 4" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <figcaption class="shot-footer">
+                <span class="shot-caption" data-i18n="gal.cap.diff">丝滑弧线连接代码块改动，支持分块勾选暂存与行末提示。</span>
+                <div class="shot-tools">
+                  <button type="button" class="btn-ink" data-lightbox-open data-i18n="gal.inspect">全屏查看</button>
+                </div>
+              </figcaption>
             </figure>
           </div>
 
           <div role="tabpanel" id="gal-panel-term" aria-labelledby="gal-tab-term" tabindex="-1" hidden="until-found">
-            <figure class="shot-frame" style="margin: 0;">
-              <img class="theme-icon-light" src="/assets/inlay/shot-terminal-light.webp" alt="Inlay integrated terminal with command blocks (light)">
-              <img class="theme-icon-dark" src="/assets/inlay/shot-terminal-dark.webp" alt="Inlay integrated terminal with command blocks (dark)">
-              <figcaption class="shot-caption" data-i18n="gal.cap.term">按命令自动分块记录退出状态与耗时，长输出可一键折叠。</figcaption>
+            <figure class="shot-frame">
+              <div class="compare-stage" data-compare-stage>
+                <img class="compare-img" data-shot-light src="/assets/inlay/shot-terminal-light.webp" alt="Inlay integrated terminal with command blocks (light)">
+                <div class="compare-dark-wrap">
+                  <img class="compare-img" data-shot-dark src="/assets/inlay/shot-terminal-dark.webp" alt="Inlay integrated terminal with command blocks (dark)">
+                </div>
+                <div class="compare-handle">
+                  <button type="button" class="compare-knob" role="slider" aria-label="Light and dark comparison position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="52">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <path d="m9 8-4 4 4 4m6-8 4 4-4 4" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <figcaption class="shot-footer">
+                <span class="shot-caption" data-i18n="gal.cap.term">按命令自动分块记录退出状态与耗时，长输出可一键折叠。</span>
+                <div class="shot-tools">
+                  <button type="button" class="btn-ink" data-lightbox-open data-i18n="gal.inspect">全屏查看</button>
+                </div>
+              </figcaption>
             </figure>
           </div>
         </div>
@@ -377,61 +538,122 @@
           </div>
 
           <div role="tabpanel" id="os-panel-macos" aria-labelledby="os-tab-macos" tabindex="-1">
-            <div class="dl-panel-body">
-              <div class="dl-row" data-asset-id="macos-arm64">
-                <div>
-                  <div class="dl-title" data-i18n="dl.mac.arm.title">macOS (Apple Silicon)</div>
-                  <div class="dl-arch" data-i18n="dl.mac.arm.arch">M1 / M2 / M3 / M4 通用 DMG 镜像，内置 Sparkle 自动更新</div>
+            <div>
+              <div class="dl-panel-body">
+                <div class="dl-row" data-asset-id="macos-arm64">
+                  <div>
+                    <div class="dl-title" data-i18n="dl.mac.arm.title">macOS (Apple Silicon)</div>
+                    <div class="dl-arch" data-i18n="dl.mac.arm.arch">M1 / M2 / M3 / M4 通用 DMG 镜像，内置 Sparkle 自动更新</div>
+                  </div>
+                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-macos-arm64.dmg</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-row-actions">
+                    <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
+                      <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <rect x="9" y="9" width="11" height="11" rx="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </svg>
+                      <svg class="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </button>
+                    <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-macos-arm64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
+                  </div>
                 </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-macos-arm64.dmg</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-macos-arm64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
-              </div>
-              <div class="dl-row" data-asset-id="macos-x64">
-                <div>
-                  <div class="dl-title" data-i18n="dl.mac.x64.title">macOS (Intel)</div>
-                  <div class="dl-arch" data-i18n="dl.mac.x64.arch">x86_64 架构 DMG 镜像，内置 Sparkle 自动更新</div>
+                <div class="dl-row" data-asset-id="macos-x64">
+                  <div>
+                    <div class="dl-title" data-i18n="dl.mac.x64.title">macOS (Intel)</div>
+                    <div class="dl-arch" data-i18n="dl.mac.x64.arch">x86_64 架构 DMG 镜像，内置 Sparkle 自动更新</div>
+                  </div>
+                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-macos-x64.dmg</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-row-actions">
+                    <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
+                      <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <rect x="9" y="9" width="11" height="11" rx="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </svg>
+                      <svg class="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </button>
+                    <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-macos-x64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
+                  </div>
                 </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-macos-x64.dmg</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-macos-x64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
               </div>
+              <p class="dl-note" data-i18n="dl.mac.note">提示：首次打开若遇访达提示，可在「系统设置 -> 隐私与安全性」中点击仍要打开。</p>
             </div>
-            <p class="dl-note" data-i18n="dl.mac.note">提示：首次打开若遇访达提示，可在「系统设置 -> 隐私与安全性」中点击仍要打开。</p>
           </div>
 
           <div role="tabpanel" id="os-panel-windows" aria-labelledby="os-tab-windows" tabindex="-1" hidden="until-found">
-            <div class="dl-panel-body">
-              <div class="dl-row" data-asset-id="win-x64-setup">
-                <div>
-                  <div class="dl-title" data-i18n="dl.win.x64s.title">Windows x64 安装程序</div>
-                  <div class="dl-arch" data-i18n="dl.win.x64s.arch">标准桌面安装版，支持应用内签名验证自动更新</div>
+            <div>
+              <div class="dl-panel-body">
+                <div class="dl-row" data-asset-id="win-x64-setup">
+                  <div>
+                    <div class="dl-title" data-i18n="dl.win.x64s.title">Windows x64 安装程序</div>
+                    <div class="dl-arch" data-i18n="dl.win.x64s.arch">标准桌面安装版，支持应用内签名验证自动更新</div>
+                  </div>
+                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-windows-x64-setup.exe</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-row-actions">
+                    <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
+                      <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <rect x="9" y="9" width="11" height="11" rx="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </svg>
+                      <svg class="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </button>
+                    <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-windows-x64-setup.exe" data-asset-link data-i18n="dl.btn">下载</a>
+                  </div>
                 </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-windows-x64-setup.exe</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-windows-x64-setup.exe" data-asset-link data-i18n="dl.btn">下载</a>
               </div>
+              <p class="dl-note" data-i18n="dl.win.note">提示：终端功能需要 Windows 10 1809 及以上版本的 ConPTY 支持。</p>
             </div>
-            <p class="dl-note" data-i18n="dl.win.note">提示：终端功能需要 Windows 10 1809 及以上版本的 ConPTY 支持。</p>
           </div>
 
           <div role="tabpanel" id="os-panel-linux" aria-labelledby="os-tab-linux" tabindex="-1" hidden="until-found">
-            <div class="dl-panel-body">
-              <div class="dl-row" data-asset-id="linux-x64-appimage">
-                <div>
-                  <div class="dl-title" data-i18n="dl.lin.x64ai.title">Linux x86_64 AppImage</div>
-                  <div class="dl-arch" data-i18n="dl.lin.x64ai.arch">单文件便携运行，支持应用内签名自动更新</div>
+            <div>
+              <div class="dl-panel-body">
+                <div class="dl-row" data-asset-id="linux-x64-appimage">
+                  <div>
+                    <div class="dl-title" data-i18n="dl.lin.x64ai.title">Linux x86_64 AppImage</div>
+                    <div class="dl-arch" data-i18n="dl.lin.x64ai.arch">单文件便携运行，支持应用内签名自动更新</div>
+                  </div>
+                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-linux-x64.AppImage</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-row-actions">
+                    <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
+                      <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <rect x="9" y="9" width="11" height="11" rx="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </svg>
+                      <svg class="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </button>
+                    <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-linux-x64.AppImage" data-asset-link data-i18n="dl.btn">下载</a>
+                  </div>
                 </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-linux-x64.AppImage</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-linux-x64.AppImage" data-asset-link data-i18n="dl.btn">下载</a>
-              </div>
-              <div class="dl-row" data-asset-id="linux-x64-deb">
-                <div>
-                  <div class="dl-title" data-i18n="dl.lin.x64deb.title">Linux x86_64 (.deb)</div>
-                  <div class="dl-arch" data-i18n="dl.lin.x64deb.arch">适用于 Ubuntu / Debian 发行版</div>
+                <div class="dl-row" data-asset-id="linux-x64-deb">
+                  <div>
+                    <div class="dl-title" data-i18n="dl.lin.x64deb.title">Linux x86_64 (.deb)</div>
+                    <div class="dl-arch" data-i18n="dl.lin.x64deb.arch">适用于 Ubuntu / Debian 发行版</div>
+                  </div>
+                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-linux-x64.deb</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-row-actions">
+                    <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
+                      <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                        <rect x="9" y="9" width="11" height="11" rx="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </svg>
+                      <svg class="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </button>
+                    <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-linux-x64.deb" data-asset-link data-i18n="dl.btn">下载</a>
+                  </div>
                 </div>
-                <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-linux-x64.deb</span><span class="dl-size" data-asset-size></span></div>
-                <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-linux-x64.deb" data-asset-link data-i18n="dl.btn">下载</a>
               </div>
+              <p class="dl-note" data-i18n="dl.lin.note">提示：原生支持 Wayland 与 X11；在 Linux 上预览音视频需要系统安装 GStreamer（可按需安装内置 FFmpeg）。</p>
             </div>
-            <p class="dl-note" data-i18n="dl.lin.note">提示：原生支持 Wayland 与 X11；在 Linux 上预览音视频需要系统安装 GStreamer（可按需安装内置 FFmpeg）。</p>
           </div>
         </div>
       </div>

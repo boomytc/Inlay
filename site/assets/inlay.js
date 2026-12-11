@@ -13,11 +13,11 @@
 
   function buildCatalog(version) {
     return [
-      { id: "macos-arm64", os: "macos", filename: `Inlay-${version}-macos-arm64.dmg` },
-      { id: "macos-x64", os: "macos", filename: `Inlay-${version}-macos-x64.dmg` },
-      { id: "win-x64-setup", os: "windows", filename: `Inlay-${version}-windows-x64-setup.exe` },
-      { id: "linux-x64-appimage", os: "linux", filename: `Inlay-${version}-linux-x64.AppImage` },
-      { id: "linux-x64-deb", os: "linux", filename: `Inlay-${version}-linux-x64.deb` },
+      { id: "macos-arm64", os: "macos", arch: "arm64", filename: `Inlay-${version}-macos-arm64.dmg` },
+      { id: "macos-x64", os: "macos", arch: "x64", filename: `Inlay-${version}-macos-x64.dmg` },
+      { id: "win-x64-setup", os: "windows", arch: "x64", filename: `Inlay-${version}-windows-x64-setup.exe` },
+      { id: "linux-x64-appimage", os: "linux", arch: "x64", filename: `Inlay-${version}-linux-x64.AppImage` },
+      { id: "linux-x64-deb", os: "linux", arch: "x64", filename: `Inlay-${version}-linux-x64.deb` },
     ];
   }
 
@@ -81,81 +81,121 @@
     }
   }
 
+  let notesExpanded = false;
+
   function renderSafeMarkdown(container, markdown) {
     container.replaceChildren();
     const lines = markdown.replaceAll("\r\n", "\n").split("\n");
-    let listEl = null;
-    let listType = "";
-    let paragraph = [];
-
-    const flushParagraph = () => {
-      if (paragraph.length === 0) return;
-      const p = document.createElement("p");
-      appendInlineMarkdown(p, paragraph.join(" "));
-      container.appendChild(p);
-      paragraph = [];
-    };
-
-    const flushList = () => {
-      if (!listEl) return;
-      container.appendChild(listEl);
-      listEl = null;
-      listType = "";
-    };
+    const blocks = [];
+    let currentSection = [];
 
     for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line) {
-        flushParagraph();
-        flushList();
-        continue;
+      if (/^#{1,3}\s+/.test(rawLine.trim()) && currentSection.length > 0) {
+        blocks.push(currentSection);
+        currentSection = [rawLine];
+      } else {
+        currentSection.push(rawLine);
       }
+    }
+    if (currentSection.length > 0) blocks.push(currentSection);
 
-      const headingMatch = /^(#{1,3})\s+(.+)$/.exec(line);
-      if (headingMatch) {
-        flushParagraph();
-        flushList();
-        const level = Math.min(headingMatch[1].length + 1, 4);
-        const h = document.createElement(`h${level}`);
-        appendInlineMarkdown(h, headingMatch[2]);
-        container.appendChild(h);
-        continue;
-      }
+    const visibleLimit = 3;
+    const renderLines = (subset) => {
+      let listEl = null;
+      let listType = "";
+      let paragraph = [];
 
-      const bulletMatch = /^[-*]\s+(.+)$/.exec(line);
-      if (bulletMatch) {
-        flushParagraph();
-        if (listType !== "ul") {
+      const flushParagraph = () => {
+        if (paragraph.length === 0) return;
+        const p = document.createElement("p");
+        appendInlineMarkdown(p, paragraph.join(" "));
+        container.appendChild(p);
+        paragraph = [];
+      };
+
+      const flushList = () => {
+        if (!listEl) return;
+        container.appendChild(listEl);
+        listEl = null;
+        listType = "";
+      };
+
+      for (const rawLine of subset) {
+        const line = rawLine.trim();
+        if (!line) {
+          flushParagraph();
           flushList();
-          listEl = document.createElement("ul");
-          listType = "ul";
+          continue;
         }
-        const li = document.createElement("li");
-        appendInlineMarkdown(li, bulletMatch[1]);
-        listEl.appendChild(li);
-        continue;
-      }
-
-      const orderedMatch = /^\d+\.\s+(.+)$/.exec(line);
-      if (orderedMatch) {
-        flushParagraph();
-        if (listType !== "ol") {
+        const headingMatch = /^(#{1,3})\s+(.+)$/.exec(line);
+        if (headingMatch) {
+          flushParagraph();
           flushList();
-          listEl = document.createElement("ol");
-          listType = "ol";
+          const level = Math.min(headingMatch[1].length + 1, 4);
+          const h = document.createElement(`h${level}`);
+          appendInlineMarkdown(h, headingMatch[2]);
+          container.appendChild(h);
+          continue;
         }
-        const li = document.createElement("li");
-        appendInlineMarkdown(li, orderedMatch[1]);
-        listEl.appendChild(li);
-        continue;
+        const bulletMatch = /^[-*]\s+(.+)$/.exec(line);
+        if (bulletMatch) {
+          flushParagraph();
+          if (listType !== "ul") {
+            flushList();
+            listEl = document.createElement("ul");
+            listType = "ul";
+          }
+          const li = document.createElement("li");
+          appendInlineMarkdown(li, bulletMatch[1]);
+          listEl.appendChild(li);
+          continue;
+        }
+        const orderedMatch = /^\d+\.\s+(.+)$/.exec(line);
+        if (orderedMatch) {
+          flushParagraph();
+          if (listType !== "ol") {
+            flushList();
+            listEl = document.createElement("ol");
+            listType = "ol";
+          }
+          const li = document.createElement("li");
+          appendInlineMarkdown(li, orderedMatch[1]);
+          listEl.appendChild(li);
+          continue;
+        }
+        flushList();
+        paragraph.push(line);
       }
-
+      flushParagraph();
       flushList();
-      paragraph.push(line);
+    };
+
+    const shownBlocks = notesExpanded ? blocks : blocks.slice(0, visibleLimit);
+    for (const section of shownBlocks) {
+      renderLines(section);
     }
 
-    flushParagraph();
-    flushList();
+    if (blocks.length > visibleLimit) {
+      const wrap = document.createElement("div");
+      wrap.className = "notes-collapse-wrap";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-ink";
+      const zh = window.AmazingBoomSite.currentLang() === "zh-cn";
+      btn.textContent = notesExpanded
+        ? zh
+          ? "收起历史版本"
+          : "Show fewer releases"
+        : zh
+          ? `展开全部 ${blocks.length} 个版本记录`
+          : `Show all ${blocks.length} release entries`;
+      btn.addEventListener("click", () => {
+        notesExpanded = !notesExpanded;
+        renderSafeMarkdown(container, markdown);
+      });
+      wrap.appendChild(btn);
+      container.appendChild(wrap);
+    }
   }
 
   const releaseState = {
@@ -180,6 +220,7 @@
     if (client.os === "macos") {
       const arch = client.arch === "x64" ? "x64" : "arm64";
       return {
+        id: arch === "x64" ? "macos-x64" : "macos-arm64",
         filename: `Inlay-${version}-macos-${arch}.dmg`,
         zhLabel: `下载 Inlay macOS (${arch === "arm64" ? "Apple Silicon" : "Intel"})`,
         enLabel: `Download Inlay for macOS (${arch === "arm64" ? "Apple Silicon" : "Intel"})`,
@@ -187,12 +228,14 @@
     }
     if (client.os === "windows") {
       return {
+        id: "win-x64-setup",
         filename: `Inlay-${version}-windows-x64-setup.exe`,
         zhLabel: "下载 Inlay Windows (x64)",
         enLabel: "Download Inlay for Windows (x64)",
       };
     }
     return {
+      id: "linux-x64-appimage",
       filename: `Inlay-${version}-linux-x64.AppImage`,
       zhLabel: "下载 Inlay Linux (x86_64 AppImage)",
       enLabel: "Download Inlay for Linux (x86_64 AppImage)",
@@ -202,6 +245,7 @@
   function applyReleaseUI() {
     const lang = window.AmazingBoomSite.currentLang();
     const ver = releaseState.version;
+    const primary = primaryDownloadForClient(releaseState.client, ver);
 
     for (const el of document.querySelectorAll("[data-inlay-version]")) {
       el.textContent = `v${ver}`;
@@ -222,8 +266,8 @@
 
     const heroBtn = document.querySelector("[data-hero-download]");
     if (heroBtn) {
-      const primary = primaryDownloadForClient(releaseState.client, ver);
-      heroBtn.textContent = lang === "zh-cn" ? primary.zhLabel : primary.enLabel;
+      const textSpan = heroBtn.querySelector("[data-hero-dl-label]") || heroBtn;
+      textSpan.textContent = lang === "zh-cn" ? primary.zhLabel : primary.enLabel;
       heroBtn.setAttribute("href", resolveAssetHref(primary.filename));
     }
 
@@ -234,15 +278,15 @@
       const nameEl = row.querySelector("[data-asset-filename]");
       const sizeEl = row.querySelector("[data-asset-size]");
       const linkEl = row.querySelector("[data-asset-link]");
+      const copyBtn = row.querySelector("[data-copy-asset]");
       const resolved = releaseState.assetsByName.get(item.filename);
+      const href = resolveAssetHref(item.filename);
 
+      row.dataset.recommended = String(item.id === primary.id);
       if (nameEl) nameEl.textContent = item.filename;
-      if (sizeEl) {
-        sizeEl.textContent = resolved?.size ? resolved.size : "";
-      }
-      if (linkEl) {
-        linkEl.setAttribute("href", resolveAssetHref(item.filename));
-      }
+      if (sizeEl) sizeEl.textContent = resolved?.size ? resolved.size : "";
+      if (linkEl) linkEl.setAttribute("href", href);
+      if (copyBtn) copyBtn.dataset.copyUrl = href;
     }
   }
 
@@ -333,26 +377,48 @@
     renderSafeMarkdown(container, fallback);
   }
 
+  /* Workbench live theme segmented control + interactive file tree + Vim + LSP + Hunks + Command blocks */
+  const WB_THEMES = {
+    paper: { zh: "Inlay 宣纸", en: "Inlay Paper" },
+    day: { zh: "Inlay 晴昼", en: "Inlay Day" },
+    night: { zh: "Inlay 夜航", en: "Inlay Night" },
+    slate: { zh: "Inlay 远山", en: "Inlay Slate" },
+  };
+  let activeWbTheme = "paper";
+
+  function wbThemeLabel(themeId) {
+    const entry = WB_THEMES[themeId] || WB_THEMES.paper;
+    return window.AmazingBoomSite.currentLang() === "zh-cn" ? entry.zh : entry.en;
+  }
+
   function setWorkbenchTheme(themeId, notify) {
     const shell = document.querySelector(".workbench-shell");
-    if (!shell) return;
+    if (!shell || !WB_THEMES[themeId]) return;
+    const prev = activeWbTheme;
+    activeWbTheme = themeId;
     shell.setAttribute("data-wb-theme", themeId);
-    const labelMap = {
-      paper: "Inlay 宣纸",
-      day: "Inlay 晴昼",
-      night: "Inlay 夜航",
-      slate: "Inlay 远山",
-    };
+
     const labelEl = document.querySelector("[data-wb-theme-status]");
-    if (labelEl) labelEl.textContent = labelMap[themeId] || labelMap.paper;
-    for (const btn of document.querySelectorAll("[data-wb-theme-choice]")) {
+    if (labelEl) labelEl.textContent = wbThemeLabel(themeId);
+
+    const seg = shell.querySelector("[data-segmented]");
+    for (const btn of shell.querySelectorAll("[data-wb-theme-choice]")) {
       const checked = btn.dataset.wbThemeChoice === themeId;
       btn.setAttribute("aria-checked", String(checked));
+      btn.tabIndex = checked ? 0 : -1;
     }
-    if (notify) {
+    if (seg) window.AmazingBoomSite?.syncSegmentedThumb?.(seg);
+
+    if (notify && prev !== themeId) {
       const zh = window.AmazingBoomSite.currentLang() === "zh-cn";
       window.AmazingBoomSite.toast?.(
-        zh ? `工作台已切换至「${labelMap[themeId]}」配色` : `Workbench theme: ${labelMap[themeId]}`
+        zh
+          ? `工作台已切换至「${wbThemeLabel(themeId)}」配色`
+          : `Workbench theme: ${wbThemeLabel(themeId)}`,
+        {
+          actionLabel: zh ? "撤销" : "Undo",
+          onAction: () => setWorkbenchTheme(prev, false),
+        }
       );
     }
   }
@@ -360,6 +426,26 @@
   function initWorkbenchEnhancements() {
     const shell = document.querySelector(".workbench-shell");
     if (!shell) return;
+
+    // Initialize default workbench theme matching page appearance
+    const isDark =
+      document.documentElement.getAttribute("data-theme") === "dark" ||
+      (!document.documentElement.getAttribute("data-theme") &&
+        window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+    setWorkbenchTheme(isDark ? "night" : "paper", false);
+
+    // Keep workbench theme harmonized when visitor switches page light/dark paper
+    document.addEventListener("ab:themechange", (event) => {
+      const mode = event.detail?.mode;
+      const darkNow =
+        mode === "dark" ||
+        (mode === "auto" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+      if (darkNow && (activeWbTheme === "paper" || activeWbTheme === "day")) {
+        setWorkbenchTheme(activeWbTheme === "day" ? "slate" : "night", false);
+      } else if (!darkNow && (activeWbTheme === "night" || activeWbTheme === "slate")) {
+        setWorkbenchTheme(activeWbTheme === "slate" ? "day" : "paper", false);
+      }
+    });
 
     shell.addEventListener(
       "pointermove",
@@ -371,9 +457,382 @@
       { passive: true }
     );
 
-    for (const btn of document.querySelectorAll("[data-wb-theme-choice]")) {
+    for (const btn of shell.querySelectorAll("[data-wb-theme-choice]")) {
       btn.addEventListener("click", () => {
         setWorkbenchTheme(btn.dataset.wbThemeChoice, true);
+      });
+    }
+
+    // Clickable workspace file tree synced with tabs & status bar
+    const fileButtons = Array.from(shell.querySelectorAll("[data-tree-file]"));
+    const cursorEl = shell.querySelector("[data-wb-cursor]");
+    const lspEl = shell.querySelector("[data-wb-lsp]");
+
+    function selectTreeFile(targetKey) {
+      for (const btn of fileButtons) {
+        const active = btn.dataset.treeFile === targetKey;
+        btn.setAttribute("aria-current", active ? "true" : "false");
+      }
+      const match = fileButtons.find((b) => b.dataset.treeFile === targetKey);
+      if (!match) return;
+      if (cursorEl && match.dataset.cursor) cursorEl.textContent = match.dataset.cursor;
+      if (lspEl && match.dataset.lsp) lspEl.textContent = match.dataset.lsp;
+      if (match.dataset.targetTab && typeof shell.__selectTabByKey === "function") {
+        shell.__selectTabByKey(match.dataset.targetTab);
+      }
+      if (match.dataset.wbThemeAuto) {
+        setWorkbenchTheme(match.dataset.wbThemeAuto, false);
+      }
+    }
+
+    for (const btn of fileButtons) {
+      btn.addEventListener("click", () => selectTreeFile(btn.dataset.treeFile));
+    }
+
+    // Keep workbench theme harmonized when visitor switches page light/dark paper
+    document.addEventListener("ab:themechange", (event) => {
+      const mode = event.detail?.mode;
+      const darkNow =
+        mode === "dark" ||
+        (mode === "auto" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+      if (darkNow && (activeWbTheme === "paper" || activeWbTheme === "day")) {
+        setWorkbenchTheme(activeWbTheme === "day" ? "slate" : "night", false);
+      } else if (!darkNow && (activeWbTheme === "night" || activeWbTheme === "slate")) {
+        setWorkbenchTheme(activeWbTheme === "slate" ? "day" : "paper", false);
+      }
+    });
+
+    shell.addEventListener("ab:tabchange", (event) => {
+      const key = event.detail?.key;
+      const fileMap = { code: "release_notes.rs", markdown: "markdown.rs", git: "updates.rs" };
+      const target = fileMap[key];
+      if (!target) return;
+      for (const btn of fileButtons) {
+        btn.setAttribute("aria-current", btn.dataset.treeFile === target ? "true" : "false");
+      }
+      const match = fileButtons.find((b) => b.dataset.treeFile === target);
+      if (match) {
+        if (cursorEl && match.dataset.cursor) cursorEl.textContent = match.dataset.cursor;
+        if (lspEl && match.dataset.lsp) lspEl.textContent = match.dataset.lsp;
+      }
+    });
+
+    // Interactive Vim mode badge toggle
+    const vimBtn = shell.querySelector("[data-vim-toggle]");
+    if (vimBtn) {
+      const modes = ["NORMAL", "INSERT", "VISUAL"];
+      let idx = 0;
+      vimBtn.addEventListener("click", () => {
+        idx = (idx + 1) % modes.length;
+        vimBtn.textContent = modes[idx];
+      });
+    }
+
+    // Interactive LSP hover doc toggle (stays localized across language switches)
+    const lspCard = shell.querySelector("[data-lsp-card]");
+    const lspSig = shell.querySelector("[data-lsp-sig]");
+    const lspDoc = shell.querySelector("[data-lsp-doc]");
+    const lspSymbols = Array.from(shell.querySelectorAll("[data-lsp-symbol]"));
+    let activeSym = lspSymbols[lspSymbols.length - 1] || null;
+
+    const renderActiveLsp = () => {
+      if (!activeSym || !lspCard || !lspSig || !lspDoc) return;
+      lspSig.textContent = activeSym.dataset.lspSignature || "";
+      lspDoc.textContent =
+        window.AmazingBoomSite.currentLang() === "zh-cn"
+          ? activeSym.dataset.lspDocZh || ""
+          : activeSym.dataset.lspDocEn || "";
+    };
+
+    for (const sym of lspSymbols) {
+      const showSym = () => {
+        activeSym = sym;
+        renderActiveLsp();
+      };
+      sym.addEventListener("click", showSym);
+      sym.addEventListener("mouseenter", showSym);
+    }
+    renderActiveLsp();
+
+    // Interactive Markdown Split / Focus toggle (stateful label synced on click & langchange)
+    const mdSplit = shell.querySelector("[data-md-split]");
+    const mdToggle = shell.querySelector("[data-md-view-toggle]");
+    const syncMdToggle = () => {
+      if (!mdSplit || !mdToggle) return;
+      const zh = window.AmazingBoomSite.currentLang() === "zh-cn";
+      mdToggle.textContent =
+        mdSplit.dataset.mdView === "preview"
+          ? zh
+            ? "恢复分栏对照"
+            : "Show Split Source"
+          : zh
+            ? "专注阅读视图"
+            : "Focus Preview";
+    };
+    if (mdSplit && mdToggle) {
+      mdToggle.addEventListener("click", () => {
+        mdSplit.dataset.mdView = mdSplit.dataset.mdView === "preview" ? "split" : "preview";
+        syncMdToggle();
+      });
+      syncMdToggle();
+    }
+
+    document.addEventListener("ab:langchange", () => {
+      const labelEl = document.querySelector("[data-wb-theme-status]");
+      if (labelEl) labelEl.textContent = wbThemeLabel(activeWbTheme);
+      renderActiveLsp();
+      syncMdToggle();
+    });
+
+    // Interactive Git Hunk Stage checkbox
+    const hunkCheck = shell.querySelector("[data-hunk-stage]");
+    const hunkState = shell.querySelector("[data-hunk-state]");
+    if (hunkCheck && hunkState) {
+      const syncHunk = () => {
+        const zh = window.AmazingBoomSite.currentLang() === "zh-cn";
+        hunkState.textContent = hunkCheck.checked
+          ? zh
+            ? "已暂存 1 个变更块 (+1 -1)"
+            : "1 hunk staged (+1 -1)"
+          : zh
+            ? "工作区未暂存 (+1 -1)"
+            : "Unstaged working tree (+1 -1)";
+      };
+      hunkCheck.addEventListener("change", syncHunk);
+      document.addEventListener("ab:langchange", syncHunk);
+      syncHunk();
+    }
+
+    // Interactive collapsible PTY command blocks
+    for (const block of shell.querySelectorAll("[data-term-block]")) {
+      const head = block.querySelector(".term-block-head");
+      const foldLabel = block.querySelector("[data-term-fold]");
+      if (!head) continue;
+      head.addEventListener("click", () => {
+        const collapsed = block.dataset.collapsed === "true";
+        block.dataset.collapsed = collapsed ? "false" : "true";
+        head.setAttribute("aria-expanded", collapsed ? "true" : "false");
+        if (foldLabel) foldLabel.textContent = collapsed ? "▾" : "▸";
+      });
+    }
+  }
+
+  /* Draggable Light <-> Dark Comparison Curtain + Native Lightbox <dialog> */
+  function initGalleryComparison() {
+    const gallery = document.querySelector(".gallery-stage");
+    if (!gallery) return;
+
+    const stages = Array.from(gallery.querySelectorAll("[data-compare-stage]"));
+    const modeSeg = gallery.querySelector("[data-gallery-mode]");
+    let currentGalMode = "split";
+
+    function syncModeRadios(mode) {
+      currentGalMode = mode;
+      if (!modeSeg) return;
+      for (const opt of modeSeg.querySelectorAll('[role="radio"]')) {
+        const checked = opt.dataset.galMode === mode;
+        opt.setAttribute("aria-checked", String(checked));
+        opt.tabIndex = checked ? 0 : -1;
+      }
+      window.AmazingBoomSite?.syncSegmentedThumb?.(modeSeg);
+    }
+
+    function setSplitOnStage(stage, pct, syncMode = false) {
+      const clamped = Math.min(100, Math.max(0, pct));
+      stage.style.setProperty("--split", `${clamped.toFixed(1)}%`);
+      const knob = stage.querySelector(".compare-knob");
+      if (knob) knob.setAttribute("aria-valuenow", String(Math.round(clamped)));
+      if (syncMode) {
+        const inferred = clamped >= 97 ? "light" : clamped <= 3 ? "dark" : "split";
+        if (inferred !== currentGalMode) syncModeRadios(inferred);
+      }
+    }
+
+    function applyMode(mode) {
+      const map = { light: 100, split: 52, dark: 0 };
+      const target = map[mode] ?? 52;
+      for (const stage of stages) {
+        setSplitOnStage(stage, target, false);
+      }
+      syncModeRadios(mode);
+    }
+
+    if (modeSeg) {
+      for (const opt of modeSeg.querySelectorAll('[role="radio"]')) {
+        opt.addEventListener("click", () => applyMode(opt.dataset.galMode));
+      }
+    }
+
+    for (const stage of stages) {
+      let dragging = false;
+      const updateFromClientX = (clientX) => {
+        const rect = stage.getBoundingClientRect();
+        const pct = ((clientX - rect.left) / Math.max(1, rect.width)) * 100;
+        setSplitOnStage(stage, pct, true);
+      };
+
+      stage.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0 && event.pointerType === "mouse") return;
+        dragging = true;
+        stage.setPointerCapture?.(event.pointerId);
+        updateFromClientX(event.clientX);
+      });
+
+      stage.addEventListener("pointermove", (event) => {
+        if (!dragging) return;
+        updateFromClientX(event.clientX);
+      });
+
+      const stop = () => {
+        dragging = false;
+      };
+      stage.addEventListener("pointerup", stop);
+      stage.addEventListener("pointercancel", stop);
+      stage.addEventListener("dblclick", () => setSplitOnStage(stage, 52, true));
+
+      const knob = stage.querySelector(".compare-knob");
+      if (knob) {
+        knob.addEventListener("keydown", (event) => {
+          const cur = Number(knob.getAttribute("aria-valuenow") || "52");
+          if (event.key === "ArrowLeft") {
+            event.preventDefault();
+            setSplitOnStage(stage, cur - 6, true);
+          } else if (event.key === "ArrowRight") {
+            event.preventDefault();
+            setSplitOnStage(stage, cur + 6, true);
+          } else if (event.key === "Home") {
+            event.preventDefault();
+            setSplitOnStage(stage, 0, true);
+          } else if (event.key === "End") {
+            event.preventDefault();
+            setSplitOnStage(stage, 100, true);
+          }
+        });
+      }
+    }
+
+    // Native top-layer Lightbox dialog with live Light / Dark switcher
+    const lightbox = document.createElement("dialog");
+    lightbox.className = "lightbox-dialog";
+    lightbox.setAttribute("aria-label", "Screenshot preview");
+    window.AmazingBoomSite?.attachDialogBehavior?.(lightbox);
+
+    const bar = document.createElement("div");
+    bar.className = "lightbox-bar";
+    const cap = document.createElement("span");
+    const barActions = document.createElement("div");
+    barActions.className = "lightbox-bar-actions";
+
+    const modeToggle = document.createElement("button");
+    modeToggle.type = "button";
+    modeToggle.className = "ctrl-btn";
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "cmd-close-btn";
+    closeBtn.textContent = "Esc";
+    closeBtn.addEventListener("click", () => window.AmazingBoomSite?.closeTopLayer?.(lightbox));
+
+    barActions.append(modeToggle, closeBtn);
+    bar.append(cap, barActions);
+
+    const media = document.createElement("div");
+    media.className = "lightbox-media";
+    let lightboxImg = null;
+    let lightboxState = { lightSrc: "", darkSrc: "", isDark: false };
+
+    function renderLightboxState() {
+      const zh = window.AmazingBoomSite.currentLang() === "zh-cn";
+      if (lightboxImg) {
+        lightboxImg.src =
+          (lightboxState.isDark ? lightboxState.darkSrc : lightboxState.lightSrc) ||
+          lightboxState.lightSrc ||
+          "";
+      }
+      modeToggle.textContent = lightboxState.isDark
+        ? zh
+          ? "切至浅色实景"
+          : "Switch to Light"
+        : zh
+          ? "切至深色实景"
+          : "Switch to Dark";
+    }
+
+    modeToggle.addEventListener("click", () => {
+      lightboxState.isDark = !lightboxState.isDark;
+      renderLightboxState();
+    });
+
+    lightbox.append(bar, media);
+    document.body.appendChild(lightbox);
+
+    for (const btn of gallery.querySelectorAll("[data-lightbox-open]")) {
+      btn.addEventListener("click", () => {
+        const panel = btn.closest("[role='tabpanel']");
+        if (!panel) return;
+        const pageDark =
+          document.documentElement.getAttribute("data-theme") === "dark" ||
+          (!document.documentElement.getAttribute("data-theme") &&
+            window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+        lightboxState = {
+          lightSrc: panel.querySelector("[data-shot-light]")?.getAttribute("src") || "",
+          darkSrc: panel.querySelector("[data-shot-dark]")?.getAttribute("src") || "",
+          isDark:
+            currentGalMode === "dark" ? true : currentGalMode === "light" ? false : Boolean(pageDark),
+        };
+        if (!lightboxImg) {
+          lightboxImg = document.createElement("img");
+          media.appendChild(lightboxImg);
+        }
+        lightboxImg.alt = panel.querySelector(".shot-caption")?.textContent || "Inlay screenshot";
+        cap.textContent = panel.querySelector(".shot-caption")?.textContent || "";
+        renderLightboxState();
+        lightbox.showModal();
+      });
+    }
+
+    applyMode("split");
+  }
+
+  /* Copy direct installer URL with clipboard -> checkmark SVG morph & localized labels */
+  function initCopyButtons() {
+    const buttons = Array.from(document.querySelectorAll("[data-copy-asset]"));
+    const syncCopyA11y = () => {
+      const zh = window.AmazingBoomSite.currentLang() === "zh-cn";
+      const label = zh ? "复制安装包直链" : "Copy direct download URL";
+      for (const btn of buttons) {
+        btn.setAttribute("aria-label", label);
+        btn.setAttribute("title", label);
+      }
+    };
+    syncCopyA11y();
+    document.addEventListener("ab:langchange", syncCopyA11y);
+
+    for (const btn of buttons) {
+      btn.addEventListener("click", async () => {
+        const url =
+          btn.dataset.copyUrl ||
+          btn.closest("[data-asset-id]")?.querySelector("[data-asset-link]")?.getAttribute("href") ||
+          "";
+        if (!url) return;
+        try {
+          await navigator.clipboard.writeText(url);
+        } catch {
+          const tmp = document.createElement("input");
+          tmp.value = url;
+          document.body.appendChild(tmp);
+          tmp.select();
+          document.execCommand("copy");
+          tmp.remove();
+        }
+        btn.dataset.copied = "true";
+        const zh = window.AmazingBoomSite.currentLang() === "zh-cn";
+        window.AmazingBoomSite.toast?.(
+          zh ? "已复制安装包直链，可直接用终端下载" : "Copied direct installer URL to clipboard"
+        );
+        setTimeout(() => {
+          btn.dataset.copied = "false";
+        }, 1800);
       });
     }
   }
@@ -381,19 +840,19 @@
   window.__PAGE_COMMANDS = (zh) => {
     const wbTabs = document.querySelector(".workbench-shell");
     const dlTabs = document.querySelector("[data-download-tabs]");
+    const dlGroup = zh ? "下载安装" : "Downloads";
+    const wbGroup = zh ? "工作台交互预览" : "Workbench Preview";
+    const navGroup = zh ? "页面章节" : "Sections";
     return [
       {
+        group: dlGroup,
         label: zh ? "下载 Inlay（自动匹配当前系统）" : "Download Inlay for this OS",
         sub: `v${releaseState.version}`,
         run: () => document.querySelector("[data-hero-download]")?.click(),
       },
       {
-        label: zh ? "跳转到下载中心" : "Jump to Downloads",
-        sub: "#downloads",
-        run: () => document.querySelector("#downloads")?.scrollIntoView(),
-      },
-      {
-        label: zh ? "切换到 macOS 下载" : "Show macOS Installers",
+        group: dlGroup,
+        label: zh ? "切换到 macOS 安装包" : "Show macOS Installers",
         sub: "DMG",
         run: () => {
           dlTabs?.__selectTabByKey?.("macos");
@@ -401,7 +860,8 @@
         },
       },
       {
-        label: zh ? "切换到 Windows 下载" : "Show Windows Installers",
+        group: dlGroup,
+        label: zh ? "切换到 Windows 安装包" : "Show Windows Installer",
         sub: "EXE",
         run: () => {
           dlTabs?.__selectTabByKey?.("windows");
@@ -409,7 +869,8 @@
         },
       },
       {
-        label: zh ? "切换到 Linux 下载" : "Show Linux Packages",
+        group: dlGroup,
+        label: zh ? "切换到 Linux 安装包" : "Show Linux Packages",
         sub: "AppImage / deb",
         run: () => {
           dlTabs?.__selectTabByKey?.("linux");
@@ -417,31 +878,43 @@
         },
       },
       {
-        label: zh ? "预览：代码与 LSP" : "Preview: Code & LSP",
+        group: wbGroup,
+        label: zh ? "预览：代码与 LSP 智能提示" : "Preview: Code & LSP",
         sub: "Workbench",
         run: () => wbTabs?.__selectTabByKey?.("code"),
       },
       {
-        label: zh ? "预览：Markdown 与排版" : "Preview: Markdown & Typeset",
+        group: wbGroup,
+        label: zh ? "预览：Markdown 分栏与数学排版" : "Preview: Markdown & Typeset",
         sub: "Workbench",
         run: () => wbTabs?.__selectTabByKey?.("markdown"),
       },
       {
-        label: zh ? "预览：Git 与终端" : "Preview: Git & Terminal",
+        group: wbGroup,
+        label: zh ? "预览：Git 变更块与分块终端" : "Preview: Git & Terminal",
         sub: "Workbench",
         run: () => wbTabs?.__selectTabByKey?.("git"),
       },
       {
-        label: zh ? "工作台主题：Inlay 宣纸" : "Workbench Theme: Xuan Paper",
+        group: wbGroup,
+        label: zh ? "工作台配色：Inlay 宣纸" : "Workbench Theme: Xuan Paper",
         sub: "Light",
         run: () => setWorkbenchTheme("paper", true),
       },
       {
-        label: zh ? "工作台主题：Inlay 夜航" : "Workbench Theme: Nightfall",
+        group: wbGroup,
+        label: zh ? "工作台配色：Inlay 夜航" : "Workbench Theme: Nightfall",
         sub: "Dark",
         run: () => setWorkbenchTheme("night", true),
       },
       {
+        group: navGroup,
+        label: zh ? "查看核心能力与实机对比" : "Jump to Features & Showcase",
+        sub: "#features",
+        run: () => document.querySelector("#features")?.scrollIntoView(),
+      },
+      {
+        group: navGroup,
         label: zh ? "查看更新日志" : "Read Release Notes",
         sub: "#changelog",
         run: () => document.querySelector("#changelog")?.scrollIntoView(),
@@ -451,6 +924,8 @@
 
   document.addEventListener("DOMContentLoaded", async () => {
     initWorkbenchEnhancements();
+    initGalleryComparison();
+    initCopyButtons();
 
     releaseState.client = await window.AmazingBoomSite.detectClientTarget();
 
@@ -463,7 +938,7 @@
       link.addEventListener("click", () => {
         const zh = window.AmazingBoomSite.currentLang() === "zh-cn";
         window.AmazingBoomSite.toast?.(
-          zh ? "正在准备下载安装包..." : "Starting installer download..."
+          zh ? "正在准备下载签名安装包..." : "Starting signed installer download..."
         );
       });
     }

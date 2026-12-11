@@ -19,7 +19,8 @@
         "nav.inlay": "Inlay",
         "nav.downloads": "下载",
         "nav.github": "GitHub",
-        "hero.title": "以原生代码，刻画安静锋利的桌面工具。",
+        "hero.title1": "以原生代码，",
+        "hero.title2": "刻画安静锋利的桌面工具。",
         "hero.desc": "不借助浏览器套壳。用 Rust 驱动文本引擎、本地图形绘制与轻量组件，把速度与留白还给日常工作。",
         "hero.cta": "进入 Inlay 产品页",
         "products.title": "作品目录",
@@ -49,8 +50,9 @@
         "nav.inlay": "Inlay",
         "nav.downloads": "Downloads",
         "nav.github": "GitHub",
-        "hero.title": "Calm, fast desktop tools written in native Rust.",
-        "hero.desc": "No wrapped browser runtime. Text layout, GPU rendering, and native OS integration crafted for focused daily work.",
+        "hero.title1": "Fast, focused desktop tools",
+        "hero.title2": "written in native Rust.",
+        "hero.desc": "No wrapped browser runtime. Text layout, GPU rendering, and native OS integration crafted for daily work.",
         "hero.cta": "Explore Inlay",
         "products.title": "Software Directory",
         "products.sub": "Each tool shares one native graphics stack and signed release channel.",
@@ -67,16 +69,40 @@
         "p2.title": "Signed Release Infrastructure",
         "p2.body": "Installers, appcasts, and changelogs serve globally via dl.amazingboom.app with Ed25519 signature verification.",
         "p3.title": "Modular by Design",
-        "p3.body": "Disable Git, terminal, remote SSH, or language servers whenever you prefer a quiet, distraction-free writing sheet.",
+        "p3.body": "Disable Git, terminal, remote SSH, or language servers whenever you prefer a focused writing sheet.",
         "footer.copy": "AmazingBoom · Native Desktop Software",
         "footer.inlay": "Inlay",
         "footer.downloads": "Downloads",
         "footer.github": "GitHub"
       }
     };
+    window.__PAGE_COMMANDS = (zh) => [
+      {
+        group: zh ? "产品入口" : "Products",
+        label: zh ? "进入 Inlay 产品页" : "Open Inlay Product Page",
+        sub: "/inlay/",
+        run: () => {
+          window.location.href = "/inlay/";
+        },
+      },
+      {
+        group: zh ? "产品入口" : "Products",
+        label: zh ? "直达 Inlay 下载中心" : "Jump to Inlay Downloads",
+        sub: "/inlay/#downloads",
+        run: () => {
+          window.location.href = "/inlay/#downloads";
+        },
+      },
+      {
+        group: zh ? "页面章节" : "Sections",
+        label: zh ? "查看作品目录" : "Jump to Software Directory",
+        sub: "#products",
+        run: () => document.querySelector("#products")?.scrollIntoView(),
+      },
+    ];
   </script>
 </head>
-<body>
+<body data-brand="AmazingBoom">
   <svg class="paper-grain" aria-hidden="true">
     <filter id="xuan-paper">
       <feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" stitchTiles="stitch" />
@@ -97,17 +123,32 @@
         <a class="nav-item nav-hide-mobile" href="https://github.com/boomytc" target="_blank" rel="noopener" data-i18n="nav.github">GitHub</a>
         <div class="nav-actions">
           <button class="ctrl-btn nav-hide-mobile" type="button" data-cmd-open aria-label="Command palette">⌘K</button>
-          <button class="ctrl-btn" type="button" data-theme-toggle>纸色：跟随系统</button>
+          <button class="ctrl-btn" type="button" data-theme-toggle><span data-theme-label>纸色：跟随系统</span></button>
           <button class="ctrl-btn" type="button" data-lang-toggle>EN</button>
+          <button class="ctrl-btn nav-mobile-trigger" type="button" data-mobile-sheet-open aria-label="Menu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
+            </svg>
+          </button>
         </div>
       </nav>
     </div>
   </header>
 
   <main>
-    <section class="hero-studio">
-      <div class="wrap hero-studio-open">
-        <h1 data-i18n="hero.title">以原生代码，刻画安静锋利的桌面工具。</h1>
+    <section class="hero-stage hero-studio" data-parallax-stage>
+      <div class="parallax-backdrop" aria-hidden="true">
+        <img class="parallax-layer parallax-scene-light theme-icon-light" src="/assets/inlay/layers/hero-scene-light.webp" alt="" data-parallax-plane data-parallax-depth="32" data-parallax-pointer="-5" data-parallax-scale="1.06" fetchpriority="high">
+        <img class="parallax-layer parallax-scene-dark theme-icon-dark" src="/assets/inlay/layers/hero-scene-dark.webp" alt="" data-parallax-plane data-parallax-depth="32" data-parallax-pointer="-5" data-parallax-scale="1.06" fetchpriority="high">
+        <img class="parallax-layer parallax-mid" src="/assets/inlay/layers/hero-mid.webp" alt="" data-parallax-plane data-parallax-depth="84" data-parallax-pointer="12" data-parallax-scale="1.08">
+        <img class="parallax-layer parallax-near" src="/assets/inlay/layers/hero-near.webp" alt="" data-parallax-plane data-parallax-depth="150" data-parallax-pointer="22" data-parallax-scale="1.10">
+      </div>
+
+      <div class="wrap" style="position: relative; z-index: 2;">
+        <h1>
+          <span class="hero-phrase"><span class="glyph-sweep" data-i18n="hero.title1">以原生代码，</span></span><br>
+          <span class="hero-phrase"><span class="glyph-sweep" data-i18n="hero.title2">刻画安静锋利的桌面工具。</span></span>
+        </h1>
         <p class="hero-studio-lead" data-i18n="hero.desc">不借助浏览器套壳。用 Rust 驱动文本引擎、本地图形绘制与轻量组件，把速度与留白还给日常工作。</p>
         <div class="hero-action-band">
           <a class="btn-seal" href="/inlay/" data-i18n="hero.cta">进入 Inlay 产品页</a>
@@ -126,13 +167,16 @@
         </div>
 
         <div class="product-folio">
-          <article class="product-sheet">
+          <article class="product-sheet beam-frame">
             <div>
               <img class="product-icon theme-icon-light" src="/assets/inlay/icon-light-256.png" alt="Inlay">
               <img class="product-icon theme-icon-dark" src="/assets/inlay/icon-dark-256.png" alt="Inlay">
             </div>
             <div class="product-meta">
-              <h3>Inlay <span class="num-tabular" data-studio-inlay-ver>v0.0.036</span></h3>
+              <div class="product-meta-head">
+                <h3>Inlay</h3>
+                <span class="product-ver num-tabular" data-studio-inlay-ver>v0.0.036</span>
+              </div>
               <p data-i18n="inlay.desc">集代码编辑、Vim 模式、LSP 语义、Markdown 实时排版、多格式文档预览、Git 与 SSH 远程于一体的开源桌面工作区。</p>
               <div class="product-specs">
                 <span data-i18n="inlay.spec1">支持 macOS · Windows · Linux</span>
@@ -158,14 +202,26 @@
 
         <div class="folio-columns">
           <div class="folio-col">
+            <svg class="folio-col-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M4 18 12 6l8 12H4Z" stroke-linejoin="round" />
+            </svg>
             <h3 data-i18n="p1.title">直接调用原生图形能力</h3>
             <p data-i18n="p1.body">由 Rust 从排版层一路驱动至 GPU 绘制，打开大文件与分屏滚动始终保持顺滑响应。</p>
           </div>
           <div class="folio-col">
+            <svg class="folio-col-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Zm-2.5 9 2 2 3.5-4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
             <h3 data-i18n="p2.title">统一签名与透明分发</h3>
             <p data-i18n="p2.body">安装包、更新索引与版本说明托管在 dl.amazingboom.app，每次更新经由 Ed25519 密钥验签。</p>
           </div>
           <div class="folio-col">
+            <svg class="folio-col-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <rect x="4" y="4" width="6" height="6" rx="1.5" />
+              <rect x="14" y="4" width="6" height="6" rx="1.5" />
+              <rect x="4" y="14" width="6" height="6" rx="1.5" />
+              <path d="M14 17h6m-3-3v6" stroke-linecap="round" />
+            </svg>
             <h3 data-i18n="p3.title">可按需裁减的功能模块</h3>
             <p data-i18n="p3.body">无需全时背负重型后台进程。Git、终端、SSH 远程与语言服务均可随时停用。</p>
           </div>
@@ -196,19 +252,37 @@
   <script defer src="/assets/site.js"></script>
   <script>
     document.addEventListener("DOMContentLoaded", async () => {
+      let ver = "";
       try {
-        const res = await fetch("https://api.github.com/repos/boomytc/Inlay/releases/latest", {
-          headers: { Accept: "application/vnd.github+json" },
+        const res = await fetch("https://dl.amazingboom.app/inlay/stable/appcast-macos-arm64.xml", {
+          mode: "cors",
         });
-        if (!res.ok) return;
-        const data = await res.json();
-        const ver = String(data.tag_name || "").replace(/^v/, "");
-        if (!ver) return;
-        for (const el of document.querySelectorAll("[data-studio-inlay-ver]")) {
-          el.textContent = `v${ver}`;
+        if (res.ok) {
+          const doc = new DOMParser().parseFromString(await res.text(), "application/xml");
+          ver =
+            doc.getElementsByTagName("sparkle:shortVersionString")[0]?.textContent?.trim() ||
+            doc.querySelector("channel > item > title")?.textContent?.trim() ||
+            "";
         }
       } catch {
-        // Keep baseline version.
+        // Fall through to GitHub Releases API.
+      }
+      if (!ver) {
+        try {
+          const res = await fetch("https://api.github.com/repos/boomytc/Inlay/releases/latest", {
+            headers: { Accept: "application/vnd.github+json" },
+          });
+          if (res.ok) {
+            const data = await res.json();
+            ver = String(data.tag_name || "").replace(/^v/, "");
+          }
+        } catch {
+          // Keep baseline version.
+        }
+      }
+      if (!ver) return;
+      for (const el of document.querySelectorAll("[data-studio-inlay-ver]")) {
+        el.textContent = `v${ver}`;
       }
     });
   </script>
