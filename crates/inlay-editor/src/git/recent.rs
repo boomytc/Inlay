@@ -150,12 +150,16 @@ impl Git {
         let side_upstream = match scope {
             RecentScope::Auto => upstream,
             RecentScope::All => upstream.filter(|u| {
-                let has_head = commits
-                    .iter()
-                    .any(|c| c.refs.iter().any(|r| matches!(r, Ref::Head(_) | Ref::Detached)));
-                let has_remote = commits
-                    .iter()
-                    .any(|c| c.refs.iter().any(|r| matches!(r, Ref::Remote(name) if name == u)));
+                let has_head = commits.iter().any(|c| {
+                    c.refs
+                        .iter()
+                        .any(|r| matches!(r, Ref::Head(_) | Ref::Detached))
+                });
+                let has_remote = commits.iter().any(|c| {
+                    c.refs
+                        .iter()
+                        .any(|r| matches!(r, Ref::Remote(name) if name == u))
+                });
                 has_head && has_remote
             }),
             RecentScope::Local | RecentScope::Remote | RecentScope::Ref { .. } => None,

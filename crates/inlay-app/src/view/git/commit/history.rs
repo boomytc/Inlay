@@ -213,7 +213,8 @@ fn draw_history_tools(
         HistoryTarget::Refresh,
     ];
     let step = ACTION + HISTORY_TOOL_GAP;
-    let all_icons_w = ALL_ICONS.len() as f32 * ACTION + (ALL_ICONS.len() - 1) as f32 * HISTORY_TOOL_GAP;
+    let all_icons_w =
+        ALL_ICONS.len() as f32 * ACTION + (ALL_ICONS.len() - 1) as f32 * HISTORY_TOOL_GAP;
 
     let raw_label = history_scope_label(app);
     let scope_room = avail - HISTORY_TOOL_GAP - all_icons_w;
@@ -325,7 +326,11 @@ fn draw_history_tools(
     }
 
     // 最左端绘制分支范围筛选按钮（`⑂ 自动` 或纯图标 `⑂`）。
-    let scope_w = if show_scope_text { scope_full_w } else { ACTION };
+    let scope_w = if show_scope_text {
+        scope_full_w
+    } else {
+        ACTION
+    };
     if cursor - scope_w >= left_limit - 0.5 {
         let rect = Rect::new(cursor - scope_w, y, scope_w, ACTION);
         let hit = rect.intersect(clip);

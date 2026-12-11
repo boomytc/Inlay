@@ -218,30 +218,60 @@ fn read(path: &Path, listed: &Listed) -> Option<Vec<u8>> {
     listed.matches(&content).then_some(content)
 }
 
-/// 从更新通道下载 `listed`，核对字节数和 SHA-256。
+/// 从更新通道下载 `listed`，按顺序回退各个可用通道，核对字节数和 SHA-256。
 ///
 /// # Errors
 ///
-/// 这个构建没有更新通道、下载失败或内容不对时返回给用户看的原因。
+/// 这个构建没有更新通道、全部通道下载失败或内容不对时返回给用户看的原因。
 fn download(listed: &Listed) -> Result<Vec<u8>, String> {
     let channels = option_env!("INLAY_UPDATE_CHANNELS").unwrap_or_default();
-    let url =
-        server_url(channels, &listed.system).ok_or_else(|| t!("workspace-remote-no-server"))?;
-    let content = crate::web::fetch(&url, DOWNLOAD_TIMEOUT, Some(listed.size))
-        .map_err(|failure| failure.message())?;
-    if !listed.matches(&content) {
-        return Err(crate::web::Failure::Invalid.message());
-    }
-    Ok(content)
+    let urls = server_urls(channels, &listed.system);
+    download_from(listed, &urls)
 }
 
-/// 返回系统 `system` 的服务进程在更新通道中的地址：通道（`channels` 中的第一个，写法见
-/// `updates::feeds`）下的 `inlay-server-<版本>-<系统>`。没有通道时返回 `None`。
-fn server_url(channels: &str, system: &str) -> Option<String> {
-    let (_, base) = channels.split_whitespace().next()?.split_once('=')?;
-    let base = base.trim_end_matches('/');
+/// 依次尝试从 `urls` 下载 `listed`，返回首个字节数和 SHA-256 均匹配的内容。
+fn download_from(listed: &Listed, urls: &[String]) -> Result<Vec<u8>, String> {
+    if urls.is_empty() {
+        return Err(t!("workspace-remote-no-server").to_owned());
+    }
+    let mut first_err = None;
+    for url in urls {
+        let fetched = crate::web::fetch(url, DOWNLOAD_TIMEOUT, Some(listed.size))
+            .map_err(|failure| failure.message())
+            .and_then(|content| {
+                listed
+                    .matches(&content)
+                    .then_some(content)
+                    .ok_or_else(|| crate::web::Failure::Invalid.message())
+            });
+        match fetched {
+            Ok(content) => return Ok(content),
+            Err(err) => {
+                first_err.get_or_insert(err);
+            }
+        }
+    }
+    Err(first_err.unwrap_or_else(|| t!("workspace-remote-no-server").to_owned()))
+}
+
+/// 返回系统 `system` 的服务进程在各更新通道中的候选地址（按通道顺序去重）。
+fn server_urls(channels: &str, system: &str) -> Vec<String> {
     let version = inlay_version::VERSION;
-    (!base.is_empty()).then(|| format!("{base}/{SERVER_PREFIX}{version}-{system}"))
+    let mut urls = Vec::new();
+    for pair in channels.split_whitespace() {
+        let Some((_, base)) = pair.split_once('=') else {
+            continue;
+        };
+        let base = base.trim_end_matches('/');
+        if base.is_empty() {
+            continue;
+        }
+        let url = format!("{base}/{SERVER_PREFIX}{version}-{system}");
+        if !urls.contains(&url) {
+            urls.push(url);
+        }
+    }
+    urls
 }
 
 /// 把下载的程序存入缓存 `path`：先写入临时文件再改名，中途失败不留下残缺的程序。失败时不存，

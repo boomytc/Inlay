@@ -88,12 +88,71 @@ fn images_and_html_are_made_inert_outside_code() {
 fn each_language_has_its_own_changelog_and_page() {
     assert_eq!(
         url(Locale::ZhCn),
-        "https://inlay.si/releases/notes/zh-cn.md"
+        "https://dl.amazingboom.app/inlay/notes/zh-cn.md"
     );
-    assert_eq!(url(Locale::EnUs), "https://inlay.si/releases/notes/en.md");
+    assert_eq!(
+        url(Locale::EnUs),
+        "https://dl.amazingboom.app/inlay/notes/en.md"
+    );
+    assert_eq!(
+        notes_urls(
+            Locale::ZhCn,
+            None,
+            "stable=https://dl.amazingboom.app/inlay/stable mirror=https://cn.example.com/inlay/beta/"
+        ),
+        vec![
+            "https://dl.amazingboom.app/inlay/notes/zh-cn.md",
+            "https://cn.example.com/inlay/notes/zh-cn.md",
+        ]
+    );
+    assert_eq!(
+        notes_urls(
+            Locale::EnUs,
+            Some("https://override.example.com/notes/"),
+            "stable=https://dl.amazingboom.app/inlay/stable"
+        ),
+        vec!["https://override.example.com/notes/en.md"]
+    );
     assert!(page(Locale::ZhCn).contains("/zh-cn/"));
     assert!(!page(Locale::EnUs).contains("/zh-cn/"));
     // 下载页与更新日志同一页，不带跳到更新日志的锚点。
     assert_eq!(downloads(Locale::ZhCn), "https://inlay.si/zh-cn/downloads");
     assert_eq!(downloads(Locale::EnUs), "https://inlay.si/downloads");
+}
+
+#[test]
+fn release_notes_load_falls_back_when_primary_returns_invalid_body() {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut req = [0u8; 1024];
+            let n = stream.read(&mut req).unwrap();
+            let text = String::from_utf8_lossy(&req[..n]);
+            let first_line = text.lines().next().unwrap_or_default();
+            let body = if first_line.contains("/bad/") {
+                "<!doctype html><html>404</html>\n"
+            } else {
+                NOTES_TEXT
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body.as_bytes());
+        }
+    });
+
+    let candidates = vec![
+        format!("http://{addr}/bad/zh-cn.md"),
+        format!("http://{addr}/good/zh-cn.md"),
+    ];
+    let loaded = load_from(&candidates, &Scope::All, "0.3.0", "").unwrap();
+    assert!(loaded.contains("## 0.3.0"));
+    server.join().unwrap();
 }

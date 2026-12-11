@@ -1,0 +1,17 @@
+# Copy to wrangler.toml outside git (or deploy via `npx wrangler deploy -c wrangler.toml`)
+name = "releases-router"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+# Bind the shared distribution subdomain:
+routes = [
+  { pattern = "dl.amazingboom.app/*", zone_name = "amazingboom.app" }
+]
+
+[[r2_buckets]]
+binding = "RELEASES"
+bucket_name = "releases"
+
+# Optional: map product-specific domains to their R2 prefix
+# [vars]
+# DOMAIN_PREFIX_MAP = '{"inlay.si":"inlay"}'

@@ -8,8 +8,9 @@ import { signingKey, signBytes, signFeed, verifyFeed, verificationKey, publicKey
 
 const escape = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
-// Download URLs point at the update channel on inlay.si, which serves each version's files.
-function signUpdates({ platform, version, bundle, key }) {
+// Download URLs point at the update channel (defaulting to dl.amazingboom.app/inlay/<channel>).
+function signUpdates({ platform, version, bundle, key, base }) {
+  const baseUrl = (base ? base.replace(/\/+$/, "") : channelBase(version));
   const specs = releaseAssets(platform, version);
   const packages = specs.filter((spec) => spec.update);
   for (const spec of packages) requireFile(join(bundle, spec.directory, spec.name));
@@ -22,7 +23,7 @@ function signUpdates({ platform, version, bundle, key }) {
     // Rust's (`std::env::consts::ARCH`) elsewhere.
     const arch = { "macos-arm64": "arm64", "linux-arm64": "aarch64", "windows-arm64": "aarch64" }[platform] ?? "x86_64";
     const installer = os === "windows" ? ` installer="${spec.directory}"` : "";
-    const url = `${channelBase(version)}/${encodeURIComponent(spec.name)}`;
+    const url = `${baseUrl}/${encodeURIComponent(spec.name)}`;
     items.push(`    <item>\n      <title>${escape(version)}</title>\n      <sparkle:version>${escape(version)}</sparkle:version>\n      <sparkle:shortVersionString>${escape(version)}</sparkle:shortVersionString>\n${os === "macos" ? "      <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>\n" : ""}      <enclosure url="${escape(url)}" length="${statSync(file).size}" type="application/octet-stream" sparkle:os="${os}" arch="${arch}"${installer} sparkle:edSignature="${signature}"/>\n    </item>\n`);
   }
   const xml = `<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">\n  <channel>\n    <title>inlay</title>\n${items.join("")}  </channel>\n</rss>\n`;
@@ -39,6 +40,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const args = process.argv.slice(2);
     const value = (flag) => args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined;
     if (!value("--platform") || !value("--bundle")) throw new Error("--platform and --bundle are required");
-    signUpdates({ platform: value("--platform"), version: currentVersion(), bundle: value("--bundle"), key: signingKey() });
+    signUpdates({ platform: value("--platform"), version: currentVersion(), bundle: value("--bundle"), key: signingKey(), base: value("--base") });
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

@@ -10,8 +10,8 @@ use inlay_i18n::Locale;
 #[cfg(test)]
 mod tests;
 
-/// 更新日志所在的地址，其后接语言对应的文件名。
-const NOTES: &str = "https://inlay.si/releases/notes/";
+/// 默认更新日志所在的地址，其后接语言对应的文件名。
+const NOTES: &str = "https://dl.amazingboom.app/inlay/notes/";
 
 /// 请求更新日志的等待上限（秒），与请求 appcast 的上限相同：两者是同一站点上大小相近的文件。
 const TIMEOUT: u64 = 15;
@@ -32,13 +32,69 @@ pub enum Scope {
     Since(Option<String>),
 }
 
-/// 返回语言 `locale` 的更新日志的地址。
+/// 返回语言 `locale` 的更新日志默认/主地址。
+#[cfg(test)]
 pub(crate) fn url(locale: Locale) -> String {
-    let file = match locale {
+    urls(locale)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| format!("{NOTES}{}", locale_file(locale)))
+}
+
+/// 返回语言 `locale` 的更新日志候选地址（按配置顺序去重）。
+pub(crate) fn urls(locale: Locale) -> Vec<String> {
+    notes_urls(
+        locale,
+        option_env!("INLAY_RELEASE_NOTES_URLS"),
+        option_env!("INLAY_UPDATE_CHANNELS").unwrap_or_default(),
+    )
+}
+
+fn locale_file(locale: Locale) -> &'static str {
+    match locale {
         Locale::ZhCn => "zh-cn.md",
         Locale::EnUs => "en.md",
+    }
+}
+
+/// 按显式 `INLAY_RELEASE_NOTES_URLS`、更新通道 `INLAY_UPDATE_CHANNELS`、默认地址顺序解析
+/// 更新日志候选地址。
+fn notes_urls(locale: Locale, explicit: Option<&str>, channels: &str) -> Vec<String> {
+    let file = locale_file(locale);
+    let mut out = Vec::new();
+    let push = |out: &mut Vec<String>, url: String| {
+        if !out.contains(&url) {
+            out.push(url);
+        }
     };
-    format!("{NOTES}{file}")
+    if let Some(explicit) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        for base in explicit.split_whitespace() {
+            let base = base.trim_end_matches('/');
+            if !base.is_empty() {
+                push(&mut out, format!("{base}/{file}"));
+            }
+        }
+    }
+    if out.is_empty() {
+        for pair in channels.split_whitespace() {
+            let Some((_, base)) = pair.split_once('=') else {
+                continue;
+            };
+            let base = base.trim_end_matches('/');
+            let root = base
+                .strip_suffix("/stable")
+                .or_else(|| base.strip_suffix("/beta"))
+                .unwrap_or(base)
+                .trim_end_matches('/');
+            if !root.is_empty() {
+                push(&mut out, format!("{root}/notes/{file}"));
+            }
+        }
+    }
+    if out.is_empty() {
+        push(&mut out, format!("{NOTES}{file}"));
+    }
+    out
 }
 
 /// 返回语言 `locale` 的下载页地址：不由应用自己更新的安装从这里取得新版本。
@@ -58,15 +114,28 @@ pub(crate) fn page(locale: Locale) -> &'static str {
     }
 }
 
-/// 取回语言 `locale` 的更新日志，返回其中 `scope` 范围内各版的 Markdown；`missing` 见
-/// [`select`]。
+/// 取回语言 `locale` 的更新日志，按候选地址顺序回退，返回其中 `scope` 范围内各版的
+/// Markdown；`missing` 见 [`select`]。
 ///
-/// 等待网络应答，在后台线程调用。请求失败、应答超过 [`MAX_LENGTH`] 或内容不是更新日志时返回
-/// `None`。
+/// 等待网络应答，在后台线程调用。所有地址都失败、应答超过 [`MAX_LENGTH`] 或内容不是更新日志时
+/// 返回 `None`。
 pub(crate) fn load(locale: Locale, scope: &Scope, missing: &str) -> Option<String> {
-    let bytes = crate::web::fetch(&url(locale), TIMEOUT, Some(MAX_LENGTH as u64)).ok()?;
-    let text = std::str::from_utf8(&bytes).ok()?;
-    select(text, scope, inlay_version::VERSION, missing)
+    load_from(&urls(locale), scope, inlay_version::VERSION, missing)
+}
+
+fn load_from(urls: &[String], scope: &Scope, current: &str, missing: &str) -> Option<String> {
+    for url in urls {
+        let Ok(bytes) = crate::web::fetch(url, TIMEOUT, Some(MAX_LENGTH as u64)) else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        if let Some(selected) = select(text, scope, current, missing) {
+            return Some(selected);
+        }
+    }
+    None
 }
 
 /// 返回更新日志 `text` 中 `scope` 范围内各版的 Markdown，`current` 是当前版本。

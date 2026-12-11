@@ -37,15 +37,70 @@ fn the_manifest_lists_every_server_or_none() {
 }
 
 #[test]
-fn servers_are_downloaded_from_the_update_channel() {
+fn servers_are_downloaded_from_the_update_channels_in_order() {
     let version = inlay_version::VERSION;
     assert_eq!(
-        server_url("beta=https://inlay.si/releases/beta/", "Linux-x86_64").as_deref(),
-        Some(
-            format!("https://inlay.si/releases/beta/inlay-server-{version}-Linux-x86_64").as_str()
-        )
+        server_urls(
+            "main=https://dl.amazingboom.app/inlay/beta/ mirror=https://cn.example.com/inlay/beta dup=https://dl.amazingboom.app/inlay/beta invalid",
+            "Linux-x86_64"
+        ),
+        vec![
+            format!("https://dl.amazingboom.app/inlay/beta/inlay-server-{version}-Linux-x86_64"),
+            format!("https://cn.example.com/inlay/beta/inlay-server-{version}-Linux-x86_64"),
+        ]
     );
-    assert_eq!(server_url("", "Linux-x86_64"), None);
+    assert!(server_urls("", "Linux-x86_64").is_empty());
+}
+
+#[test]
+fn server_download_falls_back_when_primary_is_invalid_or_unavailable() {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+
+    let payload = b"valid-inlay-server-binary".to_vec();
+    let listed = Listed {
+        system: "Linux-x86_64".to_owned(),
+        size: payload.len() as u64,
+        sha256: sha256(&payload),
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let expected_len = payload.len();
+    let expected_body = payload.clone();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut req = [0u8; 1024];
+            let n = stream.read(&mut req).unwrap();
+            let text = String::from_utf8_lossy(&req[..n]);
+            let first_line = text.lines().next().unwrap_or_default();
+            if first_line.contains("/bad/") {
+                let wrong = vec![b'x'; expected_len];
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    wrong.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&wrong);
+            } else {
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    expected_body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&expected_body);
+            }
+        }
+    });
+
+    let urls = vec![
+        format!("http://{addr}/bad/inlay-server"),
+        format!("http://{addr}/good/inlay-server"),
+    ];
+    let got = download_from(&listed, &urls).unwrap();
+    assert_eq!(got, payload);
+    server.join().unwrap();
 }
 
 /// 安装位置或缓存中的程序要与清单相符才用：字节数和 SHA-256 都核对。

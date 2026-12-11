@@ -525,7 +525,10 @@ fn history_scope_filter_persists_and_locate_head_scrolls_to_head() {
     app.config.git_commit_history = Some(true);
     // 另建一个分支提交，与 main 区分。
     git_in(&root, &["switch", "-q", "-c", "feature"]);
-    git_in(&root, &["commit", "-q", "--allow-empty", "-m", "Feature tip"]);
+    git_in(
+        &root,
+        &["commit", "-q", "--allow-empty", "-m", "Feature tip"],
+    );
     git_in(&root, &["switch", "-q", "main"]);
     for n in 1..=12 {
         git_in(
@@ -661,9 +664,10 @@ fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
     app.set_history_scope(RecentScope::Auto);
     paint(&mut app);
     paint(&mut app);
-    assert!(
-        matches!(app.history_lines().first(), Some(crate::app::HistoryLine::Commit(0)))
-    );
+    assert!(matches!(
+        app.history_lines().first(),
+        Some(crate::app::HistoryLine::Commit(0))
+    ));
 
     // 筛选按钮的悬停提示通过真实绘制链路展示，包含当前范围名称（窄侧栏仅留图标时也能看清当前筛选）。
     let scope_rect = app
@@ -674,8 +678,9 @@ fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
         .unwrap()
         .0;
     app.on_mouse_move(scope_rect.x + 4.0, scope_rect.y + 4.0);
-    app.overlays.tooltip.since =
-        Some(std::time::Instant::now() - crate::theme::TOOLTIP_DELAY - std::time::Duration::from_secs(1));
+    app.overlays.tooltip.since = Some(
+        std::time::Instant::now() - crate::theme::TOOLTIP_DELAY - std::time::Duration::from_secs(1),
+    );
     paint(&mut app);
     let scope_tip = app
         .overlays
@@ -685,7 +690,10 @@ fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
         .as_ref()
         .map(|(_, text, _)| text.clone())
         .unwrap();
-    assert!(scope_tip.contains("自动"), "scope tip missing active scope: {scope_tip}");
+    assert!(
+        scope_tip.contains("自动"),
+        "scope tip missing active scope: {scope_tip}"
+    );
 
     // 模拟当前分支落后上游 2 个提交：按住 ⌥ 时悬停「拉取」按钮的真实提示包含提交数、上游名与变基说明。
     app.git.remotes = vec!["origin".into()];
@@ -704,8 +712,9 @@ fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
         .unwrap()
         .0;
     app.on_mouse_move(pull_rect.x + 4.0, pull_rect.y + 4.0);
-    app.overlays.tooltip.since =
-        Some(std::time::Instant::now() - crate::theme::TOOLTIP_DELAY - std::time::Duration::from_secs(1));
+    app.overlays.tooltip.since = Some(
+        std::time::Instant::now() - crate::theme::TOOLTIP_DELAY - std::time::Duration::from_secs(1),
+    );
     paint(&mut app);
     let pull_tip = app
         .overlays
@@ -724,7 +733,10 @@ fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
         pull_tip.contains("origin/main"),
         "pull tip missing upstream: {pull_tip}"
     );
-    assert!(pull_tip.contains("变基"), "pull tip missing rebase: {pull_tip}");
+    assert!(
+        pull_tip.contains("变基"),
+        "pull tip missing rebase: {pull_tip}"
+    );
     app.pointer.modifiers = ModifiersState::empty();
 
     // 游离 HEAD 时推送不可用，悬停真实提示包含操作名与分离 HEAD 原因。
@@ -741,8 +753,9 @@ fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
         .unwrap()
         .0;
     app.on_mouse_move(push_rect.x + 4.0, push_rect.y + 4.0);
-    app.overlays.tooltip.since =
-        Some(std::time::Instant::now() - crate::theme::TOOLTIP_DELAY - std::time::Duration::from_secs(1));
+    app.overlays.tooltip.since = Some(
+        std::time::Instant::now() - crate::theme::TOOLTIP_DELAY - std::time::Duration::from_secs(1),
+    );
     paint(&mut app);
     let push_tip = app
         .overlays

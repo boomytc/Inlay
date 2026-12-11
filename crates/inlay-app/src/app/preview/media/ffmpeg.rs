@@ -36,6 +36,7 @@ const MAX_STDERR_BYTES: u64 = 64 << 10;
 const MAX_INSTALL_BYTES: &str = "268435456";
 const POLL_STEP: Duration = Duration::from_millis(40);
 const RELEASE_TAG: &str = "b6.1.1";
+const MIRROR_BASE: &str = "https://dl.amazingboom.app/shared/tools/ffmpeg";
 
 static PART_SEQ: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_CHILDREN: OnceLock<ActiveChildren> = OnceLock::new();
@@ -58,7 +59,7 @@ struct ReleaseAsset {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DownloadSpec {
-    url: String,
+    urls: Vec<String>,
     expected_sha256: Option<String>,
     https_only: bool,
 }
@@ -115,20 +116,39 @@ fn download_spec() -> Result<Option<DownloadSpec>, String> {
                 }
             };
             return Ok(Some(DownloadSpec {
-                url: trimmed.to_owned(),
+                urls: vec![trimmed.to_owned()],
                 expected_sha256,
                 https_only: false,
             }));
         }
     }
     Ok(
-        pinned_asset(std::env::consts::OS, std::env::consts::ARCH).map(|asset| DownloadSpec {
-            url: format!(
+        pinned_asset(std::env::consts::OS, std::env::consts::ARCH).map(|asset| {
+            let mut urls = Vec::new();
+            let mut push = |url: String| {
+                if !urls.contains(&url) {
+                    urls.push(url);
+                }
+            };
+            if let Some(mirrors) = option_env!("INLAY_FFMPEG_MIRRORS") {
+                for base in mirrors.split_whitespace() {
+                    let base = base.trim_end_matches('/');
+                    if !base.is_empty() {
+                        push(format!("{base}/{RELEASE_TAG}/{}", asset.name));
+                    }
+                }
+            } else {
+                push(format!("{MIRROR_BASE}/{RELEASE_TAG}/{}", asset.name));
+            }
+            push(format!(
                 "https://github.com/eugeneware/ffmpeg-static/releases/download/{RELEASE_TAG}/{}",
                 asset.name
-            ),
-            expected_sha256: Some(asset.sha256.to_owned()),
-            https_only: true,
+            ));
+            DownloadSpec {
+                urls,
+                expected_sha256: Some(asset.sha256.to_owned()),
+                https_only: true,
+            }
         }),
     )
 }
@@ -449,12 +469,10 @@ pub(crate) fn download_url() -> Option<String> {
             return Some(trimmed.to_owned());
         }
     }
-    pinned_asset(std::env::consts::OS, std::env::consts::ARCH).map(|asset| {
-        format!(
-            "https://github.com/eugeneware/ffmpeg-static/releases/download/{RELEASE_TAG}/{}",
-            asset.name
-        )
-    })
+    download_spec()
+        .ok()
+        .flatten()
+        .and_then(|spec| spec.urls.into_iter().next())
 }
 
 /// 按「环境变量 `INLAY_FFMPEG` -> 用户环境 `PATH` -> 应用安装包附带位置 -> 私有缓存」顺序查找
@@ -523,12 +541,13 @@ fn is_executable_file(path: &Path) -> bool {
 }
 
 /// 构造下载内置 `ffmpeg` 的 `curl` 命令，收紧协议、重定向协议、跳转次数与体积上限。
-fn install_curl_command(spec: &DownloadSpec, tmp_path: &Path, stderr_stdio: Stdio) -> Command {
-    let proto = if spec.https_only {
-        "=https"
-    } else {
-        "=http,https"
-    };
+fn install_curl_command(
+    url: &str,
+    https_only: bool,
+    tmp_path: &Path,
+    stderr_stdio: Stdio,
+) -> Command {
+    let proto = if https_only { "=https" } else { "=http,https" };
     let mut cmd = crate::web::curl();
     cmd.args([
         "-fsSL",
@@ -548,18 +567,18 @@ fn install_curl_command(spec: &DownloadSpec, tmp_path: &Path, stderr_stdio: Stdi
     ])
     .arg(tmp_path)
     .arg("--")
-    .arg(&spec.url)
+    .arg(url)
     .stdin(Stdio::null())
     .stdout(Stdio::null())
     .stderr(stderr_stdio);
     cmd
 }
 
-/// 下载内置静态 `ffmpeg` 到 Inlay 私有缓存目录，核对 SHA-256 与可执行性后再原子落盘。
+/// 下载内置静态 `ffmpeg` 到 Inlay 私有缓存目录，按候选源顺序回退并核对 SHA-256 与可执行性后再原子落盘。
 ///
 /// # Errors
 ///
-/// 平台无下载包、网络下载失败、用户取消、SHA-256 校验失败或可执行探测失败时返回原因。
+/// 平台无下载包、全部来源下载失败、用户取消、SHA-256 校验失败或可执行探测失败时返回原因。
 pub(crate) fn install(cancel: &AtomicBool, on_progress: impl Fn(u64)) -> Result<PathBuf, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err(t!("preview-media-cancel").to_owned());
@@ -581,34 +600,80 @@ pub(crate) fn install(cancel: &AtomicBool, on_progress: impl Fn(u64)) -> Result<
     let _ = std::fs::remove_file(&tmp_path);
     let mut guard = TempGuard(Some(tmp_path.clone()));
 
-    let mut stderr_file = tempfile::tempfile().map_err(|e| e.to_string())?;
-    let stderr_stdio = Stdio::from(stderr_file.try_clone().map_err(|e| e.to_string())?);
+    let mut first_err = None;
+    let mut installed = false;
+    for url in &spec.urls {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(t!("preview-media-cancel").to_owned());
+        }
+        let _ = std::fs::remove_file(&tmp_path);
+        match install_from_url(url, &spec, &tmp_path, cancel, &on_progress) {
+            Ok(()) => {
+                installed = true;
+                break;
+            }
+            Err(RunError::Abort(msg)) => return Err(msg),
+            Err(RunError::Retryable(msg)) => {
+                first_err.get_or_insert(msg);
+            }
+        }
+    }
+    if !installed {
+        return Err(first_err.unwrap_or_else(|| crate::web::Failure::Invalid.message()));
+    }
 
-    let mut cmd = install_curl_command(&spec, &tmp_path, stderr_stdio);
+    #[cfg(windows)]
+    let _ = std::fs::remove_file(&dest);
+    std::fs::rename(&tmp_path, &dest).map_err(|e| e.to_string())?;
+    guard.disarm();
+    Ok(dest)
+}
+
+fn install_from_url(
+    url: &str,
+    spec: &DownloadSpec,
+    tmp_path: &Path,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(u64),
+) -> Result<(), RunError> {
+    let mut stderr_file = tempfile::tempfile().map_err(|e| RunError::Retryable(e.to_string()))?;
+    let stderr_stdio = Stdio::from(
+        stderr_file
+            .try_clone()
+            .map_err(|e| RunError::Retryable(e.to_string()))?,
+    );
+
+    let mut cmd = install_curl_command(url, spec.https_only, tmp_path, stderr_stdio);
     let proxied = inlay_editor::proxy::configured(&cmd);
-    let mut child = TrackedChild::spawn_in(global_active(), &mut cmd, Some(tmp_path.clone()))
-        .map_err(SpawnError::into_message)?;
+    let mut child = TrackedChild::spawn_in(global_active(), &mut cmd, Some(tmp_path.to_path_buf()))
+        .map_err(|err| match err {
+            SpawnError::Exiting => RunError::Abort(err.into_message()),
+            SpawnError::Io(_) => RunError::Retryable(err.into_message()),
+        })?;
     let started = Instant::now();
     loop {
         if cancel.load(Ordering::Relaxed) {
             child.kill_and_wait();
-            return Err(t!("preview-media-cancel").to_owned());
+            return Err(RunError::Abort(t!("preview-media-cancel").to_owned()));
         }
         if started.elapsed() >= INSTALL_TIMEOUT {
             child.kill_and_wait();
-            return Err(crate::web::Failure::Timeout.message());
+            return Err(RunError::Retryable(crate::web::Failure::Timeout.message()));
         }
-        match child.try_wait().map_err(|e| e.to_string())? {
+        match child
+            .try_wait()
+            .map_err(|e| RunError::Retryable(e.to_string()))?
+        {
             Some(status) => {
                 if !status.success() {
                     let stderr = read_capped_prefix(&mut stderr_file, MAX_STDERR_BYTES);
                     let failure = crate::web::Failure::from_curl(status.code(), &stderr, proxied);
-                    return Err(failure.message());
+                    return Err(RunError::Retryable(failure.message()));
                 }
                 break;
             }
             None => {
-                let bytes = std::fs::metadata(&tmp_path).map_or(0, |m| m.len());
+                let bytes = std::fs::metadata(tmp_path).map_or(0, |m| m.len());
                 if bytes > 0 {
                     on_progress(bytes);
                 }
@@ -618,29 +683,36 @@ pub(crate) fn install(cancel: &AtomicBool, on_progress: impl Fn(u64)) -> Result<
     }
 
     if let Some(expected) = &spec.expected_sha256 {
-        let actual = sha256_file(&tmp_path, cancel)?;
+        let actual = sha256_file(tmp_path, cancel).map_err(|err| {
+            if cancel.load(Ordering::Relaxed) {
+                RunError::Abort(err)
+            } else {
+                RunError::Retryable(err)
+            }
+        })?;
         if actual != *expected {
-            return Err(crate::web::Failure::Invalid.message());
+            return Err(RunError::Retryable(crate::web::Failure::Invalid.message()));
         }
     }
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let mut perms = std::fs::metadata(&tmp_path)
-            .map_err(|e| e.to_string())?
+        let mut perms = std::fs::metadata(tmp_path)
+            .map_err(|e| RunError::Retryable(e.to_string()))?
             .permissions();
         perms.set_mode(0o755);
-        std::fs::set_permissions(&tmp_path, perms).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(tmp_path, perms)
+            .map_err(|e| RunError::Retryable(e.to_string()))?;
     }
 
-    verify_executable(&tmp_path, cancel)?;
-
-    #[cfg(windows)]
-    let _ = std::fs::remove_file(&dest);
-    std::fs::rename(&tmp_path, &dest).map_err(|e| e.to_string())?;
-    guard.disarm();
-    Ok(dest)
+    verify_executable(tmp_path, cancel).map_err(|err| {
+        if cancel.load(Ordering::Relaxed) {
+            RunError::Abort(err)
+        } else {
+            RunError::Retryable(err)
+        }
+    })
 }
 
 /// 带超时与取消保护地探测 `path -version`，避免损坏的可执行文件无限期阻塞安装。
@@ -1038,19 +1110,21 @@ mod tests {
             let spec = download_spec().unwrap().unwrap();
             assert!(spec.https_only);
             assert!(spec.expected_sha256.is_some());
-            assert!(spec.url.contains(&format!("/download/{RELEASE_TAG}/")));
-            assert!(!spec.url.contains("/latest/"));
+            assert_eq!(spec.urls.len(), 2);
+            assert!(spec.urls[0].starts_with(&format!("{MIRROR_BASE}/{RELEASE_TAG}/")));
+            assert!(spec.urls[1].contains(&format!("/download/{RELEASE_TAG}/")));
+            assert!(!spec.urls[1].contains("/latest/"));
         }
     }
 
     #[test]
     fn install_curl_command_restricts_protocols_size_and_url_separator() {
-        let spec = DownloadSpec {
-            url: "https://example.invalid/ffmpeg".to_owned(),
-            expected_sha256: Some("0".repeat(64)),
-            https_only: true,
-        };
-        let cmd = install_curl_command(&spec, Path::new("/tmp/ffmpeg.part"), Stdio::null());
+        let cmd = install_curl_command(
+            "https://example.invalid/ffmpeg",
+            true,
+            Path::new("/tmp/ffmpeg.part"),
+            Stdio::null(),
+        );
         let args: Vec<&str> = cmd.get_args().filter_map(|a| a.to_str()).collect();
         assert!(args.windows(2).any(|w| w == ["--proto", "=https"]));
         assert!(args.windows(2).any(|w| w == ["--proto-redir", "=https"]));

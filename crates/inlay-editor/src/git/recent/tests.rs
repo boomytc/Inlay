@@ -79,7 +79,9 @@ fn recent_reads_the_branch_and_its_upstream_with_a_graph() {
     sh(&["commit", "-q", "--allow-empty", "-m", "local"]);
 
     let root = inlay_config::files::canonicalize(&dir).unwrap();
-    let recent = git.recent(&root, &RecentScope::Auto, Some("origin/main")).unwrap();
+    let recent = git
+        .recent(&root, &RecentScope::Auto, Some("origin/main"))
+        .unwrap();
     let mut subjects: Vec<_> = recent.commits.iter().map(|c| c.subject.as_str()).collect();
     // 「local」与「theirs」的提交时间可能相同，先后不定。
     subjects[..2].sort_unstable();
@@ -107,7 +109,11 @@ fn recent_reads_the_branch_and_its_upstream_with_a_graph() {
     assert!(all_subjects.contains(&"side-only"));
     assert!(all_subjects.contains(&"theirs"));
     let all_side = |subject: &str| {
-        let i = all.commits.iter().position(|c| c.subject == subject).unwrap();
+        let i = all
+            .commits
+            .iter()
+            .position(|c| c.subject == subject)
+            .unwrap();
         all.sides[i]
     };
     assert_eq!(all_side("local"), Side::Outgoing);

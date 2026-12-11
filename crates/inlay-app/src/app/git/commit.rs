@@ -1402,5 +1402,3 @@ impl App {
         self.request_redraw();
     }
 }
-
-

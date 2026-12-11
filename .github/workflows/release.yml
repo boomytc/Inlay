@@ -1,0 +1,376 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_r2:
+        description: "Upload release assets to Cloudflare R2"
+        type: boolean
+        default: true
+      publish_github:
+        description: "Publish GitHub Release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    name: Prepare Release Config
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      channel: ${{ steps.meta.outputs.channel }}
+      update_channels: ${{ steps.meta.outputs.update_channels }}
+      update_public_key: ${{ steps.meta.outputs.update_public_key }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate tag & generate build config
+        id: meta
+        env:
+          INLAY_UPDATE_PRIVATE_KEY: ${{ secrets.INLAY_UPDATE_PRIVATE_KEY }}
+          INLAY_UPDATE_BASE_URL: ${{ vars.INLAY_UPDATE_BASE_URL }}
+          INLAY_UPDATE_MIRRORS: ${{ vars.INLAY_UPDATE_MIRRORS }}
+          WINDOWS_CERTIFICATE_THUMBPRINT: ${{ secrets.WINDOWS_CERTIFICATE_THUMBPRINT }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${INLAY_UPDATE_PRIVATE_KEY:-}" ]]; then
+            echo "INLAY_UPDATE_PRIVATE_KEY secret is required to sign updates" >&2
+            exit 1
+          fi
+          version="$(node release/common/version.mjs)"
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" && "${GITHUB_REF_NAME:-}" != "v$version" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match VERSION v$version" >&2
+            exit 1
+          fi
+          args=(--output "${RUNNER_TEMP}/build-config.json")
+          if [[ -n "${WINDOWS_CERTIFICATE_THUMBPRINT:-}" ]]; then
+            args+=(--thumbprint "$WINDOWS_CERTIFICATE_THUMBPRINT")
+          fi
+          node release/common/config.mjs "${args[@]}"
+          node -e '
+            const fs = require("node:fs");
+            const cfg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, `version=${cfg.version}\nchannel=${cfg.channel}\nupdate_channels=${cfg.updateChannels}\nupdate_public_key=${cfg.updatePublicKey}\n`);
+          ' "${RUNNER_TEMP}/build-config.json"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-config
+          path: ${{ runner.temp }}/build-config.json
+
+  servers:
+    name: Build Remote Servers (${{ matrix.label }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux
+            os: ubuntu-latest
+            filter: linux
+          - label: macos
+            os: macos-latest
+            filter: darwin
+          - label: windows
+            os: windows-latest
+            filter: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build remote server binaries
+        run: cargo xtask server ${{ matrix.filter }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remote-servers-${{ matrix.label }}
+          path: target/remote-server/inlay-server-*
+
+  servers-manifest:
+    name: Generate Remote Server Manifest
+    needs: [prepare, servers]
+    runs-on: ubuntu-latest
+    outputs:
+      manifest: ${{ steps.manifest.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: remote-servers-*
+          path: target/remote-server
+          merge-multiple: true
+
+      - name: Build manifest and stage versioned servers
+        id: manifest
+        run: |
+          set -euo pipefail
+          line="$(node release/common/servers.mjs manifest --dir target/remote-server)"
+          echo "manifest=${line#INLAY_REMOTE_SERVERS=}" >> "$GITHUB_OUTPUT"
+          node release/common/servers.mjs stage --dir target/remote-server --out staged-servers
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staged-servers
+          path: staged-servers/*
+
+  package-macos:
+    name: Package (${{ matrix.platform }})
+    needs: [prepare, servers-manifest]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            target: aarch64-apple-darwin
+            os: macos-latest
+          - platform: macos-x64
+            target: x86_64-apple-darwin
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    env:
+      INLAY_UPDATE_CHANNELS: ${{ needs.prepare.outputs.update_channels }}
+      INLAY_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.update_public_key }}
+      INLAY_REMOTE_SERVERS: ${{ needs.servers-manifest.outputs.manifest }}
+      INLAY_UPDATE_PRIVATE_KEY: ${{ secrets.INLAY_UPDATE_PRIVATE_KEY }}
+      INLAY_UPDATE_BASE_URL: ${{ vars.INLAY_UPDATE_BASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build app binaries
+        run: cargo build --release --locked --target ${{ matrix.target }} -p inlay -p inlay-pty
+
+      - name: Assemble, sign, package DMG, and write appcast
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          mode="adhoc"
+          if [[ -n "${APPLE_CERTIFICATE:-}" ]]; then
+            mode="apple"
+            while IFS='=' read -r k v; do
+              [[ -n "$k" ]] && export "$k=$v"
+            done < <(bash release/macos/signing-identity.sh)
+          fi
+          export SIGNING_MODE="$mode"
+          bash release/macos/package.sh app ${{ matrix.target }}
+          bash release/macos/package.sh dmg ${{ matrix.target }}
+          if [[ "$mode" == "apple" ]]; then
+            bash release/macos/package.sh sign-dmg ${{ matrix.target }}
+          fi
+          bash release/macos/package.sh appcast ${{ matrix.target }}
+          bash release/macos/package.sh verify ${{ matrix.target }}
+
+      - name: Stage release assets
+        run: |
+          mkdir -p staged
+          node release/common/collect-assets.mjs \
+            --platform ${{ matrix.platform }} \
+            --bundle target/${{ matrix.target }}/release/bundle \
+            --out staged
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staged-${{ matrix.platform }}
+          path: staged/*
+
+  package-linux:
+    name: Package (${{ matrix.platform }})
+    needs: [prepare, servers-manifest]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - platform: linux-arm64
+            target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    env:
+      INLAY_UPDATE_CHANNELS: ${{ needs.prepare.outputs.update_channels }}
+      INLAY_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.update_public_key }}
+      INLAY_REMOTE_SERVERS: ${{ needs.servers-manifest.outputs.manifest }}
+      INLAY_UPDATE_PRIVATE_KEY: ${{ secrets.INLAY_UPDATE_PRIVATE_KEY }}
+      INLAY_UPDATE_BASE_URL: ${{ vars.INLAY_UPDATE_BASE_URL }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@master
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux packaging helpers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends desktop-file-utils rpm
+          node release/linux/download-tools.mjs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build baseline binaries and icons
+        run: |
+          bash release/linux/baseline.sh cargo build --release --locked --target ${{ matrix.target }} -p inlay -p inlay-pty
+          cargo xtask icons target/${{ matrix.target }}/release/bundle/icons
+          bash release/linux/verify-baseline.sh target/${{ matrix.target }}/release/inlay target/${{ matrix.target }}/release/inlay-pty
+
+      - name: Package deb, AppImage, RPM, Arch, and appcast
+        run: |
+          set -euo pipefail
+          bash release/linux/package.sh ${{ matrix.target }}
+          bash release/linux/rpm/package.sh ${{ matrix.target }}
+          bash release/linux/arch/package.sh ${{ matrix.target }}
+          node release/common/sign-updates.mjs \
+            --platform ${{ matrix.platform }} \
+            --bundle target/${{ matrix.target }}/release/bundle
+          mkdir -p staged
+          node release/common/collect-assets.mjs \
+            --platform ${{ matrix.platform }} \
+            --bundle target/${{ matrix.target }}/release/bundle \
+            --out staged
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staged-${{ matrix.platform }}
+          path: staged/*
+
+  package-windows:
+    name: Package (${{ matrix.platform }})
+    needs: [prepare, servers-manifest]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            target: x86_64-pc-windows-msvc
+            watch_target: x86_64-unknown-linux-musl
+            os: windows-latest
+          - platform: windows-arm64
+            target: aarch64-pc-windows-msvc
+            watch_target: aarch64-unknown-linux-musl
+            os: windows-11-arm
+    runs-on: ${{ matrix.os }}
+    env:
+      INLAY_UPDATE_CHANNELS: ${{ needs.prepare.outputs.update_channels }}
+      INLAY_UPDATE_PUBLIC_KEY: ${{ needs.prepare.outputs.update_public_key }}
+      INLAY_REMOTE_SERVERS: ${{ needs.servers-manifest.outputs.manifest }}
+      INLAY_UPDATE_PRIVATE_KEY: ${{ secrets.INLAY_UPDATE_PRIVATE_KEY }}
+      INLAY_UPDATE_BASE_URL: ${{ vars.INLAY_UPDATE_BASE_URL }}
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      WINDOWS_CERTIFICATE_THUMBPRINT: ${{ secrets.WINDOWS_CERTIFICATE_THUMBPRINT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          targets: ${{ matrix.target }},${{ matrix.watch_target }}
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-config
+          path: ${{ runner.temp }}
+
+      - name: Build Windows binaries, WSL watch helper, and icons
+        shell: pwsh
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }} -p inlay -p inlay-pty
+          $envName = "CARGO_TARGET_$('${{ matrix.watch_target }}'.ToUpper().Replace('-', '_'))_LINKER"
+          [Environment]::SetEnvironmentVariable($envName, "rust-lld")
+          cargo build --release --locked --target ${{ matrix.watch_target }} -p inlay-watch
+          cargo xtask icons target/${{ matrix.target }}/release/bundle/icons
+          & release/windows/conpty.ps1 -Destination target/${{ matrix.target }}/release -Target ${{ matrix.target }}
+
+      - name: Package installers, portable zip, and appcast
+        shell: pwsh
+        run: |
+          & release/windows/package.ps1 -Phase installers -Target ${{ matrix.target }}
+          & release/windows/package.ps1 -Phase portable -Target ${{ matrix.target }}
+          & release/windows/verify.ps1 -Target ${{ matrix.target }}
+          node release/common/sign-updates.mjs --platform ${{ matrix.platform }} --bundle target/${{ matrix.target }}/release/bundle
+          New-Item -ItemType Directory -Force staged | Out-Null
+          node release/common/collect-assets.mjs --platform ${{ matrix.platform }} --bundle target/${{ matrix.target }}/release/bundle --out staged
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staged-${{ matrix.platform }}
+          path: staged/*
+
+  publish:
+    name: Publish to R2 & GitHub
+    needs: [prepare, servers-manifest, package-macos, package-linux, package-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: staged-*
+          path: publish-assets
+          merge-multiple: true
+
+      - name: Publish two-phase to Cloudflare R2
+        if: ${{ inputs.publish_r2 != false && secrets.R2_ACCESS_KEY_ID != '' }}
+        env:
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ vars.R2_BUCKET || 'releases' }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          args=(--product inlay --channel "${{ needs.prepare.outputs.channel }}" --dir publish-assets)
+          if [[ -d release/notes ]]; then
+            args+=(--notes release/notes)
+          fi
+          node release/infra/publish-r2.mjs "${args[@]}"
+
+      - name: Create GitHub Release
+        if: ${{ inputs.publish_github != false && startsWith(github.ref, 'refs/tags/v') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          files: publish-assets/*
+          prerelease: ${{ needs.prepare.outputs.channel == 'beta' }}
+          generate_release_notes: true

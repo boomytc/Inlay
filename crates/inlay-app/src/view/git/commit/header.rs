@@ -76,7 +76,15 @@ pub(super) fn draw_context(
     let ink = if lit { p.text } else { p.text_muted };
     icons::folder_small(frame, (pick.x + icon_at, cy), ink, clip);
     let shown = fit(frame, &name, size, room, false);
-    let x = label(frame, app, size, (pick.x + room_left, row), &shown, ink, clip);
+    let x = label(
+        frame,
+        app,
+        size,
+        (pick.x + room_left, row),
+        &shown,
+        ink,
+        clip,
+    );
     icons::chevron(frame, (x + 9.0, cy), 5.5, Direction::Down, p.text_dim, clip);
 }
 
