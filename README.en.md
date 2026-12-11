@@ -25,6 +25,7 @@ Designed for daily programming, technical writing, multi-format document reading
 <p>
   <a href="https://amazingboom.app/inlay/?lang=en">Website</a> ·
   <a href="#screenshots">Screenshots</a> ·
+  <a href="#why-inlay">Why Inlay</a> ·
   <a href="#features">Features</a> ·
   <a href="#download">Download</a> ·
   <a href="https://amazingboom.app/inlay/?lang=en#changelog">Release Notes</a> ·
@@ -37,8 +38,6 @@ Designed for daily programming, technical writing, multi-format document reading
 ---
 
 ## Screenshots
-
-Every pixel is rendered natively by Rust (`cpui-render`). All captures below automatically match your GitHub light or dark appearance.
 
 <p align="center">
   <picture>
@@ -70,6 +69,16 @@ Every pixel is rendered natively by Rust (`cpui-render`). All captures below aut
     </td>
   </tr>
 </table>
+
+---
+
+## Why Inlay
+
+- **Fast and native, with no browser runtime**: Built end-to-end in Rust from the text buffer (`ropey`), syntax lexing, and TeX/Markdown typesetting to the `cpui-render` drawing engine. No Electron or WebView memory overhead, compact ~20 MB installers, and immediate startup and scrolling on large files.
+- **One workspace for code, technical writing, and reading**: Stop jumping between an IDE, a Markdown editor, and document viewers. Write code with LSP and curved diffs, typeset formulas and LaTeX, and open PDF, EPUB, DOCX, XLSX/CSV, and media natively in the same window.
+- **Modular by design**: Keep the full developer toolset on hand when coding, or disable Git, terminal, SSH remote, and language servers in settings whenever you want a focused writing sheet with minimal background overhead.
+- **Easy migration and calm readability**: Import existing VS Code color themes and keymaps out of the box, or switch across 16 calibrated Xuan Paper and Nightfall themes with bilingual EN / 中文 UI.
+- **Open source and cryptographically signed**: Released under `GPL-3.0-or-later` with Ed25519-signed installers and update manifests, no cloud lock-in.
 
 ---
 
