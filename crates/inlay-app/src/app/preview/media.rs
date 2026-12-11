@@ -225,6 +225,7 @@ pub(crate) struct MediaPreview {
     pub(crate) thumbs: HashMap<PathBuf, MediaThumbSlot>,
     thumb_tx: mpsc::Sender<ThumbEvent>,
     thumb_rx: mpsc::Receiver<ThumbEvent>,
+    thumb_cancel: Arc<AtomicBool>,
     /// Markdown 内嵌全局单活播放器。
     pub(crate) embedded: Option<EmbeddedMedia>,
     embedded_dl_tx: mpsc::Sender<DownloadEvent>,
@@ -253,6 +254,7 @@ impl Default for MediaPreview {
             thumbs: HashMap::new(),
             thumb_tx,
             thumb_rx,
+            thumb_cancel: Arc::new(AtomicBool::new(false)),
             embedded: None,
             embedded_dl_tx,
             embedded_dl_rx,
@@ -263,6 +265,7 @@ impl Default for MediaPreview {
 
 impl Drop for MediaPreview {
     fn drop(&mut self) {
+        self.thumb_cancel.store(true, Ordering::Relaxed);
         self.reset();
         self.stop_embedded();
     }
@@ -966,13 +969,20 @@ impl App {
         let tx = self.preview.media.thumb_tx.clone();
         let proxy = self.link.proxy.clone();
         let shell = self.format.formatter.shell().clone();
-        inlay_editor::background::spawn(move || {
+        let cancel = Arc::clone(&self.preview.media.thumb_cancel);
+        inlay_editor::background::spawn_blocking(move || {
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
             let res = inlay_preview::media::first_frame(&path_buf, max_w.max(1), max_h.max(1))
                 .or_else(|native_err| {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(native_err);
+                    }
                     let Some(bin) = ffmpeg::find(&shell) else {
                         return Err(native_err);
                     };
-                    ffmpeg::first_frame(&bin, &path_buf, max_w.max(1), max_h.max(1))
+                    ffmpeg::first_frame(&bin, &path_buf, max_w.max(1), max_h.max(1), &cancel)
                 });
             if tx.send(ThumbEvent::Done(path_buf, res)).is_ok()
                 && let Some(proxy) = proxy

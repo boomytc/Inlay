@@ -2,7 +2,7 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 
-use super::super::tests::{file_url, has_curl};
+use super::super::tests::{LocalHttpServer, can_test_loopback_curl};
 use super::*;
 
 #[test]
@@ -29,7 +29,7 @@ fn markers_distinguish_installed_and_portable_copies() {
 /// 没有 `curl` 时（下载命令不可用）跳过这个测试。
 #[test]
 fn a_verified_installer_is_kept_for_exit() {
-    if !has_curl() {
+    if !can_test_loopback_curl() {
         return;
     }
     let root = std::env::temp_dir().join(format!("inlay-installer-{}", std::process::id()));
@@ -38,10 +38,11 @@ fn a_verified_installer_is_kept_for_exit() {
     let served = root.join("served.exe");
     let bytes = b"new installer".to_vec();
     std::fs::write(&served, &bytes).unwrap();
+    let server = LocalHttpServer::serve(&root);
     let key = SigningKey::from_bytes(&[7; 32]);
     let item = Item {
         version: "9.9.9".into(),
-        url: file_url(&served),
+        url: server.url("served.exe"),
         length: bytes.len() as u64,
         signature: key.sign(&bytes).to_bytes(),
     };
@@ -60,5 +61,6 @@ fn a_verified_installer_is_kept_for_exit() {
     let verified = VERIFIED.lock().unwrap().clone();
     let sha256 = "8c2c3f289557cbc430c7b0b40c01a0a0b535fa68c1abdff3cecf6d2d8eb5a7d2";
     assert_eq!(verified, Some((setup, sha256.to_owned())));
+    drop(server);
     let _ = std::fs::remove_dir_all(&root);
 }

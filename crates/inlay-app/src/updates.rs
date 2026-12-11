@@ -427,6 +427,50 @@ pub fn signed_part<'a>(feed: &'a [u8], key: &VerifyingKey) -> Option<&'a [u8]> {
         .map(|()| signed)
 }
 
+/// 构造 [`download`] 使用的 `curl` 命令，限定仅允许 HTTP/HTTPS 协议与重定向。
+fn download_curl_command(url: &str, path: &Path, timeout: &str) -> std::process::Command {
+    let mut cmd = curl();
+    cmd.args([
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--location",
+        "--proto",
+        "=http,https",
+        "--proto-redir",
+        "=http,https",
+        "--max-redirs",
+        "10",
+    ])
+    .args(["--max-time", timeout, "--output"])
+    .arg(path)
+    .arg("--")
+    .arg(url)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    cmd
+}
+
+/// 构造 [`download`] 在未安装 `curl` 时回退使用的 `wget` 命令。
+fn download_wget_command(url: &str, path: &Path, timeout: &str) -> std::process::Command {
+    let mut cmd = wget();
+    cmd.args([
+        "--quiet",
+        "--max-redirect=10",
+        "--timeout",
+        timeout,
+        "--output-document",
+    ])
+    .arg(path)
+    .arg("--")
+    .arg(url)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    cmd
+}
+
 /// 把 `url` 下载到 `path`：优先使用 `curl`，未安装时使用 `wget`。
 ///
 /// 下载期间每隔 [`PROGRESS_POLL`] 按 `path` 的大小与预期的 `length`（字节）算出已下载的百分比，
@@ -437,26 +481,12 @@ pub fn signed_part<'a>(feed: &'a [u8], key: &VerifyingKey) -> Option<&'a [u8]> {
 /// 命令无法运行或下载失败时返回给用户看的原因。
 fn download(url: &str, path: &Path, length: u64, progress: &dyn Fn(u8)) -> Result<(), String> {
     let timeout = DOWNLOAD_TIMEOUT.to_string();
-    let mut curl = curl();
+    let mut curl = download_curl_command(url, path, &timeout);
     let proxied = inlay_editor::proxy::configured(&curl);
-    let curl = curl
-        .args(["--fail", "--silent", "--show-error", "--location"])
-        .args(["--max-time", &timeout, "--output"])
-        .arg(path)
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn();
+    let curl = curl.spawn();
     let (child, wget) = match curl {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let child = wget()
-                .args(["--quiet", "--timeout", &timeout, "--output-document"])
-                .arg(path)
-                .arg(url)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
+            let child = download_wget_command(url, path, &timeout)
                 .spawn()
                 .map_err(|e| t!("settings-updates-error-tool", error = e.to_string()))?;
             (child, true)

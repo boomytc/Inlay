@@ -386,7 +386,7 @@ impl App {
 
     /// 是否播放过渡动画：以设置（`ui.animations`）为准，没有设置时跟随系统的「减弱动态效果」。
     ///
-    /// 系统的设置只在 macOS 上读取，测试中视为未开启，使结果不随运行测试的机器变化。
+    /// 系统的设置只在 macOS 和 Windows 上读取，测试中视为未开启，使结果不随运行测试的机器变化。
     pub(crate) fn animations_on(&self) -> bool {
         let reduced = !cfg!(test) && system_reduces_motion();
         self.config.ui_animations.unwrap_or(!reduced)
@@ -786,7 +786,11 @@ fn system_reduces_motion() -> bool {
     {
         crate::macos::reduce_motion()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        crate::windows::reduce_motion()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         false
     }

@@ -36,7 +36,8 @@ use windows_sys::Win32::UI::Shell::{
     SHFILEOPSTRUCTW, SHFileOperationW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
+    SPI_GETCLIENTAREAANIMATION, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
+    SystemParametersInfoW,
 };
 
 /// 系统设置中鼠标滚轮一格滚动的行数（竖直）和字符数（横向）。
@@ -57,6 +58,18 @@ pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
         (lines != PAGE).then_some(lines),
         read(SPI_GETWHEELSCROLLCHARS),
     )
+}
+
+/// 系统辅助功能是否关闭了动画效果（`SPI_GETCLIENTAREAANIMATION` 为假）；读取失败时返回 `false`。
+#[allow(unsafe_code)] // SystemParametersInfoW
+pub fn reduce_motion() -> bool {
+    let mut enabled: i32 = 1;
+    // SAFETY: `SPI_GETCLIENTAREAANIMATION` 向 `pvparam` 写入一个 Win32 `BOOL`（`i32`），
+    // `enabled` 在调用期间有效。
+    let ok = unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0)
+    };
+    ok != 0 && enabled == 0
 }
 
 /// 把文件或目录 `path` 移到回收站。

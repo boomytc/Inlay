@@ -147,8 +147,19 @@ pub fn request_in_block(text: &Rope, line: usize) -> Option<(Range<usize>, Reque
 ///
 /// 无法运行 `curl`、超时、取消、`curl` 报错或输出中没有响应时返回 [`SendError`]。
 pub fn send(request: &Request, mut curl: Command, cancel: &Cancel) -> Result<Response, SendError> {
-    curl.args(["--silent", "--show-error", "--include", "--location"])
-        .args(["--max-time", &TIMEOUT_SECS.to_string()]);
+    curl.args([
+        "--silent",
+        "--show-error",
+        "--include",
+        "--location",
+        "--proto",
+        "=http,https",
+        "--proto-redir",
+        "=http,https",
+        "--max-redirs",
+        "10",
+    ])
+    .args(["--max-time", &TIMEOUT_SECS.to_string()]);
     match request.method.as_str() {
         // `-X HEAD` 会让 `curl` 等待不会到来的正文。
         "HEAD" => {

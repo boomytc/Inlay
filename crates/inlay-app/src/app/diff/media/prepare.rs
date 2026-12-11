@@ -18,6 +18,7 @@ use inlay_editor::format::Cancel;
 use inlay_editor::git::{
     BlobMeta, CommitFile, Git, LFS_POINTER_MAX, VersionContent, lfs_object_path, parse_lfs_pointer,
 };
+use inlay_editor::shell::Shell;
 use inlay_i18n::t;
 use inlay_preview::image::{self, Picture};
 use inlay_preview::media::{self, MediaKind};
@@ -27,6 +28,7 @@ use tempfile::TempPath;
 use crate::app::git::DiffKind;
 use crate::app::git::log::short;
 use crate::app::preview::images::system_glyphs;
+use crate::app::preview::media::ffmpeg;
 
 /// 远端或大文件分块复制大小（1 MiB）。
 const STREAM_CHUNK: u32 = 1 << 20;
@@ -193,9 +195,13 @@ pub(crate) fn prepare_git_worktree_media(
     let left = probe_git_blob(git, root, left_rev, path, media_kind, left_reuse, &cancel)?;
     let right = match kind {
         DiffKind::Staged => probe_git_blob(git, root, "", path, media_kind, right_reuse, &cancel)?,
-        DiffKind::Whole | DiffKind::Unstaged => {
-            probe_disk_file(Some((git, root, &cancel)), path, media_kind, right_reuse)
-        }
+        DiffKind::Whole | DiffKind::Unstaged => probe_disk_file(
+            Some((git, root, &cancel)),
+            path,
+            media_kind,
+            right_reuse,
+            Some(git.shell()),
+        ),
     };
 
     let old_title = match (kind, left.state.is_absent(), oid) {
@@ -259,7 +265,13 @@ pub(crate) fn prepare_revision_worktree_media(
 ) -> Result<DiffView, String> {
     let cancel = Cancel::default();
     let left = probe_git_blob(git, root, rev, path, media_kind, None, &cancel)?;
-    let right = probe_disk_file(Some((git, root, &cancel)), path, media_kind, None);
+    let right = probe_disk_file(
+        Some((git, root, &cancel)),
+        path,
+        media_kind,
+        None,
+        Some(git.shell()),
+    );
     let (left_title_present, left_title_missing) = left_titles;
     let old_title = if left.state.is_absent() {
         left_title_missing
@@ -281,10 +293,11 @@ pub(crate) fn prepare_file_pair_media(
     paths: [PathBuf; 2],
     titles: [String; 2],
     media_kind: MediaDiffKind,
+    shell: Option<&Shell>,
 ) -> Result<DiffView, String> {
     let [left_path, right_path] = paths;
-    let left = probe_disk_file(None, &left_path, media_kind, None);
-    let right = probe_disk_file(None, &right_path, media_kind, None);
+    let left = probe_disk_file(None, &left_path, media_kind, None, shell);
+    let right = probe_disk_file(None, &right_path, media_kind, None, shell);
     let [old_title, new_title] = titles;
     let mut view = build_media_view(media_kind, (old_title, left), (new_title, right));
     view.snapshot_path = Some(right_path);
@@ -530,15 +543,25 @@ fn probe_git_blob(
             }
         }
         MediaDiffKind::AudioVideo(kind) => {
-            let no_cancel = AtomicBool::new(false);
-            let extracted = extract_source_to_temp(Some(git), &source, &no_cancel, |_| {});
+            if cancel.is_cancelled() {
+                return Err(t!("editor-process-cancelled").to_owned());
+            }
+            let local_cancel = AtomicBool::new(false);
+            let extracted = extract_source_to_temp(Some(git), &source, &local_cancel, |_| {});
             let state = match extracted {
-                Ok((temp_path, written)) => build_audio_video_state(
-                    TempMedia::temporary(temp_path.to_path_buf(), Arc::new(temp_path)),
-                    path,
-                    written.max(size),
-                    kind,
-                ),
+                Ok((temp_path, written)) => {
+                    if cancel.is_cancelled() {
+                        return Err(t!("editor-process-cancelled").to_owned());
+                    }
+                    build_audio_video_state(
+                        TempMedia::temporary(temp_path.to_path_buf(), Arc::new(temp_path)),
+                        path,
+                        written.max(size),
+                        kind,
+                        Some(git.shell()),
+                        &local_cancel,
+                    )
+                }
                 Err(reason) => MediaSideState::Failed {
                     reason,
                     retry: Some((size, remote, source)),
@@ -561,6 +584,7 @@ fn probe_disk_file(
     path: &Path,
     media_kind: MediaDiffKind,
     reuse: Option<(&ReuseMedia, usize)>,
+    shell: Option<&Shell>,
 ) -> ProbedSide {
     let meta = match inlay_backend::fs::metadata(path) {
         Ok(m) => m,
@@ -680,8 +704,16 @@ fn probe_disk_file(
         },
         MediaDiffKind::AudioVideo(kind) => {
             // 本机工作区音视频文件已落盘：直接就地读取，无需复制到临时目录。
-            let state =
-                build_audio_video_state(TempMedia::local(path.to_path_buf()), path, size, kind);
+            let local_cancel = AtomicBool::new(git_ctx.is_some_and(|(_, _, c)| c.is_cancelled()));
+            let effective_shell = shell.or_else(|| git_ctx.map(|(git, _, _)| git.shell()));
+            let state = build_audio_video_state(
+                TempMedia::local(path.to_path_buf()),
+                path,
+                size,
+                kind,
+                effective_shell,
+                &local_cancel,
+            );
             ProbedSide {
                 state,
                 signature,
@@ -778,14 +810,17 @@ fn probe_lfs_pointer(
         },
         MediaDiffKind::AudioVideo(kind) => {
             // LFS 对象文件没有扩展名，音视频引擎需要原扩展名，复制到带后缀的临时文件。
-            let no_cancel = AtomicBool::new(false);
-            let extracted = extract_source_to_temp(None, &source, &no_cancel, |_| {});
+            let local_cancel = AtomicBool::new(git_ctx.is_some_and(|(_, c)| c.is_cancelled()));
+            let effective_shell = git_ctx.map(|(git, _)| git.shell());
+            let extracted = extract_source_to_temp(None, &source, &local_cancel, |_| {});
             let state = match extracted {
                 Ok((temp_path, written)) => build_audio_video_state(
                     TempMedia::temporary(temp_path.to_path_buf(), Arc::new(temp_path)),
                     logical_path,
                     written.max(size),
                     kind,
+                    effective_shell,
+                    &local_cancel,
                 ),
                 Err(reason) => MediaSideState::Failed {
                     reason,
@@ -827,13 +862,15 @@ fn decode_image_bytes(
     }
 }
 
-/// 构造就绪的音视频侧状态，并尝试截取静态首帧与元数据（解码器不支持时保留 `thumb: None`，
-/// 播放时由 `MediaSession` 走 `FFmpeg` 回退）。
+/// 构造就绪的音视频侧状态，并尝试截取静态首帧与元数据（原生解码器不支持时优先尝试本机
+/// `FFmpeg` 回退；仍不可用时保留 `thumb: None`，播放时由 `MediaSession` 引导转码）。
 pub(crate) fn build_audio_video_state(
     temp_media: TempMedia,
     logical_path: &Path,
     size: u64,
     fallback_kind: MediaKind,
+    shell: Option<&Shell>,
+    cancel: &AtomicBool,
 ) -> MediaSideState {
     let inferred_kind = media::kind_of(logical_path).unwrap_or(fallback_kind);
     let format = media::format_label(logical_path).unwrap_or(match inferred_kind {
@@ -841,6 +878,16 @@ pub(crate) fn build_audio_video_state(
         MediaKind::Audio => "AUDIO",
     });
     let thumb = media::first_frame(temp_media.path(), THUMB_MAX_W, THUMB_MAX_H)
+        .or_else(|native_err| {
+            // 仅对视频轨尝试 FFmpeg 首帧回退：纯音频或带专辑封面的音频不应被误判为视频。
+            if inferred_kind != MediaKind::Video || cancel.load(Ordering::Relaxed) {
+                return Err(native_err);
+            }
+            let Some(bin) = ffmpeg::find_any(shell) else {
+                return Err(native_err);
+            };
+            ffmpeg::first_frame(&bin, temp_media.path(), THUMB_MAX_W, THUMB_MAX_H, cancel)
+        })
         .ok()
         .map(|(info, frame)| (info, frame.map(Arc::new)));
     let kind = thumb
@@ -921,9 +968,13 @@ pub(crate) fn fetch_media_side(
     source: &MediaSource,
     media_kind: MediaDiffKind,
     total_hint: u64,
+    shell: Option<&Shell>,
     cancel: &AtomicBool,
     mut on_progress: impl FnMut(u64),
 ) -> Result<MediaSideState, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(t!("editor-process-cancelled").to_owned());
+    }
     let logical = source.logical_path();
     // 本机超大文件无需二次复制：直接读取/播放原文件。
     if let MediaSource::File(path) = source
@@ -942,12 +993,20 @@ pub(crate) fn fetch_media_side(
                 };
                 Ok(MediaSideState::Image(Arc::new(pic)))
             }
-            MediaDiffKind::AudioVideo(kind) => Ok(build_audio_video_state(
-                TempMedia::local(path.clone()),
-                logical,
-                size,
-                kind,
-            )),
+            MediaDiffKind::AudioVideo(kind) => {
+                let state = build_audio_video_state(
+                    TempMedia::local(path.clone()),
+                    logical,
+                    size,
+                    kind,
+                    shell,
+                    cancel,
+                );
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(t!("editor-process-cancelled").to_owned());
+                }
+                Ok(state)
+            }
         };
     }
 
@@ -963,12 +1022,18 @@ pub(crate) fn fetch_media_side(
         }
         MediaDiffKind::AudioVideo(kind) => {
             let disk = temp_path.to_path_buf();
-            Ok(build_audio_video_state(
+            let state = build_audio_video_state(
                 TempMedia::temporary(disk, Arc::new(temp_path)),
                 logical,
                 size,
                 kind,
-            ))
+                shell,
+                cancel,
+            );
+            if cancel.load(Ordering::Relaxed) {
+                return Err(t!("editor-process-cancelled").to_owned());
+            }
+            Ok(state)
         }
     }
 }
@@ -979,5 +1044,107 @@ fn decode_temp_image(temp_path: &Path, logical: &Path) -> Result<Picture, String
         svg::load(&text, logical.parent(), Some(system_glyphs()))
     } else {
         image::load_file_named(temp_path, Some(logical))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Stdio;
+
+    use super::*;
+
+    #[test]
+    fn audio_video_diff_state_falls_back_to_ffmpeg_thumbnail_when_available() {
+        let shell = Shell::with_vars(std::env::vars_os().collect());
+        let Some(bin) = ffmpeg::find(&shell) else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let avi = dir.path().join("diff-sample.avi");
+        let generated = crate::web::command(&bin)
+            .args([
+                "-y",
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=green:s=64x64:d=0.2",
+                "-c:v",
+                "mpeg4",
+                "-vtag",
+                "FMP4",
+            ])
+            .arg(&avi)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !generated {
+            return;
+        }
+
+        let size = inlay_backend::fs::metadata(&avi).unwrap().len;
+        let cancel = AtomicBool::new(false);
+        let state = build_audio_video_state(
+            TempMedia::local(avi.clone()),
+            &avi,
+            size,
+            MediaKind::Video,
+            Some(&shell),
+            &cancel,
+        );
+        match state {
+            MediaSideState::AudioVideo { kind, thumb, .. } => {
+                assert_eq!(kind, MediaKind::Video);
+                let (info, frame) = thumb.expect("expected ffmpeg fallback thumbnail");
+                assert!(info.width > 0 && info.height > 0);
+                assert!(frame.is_some());
+            }
+            other => panic!("unexpected side state: {other:?}"),
+        }
+
+        // 带内嵌封面的音频文件在 Diff 探测中不得被 FFmpeg 首帧回退误判为视频。
+        let cover_ogg = dir.path().join("cover-audio.ogg");
+        let audio_ok = crate::web::command(&bin)
+            .args([
+                "-y",
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=0.2",
+                "-c:a",
+                "libvorbis",
+            ])
+            .arg(&cover_ogg)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if audio_ok {
+            let audio_size = inlay_backend::fs::metadata(&cover_ogg).unwrap().len;
+            let audio_state = build_audio_video_state(
+                TempMedia::local(cover_ogg.clone()),
+                &cover_ogg,
+                audio_size,
+                MediaKind::Audio,
+                Some(&shell),
+                &cancel,
+            );
+            match audio_state {
+                MediaSideState::AudioVideo { kind, .. } => {
+                    assert_eq!(kind, MediaKind::Audio);
+                }
+                other => panic!("unexpected audio side state: {other:?}"),
+            }
+        }
     }
 }

@@ -712,6 +712,11 @@ pub struct Askpass {
 }
 
 impl Git {
+    /// 用户 shell 环境：与 `git` 命令共用的 `PATH` 等环境变量。
+    pub fn shell(&self) -> &Shell {
+        &self.shell
+    }
+
     /// 仓库 `root` 是否有可用的 `git`：本机的仓库需要本机的 `git`，发行版和远端主机上的仓库
     /// 使用各自系统中的 `git`。
     pub fn reaches(&self, root: &Path) -> bool {

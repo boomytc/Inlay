@@ -152,6 +152,49 @@ pub(crate) fn redact(text: &str) -> String {
     out
 }
 
+/// 构造 [`fetch`] 使用的 `curl` 命令，限定仅允许 HTTP/HTTPS 协议及重定向并设置跳转上限。
+fn fetch_curl_command(url: &str, timeout: &str, limit: Option<&str>) -> Command {
+    let bound = limit
+        .into_iter()
+        .flat_map(|limit| ["--max-filesize", limit]);
+    let mut cmd = curl();
+    cmd.args([
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--location",
+        "--proto",
+        "=http,https",
+        "--proto-redir",
+        "=http,https",
+        "--max-redirs",
+        "10",
+    ])
+    .args(["--max-time", timeout])
+    .args(bound)
+    .arg("--")
+    .arg(url)
+    .stdin(Stdio::null());
+    cmd
+}
+
+/// 构造 [`fetch`] 在未安装 `curl` 时回退使用的 `wget` 命令。
+fn fetch_wget_command(url: &str, timeout: &str) -> Command {
+    let mut cmd = wget();
+    cmd.args([
+        "--quiet",
+        "--max-redirect=10",
+        "--timeout",
+        timeout,
+        "--output-document",
+        "-",
+        "--",
+    ])
+    .arg(url)
+    .stdin(Stdio::null());
+    cmd
+}
+
 /// 取回 `url` 的内容，最长等待 `timeout` 秒：优先使用 `curl`，未安装时使用 `wget`。
 ///
 /// `limit` 是内容长度的上限（字节）：服务器声明的长度超过它时 `curl` 不下载，取回的内容超过它
@@ -163,26 +206,12 @@ pub(crate) fn redact(text: &str) -> String {
 pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u8>, Failure> {
     let timeout = timeout.to_string();
     let within = limit.map(|limit| limit.to_string());
-    let bound = within
-        .iter()
-        .flat_map(|limit| ["--max-filesize", limit.as_str()]);
-    let mut curl = curl();
+    let mut curl = fetch_curl_command(url, &timeout, within.as_deref());
     let proxied = inlay_editor::proxy::configured(&curl);
-    let output = curl
-        .args(["--fail", "--silent", "--show-error", "--location"])
-        .args(["--max-time", &timeout])
-        .args(bound)
-        .arg(url)
-        .stdin(Stdio::null())
-        .output();
+    let output = curl.output();
     let (output, wget) = match output {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let output = wget()
-                .args(["--quiet", "--timeout", &timeout, "--output-document", "-"])
-                .arg(url)
-                .stdin(Stdio::null())
-                .output();
-            (output, true)
+            (fetch_wget_command(url, &timeout).output(), true)
         }
         output => (output, false),
     };

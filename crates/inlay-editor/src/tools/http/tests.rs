@@ -137,3 +137,23 @@ fn a_request_is_sent_with_curl() {
     assert!(head.contains(&"X-Test: yes".to_owned()));
     assert_eq!(body, "{\"name\": \"a\"}");
 }
+
+#[test]
+fn non_http_protocols_are_rejected_by_send() {
+    if Command::new("curl").arg("--version").output().is_err() {
+        return;
+    }
+    let request = Request {
+        line: 0,
+        method: "GET".into(),
+        url: "file:///etc/hosts".into(),
+        headers: Vec::new(),
+        body: String::new(),
+    };
+    let mut curl = Command::new("curl");
+    curl.args(["--noproxy", "*"]);
+    assert!(matches!(
+        send(&request, curl, &Cancel::default()),
+        Err(SendError::Curl { .. })
+    ));
+}

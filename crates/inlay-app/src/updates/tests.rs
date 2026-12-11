@@ -1,5 +1,5 @@
-//! 应用内更新的测试：通道列表、appcast 的读取、版本比较，以及下载、核对和替换（用 `file://`
-//! 地址，不连网）。
+//! 应用内更新的测试：通道列表、appcast 的读取、版本比较，以及通过本机回环 HTTP 服务的
+//! 下载、核对和替换（不连外网）。
 
 use ed25519_dalek::{Signer, SigningKey};
 
@@ -39,22 +39,94 @@ fn item_xml(version: &str, arch: &str, url: &str, length: usize, signature: &str
     )
 }
 
-/// `path` 的 `file://` 地址：Windows 上为 `file:///C:/…`。
-pub(super) fn file_url(path: &Path) -> String {
-    let path = path.display().to_string().replace('\\', "/");
-    if path.starts_with('/') {
-        format!("file://{path}")
-    } else {
-        format!("file:///{path}")
+/// 本机回环测试 HTTP 服务：把 `dir` 下的文件按路径提供给本机 `curl` 请求，退出时关闭。
+pub(super) struct LocalHttpServer {
+    base: String,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    addr: std::net::SocketAddr,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl LocalHttpServer {
+    pub(super) fn serve(dir: &Path) -> Self {
+        use std::io::{BufRead, BufReader, Write};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let root = dir.to_path_buf();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                if stop_flag.load(Ordering::Relaxed) {
+                    break;
+                }
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_err() {
+                    continue;
+                }
+                let mut header_line = String::new();
+                while reader.read_line(&mut header_line).is_ok_and(|n| n > 0) {
+                    if header_line.trim().is_empty() {
+                        break;
+                    }
+                    header_line.clear();
+                }
+                let req_path = line.split_whitespace().nth(1).unwrap_or("/");
+                let name = req_path.trim_start_matches('/');
+                let mut stream = stream;
+                if !name.is_empty()
+                    && !name.contains('/')
+                    && !name.contains('\\')
+                    && !name.contains("..")
+                    && let Ok(body) = std::fs::read(root.join(name))
+                {
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(&body);
+                } else {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                }
+            }
+        });
+        Self {
+            base: format!("http://127.0.0.1:{}", addr.port()),
+            stop,
+            addr,
+            thread: Some(thread),
+        }
+    }
+
+    pub(super) fn url(&self, name: &str) -> String {
+        format!("{}/{name}", self.base)
     }
 }
 
-/// 有没有 `curl`：下载类的测试要用它，没有时跳过这些测试。
-pub(super) fn has_curl() -> bool {
+impl Drop for LocalHttpServer {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = std::net::TcpStream::connect(self.addr);
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// 是否有可用于本机回环 HTTP 测试的 `curl`（未安装或配置了全局代理时跳过）。
+pub(super) fn can_test_loopback_curl() -> bool {
     crate::web::command("curl")
         .arg("--version")
         .output()
         .is_ok()
+        && !inlay_editor::proxy::configured(&crate::web::curl())
 }
 
 /// 整个 appcast。
@@ -234,6 +306,34 @@ fn scoop_installs_are_told_apart_by_the_record_scoop_leaves() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn download_commands_restrict_protocols_and_redirects() {
+    let cmd = download_curl_command(
+        "https://inlay.si/inlay.AppImage",
+        Path::new("/tmp/inlay.update"),
+        "120",
+    );
+    let args: Vec<&str> = cmd.get_args().filter_map(|a| a.to_str()).collect();
+    assert!(args.windows(2).any(|w| w == ["--proto", "=http,https"]));
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["--proto-redir", "=http,https"])
+    );
+    assert!(args.windows(2).any(|w| w == ["--max-redirs", "10"]));
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["--", "https://inlay.si/inlay.AppImage"])
+    );
+
+    let wget_cmd = download_wget_command(
+        "https://inlay.si/inlay.AppImage",
+        Path::new("/tmp/inlay.update"),
+        "120",
+    );
+    let wget_args: Vec<&str> = wget_cmd.get_args().filter_map(|a| a.to_str()).collect();
+    assert!(wget_args.contains(&"--max-redirect=10"));
+}
+
 /// 下载签名正确的文件替换原来的 AppImage，保留可执行；签名或大小不对时原文件不动，也不留下
 /// 下载到一半的文件。
 #[cfg(unix)]
@@ -241,6 +341,9 @@ fn scoop_installs_are_told_apart_by_the_record_scoop_leaves() {
 fn a_verified_download_replaces_the_appimage() {
     use std::os::unix::fs::PermissionsExt;
 
+    if !can_test_loopback_curl() {
+        return;
+    }
     let dir = std::env::temp_dir().join(format!("inlay-update-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -250,10 +353,11 @@ fn a_verified_download_replaces_the_appimage() {
     let new = dir.join("served.bin");
     let bytes = b"new version, a bit longer".to_vec();
     std::fs::write(&new, &bytes).unwrap();
+    let server = LocalHttpServer::serve(&dir);
     let key = signing_key();
     let item = Item {
         version: "9.9.9".into(),
-        url: file_url(&new),
+        url: server.url("served.bin"),
         length: bytes.len() as u64,
         signature: key.sign(&bytes).to_bytes(),
     };
@@ -280,7 +384,7 @@ fn a_verified_download_replaces_the_appimage() {
     };
     assert!(appimage::prepare(&long, &appimage, &key.verifying_key(), &|_| {}).is_err());
     let missing = Item {
-        url: file_url(&dir.join("missing")),
+        url: server.url("missing"),
         ..item.clone()
     };
     assert!(appimage::prepare(&missing, &appimage, &key.verifying_key(), &|_| {}).is_err());
@@ -299,6 +403,7 @@ fn a_verified_download_replaces_the_appimage() {
     let mode = std::fs::metadata(&appimage).unwrap().permissions().mode();
     assert_eq!(mode & 0o755, 0o755, "{mode:o}");
     assert_eq!(leftovers(), 0);
+    drop(server);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -326,29 +431,31 @@ fn feeds_must_carry_a_matching_signature() {
 /// 请求多个通道时，连不上的、内容不对的、没签名的都不影响结果，取到第一个签名对得上的 appcast。
 #[test]
 fn the_first_verified_feed_wins() {
-    if !has_curl() {
+    if !can_test_loopback_curl() {
         return;
     }
     let dir = std::env::temp_dir().join(format!("inlay-feeds-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let key = signing_key();
-    let good = dir.join("good.xml");
-    std::fs::write(&good, sign_feed(&appcast(&[]), &key)).unwrap();
-    let unsigned = dir.join("unsigned.xml");
-    std::fs::write(&unsigned, appcast(&[])).unwrap();
-    let broken = dir.join("broken.xml");
-    std::fs::write(&broken, sign_feed("<html>maintenance</html>", &key)).unwrap();
-    let url = file_url;
+    std::fs::write(dir.join("good.xml"), sign_feed(&appcast(&[]), &key)).unwrap();
+    std::fs::write(dir.join("unsigned.xml"), appcast(&[])).unwrap();
+    std::fs::write(
+        dir.join("broken.xml"),
+        sign_feed("<html>maintenance</html>", &key),
+    )
+    .unwrap();
+    let server = LocalHttpServer::serve(&dir);
     let feeds = [
-        url(&dir.join("missing.xml")),
-        url(&unsigned),
-        url(&broken),
-        url(&good),
+        server.url("missing.xml"),
+        server.url("unsigned.xml"),
+        server.url("broken.xml"),
+        server.url("good.xml"),
     ];
     let verifying = key.verifying_key();
     assert!(race(&feeds, &verifying).unwrap().contains("<channel>"));
     assert!(race(&feeds[..3], &verifying).is_err());
+    drop(server);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -366,7 +473,9 @@ fn demo_feed() {
     let name = format!("inlay-9.9.9-{arch}.AppImage");
     std::fs::write(dir.join(&name), &payload).unwrap();
     let signature = encode_base64(&key.sign(&payload).to_bytes());
-    let url = file_url(&dir.join(&name));
+    let base =
+        std::env::var("INLAY_DEMO_BASE_URL").unwrap_or_else(|_| "http://127.0.0.1:8000".into());
+    let url = format!("{}/{name}", base.trim_end_matches('/'));
     let feed = appcast(&[item_xml("9.9.9", arch, &url, payload.len(), &signature)]);
     std::fs::write(dir.join(FEED_FILE), sign_feed(&feed, &key)).unwrap();
     println!(

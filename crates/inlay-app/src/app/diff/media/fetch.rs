@@ -544,6 +544,7 @@ impl App {
         );
         let tx = self.diff.media.fetch_tx.clone();
         let proxy = self.link.proxy.clone();
+        let shell = self.format.formatter.shell().clone();
         let needs_git = matches!(source, MediaSource::GitBlob { .. });
 
         let notify = move || {
@@ -560,6 +561,7 @@ impl App {
                         &source,
                         kind,
                         size,
+                        Some(&shell),
                         &cancel,
                         |done| {
                             let _ = tx.send(FetchEvent::Progress {
@@ -582,8 +584,14 @@ impl App {
             });
         } else {
             inlay_editor::background::spawn_blocking(move || {
-                let result =
-                    prepare::fetch_media_side(None, &source, kind, size, &cancel, |done| {
+                let result = prepare::fetch_media_side(
+                    None,
+                    &source,
+                    kind,
+                    size,
+                    Some(&shell),
+                    &cancel,
+                    |done| {
                         let _ = tx.send(FetchEvent::Progress {
                             key,
                             gen_id,
@@ -591,7 +599,8 @@ impl App {
                             total: size.max(done),
                         });
                         notify();
-                    });
+                    },
+                );
                 let _ = tx.send(FetchEvent::Done {
                     key,
                     gen_id,

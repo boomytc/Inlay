@@ -74,22 +74,35 @@ pub(super) fn download(url: &str, path: &Path) -> Result<(), String> {
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let part = path.with_extension(format!("part{}", std::process::id()));
-    let mut command = crate::web::curl();
-    command
-        .args(["-fsSL", "--proto", "=http,https"])
-        .args(["--max-redirs", REMOTE_REDIRECTS])
-        .args(["--max-time", REMOTE_TIMEOUT])
-        .args(["--max-filesize", REMOTE_MAX, "-o"])
-        .arg(&part)
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
+    let mut command = download_curl_command(url, &part);
     let status = command.status().map_err(|e| e.to_string())?;
     if !status.success() {
         let _ = std::fs::remove_file(&part);
         return Err(t!("preview-markdown-download-failed").to_owned());
     }
     inlay_config::files::replace_file(&part, path).map_err(|e| e.to_string())
+}
+
+/// 构造下载 Markdown 远程图片的 `curl` 命令，限定协议、重定向与体积上限。
+fn download_curl_command(url: &str, part: &Path) -> std::process::Command {
+    let mut command = crate::web::curl();
+    command
+        .args([
+            "-fsSL",
+            "--proto",
+            "=http,https",
+            "--proto-redir",
+            "=http,https",
+        ])
+        .args(["--max-redirs", REMOTE_REDIRECTS])
+        .args(["--max-time", REMOTE_TIMEOUT])
+        .args(["--max-filesize", REMOTE_MAX, "-o"])
+        .arg(part)
+        .arg("--")
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command
 }
 
 /// 删除 `dir` 中超过 [`CACHE_AGE`] 未使用的图片，以及超过一小时未下载完成的临时文件；
@@ -221,4 +234,30 @@ pub(crate) fn percent_decode(text: &str) -> String {
         }
     }
     String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_curl_command_restricts_protocols_redirects_and_size() {
+        let cmd =
+            download_curl_command("https://example.invalid/img.png", Path::new("/tmp/a.part"));
+        let args: Vec<&str> = cmd.get_args().filter_map(|a| a.to_str()).collect();
+        assert!(args.windows(2).any(|w| w == ["--proto", "=http,https"]));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--proto-redir", "=http,https"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--max-redirs", REMOTE_REDIRECTS])
+        );
+        assert!(args.windows(2).any(|w| w == ["--max-filesize", REMOTE_MAX]));
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--", "https://example.invalid/img.png"])
+        );
+    }
 }

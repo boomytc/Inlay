@@ -86,3 +86,29 @@ fn curl_requests_addresses_literally() {
     let curl = curl();
     assert!(curl.get_args().any(|arg| arg == "--globoff"));
 }
+
+#[test]
+fn fetch_commands_restrict_protocols_and_redirects() {
+    let cmd = fetch_curl_command("https://inlay.si/appcast.xml", "15", Some("1024"));
+    let args: Vec<&str> = cmd.get_args().filter_map(|a| a.to_str()).collect();
+    assert!(args.windows(2).any(|w| w == ["--proto", "=http,https"]));
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["--proto-redir", "=http,https"])
+    );
+    assert!(args.windows(2).any(|w| w == ["--max-redirs", "10"]));
+    assert!(args.windows(2).any(|w| w == ["--max-filesize", "1024"]));
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["--", "https://inlay.si/appcast.xml"])
+    );
+
+    let wget_cmd = fetch_wget_command("https://inlay.si/appcast.xml", "15");
+    let wget_args: Vec<&str> = wget_cmd.get_args().filter_map(|a| a.to_str()).collect();
+    assert!(wget_args.contains(&"--max-redirect=10"));
+    assert!(
+        wget_args
+            .windows(2)
+            .any(|w| w == ["--", "https://inlay.si/appcast.xml"])
+    );
+}

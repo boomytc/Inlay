@@ -1463,6 +1463,7 @@ impl ApplicationHandler<Envelope> for Inlay {
         inlay_config::state_writer::flush();
         self.remember_windows();
         inlay_backend::remote::stop_port_forwards();
+        crate::app::preview::media::ffmpeg::shutdown_all();
     }
 }
 
