@@ -885,6 +885,7 @@ impl App {
             self.set_hover(Hover::None);
             self.update_cursor_icon();
             self.request_redraw();
+            #[cfg(target_os = "macos")]
             return;
         }
 

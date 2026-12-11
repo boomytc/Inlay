@@ -19,6 +19,10 @@ jobs:
     name: Format, Clippy & Docs
     runs-on: ubuntu-latest
     steps:
+      - name: Preserve LF line endings on Windows
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
 
       - name: Install Linux system libraries
@@ -60,6 +64,10 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
+      - name: Preserve LF line endings on Windows
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
 
       - name: Install Linux system libraries
@@ -85,6 +93,4 @@ jobs:
 
       - name: Run workspace tests (Windows)
         if: runner.os == 'Windows'
-        run: |
-          git config --global core.autocrlf false
-          cargo test --workspace --locked
+        run: cargo test --workspace --locked
