@@ -1,3 +1,9 @@
+## 0.0.037 · 2026-12-12
+
+### Improvements
+
+- Prevent overlapping search replacements, reject stale confirmations, and respect read-only mode and documents open in other windows.
+
 ## 0.0.036 · 2026-12-11
 
 ### Improvements

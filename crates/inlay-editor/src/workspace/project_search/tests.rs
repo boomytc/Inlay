@@ -1279,3 +1279,44 @@ fn untitled_keys_are_never_paths() {
         Some(DocumentId(0))
     );
 }
+
+#[test]
+fn concurrent_row_replacements_keep_both_edits() {
+    let dir = scratch("parallel-replace");
+    let path = dir.join("a.txt");
+    let q = query("foo");
+    let start = std::sync::Barrier::new(2);
+    for _ in 0..20 {
+        write(&dir, "a.txt", b"foo foo\n");
+        std::thread::scope(|scope| {
+            for col in [0, 4] {
+                let (path, q, start) = (&path, &q, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    assert_eq!(
+                        replace_in_file(path, q, "bar", &[at(0, col..col + 3)]),
+                        Ok(1)
+                    );
+                });
+            }
+        });
+        assert_eq!(fs::read_to_string(&path).unwrap(), "bar bar\n");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn edited_or_deleted_before_replace_is_not_overwritten() {
+    let dir = scratch("replace-changed");
+    write(&dir, "a.txt", b"foo\n");
+    let path = dir.join("a.txt");
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    replace_in_document(&mut doc, &query("foo"), "bar", &[at(0, 0..3)]).unwrap();
+    write(&dir, "a.txt", b"other edit\n");
+    assert!(replace::save_checked(&mut doc, &path).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "other edit\n");
+    fs::remove_file(&path).unwrap();
+    assert!(replace::save_checked(&mut doc, &path).is_err());
+    assert!(!path.exists());
+    fs::remove_dir_all(dir).unwrap();
+}

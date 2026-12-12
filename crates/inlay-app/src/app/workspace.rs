@@ -21,6 +21,7 @@ pub(super) mod file_work;
 pub(super) mod files;
 pub(super) mod folders;
 pub(super) mod global;
+pub(crate) use global::Confirmation;
 pub(super) mod loading;
 pub(super) mod outline;
 pub(crate) mod panes;

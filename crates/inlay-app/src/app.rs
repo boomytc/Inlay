@@ -449,8 +449,8 @@ pub enum UserEvent {
     Compared,
     /// 文件树中两个文件的比较已在后台完成。
     FilesCompared,
-    /// 确认框上确认了全部替换；参数为弹出确认框时结果列表中的匹配总数。
-    ReplaceAllConfirmed(usize),
+    /// 确认框上确认了全部替换；携带确认时的范围、版本和替换文字。
+    ReplaceAllConfirmed(workspace::Confirmation),
 }
 
 /// 键盘焦点所在的区域。

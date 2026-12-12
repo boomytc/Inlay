@@ -53,16 +53,42 @@ pub fn replace_in_file(
     replacement: &str,
     matches: &[LineMatch],
 ) -> Result<usize, String> {
-    let mut doc = Document::open(DocumentId(u64::MAX), path.to_path_buf())
+    let target = inlay_config::files::canonicalize(path).map_err(|e| e.to_string())?;
+    // 临时文件改名只能保护一次写入。不同窗口、结果行、全部替换必须串行完成整个读改写。
+    let gate = target_gate(&target);
+    let _permit = gate.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut doc = Document::open(DocumentId(u64::MAX), target.clone())
         .map_err(|e| Into::<crate::Unsupported>::into(e).to_string())?;
     let count =
         replace_in_document(&mut doc, query, replacement, matches).map_err(str::to_owned)?;
 
     if count > 0 {
-        doc.save().map_err(|e| e.to_string())?;
+        save_checked(&mut doc, &target)?;
     }
 
     Ok(count)
+}
+
+fn target_gate(path: &Path) -> Arc<Mutex<()>> {
+    use std::sync::{LazyLock, Weak};
+    type Gates = HashMap<PathBuf, Weak<Mutex<()>>>;
+    static GATES: LazyLock<Mutex<Gates>> = LazyLock::new(Mutex::default);
+    let mut gates = GATES.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(gate) = gates.get(path).and_then(Weak::upgrade) {
+        return gate;
+    }
+    gates.retain(|_, gate| gate.strong_count() > 0);
+    let gate = Arc::new(Mutex::new(()));
+    gates.insert(path.to_owned(), Arc::downgrade(&gate));
+    gate
+}
+
+pub(super) fn save_checked(doc: &mut Document, path: &Path) -> Result<(), String> {
+    let current = inlay_backend::fs::metadata(path).map_err(|e| e.to_string())?;
+    if doc.disk_stamp() != (current.modified, current.len) {
+        return Err(inlay_i18n::t!("editor-original-changed").to_owned());
+    }
+    doc.save().map_err(|e| e.to_string())
 }
 
 /// 结果列表中显示的「替换后」文本：正则模式下展开分组引用。

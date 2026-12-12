@@ -151,11 +151,14 @@ fn global_search_finds_opens_and_replaces() {
     app.on_mouse_down(MouseButton::Left);
     assert_eq!(app.panels.global.engine.results.len(), 2);
 
-    // 弹出确认框后结果发生变化（重新搜索后少了一处）时不替换，等待用户重新确认。
+    // 弹出确认框后结果发生变化（替换文字已改变）时不替换，等待用户重新确认。
     app.panels.global.replace_open = true;
     app.panels.global.replace.set_text("settings");
     let total = app.panels.global.engine.total();
-    app.replace_all_confirmed(total + 1);
+    let prior = app.replacement_confirmation();
+    app.panels.global.replace.set_text("another");
+    app.replace_all_confirmed(prior);
+    app.panels.global.replace.set_text("settings");
     assert_eq!(app.panels.global.engine.total(), total);
     assert!(
         std::fs::read_to_string(dir.join("src/main.rs"))
@@ -472,4 +475,72 @@ fn search_results_open_in_the_preview_tab_until_double_clicked() {
     assert_eq!(app.preview_index(), None);
     assert_eq!(name(&app), "Cargo.toml");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn refresh_with_same_count_cannot_replace_a_dismissed_match() {
+    let dir = sample_folder("replace-confirmation");
+    let file = dir.join("test.txt");
+    std::fs::write(&file, "keep=needle123\nedit=needle123\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_global_search(true);
+    app.panels.global.query.set_text("needle123");
+    app.panels.global.replace.set_text("changed");
+    app.run_global_search();
+    finish_search(&mut app);
+    let idx = app
+        .panels
+        .global
+        .rows()
+        .iter()
+        .position(|&r| r == ResultRow::Match(0, 0))
+        .unwrap();
+    app.press_row_action(idx, RowAction::Dismiss);
+    let confirmation = app.replacement_confirmation();
+    assert_eq!(app.panels.global.engine.total(), 1);
+    assert_eq!(app.panels.global.engine.results[0].matches[0].line, 1);
+    let external = "keep=needle123\nedit=external\n";
+    std::fs::write(&file, external).unwrap();
+    app.apply_changes(inlay_editor::Changes {
+        paths: vec![file.clone()],
+        ..Default::default()
+    });
+    finish_search(&mut app);
+    assert_eq!(app.panels.global.engine.total(), 1);
+    assert_eq!(app.panels.global.engine.results[0].matches[0].line, 0);
+    app.replace_all_confirmed(confirmation);
+    finish_search(&mut app);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), external);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn readonly_blocks_row_and_batch_even_for_closed_files() {
+    let dir = sample_folder("readonly-global");
+    let open = dir.join("open.txt");
+    let closed = dir.join("closed.txt");
+    for path in [&open, &closed] {
+        std::fs::write(path, "needle123\n").unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.open_path(&open);
+    app.open_global_search(true);
+    app.panels.global.query.set_text("needle123");
+    app.panels.global.replace.set_text("changed");
+    app.run_global_search();
+    finish_search(&mut app);
+    let plan = app.replacement_confirmation();
+    app.run_action(Action::ToggleReadOnlyAll);
+    assert!(app.editor.all_locked());
+    app.replace_all_confirmed(plan);
+    app.run_action(Action::ReplaceAllInFiles);
+    app.press_row_action(0, RowAction::Replace);
+    finish_search(&mut app);
+    assert_eq!(app.panels.global.engine.total(), 2);
+    assert_eq!(
+        app.editor.active().unwrap().text().substring(0, 100),
+        "needle123\n"
+    );
+    assert_eq!(std::fs::read_to_string(&closed).unwrap(), "needle123\n");
+    std::fs::remove_dir_all(dir).unwrap();
 }
