@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="470" viewBox="0 0 1000 470" fill="none">
+  <defs>
+    <linearGradient id="desk" x1="36" y1="8" x2="769" y2="530" gradientUnits="userSpaceOnUse"><stop stop-color="#eddabb"/><stop offset="1" stop-color="#b3805c"/></linearGradient>
+    <linearGradient id="sky" x1="5" y1="0" x2="350" y2="254" gradientUnits="userSpaceOnUse"><stop stop-color="#a3b6b2"/><stop offset=".78" stop-color="#e5c396"/><stop offset="1" stop-color="#edb477"/></linearGradient>
+    <linearGradient id="water" x1="158" y1="122" x2="207" y2="255" gradientUnits="userSpaceOnUse"><stop stop-color="#7b9890"/><stop offset="1" stop-color="#254c4d"/></linearGradient>
+    <linearGradient id="plum" x1="5" y1="0" x2="230" y2="228" gradientUnits="userSpaceOnUse"><stop stop-color="#a97366"/><stop offset="1" stop-color="#623d40"/></linearGradient>
+    <radialGradient id="sun"><stop stop-color="#fff0ac"/><stop offset="1" stop-color="#f3b15d"/></radialGradient>
+    <pattern id="grain" width="140" height="140" patternUnits="userSpaceOnUse">
+      <rect width="140" height="140" filter="url(#noise)" opacity=".24"/>
+    </pattern>
+    <filter id="noise"><feTurbulence baseFrequency=".77" numOctaves="3" seed="19" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter>
+    <filter id="shadow" x="-.4" y="-.4" width="1.8" height="2"><feDropShadow dx="4" dy="16" stdDeviation="15" flood-color="#4c2a14" flood-opacity=".32"/></filter>
+    <clipPath id="frame"><rect width="458" height="266" rx="2"/></clipPath>
+  </defs>
+  <path fill="url(#desk)" d="M0 0h1000v470H0z"/>
+  <path d="M0 408C206 367 346 360 487 369s268 52 513 15v86H0z" fill="#50311f" opacity=".12"/>
+  <path d="M110 0c108 37 160 85 188 141M0 315c75-2 150-40 221-115M779 3c140 51 172 149 221 164"
+    stroke="#fff1d5" opacity=".33" stroke-width="1.3"/>
+  <path fill="url(#grain)" opacity=".40" d="M0 0h1000v470H0z" style="mix-blend-mode:multiply"/>
+  <g transform="translate(131 102) rotate(-12 154 120)" filter="url(#shadow)">
+    <rect width="301" height="237" rx="4" fill="#f3e7ce"/>
+    <path d="M15 15h271v177H15z" fill="#8a7861"/>
+    <path d="M15 130 80 63l52 53 36-42 118 97v21H15z" fill="#465e57"/>
+    <circle cx="102" cy="66" r="20" fill="#dfb178"/>
+    <path d="m15 156 63-37 81 47 40-30 87 39v17H15z" fill="#364542"/>
+  </g>
+  <g transform="translate(677 149) rotate(12 102 116)" filter="url(#shadow)">
+    <rect width="203" height="234" rx="4" fill="#f5e8ce"/>
+    <path d="M12 12h179v175H12z" fill="url(#plum)"/>
+    <circle cx="107" cy="104" r="64" fill="#ecb784"/>
+    <path d="M97 171c6-26 0-57-16-79M107 163c11-20 22-42 41-48M109 154c22-13 40-17 60-10" stroke="#493c32" stroke-width="2"/>
+    <path d="M98 126c-35 3-43-11-46-20 20-8 36-2 46 20Zm8 18c13-27 35-25 49-21-8 17-24 28-49 21Zm-13-22C74 107 71 95 74 81c14 1 30 12 19 41Z" fill="#566854"/>
+  </g>
+  <g transform="translate(266 56) rotate(-3 244 162)" filter="url(#shadow)">
+    <rect width="486" height="347" rx="4" fill="#fcf0d8"/>
+    <g transform="translate(14 14)" clip-path="url(#frame)">
+      <path d="M0 0h458v266H0z" fill="url(#sky)"/>
+      <path d="M36 59c63-12 117-6 154-13M234 122c32-5 52-1 82-4" stroke="#fdf0d3" stroke-opacity=".61" stroke-width="2"/>
+      <circle cx="315" cy="96" r="37" fill="url(#sun)"/>
+      <path d="m-13 189 122-89 90 56 46-24 76 44 62-29 85 42v84H-13z" fill="#728978"/>
+      <path d="M-3 196c65-12 105-43 143-44 42 0 75 21 120 13 44-9 95-10 124 8l80 9v92H-3z" fill="#516e64"/>
+      <path d="M0 202c103-16 181-5 242-15 66-11 134-1 216 5v74H0z" fill="url(#water)"/>
+      <path d="M197 211h189m-89 8h113m-160 10h92m-71 9h118m-102 12h51M61 233h92m-69 11h41m-90-19h36" stroke="#ead5a5" stroke-width="1.4" stroke-opacity=".59" stroke-linecap="round"/>
+      <path d="M0 249c34-18 48-25 66-24-13 13-20 29-26 41H0z" fill="#3d5641"/>
+      <rect width="458" height="266" fill="url(#grain)" opacity=".42" style="mix-blend-mode:multiply"/>
+    </g>
+    <path d="M15 308h51m-51 7h34m-34 7h57" stroke="#9f826a" opacity=".55" stroke-width="1"/>
+    <circle cx="432" cy="312" r="19" fill="#b95b3f"/>
+    <path d="m421 312 7 7 13-15" stroke="#fff3d5" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"/>
+  </g>
+</svg>

@@ -10,16 +10,21 @@
   <link rel="canonical" href="https://amazingboom.app/mypick/">
   <link rel="icon" type="image/png" href="/assets/mypick/icon.png">
   <link rel="stylesheet" href="/assets/site.css">
-  <link rel="stylesheet" href="/assets/mypick/page.css">
+  <link rel="stylesheet" href="/assets/mypick/editorial.css">
   <script>
     window.__PAGE_I18N = {
       "zh-cn": {
         __title: "MyPick 取舍 · AmazingBoom",
         home: "产品目录",
         title: "MyPick 取舍",
-        description: "左右滑动整理照片，找出连拍中的相似照片，拼接重叠截图。照片在设备上处理，删除前由你确认。",
+        tagline: "留下喜欢的，整理其余的。",
+        description: "左右滑动整理照片、归拢相似照片，或把两张截图接成一张长图。",
+        trust: "照片在设备上处理，删除前由你确认。",
+        edition: "相册整理工具",
+        figure: "给值得留下的照片留一点位置。",
+        get: "获取 MyPick",
         download: "在 App Store 下载",
-        scan: "用 iPhone 相机扫码，打开同一个 App Store 页面。",
+        scan: "用 iPhone 相机扫码",
         privacy: "隐私政策",
         support: "使用与支持"
       },
@@ -27,9 +32,14 @@
         __title: "MyPick · AmazingBoom",
         home: "Products",
         title: "MyPick",
-        description: "Swipe to sort photos, review similar shots taken close together, and stitch overlapping screenshots. Photo processing stays on your device, and nothing is deleted until you confirm.",
+        tagline: "Keep what matters.",
+        description: "Swipe to sort, review similar shots together, or stitch two screenshots into one.",
+        trust: "Photos stay on-device. You confirm every deletion.",
+        edition: "A photo organizer",
+        figure: "A little room for the photos worth keeping.",
+        get: "Get MyPick",
         download: "View on the App Store",
-        scan: "Scan with your iPhone camera to open the same App Store listing.",
+        scan: "Scan with your iPhone camera",
         privacy: "Privacy policy",
         support: "App support"
       }
@@ -52,16 +62,33 @@
   <main class="wrap mp-main">
     <section class="mp-hero" aria-labelledby="mp-title">
       <div class="mp-copy">
-        <img class="mp-icon" src="/assets/mypick/icon.png" width="92" height="92" alt="">
-        <p class="mp-kicker">FOR iPHONE</p>
-        <h1 id="mp-title" data-i18n="title">MyPick 取舍</h1>
-        <p class="mp-description" data-i18n="description">左右滑动整理照片，找出连拍中的相似照片，拼接重叠截图。照片在设备上处理，删除前由你确认。</p>
-        <a class="mp-download" href="https://apps.apple.com/cn/app/mypick%E5%8F%96%E8%88%8D/id6758752560" data-i18n="download">在 App Store 下载</a>
+        <div class="mp-identity">
+          <img class="mp-icon" src="/assets/mypick/icon.png" width="52" height="52" alt="">
+          <div>
+            <span class="mp-name" data-i18n="title">MyPick 取舍</span>
+            <span class="mp-edition"><span data-i18n="edition">相册整理工具</span><span aria-hidden="true"> · </span>iPhone</span>
+          </div>
+        </div>
+        <h1 id="mp-title" data-i18n="tagline">留下喜欢的，整理其余的。</h1>
+        <p class="mp-description" data-i18n="description">左右滑动整理照片、归拢相似照片，或把两张截图接成一张长图。</p>
       </div>
-      <figure class="mp-scan">
-        <img class="mp-qr" src="/assets/mypick/app-store-qr.png" width="216" height="216" alt="" aria-describedby="mp-scan-caption">
-        <figcaption id="mp-scan-caption" data-i18n="scan">用 iPhone 相机扫码，打开同一个 App Store 页面。</figcaption>
+      <figure class="mp-artwork">
+        <img src="/assets/mypick/photo-study.svg" width="1000" height="470" alt="" fetchpriority="high">
+        <figcaption><span aria-hidden="true">01 / MYPICK</span><span data-i18n="figure">给值得留下的照片留一点位置。</span></figcaption>
       </figure>
+      <aside class="mp-get" aria-labelledby="mp-get-title">
+        <span class="mp-channel" aria-hidden="true">iPHONE / APP STORE</span>
+        <h2 id="mp-get-title" data-i18n="get">获取 MyPick</h2>
+        <p class="mp-trust" data-i18n="trust">照片在设备上处理，删除前由你确认。</p>
+        <a class="mp-download" href="https://apps.apple.com/cn/app/mypick%E5%8F%96%E8%88%8D/id6758752560">
+          <span data-i18n="download">在 App Store 下载</span>
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 15 15 5M7 5h8v8"/></svg>
+        </a>
+        <figure class="mp-scan">
+          <img class="mp-qr" src="/assets/mypick/app-store-qr.png" width="152" height="152" alt="" aria-describedby="mp-scan-caption">
+          <figcaption id="mp-scan-caption" data-i18n="scan">用 iPhone 相机扫码</figcaption>
+        </figure>
+      </aside>
     </section>
   </main>
   <footer class="site-footer">
