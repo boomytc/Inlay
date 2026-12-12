@@ -662,3 +662,15 @@ batch-skip = Discard Review
 batch-compare = Review · { $name }
 batch-after = After
 batch-before = Before
+
+writing-scan = Checking Markdown links in the workspace…
+writing-check-root = Open a workspace folder first
+writing-check-done = Checked { $files } documents. Broken links { $count }. Unreadable documents skipped { $skipped }.
+writing-check-partial = Incomplete results. Check your connection or narrow the scope.
+writing-changed = Document changed. Run the command again.
+writing-empty = No headings to navigate to
+writing-no-peer = There is no sibling section in that direction
+writing-stats = { $words } words · { $chars } characters · { $lines } lines · { $headings } headings
+writing-selected = Selection · { $words } words · { $chars } characters
+writing-time = ~{ $minutes } min
+writing-rate = Estimated at 250 words per minute, counting CJK characters individually

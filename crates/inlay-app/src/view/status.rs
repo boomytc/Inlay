@@ -679,7 +679,8 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
                     count = total
                 ),
             };
-            items.insert(0, (StatusKey::Words, words, None));
+            let time = crate::app::preview::markdown::chapters::reading_time(total);
+            items.insert(0, (StatusKey::Words, format!("{words} · {time}"), None));
         }
         items.extend([
             (

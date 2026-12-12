@@ -1,3 +1,9 @@
+## 0.0.040 · 2026-12-12
+
+### Improvements
+
+- Check Markdown references and anchors across the workspace, jump to broken links and headings, reorder sibling sections, and see document and selection statistics with reading time.
+
 ## 0.0.039 · 2026-12-12
 
 ### Improvements

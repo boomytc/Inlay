@@ -559,3 +559,15 @@ batch-skip = 放弃本次审阅
 batch-compare = 审阅 · { $name }
 batch-after = 修改后
 batch-before = 修改前
+
+writing-scan = 正在检查工作区内的 Markdown 链接…
+writing-check-root = 请先打开工作区目录
+writing-check-done = 已检查 { $files } 个文档，发现 { $count } 处失效链接，跳过 { $skipped } 个无法读取的文档
+writing-check-partial = 结果不完整，请检查目录连接或缩小范围
+writing-changed = 文档已变化，请重新运行命令
+writing-empty = 文档中没有可导航的标题
+writing-no-peer = 当前章节在该方向上没有同级章节
+writing-stats = 全文 { $words } 字 · { $chars } 个字符 · { $lines } 行 · { $headings } 个标题
+writing-selected = 选中 { $words } 字 · { $chars } 个字符
+writing-time = 约 { $minutes } 分钟
+writing-rate = 按每分钟 250 字估算，中文按字、英文按词计

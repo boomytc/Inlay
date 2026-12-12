@@ -449,6 +449,26 @@ impl Inline {
     }
 }
 
+/// 读取源文档中的链接与图片，返回每个引用的字节范围及解析后地址。沿用预览的引用定义和维基语法。
+pub fn source_links(text: &str) -> Vec<(Range<usize>, String)> {
+    let input = emphasis::Input::new(text);
+    input
+        .events()
+        .filter_map(|(event, range)| {
+            let url = match event {
+                Event::Start(Tag::Link {
+                    link_type,
+                    dest_url,
+                    ..
+                }) => link_url(link_type, &dest_url),
+                Event::Start(Tag::Image { dest_url, .. }) => dest_url.to_string(),
+                _ => return None,
+            };
+            Some((range, url))
+        })
+        .collect()
+}
+
 /// 解析 `text`，软换行显示为换行。
 pub fn parse(text: &str) -> Markdown {
     parse_with(text, SoftBreaks::Lines)

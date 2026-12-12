@@ -316,6 +316,11 @@ define_actions! {
     CompareWithClipboard => (Group::Edit, t!("cmd-compare-with-clipboard"), "Compare with Clipboard"),
     /// 把当前文档与磁盘上已保存的版本比较。
     CompareWithSaved => (Group::Edit, t!("cmd-compare-with-saved"), "Compare with Saved Version"),
+    MarkdownCheckLinks => (Group::Edit, t!("cmd-check-links"), "Check Workspace Markdown Links"),
+    MarkdownNavigate => (Group::Edit, t!("cmd-section-nav"), "Markdown Go to Heading"),
+    MarkdownMoveUp => (Group::Edit, t!("cmd-section-up"), "Markdown Move Section Up"),
+    MarkdownMoveDown => (Group::Edit, t!("cmd-section-down"), "Markdown Move Section Down"),
+    MarkdownStatistics => (Group::Edit, t!("cmd-writing-stats"), "Markdown Writing Statistics and Reading Time"),
     ReviewBatch => (Group::Edit, t!("cmd-review-batch"), "Review Batch Edits"),
     UndoBatch => (Group::Edit, t!("cmd-undo-batch"), "Undo Last Batch Edit"),
     LocalHistory => (Group::Edit, t!("cmd-local-history"), "Local History"),
@@ -649,6 +654,10 @@ impl Action {
         matches!(
             self,
             MarkdownBold
+                | MarkdownNavigate
+                | MarkdownMoveUp
+                | MarkdownMoveDown
+                | MarkdownStatistics
                 | MarkdownItalic
                 | MarkdownCode
                 | MarkdownStrikethrough
@@ -712,6 +721,11 @@ impl Action {
             | ChangeLanguageMode
             | CompareWithClipboard
             | CompareWithSaved
+            | MarkdownCheckLinks
+            | MarkdownNavigate
+            | MarkdownMoveUp
+            | MarkdownMoveDown
+            | MarkdownStatistics
             | ReviewBatch
             | UndoBatch
             | LocalHistory

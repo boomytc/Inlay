@@ -677,3 +677,103 @@ fn mermaid_files_preview_as_one_diagram() {
     assert!(!app.markdown_live());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn writing_links_use_live_buffers_ignore_code_and_jump_to_the_reference() {
+    use crate::app::input::context_menu::MenuCommand::Choice;
+    let dir = sample_folder("writing-links");
+    let origin = dir.join("note.md");
+    let other = dir.join("new note.md");
+    std::fs::write(&other, "# Hello\n").unwrap();
+    std::fs::write(
+        &origin,
+        concat!(
+            "# Title\n",
+            "[good](#title) [web](https://example.com) [live](new%20note.md#fresh)\n",
+            "[[new note#fresh]] \u{4e2d} [bad](new%20note.md#lost)\n",
+            "![gone](none.png)\n\n[ref][missing]\n\n[missing]: nope.md\n",
+            "~~~\n[code](also.md)\n~~~\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.join(".ignore"), "ignored.md\n").unwrap();
+    std::fs::write(dir.join("ignored.md"), "[skip](bad.md)").unwrap();
+    let mut app = app_with(&other, false);
+    app.run(Command::Insert("# Fresh\n".into()));
+    assert!(app.run_action(crate::keymap::Action::MarkdownCheckLinks));
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    assert_eq!(
+        menu.entries.len(),
+        3,
+        "{:?}",
+        (0..menu.entries.len())
+            .map(|i| app.menu_label(Choice(i)))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        app.menu_label(Choice(0))
+            .subtitle
+            .unwrap()
+            .contains("#lost")
+    );
+    app.run_menu_command(Choice(0));
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_deref(), Some(origin.as_path()));
+    assert_eq!(
+        doc.text_range(doc.selection.from(), doc.selection.to())
+            .unwrap(),
+        "[bad](new%20note.md#lost)"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn writing_sections_move_subtrees_preserve_eof_and_undo() {
+    use crate::app::input::context_menu::MenuCommand::Choice;
+    use crate::keymap::Action;
+    let dir = sample_folder("writing-chapters");
+    let file = dir.join("note.md");
+    let before = "# A\r\n\r\n## Child\r\n~~~\r\n# code\r\n~~~\r\n\r\n# B\r\nlast";
+    std::fs::write(&file, before).unwrap();
+    let mut app = app_with(&file, false);
+    assert!(app.run_action(Action::MarkdownNavigate));
+    assert_eq!(app.overlays.context_menu.as_ref().unwrap().entries.len(), 3);
+    app.run_menu_command(Choice(2));
+    assert_eq!(
+        app.editor.active().unwrap().selection.head,
+        before.find("# B").unwrap()
+    );
+    app.run_action(Action::MarkdownMoveUp);
+    assert_eq!(
+        doc_text(&app),
+        "# B\r\nlast\r\n\r\n# A\r\n\r\n## Child\r\n~~~\r\n# code\r\n~~~"
+    );
+    app.run_action(Action::MarkdownMoveDown);
+    assert_eq!(doc_text(&app), before);
+    app.run(Command::Undo);
+    assert!(doc_text(&app).starts_with("# B"));
+    app.run(Command::Undo);
+    assert_eq!(doc_text(&app), before);
+    app.set_read_only_all(true);
+    app.section_up();
+    assert_eq!(doc_text(&app), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn writing_statistics_use_selection_and_same_word_counter_as_status() {
+    let (mut app, dir) = live_doc("writing-stats", &format!("# 标题\n{}", "test ".repeat(250)));
+    app.editor.active_mut().unwrap().selection = inlay_core::Selection::new(2, 4);
+    app.track_words();
+    assert_eq!(app.word_count(), Some((252, 2)));
+    assert!(app.run_action(crate::keymap::Action::MarkdownStatistics));
+    let detail = &app.overlays.alert.as_ref().unwrap().detail;
+    assert!(
+        detail.contains("252 字")
+            && detail.contains("2 分钟")
+            && detail.contains("选中 2 字")
+            && detail.contains("1 分钟"),
+        "{detail}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

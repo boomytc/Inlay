@@ -205,47 +205,12 @@ impl App {
     /// 按路径的末尾查找；有多个时取与当前文档共同的上级目录最多的，其次取路径最短的。文件表
     /// 中没有时取当前文档所在目录中的同名文件。
     pub(crate) fn wiki_target(&self, name: &str) -> Option<PathBuf> {
-        let name = name.split('#').next().unwrap_or_default().trim();
-        if name.is_empty() {
-            return self.editor.active().and_then(|doc| doc.path.clone());
-        }
-        // 名字中的 `.` 不一定是扩展名：按原名找不到时再按补上 `.md` 的名字找。
-        let named = format!("{name}.md");
-        match Path::new(name).extension() {
-            Some(_) => self.wiki_file(name).or_else(|| self.wiki_file(&named)),
-            None => self.wiki_file(&named),
-        }
-    }
-
-    /// 返回文件名（或路径的末尾）为 `wanted` 的文件，规则见 [`Self::wiki_target`]。
-    fn wiki_file(&self, wanted: &str) -> Option<PathBuf> {
-        let wanted = wanted.replace('\\', "/");
-        let here = (self.editor.active()).and_then(|doc| doc.path.as_deref()?.parent());
-        let index = &self.overlays.picker.index;
-        // 每个文件比较一次，不分配内存：先比长度和路径的边界，再不区分大小写地比末尾。
-        let matches = |path: &str| {
-            let Some(at) = path.len().checked_sub(wanted.len()) else {
-                return false;
-            };
-            (at == 0 || path.as_bytes()[at - 1] == b'/')
-                && path.is_char_boundary(at)
-                && same_name(&path[at..], &wanted)
-        };
-        let found = (0..index.len())
-            .filter(|&i| index.file(i).is_some_and(|file| matches(file.path)))
-            .filter_map(|i| index.absolute(i));
-        let shared = |path: &PathBuf| {
-            let near = here.map_or(0, |here| {
-                (path.components().zip(here.components()))
-                    .take_while(|(a, b)| a == b)
-                    .count()
-            });
-            (std::cmp::Reverse(near), path.components().count())
-        };
-        found.min_by_key(shared).or_else(|| {
-            let sibling = here?.join(&wanted);
-            self.may_be_file(&sibling).then_some(sibling)
-        })
+        resolve_wiki(
+            &self.overlays.picker.index,
+            self.editor.active()?.path.as_deref(),
+            name,
+            |path| self.may_be_file(path),
+        )
     }
 
     /// 切换原文 `at` 处（字节偏移）的任务列表勾选框：`[ ]` 与 `[x]` 互换。
@@ -293,5 +258,53 @@ impl App {
                 .map(|(source, d)| (d.id, source, d.revision));
         }
         self.request_redraw();
+    }
+}
+
+/// 预览点击和批量检查共用相同的同名文件优先级。
+pub(super) fn resolve_wiki(
+    index: &inlay_editor::FileIndex,
+    doc: Option<&Path>,
+    name: &str,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let name = name.split('#').next().unwrap_or_default().trim();
+    if name.is_empty() {
+        return doc.map(Path::to_owned);
+    }
+    // 名字中的 `.` 不一定是扩展名：按原名找不到时再按补上 `.md` 的名字找。
+    let named = format!("{name}.md");
+    let find = |wanted: &str| {
+        let wanted = wanted.replace('\\', "/");
+        let here = doc.and_then(Path::parent);
+
+        // 每个文件比较一次，不分配内存：先比长度和路径的边界，再不区分大小写地比末尾。
+        let matches = |path: &str| {
+            let Some(at) = path.len().checked_sub(wanted.len()) else {
+                return false;
+            };
+            (at == 0 || path.as_bytes()[at - 1] == b'/')
+                && path.is_char_boundary(at)
+                && same_name(&path[at..], &wanted)
+        };
+        let found = (0..index.len())
+            .filter(|&i| index.file(i).is_some_and(|file| matches(file.path)))
+            .filter_map(|i| index.absolute(i));
+        let shared = |path: &PathBuf| {
+            let near = here.map_or(0, |here| {
+                (path.components().zip(here.components()))
+                    .take_while(|(a, b)| a == b)
+                    .count()
+            });
+            (std::cmp::Reverse(near), path.components().count())
+        };
+        found.min_by_key(shared).or_else(|| {
+            let sibling = here?.join(&wanted);
+            exists(&sibling).then_some(sibling)
+        })
+    };
+    match Path::new(name).extension() {
+        Some(_) => find(name).or_else(|| find(&named)),
+        None => find(&named),
     }
 }

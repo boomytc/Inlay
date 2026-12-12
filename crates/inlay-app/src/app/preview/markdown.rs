@@ -31,7 +31,9 @@ use winit::keyboard::{Key, NamedKey};
 use crate::app::{App, Focus, UserEvent};
 use crate::system;
 
+mod audit;
 mod book;
+pub(crate) mod chapters;
 pub(crate) mod drag;
 mod folds;
 mod images;
@@ -159,6 +161,7 @@ pub(crate) struct TableBar {
 }
 
 pub(crate) struct MarkdownPreview {
+    audit_ticket: u64,
     /// 上一帧的预览绘制区域。不显示时为空矩形。
     pub area: cpui_render::Rect,
     /// 预览的文档；当前标签改变时重新开始。
@@ -405,6 +408,7 @@ impl Default for MarkdownPreview {
         Self {
             doc: None,
             parsed: None,
+            audit_ticket: 0,
             parse_serial: 0,
             lines: None,
             checked: None,
