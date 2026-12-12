@@ -1,3 +1,9 @@
+## 0.0.041 · 2026-12-12
+
+### Improvements
+
+- Remove the obsolete Replace All button label from both language catalogs.
+
 ## 0.0.040 · 2026-12-12
 
 ### Improvements

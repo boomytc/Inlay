@@ -197,7 +197,6 @@ workspace-replace-all-confirm = Replace { $total ->
         [one] { $files } file
        *[other] { $files } files
     } with “{ $replacement }”?
-workspace-replace-all-button = Replace
 workspace-replace-all-warning = Review edits in the editor and undo them as a batch. Replace Directly writes unopened files to disk and cannot be undone.
 workspace-replace-all-changed = The search results have changed; run Replace All again
 workspace-replace-all-done = Replaced { $count ->

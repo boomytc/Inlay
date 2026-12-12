@@ -164,7 +164,6 @@ workspace-replace-all-remote-failed = 远端主机上的搜索未能完成，结
 workspace-replace-all-nothing = 无可替换的结果
 workspace-replace-all-confirm-delete = 要删除 { $files } 个文件中的 { $total } 处匹配吗？
 workspace-replace-all-confirm = 要在 { $files } 个文件中将 { $total } 处替换为「{ $replacement }」吗？
-workspace-replace-all-button = 替换
 workspace-replace-all-warning = 审阅后只修改编辑器中的文档，可整批撤销。直接替换会写入未打开的文件，无法撤销。
 workspace-replace-all-changed = 搜索结果已变化，请重新全部替换
 workspace-replace-all-done = 已在 { $files } 个文件中替换 { $count } 处
