@@ -1,3 +1,9 @@
+## 0.0.039 · 2026-12-12
+
+### Improvements
+
+- Review diffs and select files for workspace replacements and multi-file renames. Undo the reviewed edits together, with protection against later changes.
+
 ## 0.0.038 · 2026-12-12
 
 ### Improvements

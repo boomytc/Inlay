@@ -432,3 +432,5 @@ cmd-group-view = View
 
 cmd-clear-recent = Clear Recent
 cmd-local-history = Local History
+cmd-undo-batch = Undo Last Batch Edit
+cmd-review-batch = Review Batch Edits

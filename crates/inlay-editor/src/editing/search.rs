@@ -1011,15 +1011,28 @@ impl Search {
             return Err(reason);
         }
 
+        let changes = self.range_changes(doc, ranges)?;
+        let count = changes.len();
+        if let Some(first) = changes.last() {
+            let after = Selection::point(first.start);
+            doc.apply(Transaction::new(
+                changes,
+                doc.selection,
+                after,
+                EditKind::Other,
+            ));
+        }
+        Ok(count)
+    }
+
+    pub(crate) fn range_changes(
+        &mut self,
+        doc: &Document,
+        ranges: &[(usize, usize)],
+    ) -> Result<Vec<Change>, &'static str> {
         self.ensure_matcher();
         let edits = self.edits_for(doc, ranges);
-        let Some(&((first, _), _)) = edits.first() else {
-            return Ok(0);
-        };
-
-        let transaction = replace_transaction(doc, &edits, Selection::point(first))?;
-        doc.apply(transaction);
-        Ok(edits.len())
+        Ok(replace_transaction(doc, &edits, doc.selection)?.changes)
     }
 
     /// 替换全部匹配，作为一次可撤销的修改。

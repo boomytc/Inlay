@@ -163,6 +163,14 @@ pub struct Opened {
 }
 
 impl Opened {
+    /// 后台读取时文档使用的换行符，用于预览和执行相同的跨行替换。
+    pub fn text_ending(&self) -> Option<inlay_core::LineEnding> {
+        let OpenedContent::Text(Ok(loaded)) = &self.content else {
+            return None;
+        };
+        Some(loaded.line_ending)
+    }
+
     /// 返回后台读好的普通可编辑文本，供应用在打开标签前校验批量编辑。
     pub fn editable_rope(&self) -> Option<&Rope> {
         let OpenedContent::Text(Ok(loaded)) = &self.content else {

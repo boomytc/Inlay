@@ -316,6 +316,8 @@ define_actions! {
     CompareWithClipboard => (Group::Edit, t!("cmd-compare-with-clipboard"), "Compare with Clipboard"),
     /// 把当前文档与磁盘上已保存的版本比较。
     CompareWithSaved => (Group::Edit, t!("cmd-compare-with-saved"), "Compare with Saved Version"),
+    ReviewBatch => (Group::Edit, t!("cmd-review-batch"), "Review Batch Edits"),
+    UndoBatch => (Group::Edit, t!("cmd-undo-batch"), "Undo Last Batch Edit"),
     LocalHistory => (Group::Edit, t!("cmd-local-history"), "Local History"),
     Find => (Group::Find, t!("cmd-find"), "Find"),
     Replace => (Group::Find, t!("cmd-replace"), "Replace"),
@@ -710,6 +712,8 @@ impl Action {
             | ChangeLanguageMode
             | CompareWithClipboard
             | CompareWithSaved
+            | ReviewBatch
+            | UndoBatch
             | LocalHistory
             | CursorLeft
             | CursorRight

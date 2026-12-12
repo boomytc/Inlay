@@ -155,6 +155,7 @@ impl App {
                 dragged_in: None,
                 name_input: None,
                 global: GlobalSearch::default(),
+                batch: Default::default(),
                 outline: OutlineState::default(),
             },
             scroll: crate::app::scroll::ScrollState {

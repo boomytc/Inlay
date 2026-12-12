@@ -42,7 +42,7 @@ impl App {
     /// 弹出全部替换的确认框。
     ///
     /// 主文本写明文件数、匹配数和替换文字，说明文本提示操作无法撤销。
-    /// 「替换」为默认按钮（`↩`），「取消」对应 `Esc`。
+    /// 「审阅」为默认按钮（`↩`），「取消」对应 `Esc`。
     fn confirm_replace_all(&mut self) {
         let confirmation = self.replacement_confirmation();
         let total = self.panels.global.engine.total();
@@ -66,13 +66,22 @@ impl App {
                 )
             };
             let buttons = vec![
-                AlertButton::new(t!("workspace-replace-all-button")),
+                AlertButton::new(t!("batch-review")),
+                AlertButton::destructive(t!("batch-direct")),
                 AlertButton::cancel(t!("common-cancel")),
             ];
             let warning = t!("workspace-replace-all-warning");
-            self.show_alert(&message, warning, buttons, None, move |index, _| {
-                (index == 0).then_some(UserEvent::ReplaceAllConfirmed(confirmation.clone()))
-            });
+            self.show_alert(
+                &message,
+                warning,
+                buttons,
+                None,
+                move |index, _| match index {
+                    0 => Some(UserEvent::ReviewReplacements(confirmation.clone())),
+                    1 => Some(UserEvent::ReplaceAllConfirmed(confirmation.clone())),
+                    _ => None,
+                },
+            );
             return;
         }
 
@@ -91,23 +100,28 @@ impl App {
 
     /// 文件监视可能在确认期间刷新匹配位置，即使总数未变也必须重新确认。
     pub(in crate::app) fn replace_all_confirmed(&mut self, confirmation: Confirmation) {
-        let g = &self.panels.global;
-        if self.global_stale()
-            || g.engine.is_running()
-            || g.engine.is_truncated()
-            || g.engine.remote_failed()
-            || g.engine.gave_up()
-            || self.replacement_confirmation() != confirmation
-        {
+        if !self.confirmation_current(&confirmation) {
             self.flash(t!("workspace-replace-all-changed"));
             return;
         }
         self.replace_all_global();
     }
 
-    fn can_replace_results(&mut self) -> bool {
+    pub(in crate::app) fn confirmation_current(&self, confirmation: &Confirmation) -> bool {
         let g = &self.panels.global;
-        if self.editor.all_locked() {
+        !(self.global_stale()
+            || g.engine.is_running()
+            || g.engine.is_truncated()
+            || g.engine.remote_failed()
+            || g.engine.gave_up()
+            || self.replacement_confirmation() != *confirmation)
+    }
+
+    pub(in crate::app) fn can_replace_results(&mut self) -> bool {
+        let g = &self.panels.global;
+        if self.panels.batch.busy() {
+            self.flash(t!("workspace-replace-all-busy"));
+        } else if self.editor.all_locked() {
             self.flash(t!("editor-readonly-all"));
         } else if g.replacing.is_some() || !g.row_replacing.is_empty() {
             self.flash(t!("workspace-replace-all-busy"));
@@ -117,7 +131,7 @@ impl App {
         false
     }
 
-    fn replacement_blocked(&self, path: &Path) -> Option<String> {
+    pub(in crate::app) fn replacement_blocked(&self, path: &Path) -> Option<String> {
         if untitled_id(path).is_some() {
             return None;
         }

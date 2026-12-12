@@ -421,6 +421,8 @@ impl App {
             Fix => self.fix_active(),
             CompareWithClipboard => self.compare_with_clipboard(),
             CompareWithSaved => self.compare_with_saved(),
+            ReviewBatch => self.review_batch(),
+            UndoBatch => self.undo_batch(),
             LocalHistory => self.local_history(),
 
             // 日志里 `⌘F` 是提交筛选输入框，不进入分支、标签搜索。

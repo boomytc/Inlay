@@ -109,6 +109,10 @@ Designed for daily programming, technical writing, multi-format document reading
 
 ---
 
+### Batch edits
+
+Choose **Review and Select** when replacing across files or review a multi-file rename. Toggle files, inspect diffs and reopen the menu with **Review Batch Edits**. Apply changes to editor buffers, then save or use **Undo Last Batch Edit**. Closing or changing an affected document blocks batch undo. Replacement review allows up to 64 MiB of text and changes. **Replace Directly** writes unopened files to disk without batch undo.
+
 ### Local history
 
 Use **Local History** in the command palette to compare saved versions or restore hunks against the current document. Restoring a whole version is undoable and changes the file on disk only when saved.

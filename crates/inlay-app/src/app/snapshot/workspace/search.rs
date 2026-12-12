@@ -544,3 +544,77 @@ fn readonly_blocks_row_and_batch_even_for_closed_files() {
     assert_eq!(std::fs::read_to_string(&closed).unwrap(), "needle123\n");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+fn batch_fixture(name: &str) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let path = dir.join("closed.txt");
+    let open = dir.join("open.txt");
+    for file in [&open, &path] {
+        std::fs::write(file, "a=needle123\r\n").unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.open_path(&open);
+    app.open_global_search(true);
+    app.panels.global.regex = true;
+    app.panels.global.query.set_text(r"needle(\d+)");
+    app.panels.global.replace.set_text(r"new$1\nend");
+    app.run_global_search();
+    finish_search(&mut app);
+    app.run_action(Action::ReviewBatch);
+    assert!(app.overlays.context_menu.is_some());
+    (app, path)
+}
+
+#[test]
+fn batch_preview_and_undo_include_previously_unopened_files() {
+    use crate::app::input::context_menu::MenuCommand::Choice;
+    let (mut app, path) = batch_fixture("review-batch");
+    app.run_menu_command(Choice(1));
+    app.run_menu_command(Choice(1));
+    let view = app.editor.active().unwrap().diff.as_ref().unwrap();
+    assert_eq!(view.old.text.to_string(), "a=needle123\r\n");
+    assert_eq!(view.new.text.to_string(), "a=new123\r\nend\r\n");
+    assert!(view.new.path.is_none());
+    app.run_action(Action::ReviewBatch);
+    app.run_menu_command(Choice(0));
+    assert_eq!(
+        app.editor.documents.iter().filter(|d| d.is_dirty()).count(),
+        2
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "a=needle123\r\n");
+    app.run_action(Action::UndoBatch);
+    assert!(!app.editor.documents.iter().any(|d| d.is_dirty()));
+}
+
+#[test]
+fn batch_respects_checks_and_rejects_late_external_or_editor_changes() {
+    use crate::app::input::context_menu::MenuCommand::Choice;
+    let (mut app, path) = batch_fixture("batch-stale");
+    std::fs::write(&path, "external").unwrap();
+    app.run_menu_command(Choice(0));
+    assert!(!app.editor.documents.iter().any(|d| d.is_dirty()));
+    let (mut app, _) = batch_fixture("batch-checks");
+    app.run_menu_command(Choice(5));
+    assert!(!app.menu_checked(Choice(5)));
+    app.run_menu_command(Choice(0));
+    assert_eq!(
+        app.editor.documents.iter().filter(|d| d.is_dirty()).count(),
+        1
+    );
+    let (mut app, _) = batch_fixture("batch-undo-stale");
+    app.run_menu_command(Choice(0));
+    app.run(Command::Insert("mine".into()));
+    app.undo_batch();
+    assert_eq!(
+        app.editor.documents.iter().filter(|d| d.is_dirty()).count(),
+        2
+    );
+    assert!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .substring(0, 50)
+            .contains("mine")
+    );
+}

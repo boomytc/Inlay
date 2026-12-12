@@ -614,6 +614,7 @@ impl App {
             UserEvent::GitCommitAndPush => self.git_commit_and_push(),
             UserEvent::GitCommitAndSync => self.git_commit_and_sync(),
             UserEvent::GitUndoCommit => self.undo_last_commit(),
+            UserEvent::ReviewReplacements(plan) => self.review_replacements(plan),
             UserEvent::ReplaceAllConfirmed(plan) => self.replace_all_confirmed(plan),
             UserEvent::RunApproved(config) => self.approved_run(*config),
             UserEvent::TerminalClose(id, whole) => self.confirmed_terminal_close(id, whole),

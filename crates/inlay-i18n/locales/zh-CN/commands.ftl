@@ -432,3 +432,5 @@ cmd-group-view = 视图
 
 cmd-clear-recent = 清空最近列表
 cmd-local-history = 本地历史
+cmd-undo-batch = 撤销上次批量修改
+cmd-review-batch = 审阅批量修改

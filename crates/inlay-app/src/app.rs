@@ -452,6 +452,7 @@ pub enum UserEvent {
     FilesCompared,
     /// 确认框上确认了全部替换；携带确认时的范围、版本和替换文字。
     ReplaceAllConfirmed(workspace::Confirmation),
+    ReviewReplacements(workspace::Confirmation),
 }
 
 /// 工作线程完成后在原窗口消费一次的结果。

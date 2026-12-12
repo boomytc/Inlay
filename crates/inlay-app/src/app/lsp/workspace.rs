@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use inlay_core::{EditKind, Selection, Transaction};
+use crate::app::workspace::batch::{LoadedEdit, OpenEdit, Prepared};
 use inlay_lsp::{PositionEncoding, ServerCommand, TextEdit, WorkspaceEdit};
 
 use super::*;
@@ -18,16 +18,6 @@ pub(super) enum AfterEdit {
     Reply(u64),
 }
 
-/// 一份编辑前已打开的文档及其版本和改动。
-struct OpenEdit {
-    /// 文档标识。
-    id: DocumentId,
-    /// 准备工作开始时的编辑版本。
-    revision: u64,
-    /// 根据准备时的快照换算的修改。
-    changes: Vec<inlay_core::Change>,
-}
-
 /// 在后台读取后才可以准备的文档。
 struct Unopened {
     /// 预留给后台读取的文档标识。
@@ -36,26 +26,6 @@ struct Unopened {
     path: PathBuf,
     /// 尚未换算的文本修改。
     edits: Vec<TextEdit>,
-}
-
-/// 一次验证通过的工作区编辑。
-struct Prepared {
-    /// 已打开的文档及其编辑。
-    open: Vec<OpenEdit>,
-    /// 尚未打开且已在后台读取的文档。
-    loaded: Vec<LoadedEdit>,
-}
-
-/// 在后台读好的文档及在其快照上验证过的修改。
-struct LoadedEdit {
-    /// 预留给标签的文档标识。
-    id: DocumentId,
-    /// 文档路径。
-    path: PathBuf,
-    /// 已加载的内容和编码。
-    opened: inlay_editor::Opened,
-    /// 待应用的修改。
-    changes: Vec<inlay_core::Change>,
 }
 
 /// 后台读取的结果及处理后要执行的操作。
@@ -214,6 +184,16 @@ impl App {
         let Some(key) = hub.borrow().find(wake).map(|(key, _)| key.clone()) else {
             return;
         };
+        if matches!(after, AfterEdit::Rename)
+            && edit
+                .as_ref()
+                .is_some_and(|e| e.open.len() + e.loaded.len() > 1)
+        {
+            if let Some(edit) = edit {
+                self.begin_review(edit, None);
+            }
+            return;
+        }
         let applied = edit.is_some_and(|edit| self.commit_workspace(edit));
         if let AfterEdit::Reply(ticket) = after {
             let outcome = if applied {
@@ -228,59 +208,11 @@ impl App {
             self.execute_lsp_action(wake, command);
         }
     }
-
-    /// 所有已打开文档仍保持原版本时，每个文档只提交一个撤销单元。
-    fn commit_workspace(&mut self, edit: Prepared) -> bool {
-        if self.editor.all_locked()
-            || !edit.open.iter().all(|job| {
-                self.editor.document(job.id).is_some_and(|doc| {
-                    doc.revision == job.revision
-                        && doc.readonly_reason().is_none()
-                        && !doc.in_provisional()
-                })
-            })
-            || edit.loaded.iter().any(|new| {
-                self.open_in_other_window(&new.path)
-                    || (self.editor.documents.iter())
-                        .any(|doc| doc.path.as_ref() == Some(&new.path))
-            })
-        {
-            return false;
-        }
-        let active = self.editor.active().map(|doc| doc.id);
-        for job in edit.open {
-            if let Some(doc) = self.editor.document_mut(job.id) {
-                apply(doc, job.changes);
-            }
-        }
-        for job in edit.loaded {
-            let mut doc = Document::from_opened(job.id, job.path, job.opened);
-            apply(&mut doc, job.changes);
-            self.editor.insert_document(doc);
-        }
-        if let Some(index) = active.and_then(|id| self.editor.index_of(id)) {
-            self.editor.active = Some(index);
-        }
-        self.lsp_documents_changed();
-        self.relayout();
-        self.request_redraw();
-        true
-    }
 }
 
 impl App {
     /// 是否有其他窗口打开了 `path`。
     fn open_in_other_window(&self, path: &Path) -> bool {
         self.link.shared.opened_elsewhere(path, self.link.key)
-    }
-}
-
-/// 应用以字符为单位的修改，让选区随原文本移动。
-fn apply(doc: &mut Document, changes: Vec<inlay_core::Change>) {
-    if !changes.is_empty() {
-        let before = doc.selection;
-        let mapped = inlay_core::diff::map_positions(&changes, &[before.anchor, before.head]);
-        let after = Selection::new(mapped[0], mapped[1]);
-        doc.apply(Transaction::new(changes, before, after, EditKind::Other));
     }
 }

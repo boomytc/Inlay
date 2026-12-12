@@ -21,6 +21,27 @@ pub fn replace_in_document(
     replacement: &str,
     matches: &[LineMatch],
 ) -> Result<usize, &'static str> {
+    in_file_search(query, replacement).replace_ranges(doc, &positions(doc, matches))
+}
+
+/// 在只读快照上生成与实际替换完全相同的修改，供逐文件审阅。
+///
+/// # Errors
+///
+/// 匹配文字超过可取出的上限时返回原因。
+pub fn replacement_changes(
+    text: Rope,
+    ending: inlay_core::LineEnding,
+    query: &Query,
+    replacement: &str,
+    matches: &[LineMatch],
+) -> Result<Vec<inlay_core::Change>, &'static str> {
+    let mut doc = Document::snapshot(DocumentId(0), text);
+    doc.line_ending = ending;
+    in_file_search(query, replacement).range_changes(&doc, &positions(&doc, matches))
+}
+
+fn positions(doc: &Document, matches: &[LineMatch]) -> Vec<(usize, usize)> {
     let text = doc.text();
     // 跨行匹配的结尾可以超出起始行，只需不超出文档范围；替换前还会核对该范围是否仍是匹配。
     let mut ranges: Vec<(usize, usize)> = matches
@@ -36,7 +57,7 @@ pub fn replace_in_document(
     ranges.sort_unstable();
     ranges.dedup();
 
-    in_file_search(query, replacement).replace_ranges(doc, &ranges)
+    ranges
 }
 
 /// 替换未打开文件中 `matches` 列出的匹配：读入内容、替换，再原子写回（先写临时文件，再改名），

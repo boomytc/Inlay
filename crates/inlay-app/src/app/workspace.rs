@@ -10,6 +10,7 @@
 use super::*;
 
 pub(super) mod background_save;
+pub(in crate::app) mod batch;
 pub(super) mod compare;
 mod copy_prompt;
 pub(crate) use copy_prompt::PromptCopyError;
@@ -129,6 +130,7 @@ pub(crate) struct Panels {
     pub(in crate::app) dragged_in: Option<(Vec<PathBuf>, bool)>,
     /// 侧栏搜索面板的状态。
     pub global: GlobalSearch,
+    pub(in crate::app) batch: batch::Batches,
     /// 文件视图底部大纲的状态。
     pub outline: OutlineState,
 }

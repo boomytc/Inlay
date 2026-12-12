@@ -16,6 +16,19 @@ fn add_references(app: &mut App) {
     app.jump_to(0, 7, 0);
 }
 
+fn accept_review(app: &mut App) {
+    wait_for(app, |a| {
+        a.overlays.context_menu.as_ref().is_some_and(|m| {
+            matches!(
+                m.target,
+                crate::app::input::context_menu::MenuTarget::Choices(_)
+            )
+        })
+    });
+    assert!(!app.lsp_renaming());
+    app.run_menu_command(crate::app::input::context_menu::MenuCommand::Choice(0));
+}
+
 /// 通过实际命令开始重命名，等到服务器给出各处出现后进入编辑。
 fn open_rename(app: &mut App) {
     app.show_lsp_rename();
@@ -126,7 +139,7 @@ fn lsp_rename_enter_commits_as_one_undo_step() {
         extend: false,
     });
     app.run(Command::Insert("z".into()));
-    wait_for(&mut app, |app| !app.lsp_renaming());
+    accept_review(&mut app);
     // 服务器只修改第一行；临时修改没有留下撤销或重做记录。
     assert!(text(&app).starts_with("fn renamed("));
     assert!(!text(&app).contains('z'));
@@ -184,7 +197,8 @@ fn lsp_rename_commits_when_the_caret_leaves_the_name() {
         extend: false,
     });
     assert_eq!(app.lsp_rename_state(), Some(true));
-    wait_for(&mut app, |app| text(app).starts_with("fn renamed("));
+    accept_review(&mut app);
+    assert!(text(&app).starts_with("fn renamed("));
     assert_eq!(new_names(&trace), ["port"]);
 
     open_rename(&mut app);
@@ -372,7 +386,8 @@ fn lsp_rename_commits_without_running_the_committing_edit() {
     open_rename(&mut app);
     app.run(Command::Insert("port".into()));
     app.run(Command::ToggleComment);
-    wait_for(&mut app, |app| text(app).starts_with("fn renamed("));
+    accept_review(&mut app);
+    assert!(text(&app).starts_with("fn renamed("));
     assert!(!text(&app).contains("//"));
     finish_server_fixture(app, dir);
 }
@@ -477,5 +492,23 @@ fn lsp_rename_refuses_locked_documents() {
         Some(t!("editor-readonly-locked"))
     );
     assert_eq!(count(&trace, "textDocument/prepareRename"), 0);
+    finish_server_fixture(app, dir);
+}
+
+#[test]
+fn lsp_rename_review_can_undo_both_documents() {
+    let (mut app, dir, _) = ready("rename-undo-batch");
+    let original = text(&app);
+    open_rename(&mut app);
+    app.run(Command::Insert("renamed".into()));
+    assert!(press(&mut app, NamedKey::Enter));
+    accept_review(&mut app);
+    assert_eq!(
+        app.editor.documents.iter().filter(|d| d.is_dirty()).count(),
+        2
+    );
+    app.undo_batch();
+    assert_eq!(text(&app), original);
+    assert!(!app.editor.documents.iter().any(|d| d.is_dirty()));
     finish_server_fixture(app, dir);
 }

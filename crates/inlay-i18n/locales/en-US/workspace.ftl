@@ -198,7 +198,7 @@ workspace-replace-all-confirm = Replace { $total ->
        *[other] { $files } files
     } with “{ $replacement }”?
 workspace-replace-all-button = Replace
-workspace-replace-all-warning = Files that aren’t open will be modified directly. This can’t be undone.
+workspace-replace-all-warning = Review edits in the editor and undo them as a batch. Replace Directly writes unopened files to disk and cannot be undone.
 workspace-replace-all-changed = The search results have changed; run Replace All again
 workspace-replace-all-done = Replaced { $count ->
         [one] { $count } occurrence
@@ -645,3 +645,20 @@ history-pair = Compare with Another Version…
 history-restore = Restore in Editor (Undoable)
 history-unavailable = Cannot read or write local history. Check permissions and free space.
 history-changed = Document changed. Choose a version again.
+
+batch-review = Review and Select…
+batch-direct = Replace Directly
+batch-apply = Apply Selected Edits in Editor ({ $count } files)
+batch-toggle = Select All or Clear Selection
+batch-diff = View Diff…
+batch-hint = Choose a file to toggle it. Run Review Batch Edits after inspecting a diff to return.
+batch-changed = Documents, search results or workspace changed. Nothing applied. Please start again.
+batch-limit = Batch exceeds 64 MiB or contains non-editable text. Narrow the selection.
+batch-empty = No pending batch edits
+batch-no-undo = No batch edit to undo
+batch-applied = Edited { $count } documents. Use Undo Last Batch Edit to undo together.
+batch-undone = Last batch edit undone
+batch-skip = Discard Review
+batch-compare = Review · { $name }
+batch-after = After
+batch-before = Before
