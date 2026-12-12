@@ -142,6 +142,11 @@ impl Clipboard {
         self.writes = writes;
     }
 
+    /// 后台复制开始时占用序号，任何窗口的新复制都会使旧结果失效。
+    pub(in crate::app) fn reserve_write(&self) -> u64 {
+        self.writes.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
     /// 发出在后台线程写入图片的凭据，占用一个新的写入序号：之前发出的凭据随之失效。
     ///
     /// Linux 上剪贴板的内容由进程内最后一个 arboard 实例提供：先创建本窗口的实例，后台线程中
@@ -149,7 +154,7 @@ impl Clipboard {
     pub(in crate::app) fn image_ticket(&mut self) -> ImageTicket {
         #[cfg(not(test))]
         self.system();
-        let at = self.writes.fetch_add(1, Ordering::AcqRel) + 1;
+        let at = self.reserve_write();
         let writes = Arc::clone(&self.writes);
         ImageTicket { writes, at }
     }

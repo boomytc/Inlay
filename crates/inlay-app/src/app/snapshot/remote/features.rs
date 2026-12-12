@@ -138,6 +138,17 @@ fn features_work_in_a_remote_workspace() {
     assert_eq!(app.clipboard_text(), Some(format!("{remote}:1-2")));
     app.editor.workspace = inside;
 
+    app.focus = Focus::Editor;
+    app.select(0, 0);
+    app.run(inlay_editor::Command::Insert("未保存".into()));
+    app.select(3, 0);
+    assert!(app.run_action(crate::keymap::Action::CopySelectionAsPrompt));
+    assert_eq!(
+        app.clipboard_text().as_deref(),
+        Some("File: src/config.rs:1-1\n```rs\n未保存\n```\n\n")
+    );
+    app.run(inlay_editor::Command::Undo);
+
     // 回归：比较远端的两个文件时界面线程不读取文件，读取在后台经连接进行。
     let (main, config) = (root.join("src/main.rs"), root.join("src/config.rs"));
     app.compare_files(&main, &config);

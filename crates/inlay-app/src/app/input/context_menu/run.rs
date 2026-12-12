@@ -824,6 +824,7 @@ impl App {
             }
             MenuCommand::Cut => self.copy(true),
             MenuCommand::Copy => self.copy(false),
+            MenuCommand::CopySelectionAsPrompt => self.copy_selection_as_prompt(),
             MenuCommand::HexCopyText => self.copy_hex(true),
             MenuCommand::SelectAll if self.hex_active() => self.select_all_hex(),
             MenuCommand::HexGoTo => self.open_goto(),

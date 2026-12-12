@@ -113,6 +113,8 @@ Designed for daily programming, technical writing, multi-format document reading
 
 Select files or folders in the file tree and choose **Copy as Prompt** to put Markdown on the clipboard. Paste it into a tool of your choice or run external tools in the integrated terminal. Copying does not contact a model. Check for sensitive information before pasting.
 
+**Copy Selection as Prompt** copies nonempty text selections in document order with relative paths and line numbers. The 1 MiB limit includes Markdown headers. Larger selections leave the clipboard unchanged.
+
 Starting with 0.0.044, Inlay no longer calls models. Old settings are ignored on load and removed the next time you save settings. Imports, exports and portable migrations filter out retired fields. Copies with retired fields or duplicate keys are reformatted without comments. Old shortcuts are not reassigned.
 
 To remove old credentials, check `config.json`, the original local backup `config.json.bak` and previous exports. Look in `~/Library/Application Support/inlay/` on macOS, `$XDG_CONFIG_HOME/inlay/` (default `~/.config/inlay/`) on Linux, `%APPDATA%\inlay\` on Windows or `data/` next to the portable executable.

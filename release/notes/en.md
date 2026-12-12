@@ -1,3 +1,9 @@
+## 0.0.045 · 2026-12-12
+
+### Improvements
+
+- Copy Selection as Prompt puts selected text, relative paths and line numbers on the clipboard in document order. It supports multiple selections and unsaved edits.
+
 ## 0.0.044 · 2026-12-12
 
 ### Improvements

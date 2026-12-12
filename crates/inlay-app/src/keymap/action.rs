@@ -143,6 +143,7 @@ define_actions! {
     CopyRelativePath => (Group::File, t!("cmd-copy-relative-path"), "Copy Relative Path"),
     /// 复制当前文件（焦点在文件树、搜索结果时为选中的那一项）的文件名。
     CopyFileName => (Group::File, t!("cmd-copy-file-name"), "Copy File Name"),
+    CopySelectionAsPrompt => (Group::Edit, t!("menu-copy-selection-prompt"), "Copy Selection as Prompt"),
     /// 将文件树中选中的文件或目录复制为提示词。
     CopyAsPrompt => (Group::File, t!("menu-copy-as-prompt"), "Copy as Prompt"),
     CopyReference => (Group::File, t!("cmd-copy-reference"), "Copy Reference"),
@@ -631,7 +632,9 @@ impl Action {
     pub(crate) fn unbound_scope(self) -> super::When {
         match self {
             Self::CopyAsPrompt => super::When::Tree,
-            Self::DiffCopyToLeft | Self::DiffCopyToRight => super::When::Editor,
+            Self::CopySelectionAsPrompt | Self::DiffCopyToLeft | Self::DiffCopyToRight => {
+                super::When::Editor
+            }
             _ => super::When::Global,
         }
     }

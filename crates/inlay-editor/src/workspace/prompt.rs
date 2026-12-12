@@ -132,5 +132,34 @@ fn file_block(name: &str, language: &str, text: &str) -> String {
     format!("File: {name}\n{fence}{language}\n{text}{newline}{fence}\n\n")
 }
 
+impl crate::Document {
+    /// 把当前非空选区按位置整理成 Markdown。没有选区时结果为空，任何一段读取失败或超限
+    /// 都返回 None，避免只复制一部分。位置以字符计，预算以 UTF-8 字节计。
+    pub fn selection_prompt(&self, name: &str) -> Option<String> {
+        use inlay_core::text::Lines;
+        let mut result = String::new();
+        let text = self.text();
+        let lang = self.path.as_deref().map_or("", language);
+        for range in self
+            .selections()
+            .0
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.range())
+        {
+            let room = MAX_PROMPT_BYTES - result.len();
+            let part = text.text_range(range.start, range.end, room as u64)?;
+            let first = text.line_of(range.start) + 1;
+            let last = text.line_of(range.end - 1) + 1;
+            let block = file_block(&format!("{name}:{first}-{last}"), lang, &part);
+            if block.len() > room {
+                return None;
+            }
+            result.push_str(&block);
+        }
+        Some(result)
+    }
+}
+
 #[cfg(test)]
 mod tests;

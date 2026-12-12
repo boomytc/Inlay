@@ -8,6 +8,7 @@ use inlay_editor::{MAX_PROMPT_FILES, Prompt, PromptFile, prompt_folder_paths};
 use inlay_i18n::t;
 
 use super::{App, NoticeKind, UserEvent};
+use crate::app::Focus;
 
 /// 收集待复制的文件时未能完成的原因。
 #[derive(Debug, Clone, Copy)]
@@ -42,14 +43,15 @@ impl App {
             .iter()
             .any(|(path, _)| inlay_backend::is_remote(path));
         let unsaved = self.dirty_ropes().into_iter().collect();
+        let at = self.clipboard.reserve_write();
         let read = move || collect_prompt(targets, unsaved);
         let Some(proxy) = self.link.proxy.clone() else {
             let result = inlay_backend::remote::allow_blocking(read);
-            self.prompt_copied(result);
+            self.prompt_copied(at, result);
             return;
         };
         let task = move || {
-            let _ = proxy.send_event(UserEvent::PromptCopied(read()));
+            let _ = proxy.send_event(UserEvent::PromptCopied(at, read()));
         };
         if remote {
             inlay_editor::background::spawn_blocking(task);
@@ -59,7 +61,14 @@ impl App {
     }
 
     /// 只在成功整理出非空提示词时替换剪贴板。
-    pub(in crate::app) fn prompt_copied(&mut self, result: Result<Prompt, PromptCopyError>) {
+    pub(in crate::app) fn prompt_copied(
+        &mut self,
+        at: u64,
+        result: Result<Prompt, PromptCopyError>,
+    ) {
+        if !self.clipboard.is_current(at) {
+            return;
+        }
         let prompt = match result {
             Ok(prompt) => prompt,
             Err(error) => {
@@ -79,7 +88,9 @@ impl App {
             self.notify(NoticeKind::Warning, t!("menu-copy-as-prompt-empty"));
             return;
         }
-        self.set_clipboard(prompt.text, false);
+        if !self.write_prompt(prompt.text) {
+            return;
+        }
         self.flash(match prompt.skipped {
             0 => t!("menu-copied-as-prompt").to_owned(),
             count => t!("menu-copied-as-prompt-skipped", count = count),
@@ -142,4 +153,62 @@ fn collect_prompt(
     let mut prompt = inlay_editor::prompt(files);
     prompt.skipped += skipped;
     Ok(prompt)
+}
+
+impl App {
+    pub(in crate::app) fn can_copy_selection_as_prompt(&self) -> bool {
+        matches!(self.focus, Focus::Editor | Focus::Picker)
+            && !self.markdown_focused()
+            && !self.table_focused()
+            && !self.combined_active()
+            && self.editor.active().is_some_and(|doc| {
+                (!doc.selection.is_empty() || doc.extra_selected_chars() > 0)
+                    && doc.diff.is_none()
+                    && doc.log.is_none()
+                    && doc.hex.is_none()
+                    && doc.reading.is_none()
+                    && doc.picture.is_none()
+                    && !doc.terminal
+                    && self.review_panes(doc.id).is_none()
+            })
+    }
+
+    pub(in crate::app) fn copy_selection_as_prompt(&mut self) {
+        if !self.can_copy_selection_as_prompt() {
+            return;
+        }
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let relative = doc.path.as_deref().and_then(|path| {
+            let root = self.editor.workspace.as_ref()?.folder_of(path)?;
+            let name = inlay_backend::relative_lossy(path, root)?;
+            Some(if cfg!(windows) && !inlay_backend::is_remote(path) {
+                name.replace('\\', "/")
+            } else {
+                name
+            })
+        });
+        let name = relative.unwrap_or_else(|| doc.name().into_owned());
+        let Some(text) = doc.selection_prompt(&name) else {
+            self.notify(NoticeKind::Warning, t!("menu-selection-prompt-limit"));
+            return;
+        };
+        if !text.is_empty() && self.write_prompt(text) {
+            self.flash(t!("menu-copied-as-prompt"));
+        }
+    }
+
+    pub(in crate::app) fn write_prompt(&mut self, text: String) -> bool {
+        if self.clipboard.set_text(text, false) {
+            self.forget_remote_copy();
+            true
+        } else {
+            self.notify(
+                NoticeKind::Warning,
+                t!("editor-paste-clipboard-unavailable"),
+            );
+            false
+        }
+    }
 }

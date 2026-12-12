@@ -51,18 +51,26 @@ fn right_clicking_the_text_offers_format_cut_copy_paste() {
             (Copy, true),
             (Paste, true),
             (CopyReference, true),
+            (MenuCommand::CopySelectionAsPrompt, true),
         ]
     );
     // 语言服务器模块开启后，菜单末尾加上启停服务器的命令。
     app.config.lsp_enabled = Some(true);
     right_click_text(&mut app, 1, 10);
     assert_eq!(
-        menu_commands(&app)[14..],
+        menu_commands(&app)[15..],
         [(LspStart, true), (LspStop, false), (LspRestart, false)]
     );
     app.config.lsp_enabled = None;
     right_click_text(&mut app, 1, 10);
     assert_eq!(selection(&app), (20, 26));
+    app.run_menu_command(MenuCommand::CopySelectionAsPrompt);
+    assert_eq!(selection(&app), (20, 26));
+    assert_eq!(
+        app.clipboard.copied.as_deref(),
+        Some("File: src/main.rs:2-2\n```rs\nconfig\n```\n\n")
+    );
+    right_click_text(&mut app, 1, 10);
     app.run_menu_command(Copy);
     assert_eq!(app.clipboard.copied.as_deref(), Some("config"));
 
@@ -125,4 +133,48 @@ fn right_clicking_the_text_offers_format_cut_copy_paste() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn selection_prompt_is_explicit_and_supersedes_older_file_copies() {
+    let dir = search_folder("prompt-editor");
+    let file = dir.join("src/main.rs");
+    let mut app = app_with(&file, false);
+    app.focus = Focus::Editor;
+    app.set_clipboard("previous".into(), false);
+    let action = crate::keymap::Action::CopySelectionAsPrompt;
+    assert!(!app.run_action(action));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("previous"));
+    let at = app.clipboard.reserve_write();
+    app.run(inlay_editor::Command::Insert("未保存😀".into()));
+    app.select(4, 0);
+    let doc = app.editor.active_mut().unwrap();
+    doc.readonly = true;
+    let before = (doc.selection, doc.revision);
+    app.open_palette();
+    app.overlays
+        .picker
+        .input
+        .set_text(">Copy Selection as Prompt");
+    app.picker_refresh();
+    app.palette_accept();
+    assert!(!app.overlays.picker.open);
+    assert!(app.action_available(action));
+    app.prompt_copied(
+        at,
+        Ok(inlay_editor::Prompt {
+            text: "older".into(),
+            skipped: 0,
+        }),
+    );
+    assert_eq!(
+        app.clipboard.copied.as_deref(),
+        Some("File: main.rs:1-1\n```rs\n未保存😀\n```\n\n")
+    );
+    let doc = app.editor.active().unwrap();
+    assert_eq!((doc.selection, doc.revision), before);
+    assert!(doc.is_dirty());
+    assert_eq!(app.focus, Focus::Editor);
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("未保存"));
+    let _ = std::fs::remove_dir_all(dir);
 }

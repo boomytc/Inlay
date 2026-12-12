@@ -103,6 +103,7 @@ pub const ACTIONS: &[Action] = {
         CopyPath,
         CopyRelativePath,
         CopyFileName,
+        CopySelectionAsPrompt,
         CopyAsPrompt,
         CopyReference,
         CopyAbsoluteReference,

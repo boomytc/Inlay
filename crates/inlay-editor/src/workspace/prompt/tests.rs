@@ -92,3 +92,32 @@ fn files_past_the_total_budget_are_skipped() {
     assert_eq!(out.skipped, 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn selections_are_exact_ordered_and_bounded_including_headers() {
+    use crate::{Document, DocumentId};
+    use inlay_core::Selection;
+    let mut doc = Document::from_text(DocumentId(1), "一😀\r\nskip\r\n```ok");
+    doc.path = Some("x.md".into());
+    doc.set_selections(
+        vec![
+            Selection::new(10, 15),
+            Selection::point(6),
+            Selection::new(4, 0),
+        ],
+        1,
+    );
+    let before = doc.selections();
+    assert_eq!(
+        doc.selection_prompt("x.md").unwrap(),
+        "File: x.md:1-1\n```md\n一😀\r\n```\n\nFile: x.md:3-3\n````md\n```ok\n````\n\n"
+    );
+    assert_eq!(doc.selections(), before);
+    let mut large = Document::from_text(DocumentId(2), &"a".repeat(MAX_PROMPT_BYTES));
+    large.selection = Selection::new(0, 1);
+    let overhead = large.selection_prompt("x").unwrap().len() - 1;
+    large.selection.head = MAX_PROMPT_BYTES - overhead;
+    assert_eq!(large.selection_prompt("x").unwrap().len(), MAX_PROMPT_BYTES);
+    large.selection.head += 1;
+    assert!(large.selection_prompt("x").is_none());
+}

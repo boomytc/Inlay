@@ -628,6 +628,9 @@ impl App {
                     doc.path.is_some(),
                     in_repo,
                 );
+                if self.can_copy_selection_as_prompt() {
+                    menu.push(MenuEntry::Item(MenuCommand::CopySelectionAsPrompt, true));
+                }
                 // 光标在链接上时第一项是「打开链接」。
                 if self.link_at_caret().is_some() {
                     menu.insert(0, MenuEntry::Item(MenuCommand::OpenLink, true));

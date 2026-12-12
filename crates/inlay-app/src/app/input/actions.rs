@@ -209,6 +209,7 @@ impl App {
                 Ok(path) => self.reveal_in_file_manager(&path),
                 Err(message) => self.flash(message),
             },
+            CopySelectionAsPrompt => self.copy_selection_as_prompt(),
             CopyAsPrompt => {
                 let paths = self
                     .editor
@@ -806,6 +807,7 @@ impl App {
             Action::RunConfiguration if self.editor.root().is_none() => return false,
             Action::ToggleAlwaysOnTop => return self.can_toggle_always_on_top(),
             // 焦点不在文件树或没有选中项时不可用：快捷键不被占用，交给其他控件处理。
+            Action::CopySelectionAsPrompt => return self.can_copy_selection_as_prompt(),
             Action::CopyAsPrompt => {
                 return self.focus == Focus::Tree
                     && self
