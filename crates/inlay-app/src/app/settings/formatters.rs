@@ -526,7 +526,6 @@ impl App {
             Setting::SaveTheme => return self.save_theme_import(false),
             Setting::ReplaceTheme => return self.save_theme_import(true),
             Setting::CancelTheme => return self.cancel_theme_import(),
-            Setting::AddAiHeader => return self.settings_start_editing(setting),
             Setting::AddLanguage => (
                 MenuTarget::AddLanguage(Task::Format),
                 row.row.inset(4.0, 4.0),
@@ -545,7 +544,6 @@ impl App {
             | Setting::GitOpenWorktree
             | Setting::GitLogPlacement
             | Setting::GitPullMode
-            | Setting::AiProtocol
             | Setting::DropFolder
             | Setting::TreeSortOrder
             | Setting::FindInFiles
@@ -578,7 +576,6 @@ impl App {
                     Setting::VimKey(c) => MenuTarget::VimKey(c),
                     Setting::GitOpenWorktree => MenuTarget::OpenWorktree,
                     Setting::GitPullMode => MenuTarget::PullMode,
-                    Setting::AiProtocol => MenuTarget::AiProtocol,
                     Setting::GitLogPlacement => MenuTarget::LogPlacement,
                     Setting::DropFolder => MenuTarget::DropFolder,
                     Setting::TreeSortOrder => MenuTarget::TreeSortOrder,

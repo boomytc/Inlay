@@ -10,13 +10,36 @@ mod transfer;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::files::{config_dir, write_atomic};
+use crate::files::{config_dir, write_atomic, write_private};
 use crate::json::{self, Json};
 use fields::*;
 use inlay_i18n::{LocaleChoice, t};
 
 pub use auto_pairs::{AutoPair, AutoPairs};
 pub use transfer::{Imported, export_config, import_config};
+
+/// 在校验和合并原文之前移除退役字段，其他未知键仍按原规则报告和保存。
+fn remove_retired(root: &mut Json) -> bool {
+    fn remove(value: &mut Json, path: &[&str]) -> bool {
+        let (Json::Object(map), [key, rest @ ..]) = (value, path) else {
+            return false;
+        };
+        if rest.is_empty() {
+            map.remove(*key).is_some()
+        } else {
+            map.get_mut(*key).is_some_and(|child| remove(child, rest))
+        }
+    }
+    let mut changed = false;
+    for path in [
+        &["ai"][..],
+        &["git", "generateCommitMessage"],
+        &["keyboard", "shortcuts", "gitGenerateCommitMessage"],
+    ] {
+        changed |= remove(root, path);
+    }
+    changed
+}
 
 /// 用户配置。
 ///
@@ -398,23 +421,6 @@ pub struct Config {
     pub git_log_placement: Option<LogPlacement>,
     /// 新建工作树时复制过去的被忽略的文件（gitignore 写法的 glob，如 `.env*`），默认不复制。
     pub git_worktree_copy: Vec<String>,
-    /// 是否在提交视图中用模型生成提交信息，默认为否；模型在 `ai` 一节中设置。
-    pub git_generate_commit_message: Option<bool>,
-    /// 调用模型的接口协议，默认 [`AiProtocol::ChatCompletions`]。
-    pub ai_protocol: Option<AiProtocol>,
-    /// 接口地址，包含版本路径（如 `/v1`）；未设置时使用协议的官方地址。
-    pub ai_base_url: Option<String>,
-    /// 模型名；未设置时不调用模型。
-    pub ai_model: Option<String>,
-    /// 接口的密钥；不需要认证的接口（如本地部署的模型）不设置。
-    pub ai_api_key: Option<String>,
-    /// 等待模型响应的最长时间（秒），默认 [`Config::AI_TIMEOUT`]，可用范围见
-    /// [`Config::AI_TIMEOUT_RANGE`]。
-    pub ai_timeout: Option<u64>,
-    /// 是否验证模型服务的证书，默认验证。
-    pub ai_verify_certificate: Option<bool>,
-    /// 请求模型服务时附加的请求头（名称 → 值），名称相同（不分大小写）时代替内置的请求头。
-    pub ai_headers: BTreeMap<String, String>,
     /// 文件树、快速打开、全局搜索和目录监视排除的条目（`files.exclude`），按 `.gitignore`
     /// 的写法；为 `None` 时使用默认的名单（`inlay_search::DEFAULT_EXCLUDE`）。项目配置中的规则
     /// 追加在用户配置之后。
@@ -644,59 +650,6 @@ impl PullMode {
             Self::Config => None,
             Self::Merge => Some(false),
             Self::Rebase => Some(true),
-        }
-    }
-}
-
-/// 调用模型的接口协议：请求的路径、认证的请求头、请求和响应的写法都随协议而定。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum AiProtocol {
-    /// `POST /chat/completions`，`Authorization: Bearer` 认证。
-    #[default]
-    ChatCompletions,
-    /// `POST /responses`，`Authorization: Bearer` 认证。
-    Responses,
-    /// `POST /messages`，`x-api-key` 认证。
-    Messages,
-    /// `POST /interactions`，`x-goog-api-key` 认证。
-    Interactions,
-}
-
-impl AiProtocol {
-    /// 全部取值，按设置菜单中的顺序排列。
-    pub const ALL: [Self; 4] = [
-        Self::ChatCompletions,
-        Self::Responses,
-        Self::Messages,
-        Self::Interactions,
-    ];
-
-    /// 返回配置文件中的写法。
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::ChatCompletions => "chatCompletions",
-            Self::Responses => "responses",
-            Self::Messages => "messages",
-            Self::Interactions => "interactions",
-        }
-    }
-
-    /// 返回协议的名称，用于设置中的显示。
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::ChatCompletions => "Chat Completions",
-            Self::Responses => "Responses",
-            Self::Messages => "Messages",
-            Self::Interactions => "Interactions",
-        }
-    }
-
-    /// 返回未设置接口地址时使用的官方地址。
-    pub fn default_base_url(self) -> &'static str {
-        match self {
-            Self::ChatCompletions | Self::Responses => "https://api.openai.com/v1",
-            Self::Messages => "https://api.anthropic.com/v1",
-            Self::Interactions => "https://generativelanguage.googleapis.com/v1beta",
         }
     }
 }
@@ -999,14 +952,6 @@ impl Config {
     ///
     /// 超出范围的值在读入时忽略并报告；上限取自调参，更长的等待与不超时无异。
     pub const VIM_TIMEOUT_LEN_RANGE: std::ops::RangeInclusive<f32> = 0.0..=60_000.0;
-    /// 等待模型响应的默认最长时间（秒）。
-    ///
-    /// 取自调参：提交信息的回答很短，响应时间通常远短于 30 秒；推理较慢的模型可在设置中调大。
-    pub const AI_TIMEOUT: u64 = 30;
-    /// 等待模型响应的最长时间的合法范围（秒）。
-    ///
-    /// 超出范围的值在读入时忽略并报告；上限取自调参，更长的等待与服务失去响应无异。
-    pub const AI_TIMEOUT_RANGE: std::ops::RangeInclusive<f32> = 10.0..=600.0;
     /// 查找仓库的默认层数：覆盖「目录 / 分组 / 项目」这样的常见结构；扫描在后台进行，有目录项总数
     /// 的上限，较深的层数不会拖慢界面。
     pub const REPOSITORY_SCAN_DEPTH: usize = 3;
@@ -1064,10 +1009,11 @@ impl Config {
         let mut config = Config::default();
         let mut problems = Vec::new();
 
-        let Some((root, _)) = Json::parse_jsonc(text) else {
+        let Some((mut root, _)) = Json::parse_jsonc(text) else {
             problems.push(t!("config-invalid-json").to_owned());
             return (config, problems);
         };
+        remove_retired(&mut root);
 
         let Some(object) = root.as_object() else {
             problems.push(t!("config-root-not-object").to_owned());
@@ -1244,9 +1190,9 @@ impl Config {
         (config, problems)
     }
 
-    /// 是否写有可能含凭据的设置：接口密钥、请求头，以及可能带用户名和密码的代理地址。
+    /// 是否写有可能含凭据的设置：可能带用户名和密码的代理地址。
     fn has_credentials(&self) -> bool {
-        self.ai_api_key.is_some() || !self.ai_headers.is_empty() || self.network_proxy.is_some()
+        self.network_proxy.is_some()
     }
 
     /// 把相对 `base`（上次读入或写出该文件时的配置）修改过的项写入指定文件，目录不存在时先创建。
@@ -1263,28 +1209,31 @@ impl Config {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e),
         };
-        let root = if old.trim_ascii().is_empty() {
+        let mut root = if old.trim_ascii().is_empty() {
             Some((Json::Object(BTreeMap::new()), false))
         } else {
             std::str::from_utf8(&old).ok().and_then(Json::parse_jsonc)
         };
+        if let Some((root, _)) = &mut root {
+            remove_retired(root);
+        }
         let original = root.as_ref().and_then(|(root, _)| root.as_object());
         let comments = root.as_ref().is_some_and(|&(_, comments)| comments);
 
         let mut backup = None;
         if original.is_none() || comments {
             let path = path.with_extension("json.bak");
-            std::fs::write(&path, &old)?;
-            private_if(base.has_credentials(), &path)?;
+            write_private(&path, &old)?;
             backup = Some(Backup { path, comments });
         }
         let text = self.render(original.map(|root| (root, base)));
-        write_atomic(path, &text)?;
-        private_if(self.has_credentials(), path)?;
-        Ok(Saved {
-            config: Config::parse(&text).0,
-            backup,
-        })
+        let config = Config::parse(&text).0;
+        if config.has_credentials() {
+            write_private(path, text.as_bytes())?;
+        } else {
+            write_atomic(path, &text)?;
+        }
+        Ok(Saved { config, backup })
     }
 }
 
@@ -1306,23 +1255,6 @@ pub struct Backup {
     pub path: PathBuf,
     /// 原文件可以解析但含有注释（写出的文件不保留注释）时为真；原文件无法解析时为假。
     pub comments: bool,
-}
-
-/// `secret` 为真（配置含有凭据）时把文件 `path` 设为只有本人可以读写，同一台机器上的其他用户
-/// 读不到；其他平台上不做处理。
-///
-/// # Errors
-///
-/// 修改权限失败时返回 `std::io::Error`。
-fn private_if(secret: bool, path: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    if secret {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    #[cfg(not(unix))]
-    let _ = (secret, path);
-    Ok(())
 }
 
 /// 返回用户级配置文件的路径；无法确定用户目录时返回 `None`。

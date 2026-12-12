@@ -405,13 +405,6 @@ git-commit-others-left = Committed. { $count ->
     [one] 1 checked file in other repositories was
    *[other] { $count } checked files in other repositories were
 } not committed: amending, or a merge or rebase in that repository, commits the current repository only
-git-generate = Generate Commit Message
-git-generate-stop = Stop Generating
-git-generate-off = Turn on “Generate Commit Messages” on the AI page of Settings first
-git-generate-unset = Enter a model on the AI page of Settings first
-git-generate-nothing = Select the changes to commit first
-git-generate-failed = Couldn’t generate the commit message: { $error }
-git-generate-empty = The model returned no commit message
 git-commit-todo-confirm = { $count ->
     [one] The new content has 1 TODO or FIXME
    *[other] The new content has { $count } TODOs or FIXMEs
@@ -597,7 +590,6 @@ git-operation-abort = Abort
 git-commit-message-placeholder = Commit message ({ $key } to commit)
 git-commit-message-placeholder-branch = Message ({ $key } to commit on “{ $branch }”)
 git-commit-message-amend-placeholder = Amended commit message
-git-commit-generating = Generating commit message…
 git-branch-picker-placeholder = Search or create a branch
 git-branch-picker-new = New Branch
 git-branch-picker-new-worktree = New Worktree

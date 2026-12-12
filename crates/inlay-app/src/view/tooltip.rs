@@ -134,14 +134,6 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
             app.layout.run_file,
             crate::layout::with_key(t!("cmd-run-current-file"), Some(Action::RunCurrentFile)),
         ),
-        Hover::Commit(crate::app::CommitTarget::Generate) => (
-            app.commit_parts().generate?,
-            match app.git.commit.generating.running() {
-                true => t!("git-generate-stop"),
-                false => t!("git-generate"),
-            }
-            .to_owned(),
-        ),
         Hover::HttpRun(target) => {
             let (x, y) = app.mouse_position();
             let hit = app.http_run_at(x, y).filter(|hit| hit.target == target)?;

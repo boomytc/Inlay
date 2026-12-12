@@ -1,5 +1,5 @@
 //! 侧栏的提交视图：标题行与工具按钮、多仓库按需切换条、说明条（合并、变基暂停时）、
-//! 置顶的提交区（多行提交信息、右上角 AI 生成图标、全宽「✓ 提交 | ⌄」拆分按钮及按需显示的辅助行）、
+//! 置顶的提交区（多行提交信息、全宽「✓ 提交 | ⌄」拆分按钮及按需显示的辅助行）、
 //! 分组并按目录排成树的改动列表、提交历史、工作树、储藏，以及底部的上一次提交（未推送时可撤销）。
 //!
 //! 每个文件占一行：勾选框、文件图标、文件名（平铺时其后以淡色显示所在目录）、右端着色的
@@ -19,8 +19,8 @@ use crate::app::animation::stage;
 use crate::app::git::log::display_local;
 use crate::app::{
     ActionStrip, COMMIT_ROW, CommitGroup, CommitLabels, CommitName, CommitOverflow, CommitParts,
-    CommitRow, CommitRows, CommitScope, CommitTarget, Focus, GENERATE_INSET, GENERATE_SIZE,
-    LabelCause, LabelView, MESSAGE_LINE, MESSAGE_PAD, PeekView, StashLine, SyncState, WorktreeLine,
+    CommitRow, CommitRows, CommitScope, CommitTarget, Focus, LabelCause, LabelView, MESSAGE_LINE,
+    MESSAGE_PAD, PeekView, StashLine, SyncState, WorktreeLine,
 };
 use crate::icons::Direction;
 use crate::view::workspace::sidebar::{
@@ -872,23 +872,18 @@ const LABEL_GAP: f32 = 5.0;
 /// 返回提交信息框 `rect` 内放置文字行的区域。
 ///
 /// 上下留 [`MESSAGE_PAD`]；行高中字形上下各有 `(MESSAGE_LINE - 字号) / 2` 的空白，左侧留白
-/// 加上同样的宽度。开启「AI 生成提交信息」时右侧为右上角图标按钮留出宽度，避免文字与按钮重叠。
+/// 加上同样的宽度。
 fn message_area(app: &App, rect: Rect) -> Rect {
     let side = MESSAGE_PAD + (MESSAGE_LINE - app.fonts.ui).max(0.0) / 2.0;
-    let right = if app.commit_generation_on() && rect.w >= 64.0 {
-        GENERATE_INSET + GENERATE_SIZE + 4.0
-    } else {
-        side.max(6.0)
-    };
     Rect::new(
         rect.x + side,
         rect.y + MESSAGE_PAD,
-        (rect.w - side - right).max(0.0),
+        (rect.w - side - side.max(6.0)).max(0.0),
         (rect.h - 2.0 * MESSAGE_PAD).max(0.0),
     )
 }
 
-/// 绘制顶部的提交区：提交信息框（折好的行是 `wrap`）、右上角 AI 生成图标、全宽「✓ 提交 | ⌄」
+/// 绘制顶部的提交区：提交信息框（折好的行是 `wrap`）、全宽「✓ 提交 | ⌄」
 /// 拆分按钮，以及按需显示的辅助行（「修改上次提交」与强制推送提醒）。不显示时什么也不画。
 fn draw_compose(
     app: &mut App,
@@ -932,13 +927,8 @@ fn draw_card(
     } else {
         "Ctrl+Enter"
     };
-    let shimmering = app.git.commit.generating.running()
-        && field.text().is_empty()
-        && (!focused || app.ime.field_preedit.is_empty());
     let generated_placeholder;
-    let placeholder = if shimmering {
-        ""
-    } else if app.git.commit.amend {
+    let placeholder = if app.git.commit.amend {
         t!("git-commit-message-amend-placeholder")
     } else if let Some(branch) = app
         .git
@@ -972,31 +962,14 @@ fn draw_card(
         &generated_placeholder
     };
     let caret = frame.within(rect, |frame| {
-        let caret = draw_area_field(app, frame, area, &mut field, wrap, placeholder, focused);
-        if shimmering {
-            let line = Rect::new(area.x, area.y, area.w, MESSAGE_LINE);
-            crate::view::shimmer_text(
-                frame,
-                app,
-                area.x,
-                line,
-                t!("git-commit-generating"),
-                app.fonts.ui,
-                area,
-            );
-        }
-        caret
+        draw_area_field(app, frame, area, &mut field, wrap, placeholder, focused)
     });
     let scroll = field.view.scroll;
     app.git.commit.message = field;
     let msg_clip = panel.intersect(rect);
     let visible = (area.h / MESSAGE_LINE).floor().max(1.0) as usize;
     if total_lines > visible {
-        let track_top = if parts.generate.is_some() {
-            rect.y + GENERATE_INSET + GENERATE_SIZE + 2.0
-        } else {
-            rect.y + 3.0
-        };
+        let track_top = rect.y + 3.0;
         let track_bottom = rect.bottom() - 3.0;
         let track_h = (track_bottom - track_top).max(0.0);
         if track_h > 8.0 {
@@ -1009,10 +982,6 @@ fn draw_card(
             let bar = Rect::new(rect.right() - 4.0, thumb_y, 3.0, thumb_h);
             frame.rect_clipped(bar, 1.5, p.text_dim.alpha(0.45), msg_clip);
         }
-    }
-    if let Some(gen_rect) = parts.generate {
-        draw_generate_button(app, frame, gen_rect, msg_clip);
-        hits.push((gen_rect, CommitTarget::Generate));
     }
 
     let clip = panel.intersect(card);
@@ -1111,30 +1080,6 @@ fn draw_card(
     }
 
     caret
-}
-
-/// 绘制「生成提交信息」按钮，生成期间保留停止方块与按下时的底色。
-fn draw_generate_button(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
-    let p = &*app.palette;
-    let running = app.git.commit.generating.running();
-    let hovered = app.pointer.hover == Hover::Commit(CommitTarget::Generate);
-    draw_button(frame, p, rect, clip, hovered, running);
-    let color = if hovered || running {
-        p.text
-    } else {
-        p.text_muted
-    };
-    let clip = clip.intersect(rect);
-    match running {
-        true => icons::cancel_progress(
-            frame,
-            center(rect),
-            app.animations_on().then(icons::spin_turn),
-            color,
-            clip,
-        ),
-        false => icons::sparkle(frame, center(rect), color, clip),
-    }
 }
 
 /// 提交按钮上的文字。

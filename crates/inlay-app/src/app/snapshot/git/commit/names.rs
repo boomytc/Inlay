@@ -120,17 +120,12 @@ fn top_compose_layout_and_line_height_limits() {
     }
     assert!(app.git.commit.message.view.scroll > 0.0);
 
-    // 开启「AI 生成提交信息」时按钮位于输入框内部右上角，不与文字区域重叠。
-    app.config.git_generate_commit_message = Some(true);
     app.git.commit.message.set_text("");
     paint(&mut app);
     app.git.commit.message_motion = None;
     paint(&mut app);
     let p = app.commit_parts();
-    let gen_rect = p.generate.unwrap();
-    assert!(gen_rect.x >= p.message.x && gen_rect.right() <= p.message.right());
-    assert!(gen_rect.y >= p.message.y && gen_rect.bottom() <= p.message.bottom());
-    assert!(app.git.commit.message.view.area.right() <= gen_rect.x);
+    assert!(p.message.right() - app.git.commit.message.view.area.right() < 16.0);
 
     // 工作区干净时顶部提交区仍保持显示。
     git_in(&root, &["add", "-A"]);
@@ -215,8 +210,7 @@ fn verbose_format_hints_are_omitted_and_short_sidebar_renders_safely() {
     assert!(app.commit_message_hint().is_none());
     assert!(app.commit_parts().amend.is_none());
 
-    // 侧栏极矮且启用 AI 按钮时，多行输入滚动条指示器不能因轨道过短而越界 panic。
-    app.config.git_generate_commit_message = Some(true);
+    // 侧栏极矮时，多行输入滚动条指示器不能因轨道过短而越界 panic。
     let lines: Vec<String> = (1..=15).map(|i| format!("line {i}")).collect();
     app.git.commit.message.set_text(&lines.join("\n"));
     let renderer = offscreen(&app, (800.0, 180.0), SCALE);

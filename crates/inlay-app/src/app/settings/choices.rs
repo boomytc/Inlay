@@ -151,13 +151,6 @@ impl App {
         self.request_redraw();
     }
 
-    /// 设置调用模型的接口协议。
-    pub(in crate::app) fn set_ai_protocol(&mut self, choice: inlay_config::AiProtocol) {
-        self.config.ai_protocol = Some(choice);
-        self.save_config();
-        self.request_redraw();
-    }
-
     /// 设置 Vim 模式下无名寄存器与系统剪贴板的同步方式。
     pub(in crate::app) fn set_vim_clipboard(&mut self, choice: inlay_config::VimClipboard) {
         self.config.vim_clipboard = Some(choice);

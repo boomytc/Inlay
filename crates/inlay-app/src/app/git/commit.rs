@@ -10,7 +10,6 @@
 
 mod actions;
 mod compose;
-mod generate;
 mod ignore;
 mod reformat;
 mod strip;
@@ -95,10 +94,6 @@ const AMEND_TOP: f32 = 4.0;
 const FOOTER_GAP: f32 = 6.0;
 /// 提交信息框最少显示的行数（行），默认保持单行。
 const MESSAGE_MIN_LINES: usize = 1;
-/// 输入框右上角「AI 生成提交信息」图标按钮的边长（逻辑像素）。
-pub(crate) const GENERATE_SIZE: f32 = 20.0;
-/// 输入框右上角「AI 生成提交信息」图标按钮离右上边框的距离（逻辑像素）。
-pub(crate) const GENERATE_INSET: f32 = 2.0;
 /// 说明条的高度（逻辑像素）；说明条在合并、变基暂停时显示于提交信息上方。
 const BANNER_H: f32 = 28.0;
 /// 视图底部「上一次提交」那一栏的高度（逻辑像素），上沿是一条分隔线。
@@ -585,8 +580,6 @@ pub enum CommitTarget {
     OtherDirStage(usize, bool),
     /// 多仓库仓库切换条（打开的目录中有多个仓库且未开启「显示全部仓库」时才有）：展开仓库选择器。
     Location,
-    /// 输入框右上角的「生成提交信息」：用设置的模型生成；生成期间再次点击即取消。
-    Generate,
     /// 拆分按钮左边的「提交」。
     Commit,
     /// 拆分按钮右边的下拉箭头：弹「提交并推送」「修改上次提交」等操作菜单。
@@ -665,8 +658,6 @@ pub(crate) struct CommitParts {
     pub commit: Rect,
     /// 拆分按钮右边的下拉箭头。
     pub commit_menu: Rect,
-    /// 输入框右上角的「生成提交信息」；未开启「AI 生成提交信息」或宽度不足时为 `None`。
-    pub generate: Option<Rect>,
     /// 多仓库按需仓库切换条：打开的目录中有多个仓库且未开启「显示全部仓库」时显示。
     pub location: Option<Rect>,
     /// 侧栏内边距对应的水平范围（宽与提交框、列表项一致），供输入框排版与底栏左对齐使用。
@@ -714,8 +705,6 @@ enum Outcome {
     /// 读到了文件在暂存区中的内容：仓库、文件、发出读取时暂存区的版本、内容（不是文本时为
     /// `None`）。
     IndexText(PathBuf, PathBuf, u64, Option<String>),
-    /// 生成的编号和结果。失败时带有原因，以及是否提示证书设置。
-    Generated(u64, Result<String, (String, bool)>),
     /// 提交历史读取完成。
     History(history::HistoryOutcome),
     /// 准备好了储藏或提交里一个文件的差异：请求序号、标签的标题，或者失败的原因。
@@ -927,8 +916,6 @@ pub(crate) struct CommitState {
     pub(crate) peek_request: u64,
     /// 正在询问新增的 TODO 要不要仍然提交：这次提交在等回答。
     todo_asked: bool,
-    /// 用模型生成提交信息的进度。
-    pub(crate) generating: generate::Generating,
     /// 提交成功以后继续推送（「提交并推送」）。
     push_after: bool,
     /// 与 `push_after` 一起：推送改为同步，先拉取上游的新提交再推送（「提交并同步」）。
@@ -1069,7 +1056,6 @@ impl Default for CommitState {
             peek_preview: None,
             peek_request: 0,
             todo_asked: false,
-            generating: Default::default(),
             push_after: false,
             sync_after: false,
             last: None,

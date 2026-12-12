@@ -1,5 +1,6 @@
 ## Problems found while reading the configuration file.
 
+config-portable-import-failed = Could not fully import settings or state into the portable edition ({ $error })
 config-read-failed = Couldn’t read the configuration file ({ $error }); using default settings
 config-invalid-json = The configuration file isn’t valid JSON; using default settings
 config-root-not-object = The top level of the configuration file should be an object; using default settings
@@ -39,8 +40,6 @@ config-open-worktree-invalid = { $name } must be ask, newWindow, or currentWindo
 config-pull-invalid = { $name } must be config, merge, or rebase; ignored
 config-forge-invalid = { $name } can only be github, gitlab, bitbucket, gitea or forgejo; ignored
 config-proxy-invalid = { $name } is not a valid proxy address; not used
-config-ai-protocol-invalid = { $name } must be chatCompletions, responses, messages, or interactions; ignored
-config-ai-header-invalid = { $name } is not a valid request header; ignored
 config-log-placement-invalid = { $name } must be panel or editor; ignored
 config-auto-save-invalid = { $name } must be off, onFocusChange, or afterDelay; ignored
 config-drop-folder-invalid = { $name } must be ask, add, or open; ignored
@@ -90,6 +89,5 @@ config-label-vim-scroll-off = lines kept around the cursor
 config-label-vim-timeout-len = milliseconds a mapping waits for more keys
 config-label-vim-yank-highlight = milliseconds a yank stays highlighted
 config-label-repository-scan-depth = repository scan depth
-config-label-ai-timeout = model response timeout in seconds
 config-label-lines = line count
 config-label-contrast = contrast

@@ -35,8 +35,6 @@ pub struct Listed {
     /// 「快捷键冲突」一组列出的键：与 `Ctrl` 组合、Vim 有命令、编辑区也有快捷键的字符；Vim 模式
     /// 关闭时为空，不列出这一组。
     pub vim_keys: Vec<char>,
-    /// 「请求头」一组列出的请求头名称，即 `ai.headers` 中的各项，按名称排列。
-    pub ai_headers: Vec<&'static str>,
 }
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
@@ -390,22 +388,6 @@ define_settings! {
         FindInFiles => ("editor.findInFiles", t!("settings-find-in-files"), (t!("settings-find-in-files-desc"))),
         /// `git` 程序的路径（`git.path`）；未设置时在 `PATH` 里查找。
         GitPath => ("git.path", t!("settings-git-path"), (t!("settings-git-path-desc"))),
-        /// 是否在提交视图中用模型生成提交信息（`git.generateCommitMessage`）。
-        GitGenerateCommitMessage => ("git.generateCommitMessage", t!("settings-git-generate-commit-message"), (t!("settings-git-generate-commit-message-desc"))),
-        /// 模型服务的地址（`ai.baseUrl`）；未设置时使用协议的官方地址。
-        AiBaseUrl => ("ai.baseUrl", t!("settings-ai-base-url"), (t!("settings-ai-base-url-desc"))),
-        /// 模型服务的密钥（`ai.apiKey`）。
-        AiApiKey => ("ai.apiKey", t!("settings-ai-api-key"), (t!("settings-ai-api-key-desc"))),
-        /// 模型服务的接口协议（`ai.protocol`）。
-        AiProtocol => ("ai.protocol", t!("settings-ai-protocol"), (t!("settings-ai-protocol-desc"))),
-        /// 调用的模型（`ai.model`）；未设置时无法调用模型。
-        AiModel => ("ai.model", t!("settings-ai-model"), (t!("settings-ai-model-desc"))),
-        /// 等待模型响应的最长时间（`ai.timeout`，秒）。
-        AiTimeout => ("ai.timeout", t!("settings-ai-timeout"), (t!("settings-ai-timeout-desc"))),
-        /// 验证模型服务的证书（`ai.verifyCertificate`）。
-        AiVerifyCertificate => ("ai.verifyCertificate", t!("settings-ai-verify-certificate"), (t!("settings-ai-verify-certificate-desc"))),
-        /// 「请求头」一组末尾的「添加请求头…」：按「名称: 值」填写一项。
-        AddAiHeader => (_, t!("settings-ai-add-header"), _),
         /// 终端模块的开关。
         TerminalModule => ("terminal.enabled", t!("settings-terminal-module"), _),
         /// 远程模块的开关。
@@ -445,8 +427,6 @@ define_settings! {
         FixCommand(&'static str),
         /// 深色（`true`）或浅色主题列表下面的「新建主题」。
         NewTheme(bool),
-        /// 「请求头」一组中名为该值的请求头（`ai.headers` 中的一项），右侧填写值。
-        AiHeader(&'static str),
     }
 }
 
@@ -505,7 +485,6 @@ impl Setting {
                 inlay_syntax::find(id).map_or(id, |l| l.name)
             }
             Setting::VimKey(c) => ctrl_label(c),
-            Setting::AiHeader(name) => name,
             Setting::NewTheme(_) => t!("settings-theme-new"),
             other => other.unit_label().expect("已覆盖全部单元变体"),
         }
@@ -846,11 +825,10 @@ impl SettingsLayout {
                 headings.push((line, title));
                 y += SETTINGS_TITLE;
             }
-            // 正在输入的「添加请求头…」作为组的最后一行，右侧是输入框。
             let (in_group, below): (Vec<Setting>, Vec<Setting>) = section
                 .items
                 .into_iter()
-                .partition(|&s| s.control() != SettingControl::Action || editing == Some(s));
+                .partition(|&s| s.control() != SettingControl::Action);
 
             // 一组里各项都有说明时才写说明：各行等高。
             let described = in_group.iter().all(|s| s.description().is_some());
@@ -962,10 +940,6 @@ impl SettingsLayout {
                 Some(SettingsPart::FontMenu(row.setting))
             }
             SettingControl::Font | SettingControl::Command => {
-                Some(SettingsPart::Field(row.setting))
-            }
-            // 「添加请求头…」输入时控件缩成输入框，按输入框处理。
-            SettingControl::Action if row.control != row.row => {
                 Some(SettingsPart::Field(row.setting))
             }
             SettingControl::Switch => Some(SettingsPart::Switch(row.setting)),

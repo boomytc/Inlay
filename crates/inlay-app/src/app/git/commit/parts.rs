@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// 提交区的按钮：提交、下拉箭头和「生成提交信息」（没有时为 `None`）。
-type CardButtons = (Rect, Rect, Option<Rect>);
+/// 提交区的按钮：提交和下拉箭头。
+type CardButtons = (Rect, Rect);
 
 impl App {
     /// 计算提交视图的布局。
@@ -67,7 +67,7 @@ impl App {
         } else {
             Default::default()
         };
-        let (commit, commit_menu, generate) = buttons;
+        let (commit, commit_menu) = buttons;
 
         let list_y = card.map_or(
             banner.map_or(
@@ -105,7 +105,6 @@ impl App {
             amend,
             commit,
             commit_menu,
-            generate,
             undo,
             stashes,
             worktrees,
@@ -116,7 +115,7 @@ impl App {
 
     /// 置顶提交区的各部分：包围框、提交信息框（当前的和过渡结束后的）、辅助行和按钮。
     ///
-    /// 自上而下是提交信息框（1 至 10 行，右上角内置 AI 生成按钮）、全宽「✓ 提交 | ⌄」拆分按钮，
+    /// 自上而下是提交信息框（1 至 10 行）、全宽「✓ 提交 | ⌄」拆分按钮，
     /// 以及按需出现的辅助行（「修改上次提交」或格式提示）。
     fn commit_card_parts(
         &self,
@@ -133,14 +132,6 @@ impl App {
             .map_or(settled_h, crate::app::animation::Spring::value);
         let message = Rect::new(inner_x, compose_top, inner_w, message_h);
         let message_settled = Rect::new(inner_x, compose_top, inner_w, settled_h);
-        let generate = (self.commit_generation_on() && inner_w >= 64.0).then(|| {
-            Rect::new(
-                message.right() - GENERATE_INSET - GENERATE_SIZE,
-                message.y + GENERATE_INSET,
-                GENERATE_SIZE,
-                GENERATE_SIZE,
-            )
-        });
         let btn_y = message.bottom() + FOOTER_GAP;
         let menu_w = BUTTON_MENU_W.min(inner_w);
         let commit_menu = Rect::new(inner_x + inner_w - menu_w, btn_y, menu_w, FOOTER_H);
@@ -167,12 +158,6 @@ impl App {
             inner_w,
             (card_bottom - compose_top).max(0.0),
         ));
-        (
-            card,
-            message,
-            message_settled,
-            amend,
-            (commit, commit_menu, generate),
-        )
+        (card, message, message_settled, amend, (commit, commit_menu))
     }
 }

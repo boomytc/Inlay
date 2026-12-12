@@ -109,6 +109,14 @@ Designed for daily programming, technical writing, multi-format document reading
 
 ---
 
+### Working with external tools
+
+Select files or folders in the file tree and choose **Copy as Prompt** to put Markdown on the clipboard. Paste it into a tool of your choice or run external tools in the integrated terminal. Copying does not contact a model. Check for sensitive information before pasting.
+
+Starting with 0.0.044, Inlay no longer calls models. Old settings are ignored on load and removed the next time you save settings. Imports, exports and portable migrations filter out retired fields. Copies with retired fields or duplicate keys are reformatted without comments. Old shortcuts are not reassigned.
+
+To remove old credentials, check `config.json`, the original local backup `config.json.bak` and previous exports. Look in `~/Library/Application Support/inlay/` on macOS, `$XDG_CONFIG_HOME/inlay/` (default `~/.config/inlay/`) on Linux, `%APPDATA%\inlay\` on Windows or `data/` next to the portable executable.
+
 ### Markdown writing
 
 Run **Check Workspace Markdown Links** in the command palette to check files, images, wiki links and heading anchors. Select a result to jump to the reference. Checks respect workspace ignore rules and unsaved text. External URLs are skipped and anchors are checked within indexed documents. Incomplete results are flagged.

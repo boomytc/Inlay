@@ -66,7 +66,6 @@ impl App {
                 self.config.markdown_selection_toolbar != Some(false)
             }
             Setting::CheckUpdates => self.config.update_auto_check != Some(false),
-            Setting::AiVerifyCertificate => self.config.ai_verify_certificate != Some(false),
             Setting::SystemTitleBar => self.config.ui_native_title_bar == Some(true),
             Setting::GitModule => self.git_enabled(),
             Setting::GitConfirmPush => self.config.git_confirm_push != Some(false),
@@ -78,9 +77,6 @@ impl App {
             Setting::GitCommitHistory => self.config.git_commit_history != Some(false),
             Setting::GitLineCounts => self.config.git_line_counts != Some(false),
             Setting::GitAutoFetch => self.config.git_auto_fetch == Some(true),
-            Setting::GitGenerateCommitMessage => {
-                self.config.git_generate_commit_message == Some(true)
-            }
             Setting::GitTree => !self.git.commit.flat(),
             Setting::GitStagingArea => self.config.git_staging_area == Some(true),
             Setting::GitCombinedDiff => self.config.git_combined_diff == Some(true),
@@ -204,7 +200,6 @@ impl App {
             Setting::MarkdownTypewriter => self.config.markdown_typewriter = Some(on),
             Setting::MarkdownSelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
             Setting::CheckUpdates => self.config.update_auto_check = Some(on),
-            Setting::AiVerifyCertificate => self.config.ai_verify_certificate = Some(on),
             Setting::SystemTitleBar => self.config.ui_native_title_bar = Some(on),
             Setting::GitModule => self.config.git_enabled = Some(on),
             Setting::GitConfirmPush => self.config.git_confirm_push = Some(on),
@@ -223,7 +218,6 @@ impl App {
             Setting::GitCommitHistory => self.config.git_commit_history = Some(on),
             Setting::GitLineCounts => self.config.git_line_counts = Some(on),
             Setting::GitAutoFetch => self.config.git_auto_fetch = Some(on),
-            Setting::GitGenerateCommitMessage => self.config.git_generate_commit_message = Some(on),
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
             Setting::LspModule => self.config.lsp_enabled = Some(on),

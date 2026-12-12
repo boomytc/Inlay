@@ -36,9 +36,13 @@ pub(crate) fn portable_dir_beside(exe: &Path) -> Option<PathBuf> {
 /// 便携数据目录中既没有 `config.json` 也没有 `state.json` 时，从用户目录复制这两个文件（存在哪个
 /// 复制哪个）：由安装版或不使用数据目录的便携版换用时，设置和最近打开的目录不会丢失。只读取
 /// 用户目录，不修改其中的文件。不是便携版时不做处理。
-pub fn import_into_portable() -> bool {
+///
+/// # Errors
+///
+/// 原配置无法解析或复制失败时返回错误，仍独立尝试迁移状态文件。
+pub fn import_into_portable() -> std::io::Result<bool> {
     let Some(dir) = portable_dir() else {
-        return false;
+        return Ok(false);
     };
     let state = crate::state::user_state_dir();
     import_missing(
@@ -49,18 +53,31 @@ pub fn import_into_portable() -> bool {
 
 /// 目录 `into` 中没有 `sources` 列出的任何文件时，把各来源目录中存在的同名文件复制进来，返回
 /// 是否复制了文件；`into` 中已有其中任意一个时不做处理。
-pub(crate) fn import_missing(into: &Path, sources: [(Option<PathBuf>, &str); 2]) -> bool {
+pub(crate) fn import_missing(
+    into: &Path,
+    sources: [(Option<PathBuf>, &str); 2],
+) -> std::io::Result<bool> {
     if sources.iter().any(|(_, name)| into.join(name).exists()) {
-        return false;
+        return Ok(false);
     }
     let mut copied = false;
+    let mut error = None;
     for (dir, name) in sources {
         let Some(from) = dir.map(|dir| dir.join(name)).filter(|from| from.is_file()) else {
             continue;
         };
-        copied |= std::fs::copy(&from, into.join(name)).is_ok();
+        let to = into.join(name);
+        let result = if name == "config.json" {
+            crate::export_config(&from, &to)
+        } else {
+            std::fs::copy(&from, &to).map(|_| ())
+        };
+        match result {
+            Ok(()) => copied = true,
+            Err(e) => error = Some(e),
+        }
     }
-    copied
+    error.map_or(Ok(copied), Err)
 }
 
 /// 返回 inlay 的配置目录：便携版为便携数据目录（见 [`portable_dir`]），否则为用户目录中的配置
@@ -195,6 +212,15 @@ fn simplify_verbatim(path: PathBuf) -> PathBuf {
 ///
 /// 目录创建失败、临时文件写入或落盘失败、改名失败时返回对应的 `std::io::Error`。
 pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    write_bytes(path, text.as_bytes(), false)
+}
+
+/// 以私有权限原子写入配置备份，包括不能解码的原始字节。不沿用旧备份可能过宽的权限。
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_bytes(path, bytes, true)
+}
+
+fn write_bytes(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
     use std::io::Write;
 
     let path = canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -204,11 +230,11 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
         .file_name()
         .map_or(Cow::Borrowed("file"), |n| n.to_string_lossy());
     let existing = std::fs::metadata(&path).ok();
-    let (temp, mut file) = create_temporary(dir, &name, existing.is_some())?;
+    let (temp, mut file) = create_temporary(dir, &name, private || existing.is_some())?;
     let result = (|| {
-        file.write_all(text.as_bytes())?;
+        file.write_all(bytes)?;
         sync_file(&file)?;
-        if let Some(metadata) = &existing {
+        if !private && let Some(metadata) = &existing {
             file.set_permissions(metadata.permissions())?;
         }
         replace_file(&temp, &path)?;

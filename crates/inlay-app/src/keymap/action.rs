@@ -437,8 +437,6 @@ define_actions! {
     GitGoToParentCommit => (Group::View, t!("cmd-git-go-to-parent-commit"), "Git: Go to Parent Commit", Module::Git),
     /// 在只读标签中打开 Git 操作的输出。
     GitShowOutput => (Group::View, t!("cmd-git-show-output"), "Git: Show Output", Module::Git),
-    /// 用设置的模型生成提交信息；正在生成时取消。
-    GitGenerateCommitMessage => (Group::View, t!("cmd-git-generate-commit-message"), "Git: Generate Commit Message", Module::Git),
     /// 克隆仓库。
     GitClone => (Group::View, t!("cmd-git-clone"), "Git: Clone Repository…", Module::Git),
     /// 在当前目录中初始化仓库。

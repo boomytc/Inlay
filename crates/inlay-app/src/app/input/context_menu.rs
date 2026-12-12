@@ -333,9 +333,6 @@ pub enum MenuCommand {
     /// 设置中「拉取方式」菜单的一项，参数为 [`PullMode::ALL`](inlay_config::PullMode::ALL) 中的
     /// 序号（从 0 起）。
     PullMode(usize),
-    /// 设置中「接口协议」菜单的一项，参数为 [`AiProtocol::ALL`](inlay_config::AiProtocol::ALL)
-    /// 中的序号（从 0 起）。
-    AiProtocol(usize),
     /// 设置页「日志位置」菜单中的第几项（`inlay_config::LogPlacement::ALL` 的下标）。
     LogPlacement(usize),
     /// 设置中「拖入目录」菜单的一项，参数为
@@ -1004,9 +1001,6 @@ impl MenuCommand {
             MenuCommand::PullMode(i) => inlay_config::PullMode::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::pull_mode_label(choice)),
-            MenuCommand::AiProtocol(i) => {
-                (inlay_config::AiProtocol::ALL.get(i)).map_or("", |&choice| choice.name())
-            }
             MenuCommand::LogPlacement(i) => inlay_config::LogPlacement::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::log_placement_label(choice)),
@@ -1306,8 +1300,6 @@ pub enum MenuTarget {
     OpenWorktree,
     /// 设置的 Git 页中的「拉取方式」。
     PullMode,
-    /// 设置的 AI 页中的「接口协议」。
-    AiProtocol,
     /// 设置页的「日志位置」。
     LogPlacement,
     /// 设置的编辑器页中的「拖入目录」。

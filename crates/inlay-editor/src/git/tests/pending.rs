@@ -1,11 +1,9 @@
-//! 生成提交信息时读取的改动的测试：所选文件的补丁和最近提交的首行，以及读取时按上限截断。
+//! 待提交差异的范围和篇幅。
 
 use super::*;
 
-/// 生成提交信息时读取的改动和最近提交：仓库尚无提交时读取暂存区的内容，最近提交为空；有提交后
-/// 读取所选文件相对 `HEAD` 的改动，最近的提交在前，不含合并提交。
 #[test]
-fn pending_patch_and_recent_subjects_follow_the_commit() {
+fn pending_patch_follows_the_commit() {
     let Some(git) = real_git() else {
         return;
     };
@@ -21,7 +19,6 @@ fn pending_patch_and_recent_subjects_follow_the_commit() {
     let (a, b) = (root.join("a.rs"), root.join("b.rs"));
     std::fs::write(&a, "one\n").unwrap();
     git.stage(&root, std::slice::from_ref(&a)).unwrap();
-    assert_eq!(git.recent_subjects(&root, 10, &cancel), Ok(Vec::new()));
     let picked = git.pending_patch(&root, false, std::slice::from_ref(&a), limits, &cancel);
     assert!(picked.unwrap().files[0].text.contains("+one"));
     git.commit(&root, "first", false, false).unwrap();
@@ -45,8 +42,6 @@ fn pending_patch_and_recent_subjects_follow_the_commit() {
         .pending_patch(&root, true, &[], limits, &cancel)
         .unwrap();
     assert_eq!(staged, PendingPatch::default());
-    let subjects = git.recent_subjects(&root, 10, &cancel).unwrap();
-    assert_eq!(subjects, ["second", "first"]);
     let _ = remove_repo(&dir);
 }
 

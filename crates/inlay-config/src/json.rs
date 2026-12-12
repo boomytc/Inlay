@@ -34,10 +34,15 @@ impl Json {
     /// JSONC 在 JSON 之外允许开头的 BOM、`//` 行注释和块注释，以及对象和数组最后一项后面的逗号。
     /// 用户手写的配置按 JSONC 解析。序列化不保留注释，调用方据第二个返回值决定写回前是否另存。
     pub fn parse_jsonc(text: &str) -> Option<(Json, bool)> {
+        Self::parse_jsonc_details(text).map(|(value, comments, _)| (value, comments))
+    }
+
+    /// 同时报告重复键，避免转存 JSONC 原文时保留被后续键遮蔽的旧配置。
+    pub(crate) fn parse_jsonc_details(text: &str) -> Option<(Json, bool, bool)> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut parser = Parser::new(text, true);
         let value = parser.document()?;
-        Some((value, parser.comments))
+        Some((value, parser.comments, parser.duplicates))
     }
 
     /// 是字符串时返回其中的文本，否则返回 `None`。
@@ -267,6 +272,7 @@ struct Parser<'a> {
     jsonc: bool,
     /// 是否读到过注释。
     comments: bool,
+    duplicates: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -277,6 +283,7 @@ impl<'a> Parser<'a> {
             depth: 0,
             jsonc,
             comments: false,
+            duplicates: false,
         }
     }
 
@@ -382,7 +389,7 @@ impl<'a> Parser<'a> {
             }
             self.pos += 1;
             let value = self.value()?;
-            map.insert(key, value);
+            self.duplicates |= map.insert(key, value).is_some();
 
             self.skip_whitespace();
             match self.peek()? {

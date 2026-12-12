@@ -248,14 +248,6 @@ fn bad_values_are_reported_and_ignored() {
     assert!(why[0].contains("超出界面缩放范围（70–200）"), "{why:?}");
     let (zoom, why) = Config::parse(r#"{"ui": {"zoom": 117.5}}"#);
     assert_eq!((zoom.ui_zoom, why.len()), (Some(118), 0));
-    // 请求头：名称不是记号、值为空或带换行的逐项忽略，其余照用。
-    let (headers, why) = Config::parse(
-        r#"{"ai": {"headers": {
-            "X-Session": " s1 ", "a b": "v", "X-Empty": " ", "X-Split": "a\nb"
-        }}}"#,
-    );
-    let kept = BTreeMap::from([("X-Session".to_owned(), "s1".to_owned())]);
-    assert_eq!((headers.ai_headers, why.len()), (kept, 3), "{why:?}");
     assert!(
         problems
             .iter()
@@ -667,14 +659,6 @@ fn round_trips_through_json() {
         ]
         .into(),
         git_worktree_copy: vec![".env*".to_string(), "config/local.toml".to_string()],
-        git_generate_commit_message: Some(true),
-        ai_protocol: Some(AiProtocol::Messages),
-        ai_base_url: Some("http://localhost:11434/v1".to_string()),
-        ai_model: Some("qwen3".to_string()),
-        ai_api_key: Some("sk-test".to_string()),
-        ai_timeout: Some(120),
-        ai_verify_certificate: Some(false),
-        ai_headers: BTreeMap::from([("x-opencode-session".into(), "inlay".into())]),
         files_exclude: Some(vec![".git".to_string(), "!.github".to_string()]),
         files_trim_trailing_whitespace: Some(true),
         files_insert_final_newline: Some(false),
@@ -1151,7 +1135,7 @@ fn a_setting_can_be_checked_and_unset_by_name() {
     assert_eq!(same, config);
 }
 
-/// 写有接口密钥或代理地址的配置文件只有本人可以读写；都没有时保持原有的权限。
+/// 写有代理地址的配置文件只有本人可以读写；没有时保持原有的权限。
 #[cfg(unix)]
 #[test]
 fn a_config_with_credentials_is_private() {
@@ -1171,14 +1155,6 @@ fn a_config_with_credentials_is_private() {
     };
     plain.save_to(&path, &Config::default()).unwrap();
     assert_eq!(mode(&path), 0o644);
-    let keyed = Config {
-        ai_api_key: Some("sk-test".into()),
-        ..plain.clone()
-    };
-    keyed.save_to(&path, &plain).unwrap();
-    assert_eq!(mode(&path), 0o600);
-    // 代理地址可能带着用户名和密码。
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     let proxied = Config {
         network_proxy: Some("http://u:p@proxy.example:8080".into()),
         ..plain.clone()

@@ -655,11 +655,6 @@ pub fn history(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Re
     draw(frame, icon, center, extent, RING_STROKE, color, clip);
 }
 
-/// 绘制「生成」图标，约 13×13：左下一个带微填充的大四角星，右上一个实心小四角星。
-pub fn sparkle(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw(frame, Icon::Sparkle, center, 13.0, STROKE, color, clip);
-}
-
 /// 绘制「并排比较」图标，约 12×11：圆角分栏框，左栏微填充与减号、右栏加号。
 pub fn compare(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(frame, Icon::Compare, center, 12.0, STROKE, color, clip);

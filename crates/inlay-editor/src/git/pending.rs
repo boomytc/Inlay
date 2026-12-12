@@ -1,4 +1,4 @@
-//! 将要提交的改动与最近提交的首行，用于生成提交信息。
+//! 限量读取将要提交的改动。
 //!
 //! 补丁边读边截断：每个文件只保留开头一段，读满规定的文件数后终止 `git`。占用的内存只取决于
 //! [`PatchLimits`]，与改动的大小无关。
@@ -80,28 +80,6 @@ impl Git {
             }
         }
         Ok(patch)
-    }
-
-    /// 返回最近 `count` 个非合并提交的首行，最近的在前；仓库尚无提交时为空。
-    ///
-    /// # Errors
-    ///
-    /// `git` 报错、已取消时返回说明。
-    pub fn recent_subjects(
-        &self,
-        root: &Path,
-        count: usize,
-        cancel: &Cancel,
-    ) -> Result<Vec<String>, String> {
-        if !self.born(root, cancel) {
-            return Ok(Vec::new());
-        }
-        let mut command = self.command(root);
-        command.args(["log", "--no-merges", "--format=%s"]);
-        command.arg(format!("--max-count={count}"));
-        let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
-        let text = String::from_utf8_lossy(&stdout);
-        Ok(text.lines().map(str::to_owned).collect())
     }
 }
 

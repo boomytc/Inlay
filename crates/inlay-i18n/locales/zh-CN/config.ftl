@@ -1,5 +1,6 @@
 ## 读取配置文件时发现的问题。
 
+config-portable-import-failed = 便携版未能完整迁入设置或状态（{ $error }）
 config-read-failed = 无法读取配置文件（{ $error }），已使用默认设置
 config-invalid-json = 配置文件不是有效的 JSON，已使用默认设置
 config-root-not-object = 配置文件的顶层应为对象，已使用默认设置
@@ -39,8 +40,6 @@ config-open-worktree-invalid = { $name } 的值只能是 ask、newWindow 或 cur
 config-pull-invalid = { $name } 的值只能是 config、merge 或 rebase，已忽略
 config-forge-invalid = { $name } 的值只能是 github、gitlab、bitbucket、gitea 或 forgejo，已忽略
 config-proxy-invalid = { $name } 不是有效的代理地址，未使用
-config-ai-protocol-invalid = { $name } 的值只能是 chatCompletions、responses、messages 或 interactions，已忽略
-config-ai-header-invalid = { $name } 不是有效的请求头，已忽略
 config-log-placement-invalid = { $name } 的值只能是 panel 或 editor，已忽略
 config-auto-save-invalid = { $name } 的值只能是 off、onFocusChange 或 afterDelay，已忽略
 config-drop-folder-invalid = { $name } 的值只能是 ask、add 或 open，已忽略
@@ -90,6 +89,5 @@ config-label-vim-scroll-off = 光标与窗口边缘之间保留的行数
 config-label-vim-timeout-len = 映射等待后续按键的毫秒数
 config-label-vim-yank-highlight = 复制后高亮的毫秒数
 config-label-repository-scan-depth = 仓库扫描深度
-config-label-ai-timeout = 等待模型响应的秒数
 config-label-lines = 行数
 config-label-contrast = 对比度

@@ -119,7 +119,6 @@ pub(super) const SECTIONS: &[(&str, &[Field])] = &[
     ("terminal", TERMINAL),
     ("vim", VIM),
     ("git", GIT),
-    ("ai", AI),
     ("network", NETWORK),
     ("remote", REMOTE),
     ("keyboard", KEYBOARD),
@@ -929,7 +928,6 @@ const GIT: &[Field] = &[
     },
     bool_field!("stagingArea", git_staging_area),
     bool_field!("combinedDiff", git_combined_diff),
-    bool_field!("generateCommitMessage", git_generate_commit_message),
     Field {
         key: "repositoryScanDepth",
         read: |config, value, name, problems| {
@@ -1042,8 +1040,6 @@ const GIT: &[Field] = &[
     },
 ];
 
-mod ai;
-use ai::AI;
 mod commands;
 use commands::{commands_json, read_commands, read_server_commands, server_commands_json};
 mod network;

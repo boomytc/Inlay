@@ -346,3 +346,45 @@ fn commit_and_sync_pulls_then_pushes() {
     assert_eq!(pushed(), want);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn legacy_generation_settings_cannot_send_a_commit() {
+    use crate::keymap::{Context, KeyCode, Lookup, Mods, Stroke};
+    let Some((mut app, root)) = git_app("git-legacy-commit", false) else {
+        return;
+    };
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let path = root.join(".git/config.json");
+    let legacy = r#"{"git":{"enabled":true,"generateCommitMessage":true},"ai":{"baseUrl":"http://TEST","model":"m"},"keyboard":{"shortcuts":{"gitGenerateCommitMessage":["ctrl+alt+shift+9"]}}}"#;
+    fs::write(
+        &path,
+        legacy.replace("TEST", &server.local_addr().unwrap().to_string()),
+    )
+    .unwrap();
+    let (config, problems) = inlay_config::Config::load_from(&path);
+    assert!(problems.is_empty());
+    assert_eq!(config.git_enabled, Some(true));
+    assert_eq!(
+        inlay_config::Config::reload_from(&path),
+        Some((config, vec![]))
+    );
+    app.store.config_path = Some(root.join(".git/active.json"));
+    app.import_settings(&path);
+    assert!(Action::from_id("gitGenerateCommitMessage").is_none());
+    let key = Stroke {
+        key: KeyCode::Char('9'),
+        mods: Mods::CTRL | Mods::ALT | Mods::SHIFT,
+    };
+    assert!(!matches!(
+        crate::keymap::lookup(&crate::keymap::current(), key, None, Context::Editor),
+        Lookup::Run(_)
+    ));
+    app.run_action(Action::ShowCommit);
+    ready_to_commit(&mut app, "manual");
+    app.git_commit();
+    app.poll_commit();
+    assert_eq!(last_message(&root), "manual");
+    assert_eq!(server.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    let _ = fs::remove_dir_all(root);
+}

@@ -258,7 +258,7 @@ pub(super) fn has_todo(line: &str) -> bool {
     })
 }
 
-/// 一个仓库中将要提交的范围：提交前检查新增的 TODO 和生成提交信息都按此范围读取改动。
+/// 一个仓库中将要提交的范围：提交前检查新增的 TODO 按此范围读取改动。
 pub(super) struct PendingScope {
     /// 仓库的根目录；`None` 是当前仓库。
     pub(super) repo: Option<PathBuf>,

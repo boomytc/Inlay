@@ -1,5 +1,4 @@
-//! 设置页中的数值设置：字号、行高、字重、不透明度、制表符长度、查找仓库的层数、等待模型响应的
-//! 时间的显示值和逐档调整。
+//! 设置页中的数值设置：字号、行高、字重、不透明度、制表符长度、查找仓库的层数的显示值和逐档调整。
 
 use std::ops::RangeInclusive;
 
@@ -13,9 +12,6 @@ const FONT_WEIGHT_STEP: u16 = 100;
 
 /// 设置页中行高与字号之比每 1 倍分成的档数：每档 0.1 倍，12 号字下约 1 像素。
 const LINE_HEIGHT_DIVISIONS: f32 = 10.0;
-
-/// 设置页中等待模型响应的时间每次调整的量（秒）：取自调参，逐秒调整过细。
-const AI_TIMEOUT_STEP: u64 = 10;
 
 /// 把 `value` 加 1（`up` 为 `true`）或减 1，结果限制在 `range` 之内。
 pub(super) fn step(value: f32, up: bool, range: RangeInclusive<f32>) -> f32 {
@@ -109,10 +105,6 @@ impl App {
                 self.repository_scan_depth() as f32,
                 Config::REPOSITORY_SCAN_DEPTH_RANGE,
             ),
-            Setting::AiTimeout => (
-                self.config.ai_timeout.unwrap_or(Config::AI_TIMEOUT) as f32,
-                Config::AI_TIMEOUT_RANGE,
-            ),
             _ => return (String::new(), true, true),
         };
 
@@ -195,16 +187,6 @@ impl App {
                 let next = step(current, up, Config::REPOSITORY_SCAN_DEPTH_RANGE) as usize;
                 self.config.repository_scan_depth = Some(next);
                 self.git_scan_repositories();
-            }
-            Setting::AiTimeout => {
-                let current = self.config.ai_timeout.unwrap_or(Config::AI_TIMEOUT);
-                let next = match up {
-                    true => current + AI_TIMEOUT_STEP,
-                    false => current.saturating_sub(AI_TIMEOUT_STEP),
-                };
-                let range = Config::AI_TIMEOUT_RANGE;
-                let next = (next as f32).clamp(*range.start(), *range.end()) as u64;
-                self.config.ai_timeout = Some(next);
             }
             _ => return,
         }

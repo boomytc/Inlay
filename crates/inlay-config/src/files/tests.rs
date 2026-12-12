@@ -128,7 +128,7 @@ fn the_first_portable_run_imports_existing_files_once() {
         ]
     };
     // 数据目录中两个文件都没有：复制存在的那个，不存在的跳过。
-    assert!(import_missing(&data, sources()));
+    assert!(import_missing(&data, sources()).unwrap());
     assert_eq!(
         std::fs::read_to_string(data.join("config.json")).unwrap(),
         "{\"a\":1}"
@@ -137,7 +137,7 @@ fn the_first_portable_run_imports_existing_files_once() {
     // 数据目录中已有其中一个：不再导入，已有的内容不被覆盖。
     std::fs::write(state.join("state.json"), "{}").unwrap();
     std::fs::write(user.join("config.json"), "{\"a\":2}").unwrap();
-    assert!(!import_missing(&data, sources()));
+    assert!(!import_missing(&data, sources()).unwrap());
     assert!(!data.join("state.json").exists());
     assert_eq!(
         std::fs::read_to_string(data.join("config.json")).unwrap(),

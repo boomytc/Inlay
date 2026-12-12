@@ -119,14 +119,20 @@ pub fn run() {
     bench.on_start();
 
     // 便携版首次运行时导入用户目录中的配置和状态，须在读取配置之前；测量时不读写状态，不导入。
-    if !bench.silent() {
-        inlay_config::files::import_into_portable();
-    }
+    let portable_error = (!bench.silent())
+        .then(inlay_config::files::import_into_portable)
+        .and_then(Result::err);
 
     // 配置必须在加载字体之前读出，第一帧即使用用户指定的字体和字号。读入配置时的问题按系统语言
     // 描述（语言已在处理参数之前设定），界面语言随后按配置设定。
     let (config, mut problems) = Config::load();
     set_locale(config.language.unwrap_or_default().resolve());
+    if let Some(error) = portable_error {
+        problems.push(inlay_i18n::t!(
+            "config-portable-import-failed",
+            error = error.to_string()
+        ));
+    }
     problems.extend(keymap::install_from(&config));
     app::install_extension_languages(&config);
     for problem in &problems {

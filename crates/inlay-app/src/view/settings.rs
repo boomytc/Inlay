@@ -259,7 +259,6 @@ fn draw_nav_row(
         SettingsPage::Git => icons::git(frame, icon, 1.0, p.text, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, p.text, layout.nav),
         SettingsPage::Remote => icons::remote(frame, icon, p.text, layout.nav),
-        SettingsPage::Ai => icons::sparkle(frame, icon, p.text, layout.nav),
         SettingsPage::Modules => icons::modules(frame, icon, p.text, layout.nav),
         SettingsPage::Keys => icons::keyboard(frame, icon, p.text, layout.nav),
         SettingsPage::About => icons::about(frame, icon, p.text, layout.nav),
@@ -374,8 +373,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         && app.settings.selected == row.setting
         && matches!(app.focus, Focus::Settings | Focus::Setting);
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
-    // 「添加请求头…」输入时与其他输入框的行相同：左侧名称，右侧输入框。
-    let action = row.setting.control() == SettingControl::Action && !editing;
+    let action = row.setting.control() == SettingControl::Action;
     let hovered = app.settings.hover == Some(SettingsPart::Action(row.setting));
     if action && (hovered || selected) {
         let color = if selected {
@@ -484,7 +482,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
 
     match row.setting.control() {
         SettingControl::Font => draw_field(app, frame, row, clip),
-        // 程序路径、接口地址等填写的文本没有可选的菜单，始终绘制为输入框。
+        // 程序路径、排除规则等填写的文本没有可选的菜单，始终绘制为输入框。
         SettingControl::Command if editing || row.setting.is_text_field() => {
             draw_field(app, frame, row, clip)
         }
@@ -511,7 +509,6 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             draw_switch(app, frame, row, clip);
             None
         }
-        SettingControl::Action if editing => draw_field(app, frame, row, clip),
         SettingControl::Action | SettingControl::Search => None,
         SettingControl::Link => {
             draw_about_value(app, frame, row, clip);
@@ -891,8 +888,6 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         Setting::LspCommand(..) => (None, t!("settings-lsp-command-placeholder")),
         Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
         Setting::Proxy => (None, t!("settings-proxy-placeholder")),
-        Setting::AiHeader(name) => (app.config.ai_headers.get(name).cloned(), ""),
-        Setting::AddAiHeader => (None, t!("settings-ai-header-placeholder")),
         Setting::GitPath => (app.config.git_path.clone(), t!("settings-git-path-auto")),
         Setting::LatexPath => (app.config.latex_path.clone(), latex_auto.as_str()),
         Setting::MarkdownImageFolder => (
@@ -910,16 +905,6 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         Setting::FilesExclude => (
             crate::app::exclude_text(&app.config.files_exclude),
             t!("settings-files-exclude-none"),
-        ),
-        Setting::AiBaseUrl => (
-            app.config.ai_base_url.clone(),
-            t!("settings-ai-base-url-default"),
-        ),
-        Setting::AiModel => (app.config.ai_model.clone(), t!("settings-ai-model-unset")),
-        // 密钥不显示明文，只显示末尾几位，用于区分不同的密钥。
-        Setting::AiApiKey => (
-            app.config.ai_api_key.as_deref().map(masked),
-            t!("settings-ai-api-key-unset"),
         ),
         _ => (app.config.editor_font.clone(), t!("settings-font-default")),
     };
@@ -1298,12 +1283,4 @@ fn outline(frame: &mut Frame<'_>, color: Color, rect: Rect, radius: f32, clip: R
     let inner = rect.inset(0.5, 0.5);
     let shapes = Stroke::rounded_rect(Rect::new(inner.x, inner.y, inner.w, inner.h), radius - 0.5);
     frame.stroke(&shapes, 1.0, color, clip);
-}
-
-/// 返回密钥 `key` 的显示文本：8 个圆点加末尾 4 个字符；不超过 8 个字符时只显示圆点。
-fn masked(key: &str) -> String {
-    let count = key.chars().count();
-    let shown = if count > 8 { 4 } else { 0 };
-    let tail: String = key.chars().skip(count - shown).collect();
-    format!("{}{tail}", "•".repeat(8))
 }

@@ -1,3 +1,9 @@
+## 0.0.044 · 2026-12-12
+
+### Improvements
+
+- Removed built-in model requests, AI settings and Git commit message generation. Copy as Prompt remains available in the file tree. Saving settings removes old model fields and new exports filter them out. Keep original configuration backups private as they may contain credentials.
+
 ## 0.0.043 · 2026-12-12
 
 ### Fixes

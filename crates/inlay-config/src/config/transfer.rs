@@ -1,4 +1,4 @@
-//! 导出与导入设置：把用户级配置文件原样复制到其他位置，或用其他位置的文件替换配置文件。
+//! 导出与导入设置：过滤退役字段后把用户级配置文件复制到其他位置，或用其他位置的文件替换配置文件。
 //!
 //! 只涉及配置文件（各项设置与快捷键）。状态文件记录本机的路径和对命令、仓库的许可，不导出也
 //! 不导入：从文件导入许可会绕过执行命令前的确认。
@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::Config;
-use crate::files::write_atomic;
+use crate::files::write_private;
 use crate::json::Json;
 
 /// [`import_config`] 的结果。
@@ -21,7 +21,20 @@ pub struct Imported {
     pub backup: Option<PathBuf>,
 }
 
-/// 把配置文件 `config` 原样写入 `to`，保留注释；`config` 不存在时写入空对象，即全部为默认值。
+/// 正常配置保留原文。重复键可能遮蔽旧配置，需按解析后的有效值重新输出。
+fn filtered(mut text: String) -> io::Result<String> {
+    let invalid = || io::Error::from(io::ErrorKind::InvalidData);
+    let (mut root, _, duplicates) = Json::parse_jsonc_details(&text).ok_or_else(invalid)?;
+    root.as_object().ok_or_else(invalid)?;
+    if super::remove_retired(&mut root) || duplicates {
+        text.clear();
+        root.write_into(&mut text, 0);
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+/// 把配置文件 `config` 过滤后写入 `to`；`config` 不存在时写入空对象，即全部为默认值。
 ///
 /// # Errors
 ///
@@ -32,10 +45,10 @@ pub fn export_config(config: &Path, to: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => "{}\n".to_owned(),
         Err(e) => return Err(e),
     };
-    write_atomic(to, &text)
+    write_private(to, filtered(text)?.as_bytes())
 }
 
-/// 用文件 `from` 替换配置文件 `config`：原样写入，保留注释；原文件先另存为同目录下的
+/// 用文件 `from` 替换配置文件 `config`：过滤退役项；原文件先另存为同目录下的
 /// `config.json.bak`。
 ///
 /// 无法识别的项与读入配置时相同，忽略并列在 [`Imported::problems`] 中。
@@ -45,24 +58,19 @@ pub fn export_config(config: &Path, to: &Path) -> io::Result<()> {
 /// `from` 无法读取时返回对应的 `io::Error`；内容不是顶层为对象的 JSON（允许注释）时返回
 /// [`io::ErrorKind::InvalidData`]，配置文件保持不变；另存或写入失败时返回对应的 `io::Error`。
 pub fn import_config(from: &Path, config: &Path) -> io::Result<Imported> {
-    let bytes = std::fs::read(from)?;
-    let invalid = || io::Error::from(io::ErrorKind::InvalidData);
-    let text = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
-    if !Json::parse_jsonc(text).is_some_and(|(root, _)| root.as_object().is_some()) {
-        return Err(invalid());
-    }
+    let text = filtered(std::fs::read_to_string(from)?)?;
     let backup = match std::fs::read(config) {
         Ok(old) if !old.trim_ascii().is_empty() => {
             let path = config.with_extension("json.bak");
-            std::fs::write(&path, old)?;
+            write_private(&path, &old)?;
             Some(path)
         }
         Ok(_) => None,
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    write_atomic(config, text)?;
-    let (config, problems) = Config::parse(text);
+    write_private(config, text.as_bytes())?;
+    let (config, problems) = Config::parse(&text);
     Ok(Imported {
         config,
         problems,
