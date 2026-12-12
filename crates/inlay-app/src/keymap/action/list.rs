@@ -273,6 +273,7 @@ pub const ACTIONS: &[Action] = {
         GitGoToChildCommit,
         GitGoToParentCommit,
         GitShowOutput,
+        GitCopyPendingChangesAsPrompt,
         GitClone,
         GitInit,
         GitSwitchRepository,

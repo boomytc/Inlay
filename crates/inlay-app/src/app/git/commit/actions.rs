@@ -1061,6 +1061,7 @@ impl App {
                 }
                 Outcome::Staged(result, root) => self.staging_finished(result, &root),
                 Outcome::OtherStaged(result) => self.other_staging_finished(result),
+                Outcome::Prompt(result) => self.finish_pending_copy(*result),
                 Outcome::TodoChecked(count, root) => self.todo_checked(count, &root),
                 Outcome::Reformatted(count, failed, tasks, root) => {
                     self.reformatted(count, failed, &tasks, &root);

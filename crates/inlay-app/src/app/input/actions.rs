@@ -625,6 +625,7 @@ impl App {
             GitGoToChildCommit => self.go_to_log_relative(false),
             GitGoToParentCommit => self.go_to_log_relative(true),
             GitShowOutput => self.show_git_output(),
+            GitCopyPendingChangesAsPrompt => self.copy_pending_prompt(),
             GitClone => self.open_clone_dialog(),
             GitInit => self.git_init(),
             GitSwitchRepository => self.switch_location(true),
@@ -804,10 +805,11 @@ impl App {
             Action::DiffCopyToLeft | Action::DiffCopyToRight if !self.file_pair_active() => {
                 return false;
             }
+            Action::GitCopyPendingChangesAsPrompt if self.git.root.is_none() => return false,
             Action::RunConfiguration if self.editor.root().is_none() => return false,
             Action::ToggleAlwaysOnTop => return self.can_toggle_always_on_top(),
-            // 焦点不在文件树或没有选中项时不可用：快捷键不被占用，交给其他控件处理。
             Action::CopySelectionAsPrompt => return self.can_copy_selection_as_prompt(),
+            // 焦点不在文件树或没有选中项时不可用：快捷键不被占用，交给其他控件处理。
             Action::CopyAsPrompt => {
                 return self.focus == Focus::Tree
                     && self

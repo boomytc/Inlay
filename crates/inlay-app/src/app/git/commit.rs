@@ -10,6 +10,7 @@
 
 mod actions;
 mod compose;
+mod copy_prompt;
 mod ignore;
 mod reformat;
 mod strip;
@@ -679,6 +680,7 @@ pub(crate) struct CommitParts {
 
 /// 后台交回来的结果。
 enum Outcome {
+    Prompt(Box<copy_prompt::Completed>),
     /// 提交完成：新提交的提交号，或者失败的原因。
     ///
     /// 第二项是提交的信息，第三项是在哪个仓库里提交的。
@@ -916,6 +918,7 @@ pub(crate) struct CommitState {
     pub(crate) peek_request: u64,
     /// 正在询问新增的 TODO 要不要仍然提交：这次提交在等回答。
     todo_asked: bool,
+    prompt_copy: Option<copy_prompt::Running>,
     /// 提交成功以后继续推送（「提交并推送」）。
     push_after: bool,
     /// 与 `push_after` 一起：推送改为同步，先拉取上游的新提交再推送（「提交并同步」）。
@@ -1056,6 +1059,7 @@ impl Default for CommitState {
             peek_preview: None,
             peek_request: 0,
             todo_asked: false,
+            prompt_copy: None,
             push_after: false,
             sync_after: false,
             last: None,

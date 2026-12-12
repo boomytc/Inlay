@@ -40,6 +40,8 @@ fn switching_repositories_keeps_checks_and_the_message() {
     let a_state = app.current_check_state();
     assert_eq!(a_state, Some(false));
 
+    app.set_clipboard("previous".into(), false);
+    let deliver = app.delayed_prompt();
     // 点 `b` 的标题行：换到 `b`，勾选和提交信息不变。
     app.press_commit(CommitTarget::OtherRepository(1));
     assert_eq!(app.git.root.as_ref(), Some(&b));
@@ -48,6 +50,8 @@ fn switching_repositories_keeps_checks_and_the_message() {
     assert_eq!(app.other_group_state(0, None), a_state);
     assert_eq!(app.other_checked_count(), 1);
 
+    deliver(&mut app);
+    assert_eq!(app.clipboard_text().as_deref(), Some("previous"));
     // 换回 `a`：仍然。
     app.press_commit(CommitTarget::OtherRepository(0));
     assert_eq!(app.git.root.as_ref(), Some(&a));
@@ -69,6 +73,11 @@ fn switching_repositories_keeps_checks_and_the_message() {
     // 修改上一次提交：只改当前仓库，`b` 勾上的文件不提交，勾选留着。
     app.press_commit(CommitTarget::CurrentCheck);
     app.git.commit.amend = true;
+    let text = pending_text(&mut app);
+    assert!(
+        text.contains("Repository: a") && !text.contains("Repository: b"),
+        "{text}"
+    );
     app.git.commit.message.set_text("改过的说明");
     app.git_commit();
     assert_eq!(app.other_checked_count(), 1);
@@ -118,6 +127,11 @@ fn checked_files_of_other_repositories_are_committed_alongside() {
     assert_eq!(app.other_group_state(1, None), None);
     app.press_commit(CommitTarget::OtherCheck(1, 0));
 
+    let text = pending_text(&mut app);
+    assert!(
+        text.contains("Repository: a") && text.contains("Repository: b"),
+        "{text}"
+    );
     app.git.commit.message.set_text("两个仓库一起提交");
     app.git_commit();
     assert_eq!(subject(&a), "两个仓库一起提交");

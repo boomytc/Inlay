@@ -121,15 +121,25 @@ fn language(path: &Path) -> &str {
 /// 代码块的围栏比 `text` 中最长的一串反引号多一个（至少 3 个），文件中的代码块不会提前结束
 /// 外层的代码块；`name` 中的换行写成 `\n`，不打断 `File:` 一行。
 fn file_block(name: &str, language: &str, text: &str) -> String {
+    let name = name.replace('\r', "\\r").replace('\n', "\\n");
+    format!("File: {name}\n{}\n", prompt_block(language, text))
+}
+
+/// 用长于正文中任意连续反引号的围栏包裹文字。语言名只接受 ASCII 字母和数字。
+pub fn prompt_block(language: &str, text: &str) -> String {
+    let language = if language.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        language
+    } else {
+        ""
+    };
     let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat((longest + 1).max(3));
-    let name = name.replace('\r', "\\r").replace('\n', "\\n");
     let newline = if text.is_empty() || text.ends_with(['\r', '\n']) {
         ""
     } else {
         "\n"
     };
-    format!("File: {name}\n{fence}{language}\n{text}{newline}{fence}\n\n")
+    format!("{fence}{language}\n{text}{newline}{fence}\n")
 }
 
 impl crate::Document {

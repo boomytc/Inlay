@@ -105,6 +105,10 @@ impl App {
                 MenuEntry::Item(MenuCommand::CommitCheckAll(false), changed),
             ]
         };
+        changes.push(MenuEntry::Item(
+            MenuCommand::GitAction(Action::GitCopyPendingChangesAsPrompt),
+            !busy && !self.git.commit.pending(),
+        ));
         changes.push(MenuEntry::Separator);
         if !self.git.commit.staging() {
             let checked = self.checked_rollback_entries().next().is_some();

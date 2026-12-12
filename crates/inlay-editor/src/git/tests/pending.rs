@@ -11,7 +11,6 @@ fn pending_patch_follows_the_commit() {
     let root = inlay_config::files::canonicalize(&dir).unwrap();
     let cancel = Cancel::default();
     let limits = PatchLimits {
-        stat_files: 10,
         keep: 1 << 10,
         max_files: 10,
     };
@@ -21,6 +20,15 @@ fn pending_patch_follows_the_commit() {
     git.stage(&root, std::slice::from_ref(&a)).unwrap();
     let picked = git.pending_patch(&root, false, std::slice::from_ref(&a), limits, &cancel);
     assert!(picked.unwrap().files[0].text.contains("+one"));
+    std::fs::write(&a, "unsaved in index\n").unwrap();
+    let work = git
+        .pending_patch(&root, false, std::slice::from_ref(&a), limits, &cancel)
+        .unwrap();
+    let staged = git
+        .pending_patch(&root, true, std::slice::from_ref(&a), limits, &cancel)
+        .unwrap();
+    assert!(work.files[0].text.contains("+unsaved in index"));
+    assert!(staged.files[0].text.contains("+one"));
     git.commit(&root, "first", false, false).unwrap();
 
     std::fs::write(&a, "one\ntwo\n").unwrap();
@@ -29,7 +37,6 @@ fn pending_patch_follows_the_commit() {
     git.commit(&root, "second", false, false).unwrap();
     let picked = git.pending_patch(&root, false, std::slice::from_ref(&a), limits, &cancel);
     let picked = picked.unwrap();
-    assert!(picked.stat.contains("a.rs | 1 +"), "{}", picked.stat);
     assert_eq!(picked.files.len(), 1);
     assert!(
         picked.files[0]
@@ -37,7 +44,7 @@ fn pending_patch_follows_the_commit() {
             .starts_with("diff --git a/a.rs b/a.rs\n")
     );
     assert!(picked.files[0].text.ends_with("+two\n"));
-    assert_eq!(picked.files[0].size, picked.files[0].text.len());
+    assert!(!picked.files[0].truncated);
     let staged = git
         .pending_patch(&root, true, &[], limits, &cancel)
         .unwrap();
@@ -45,8 +52,7 @@ fn pending_patch_follows_the_commit() {
     let _ = remove_repo(&dir);
 }
 
-/// 补丁读取时即按上限截断：每个文件只保留开头的整行，完整大小照常计数；读满文件数后停止，统计
-/// 仍列出全部文件。
+/// 补丁读取时即按上限截断：每个文件只保留开头的整行，标记省略；读满文件数后停止。
 #[test]
 fn pending_patch_keeps_only_the_start_of_each_file() {
     let Some(git) = real_git() else {
@@ -68,7 +74,6 @@ fn pending_patch_keeps_only_the_start_of_each_file() {
     }
 
     let limits = PatchLimits {
-        stat_files: 10,
         keep: 1 << 10,
         max_files: 2,
     };
@@ -79,8 +84,7 @@ fn pending_patch_keeps_only_the_start_of_each_file() {
     assert_eq!(patch.files.len(), 2);
     for file in &patch.files {
         assert!(file.text.len() <= 1 << 10 && file.text.ends_with('\n'));
-        assert!(file.size > 10 * file.text.len(), "{}", file.size);
+        assert!(file.truncated);
     }
-    assert!(patch.stat.contains("3 files changed"), "{}", patch.stat);
     let _ = remove_repo(&dir);
 }

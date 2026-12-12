@@ -60,7 +60,8 @@ pub use workspace::project_search::{
     untitled_id, untitled_key,
 };
 pub use workspace::prompt::{
-    MAX_PROMPT_BYTES, MAX_PROMPT_FILES, Prompt, PromptFile, prompt, prompt_folder_paths,
+    MAX_PROMPT_BYTES, MAX_PROMPT_FILES, Prompt, PromptFile, prompt, prompt_block,
+    prompt_folder_paths,
 };
 pub use workspace::tree::{
     DirEntry, DirFetch, DirFetched, DirListing, DirScan, EXPAND_DIRS, Entry, EntryKind, Expansion,

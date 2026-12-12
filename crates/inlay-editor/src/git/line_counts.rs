@@ -285,16 +285,22 @@ impl Git {
         if has_head {
             return self.numstat(root, &["-M", "HEAD"], paths, cancel);
         }
-        let mut command = self.command(root);
-        command.args(["hash-object", "-t", "tree", "--stdin"]);
-        let Ok(stdout) = self.run(&mut command, SHOW_TIMEOUT, cancel) else {
+        let Ok(empty) = self.empty_tree(root, cancel) else {
             return HashMap::new();
         };
+        self.numstat(root, &["-M", empty.as_str()], paths, cancel)
+    }
+
+    /// 用仓库的对象格式计算空树编号，不写对象库。
+    pub(super) fn empty_tree(&self, root: &Path, cancel: &Cancel) -> Result<String, String> {
+        let mut command = self.command(root);
+        command.args(["hash-object", "-t", "tree", "--stdin"]);
+        let stdout = self.run(&mut command, SHOW_TIMEOUT, cancel)?;
         let empty = String::from_utf8_lossy(&stdout).trim().to_owned();
         if empty.is_empty() {
-            return HashMap::new();
+            return Err(inlay_i18n::t!("git-run-failed").to_owned());
         }
-        self.numstat(root, &["-M", empty.as_str()], paths, cancel)
+        Ok(empty)
     }
 }
 

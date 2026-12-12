@@ -6,6 +6,8 @@ use crate::app::SyncState;
 
 mod actions;
 mod checks;
+mod prompt;
+use prompt::pending_text;
 mod compose;
 mod history;
 mod names;

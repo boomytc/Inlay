@@ -183,3 +183,32 @@ fn hidden_legacy_bindings_and_invalid_documents_are_not_transferred() {
     assert!(data.join("state.json").exists());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn backup_failure_keeps_original_and_reimport_filters_old_credentials() {
+    let dir = scratch("protected-backup");
+    let file = dir.join("config.json");
+    let backup = dir.join("config.json.bak");
+    let from = dir.join("settings.json");
+    let old = r#"{/* original */"ai":{"apiKey":"old value"},"editor":{"size":18}}"#;
+    std::fs::write(&file, old).unwrap();
+    std::fs::write(&from, "{}").unwrap();
+    std::fs::create_dir(&backup).unwrap();
+    let base = Config::load_from(&file).0;
+    assert!(base.save_to(&file, &base).is_err());
+    assert!(import_config(&from, &file).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
+    std::fs::remove_dir(&backup).unwrap();
+    base.save_to(&file, &base).unwrap();
+    assert_eq!(std::fs::read_to_string(&backup).unwrap(), old);
+    let restored = dir.join("restored.json");
+    let imported = import_config(&backup, &restored).unwrap();
+    assert_eq!(imported.config.editor_size, Some(18.0));
+    assert!(
+        !std::fs::read_to_string(restored)
+            .unwrap()
+            .contains("old value")
+    );
+    assert_eq!(std::fs::read_to_string(backup).unwrap(), old);
+    std::fs::remove_dir_all(dir).unwrap();
+}

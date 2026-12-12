@@ -255,7 +255,6 @@ fn meta_of(stem: &str) -> Meta {
         "history" => cpui_meta("提交历史 History", "Git 操作与同步", "半径由 8.5 统一至 8.0（消除斜折台阶），表盘叠 14% 微填充", I::History),
         "collapse-all" => cpui_meta("全部折叠 CollapseAll", "Git 列表与工具", "与 ExpandAll 严格同宽同圆角（r=2.5 + 14% 微填充），原地切换零跳变", I::CollapseAll),
         "expand-all" => cpui_meta("全部展开 ExpandAll", "Git 列表与工具", "与 CollapseAll 严格同宽同圆角（r=2.5 + 14% 微填充），原地切换零跳变", I::ExpandAll),
-        "sparkle" => cpui_meta("AI 生成提交说明 Sparkle", "Git 列表与工具", "大四角星铺 14% 微填充 + 右上实心小星点缀，视觉更有聚焦感", I::Sparkle),
         "list" => cpui_meta("列表视图 List", "Git 列表与工具", "左侧 3 个圆点由空心描边改为实心圆点，与 TOC 风格一致", I::List),
         "list-tree" => cpui_meta("树形视图 ListTree", "Git 列表与工具", "主干底端加入圆角转折，与整体圆润线条气质一致", I::ListTree),
         "trash" => cpui_meta("删除储藏 Trash", "Git 列表与工具", "统一 r=2.2 圆角与桶身 14% 微填充", I::Trash),

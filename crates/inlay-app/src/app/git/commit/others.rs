@@ -90,7 +90,7 @@ pub(crate) struct OtherRowsKey {
 
 /// `entry` 暂存的内容是否随提交写入：暂存区中有内容，并且不在冲突中。暂存区视图中据此把其他
 /// 仓库的文件分成「已暂存的更改」和「更改」两组。
-fn commits_staged(entry: &Entry) -> bool {
+pub(super) fn commits_staged(entry: &Entry) -> bool {
     entry.staged.is_some() && !entry.conflicted()
 }
 

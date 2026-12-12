@@ -205,6 +205,15 @@ fn committing_a_checked_file_saves_its_unsaved_edits_first() {
     app.run(inlay_editor::Command::Insert("// 还没保存\n".into()));
     assert!(app.editor.active().unwrap().is_dirty());
     app.run_action(Action::ShowCommit);
+    app.set_clipboard("keep".into(), false);
+    app.run_action(Action::GitCopyPendingChangesAsPrompt);
+    app.poll_commit();
+    assert_eq!(app.clipboard_text().as_deref(), Some("keep"));
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(
+        app.notices.text(),
+        Some("请先保存已勾选文件中的修改，再复制更改")
+    );
     app.git.commit.message.set_text("带上没保存的修改");
     app.git_commit();
     // 提交的是编辑器中看到的内容（整个勾选的文件也会先保存），而不是磁盘上的旧内容。
@@ -254,6 +263,8 @@ fn untracked_files_stay_out_of_the_commit_until_checked() {
     assert!(!app.git.commit.checked(entry));
 
     // 没有勾上时提交只包含已跟踪的改动，未跟踪的文件仍未跟踪。
+    let text = pending_text(&mut app);
+    assert!(text.contains("src/main.rs") && !text.contains("src/new.rs"));
     app.git.commit.message.set_text("只提交改动");
     app.git_commit();
     let status = app.git.status.clone().unwrap();
@@ -264,6 +275,8 @@ fn untracked_files_stay_out_of_the_commit_until_checked() {
     // 勾上以后随提交加入仓库；提交后勾选回到默认。
     assert_eq!(app.commit_scope(), None);
     app.press_commit(CommitTarget::GroupCheck(CommitGroup::Untracked));
+    let text = pending_text(&mut app);
+    assert!(text.contains("src/new.rs") && !text.contains("src/main.rs"));
     app.git.commit.message.set_text("加入新文件");
     app.git_commit();
     assert!(app.git.status.as_ref().unwrap().entries.is_empty());
@@ -329,6 +342,25 @@ fn commit_only_the_checked_lines() {
     }
 
     app.git.commit.message.set_text("only added_a");
+    let index = std::fs::read(root.join(".git/index")).unwrap();
+    let focus = app.focus;
+    assert!(app.run_action(Action::GitCopyPendingChangesAsPrompt));
+    app.poll_commit();
+    let copied = app.clipboard_text().unwrap_or_default();
+    assert!(
+        copied.contains("+let added_a = 1;"),
+        "{copied} {:?}",
+        app.notices.text()
+    );
+    assert!(
+        !copied.contains("added_b")
+            && !copied.contains("value_50")
+            && !copied.contains("only added_a")
+    );
+    assert_eq!(std::fs::read(root.join(".git/index")).unwrap(), index);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    assert_eq!(app.git.commit.message.text(), "only added_a");
+    assert_eq!(app.focus, focus);
     app.git_commit();
     let head = Command::new("git")
         .arg("-C")
@@ -787,6 +819,11 @@ fn a_rename_staged_in_the_terminal_commits() {
     assert_eq!(renamed.from, Some(root.join("src/config.rs")));
     assert_eq!(renamed.unstaged_from(), None);
 
+    let text = pending_text(&mut app);
+    assert!(
+        text.contains("rename from src/config.rs") && text.contains("rename to src/settings.rs"),
+        "{text}"
+    );
     app.git.commit.message.set_text("rename config");
     app.git_commit();
     let out = Command::new("git")
@@ -825,6 +862,13 @@ fn deletions_staged_in_the_terminal_commit() {
     };
     assert!(deleted("src/config.rs") && deleted("Cargo.toml"));
 
+    let text = pending_text(&mut app);
+    assert!(
+        text.contains("Cargo.toml")
+            && text.contains("src/config.rs")
+            && text.matches("deleted file mode").count() == 2,
+        "{text}"
+    );
     app.git.commit.message.set_text("remove config");
     app.git_commit();
     let git = |args: &[&str]| {

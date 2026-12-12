@@ -89,6 +89,13 @@ fn only_the_staged_hunks_are_committed() {
     )
     .unwrap();
 
+    let text = pending_text(&mut app);
+    assert!(
+        text.contains("+let value_5 = 500;")
+            && !text.contains("value_50")
+            && !text.contains("5000"),
+        "{text}"
+    );
     app.git.commit.message.set_text("only value_5");
     app.git_commit();
     let head = head_main(&root);

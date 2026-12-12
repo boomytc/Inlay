@@ -1,3 +1,9 @@
+## 0.0.046 · 2026-12-12
+
+### Improvements
+
+- Copy Pending Changes as Prompt is available in the command palette and the Changes submenu in the commit view. Copy checked lines, changes across repositories or staged changes without writing to files or the index.
+
 ## 0.0.045 · 2026-12-12
 
 ### Improvements

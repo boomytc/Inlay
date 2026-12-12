@@ -64,6 +64,7 @@ fn right_clicking_the_text_offers_format_cut_copy_paste() {
     app.config.lsp_enabled = None;
     right_click_text(&mut app, 1, 10);
     assert_eq!(selection(&app), (20, 26));
+    shoot_if_asked(&mut app, "copy-selection-menu");
     app.run_menu_command(MenuCommand::CopySelectionAsPrompt);
     assert_eq!(selection(&app), (20, 26));
     assert_eq!(
@@ -157,6 +158,7 @@ fn selection_prompt_is_explicit_and_supersedes_older_file_copies() {
         .input
         .set_text(">Copy Selection as Prompt");
     app.picker_refresh();
+    shoot_if_asked(&mut app, "copy-selection-palette");
     app.palette_accept();
     assert!(!app.overlays.picker.open);
     assert!(app.action_available(action));

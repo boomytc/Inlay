@@ -115,6 +115,10 @@ Select files or folders in the file tree and choose **Copy as Prompt** to put Ma
 
 **Copy Selection as Prompt** copies nonempty text selections in document order with relative paths and line numbers. The 1 MiB limit includes Markdown headers. Larger selections leave the clipboard unchanged.
 
+Choose **Git: Copy Pending Changes as Prompt** from the command palette or open **⋯ → Changes** in the commit view. In checkbox mode, only selected files, hunks and lines are copied. Save any pending edits to those files first. Staging mode copies only the index. When amending, only the new delta is included. Copying leaves the index and commit draft untouched.
+
+The Markdown diff is for review only. It covers up to 64 files, 16 KiB per file and 64 KiB of patch text in total. Omissions are marked. Do not apply this summary as a patch.
+
 Starting with 0.0.044, Inlay no longer calls models. Old settings are ignored on load and removed the next time you save settings. Imports, exports and portable migrations filter out retired fields. Copies with retired fields or duplicate keys are reformatted without comments. Old shortcuts are not reassigned.
 
 To remove old credentials, check `config.json`, the original local backup `config.json.bak` and previous exports. Look in `~/Library/Application Support/inlay/` on macOS, `$XDG_CONFIG_HOME/inlay/` (default `~/.config/inlay/`) on Linux, `%APPDATA%\inlay\` on Windows or `data/` next to the portable executable.

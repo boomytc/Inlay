@@ -251,7 +251,8 @@ fn write_picked(
         git.stage(root, &plan.whole)?;
     }
     for (path, skipped) in &plan.partial {
-        git.stage_content(root, path, partial_content(git, root, path, skipped)?)?;
+        let (_, chosen) = partial_content(git, root, path, skipped, &Cancel::default())?;
+        git.stage_content(root, path, chosen.into_bytes())?;
     }
     let result = git.commit_with(root, message, options);
     if result.is_err() && !plan.added.is_empty() {
@@ -260,18 +261,23 @@ fn write_picked(
     result
 }
 
-/// 返回文件 `path` 只提交 `skipped` 以外的改动时提交成的内容：`HEAD` 中的版本应用磁盘上其余的
-/// 改动。
-fn partial_content(
+/// 返回文件在 HEAD 中的内容和按勾选重建的提交内容，供提交与只读复制共用。
+pub(super) fn partial_content(
     git: &Git,
     root: &Path,
     path: &Path,
     skipped: &[Skip],
-) -> Result<Vec<u8>, String> {
+    cancel: &Cancel,
+) -> Result<(String, String), String> {
     let not_utf8 = |name: &str| t!("git-commit-partial-not-utf8", name = name);
-    rebuild_picked(git, root, (path, skipped), not_utf8, |head, disk, pick| {
-        inlay_core::diff::pick_changes(head, disk, pick)
-    })
+    rebuild_picked(
+        git,
+        root,
+        (path, skipped),
+        cancel,
+        not_utf8,
+        |head, disk, pick| inlay_core::diff::pick_changes(head, disk, pick),
+    )
 }
 
 /// 返回文件 `path` 放弃勾上的改动之后的内容：`HEAD` 中的版本加上勾掉的改动（`skipped`），
@@ -283,9 +289,15 @@ pub(super) fn discarded_content(
     skipped: &[Skip],
 ) -> Result<Vec<u8>, String> {
     let not_utf8 = |name: &str| t!("git-discard-partial-not-utf8", name = name);
-    rebuild_picked(git, root, (path, skipped), not_utf8, |head, disk, pick| {
-        inlay_core::diff::drop_changes(head, disk, pick)
-    })
+    rebuild_picked(
+        git,
+        root,
+        (path, skipped),
+        &Cancel::default(),
+        not_utf8,
+        |head, disk, pick| inlay_core::diff::drop_changes(head, disk, pick),
+    )
+    .map(|(_, content)| content.into_bytes())
 }
 
 /// 读出文件 `path` 在 `HEAD` 中的版本和磁盘上的内容，交给 `build` 按各段改动的提交方式（由勾掉
@@ -294,12 +306,13 @@ fn rebuild_picked(
     git: &Git,
     root: &Path,
     (path, skipped): (&Path, &[Skip]),
+    cancel: &Cancel,
     not_utf8: impl FnOnce(&str) -> String,
     build: impl FnOnce(&str, &str, &dyn Fn(u64, Range<usize>) -> Pick) -> String,
-) -> Result<Vec<u8>, String> {
+) -> Result<(String, String), String> {
     use inlay_core::diff::{hunk_key, line_hunks, lines};
     let name = inlay_editor::display_name(path).into_owned();
-    let head = git.head_content(root, path, &Cancel::default())?;
+    let head = git.head_content(root, path, cancel)?;
     let disk = inlay_backend::fs::read(path)
         .map_err(|e| t!("git-read-file-failed", name = &name, error = e.to_string()))?;
     let texts = (
@@ -322,7 +335,8 @@ fn rebuild_picked(
         (all.iter().position(|(k, o)| *k == key && *o == old))
             .map_or(Pick::Apply, |h| picks[h].clone())
     };
-    Ok(build(&head, &disk, &pick).into_bytes())
+    let content = build(&head, &disk, &pick);
+    Ok((head, content))
 }
 
 impl CommitState {
