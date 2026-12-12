@@ -236,7 +236,7 @@ pub enum SettingControl {
     Product,
     /// 只读的主题配色预览。
     Preview,
-    /// 右侧一段链接文字，后跟外链箭头；点击后在浏览器中打开。
+    /// 「关于」页右侧的链接或许可标识。
     Link,
     /// 右侧的按钮（「检查更新」）。
     Button,
@@ -247,7 +247,7 @@ pub enum SettingControl {
 pub enum SettingsText {
     /// 设置项名称下方的说明，用界面小字号。
     Description,
-    /// 组下方文字按钮的标签，用界面正文字号。
+    /// 按钮、链接和版本号等标签，用界面正文字号。
     Label,
 }
 
@@ -308,7 +308,12 @@ pub(super) fn segmented_width() -> f32 {
 }
 
 /// 返回一行中控件的位置：靠右、垂直居中；主题缩略图占满控件区的高度。
-pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
+pub(super) fn control_rect(
+    setting: Setting,
+    row: Rect,
+    editing: bool,
+    measure: &mut dyn FnMut(&str, SettingsText) -> f32,
+) -> Rect {
     let (w, h) = match setting.control() {
         // 「添加请求头…」输入时排在组内，换成与命令同宽的输入框。
         SettingControl::Action if editing && setting == Setting::AddAiHeader => {
@@ -334,11 +339,21 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
         {
             (SETTINGS_COMMAND_W, SETTINGS_CONTROL_H)
         }
-        SettingControl::Command | SettingControl::Choice | SettingControl::Link => {
-            (SETTINGS_CHOICE_W, SETTINGS_CONTROL_H)
+        SettingControl::Command | SettingControl::Choice => (SETTINGS_CHOICE_W, SETTINGS_CONTROL_H),
+        // 链接的悬停和点击范围覆盖文字、箭头及两侧留白。
+        SettingControl::Link => {
+            let width = about_link(setting).map_or(row.w, |link| {
+                measure(link.label(), SettingsText::Label).ceil()
+                    + LINK_ICON_W
+                    + 2.0 * SETTINGS_GLYPH_PAD
+            });
+            (width, SETTINGS_CONTROL_H)
         }
-        // 产品信息铺满整行。
-        SettingControl::Product | SettingControl::Preview => return row,
+        SettingControl::Product => {
+            let width = measure(&version_line(), SettingsText::Label);
+            return ProductParts::new(row).version_area(width);
+        }
+        SettingControl::Preview => return row,
         SettingControl::Button => (SETTINGS_BUTTON_W, SETTINGS_CONTROL_H),
         SettingControl::Switch => (SETTINGS_SWITCH_W, SETTINGS_SWITCH_H),
         SettingControl::Stepper => (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H),

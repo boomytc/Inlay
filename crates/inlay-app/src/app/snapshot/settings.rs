@@ -270,6 +270,59 @@ fn settings_categories_scroll_below_the_search_field() {
     assert!(app.settings_layout().nav_body.contains(x, y));
 }
 
+#[test]
+fn about_website_hover_covers_the_full_address_and_icon() {
+    let mut app = blank_app(true);
+    app.open_settings();
+    app.settings.motion = None;
+    app.settings_show_page(SettingsPage::About);
+    paint(&mut app);
+
+    let layout = app.settings_layout();
+    let row = layout.row(Setting::Website).unwrap().row;
+    let url = env!("CARGO_PKG_HOMEPAGE").trim_start_matches("https://");
+    let fonts = app.frame.renderer.as_ref().unwrap().font_system();
+    let right = row.right() - SETTINGS_INSET;
+    let left = right - crate::layout::LINK_ICON_W - fonts.measure(Font::ui(app.fonts.ui), url);
+    let y = row.y + row.h / 2.0;
+    let link = Some(SettingsPart::Link(Setting::Website));
+    let padding = (left - 4.0, y);
+    let background = pixel(&app, padding);
+    app.on_mouse_move(left + 1.0, y);
+    shoot_if_asked(&mut app, "about-website-hover");
+    assert_eq!(app.settings.hover, link);
+    assert_ne!(pixel(&app, padding), background);
+    assert_eq!(app.settings_part_at(right - 4.0, y), link);
+    assert_eq!(app.settings_part_at(left - 16.0, y), None);
+    let license = layout.row(Setting::License).unwrap().row;
+    assert_eq!(
+        app.settings_part_at(right - 4.0, license.y + license.h / 2.0),
+        None
+    );
+}
+
+#[test]
+fn clicking_release_notes_in_about_opens_the_reading_tab() {
+    let mut app = blank_app(true);
+    app.open_settings();
+    app.settings.motion = None;
+    app.settings_show_page(SettingsPage::About);
+    paint(&mut app);
+
+    let link = SettingsPart::Link(Setting::ReleaseNotes);
+    let (x, y) = settings_point(&app, link);
+    app.on_mouse_move(x, y);
+    assert_eq!(app.settings.hover, Some(link));
+    click(&mut app, (x, y));
+
+    assert!(!app.settings.open);
+    assert!(app.is_release_notes_tab(app.editor.active.unwrap()));
+    assert_eq!(app.release_notes.scope, crate::release_notes::Scope::All);
+    let doc = app.editor.active().unwrap();
+    assert!(doc.readonly);
+    assert_eq!(doc.reading, Some(inlay_editor::Reading::Loading));
+}
+
 #[cfg(unix)]
 #[test]
 fn the_about_icon_follows_the_appearance_at_the_same_scale() {

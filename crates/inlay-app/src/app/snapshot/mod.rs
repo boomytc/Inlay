@@ -563,12 +563,11 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             let links = app.hits.reset_links.iter();
             links.clone().find(|(setting, _)| *setting == s).unwrap().1
         }
-        SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Action(s) => {
-            layout.row(s).unwrap().control
-        }
-        SettingsPart::Copy(s) | SettingsPart::Link(s) => {
-            app.settings_value_area(&layout, s).unwrap()
-        }
+        SettingsPart::Field(s)
+        | SettingsPart::Switch(s)
+        | SettingsPart::Action(s)
+        | SettingsPart::Copy(s)
+        | SettingsPart::Link(s) => layout.row(s).unwrap().control,
         SettingsPart::FontMenu(s) => {
             crate::layout::font_menu_button(layout.row(s).unwrap().control)
         }

@@ -338,38 +338,10 @@ impl App {
             return Some(SettingsPart::Reset(setting));
         }
         match layout.part_at(x, y, &self.themes)? {
-            // 版本号和链接只有文字那一块可点，与悬停底色一致。
-            part @ (SettingsPart::Copy(setting) | SettingsPart::Link(setting)) => {
-                let area = self.settings_value_area(&layout, setting)?;
-                area.contains(x, y).then_some(part)
-            }
             // 不支持应用内更新时不显示「检查更新」按钮。
             SettingsPart::Action(Setting::Updates) if !self.updates_supported() => None,
             part => Some(part),
         }
-    }
-
-    /// 返回「关于」页中版本号或链接 `setting` 实际占的区域（悬停底色和点击范围）；不在布局
-    /// `layout` 中时返回 `None`。
-    pub(in crate::app) fn settings_value_area(
-        &self,
-        layout: &SettingsLayout,
-        setting: Setting,
-    ) -> Option<Rect> {
-        let row = layout.row(setting)?;
-        let measure = |text: &str| {
-            (self.frame.renderer.as_ref()).map_or(0.0, |r| {
-                r.font_system().measure(Font::ui(self.fonts.ui), text)
-            })
-        };
-        Some(if setting == Setting::Version {
-            let text_w = measure(&crate::layout::version_line());
-            crate::layout::ProductParts::new(row.row).version_area(text_w)
-        } else {
-            let text = crate::layout::about_value(setting).unwrap_or_default();
-            let content = measure(&text) + crate::layout::LINK_ICON_W;
-            crate::layout::value_area(row.control, content)
-        })
     }
 
     /// 返回设置浮层当前帧的几何布局，绘制、悬停和点击共用同一份。
@@ -757,7 +729,7 @@ impl App {
     }
 
     /// 处理 `↩` 或空格：输入框进入编辑，开关切换，格式化命令、「添加语言…」「排除的语言」弹出菜单，
-    /// 数值项和主题项向前一步（等同 `→`），版本号复制到剪贴板，链接在浏览器中打开，搜索项把焦点移到
+    /// 数值项和主题项向前一步（等同 `→`），版本号复制到剪贴板，打开对应链接，搜索项把焦点移到
     /// 搜索框。
     pub(super) fn settings_activate(&mut self) {
         self.settings.keyboard = true;

@@ -582,7 +582,7 @@ pub enum SettingsPart {
     Install(Setting),
     /// 点击后复制到剪贴板的值（版本号）。
     Copy(Setting),
-    /// 点击后在浏览器中打开的链接。
+    /// 「关于」页的应用内链接或外链。
     Link(Setting),
     /// 「快捷键」页的搜索框。
     KeySearch,
@@ -862,11 +862,9 @@ impl SettingsLayout {
                 }
                 let editing = editing == Some(setting);
                 let place = (Rect::new(x, y, group_w, 0.0), editing, described);
-                let h = row_height(setting, place, themes, &mut |text| {
-                    measure(text, SettingsText::Description)
-                });
+                let h = row_height(setting, place, themes, measure);
                 let row = Rect::new(x, y, group_w, h);
-                let control = control_rect(setting, row, editing);
+                let control = control_rect(setting, row, editing, measure);
                 rows.push(SettingRow {
                     setting,
                     row,
@@ -988,8 +986,7 @@ impl SettingsLayout {
                 .find(|&i| theme_segment(row.control, i).contains(x, y))
                 .map(|i| SettingsPart::Theme(THEME_CHOICES[i].0)),
             SettingControl::ThemeList => theme_part(row, themes, x, y),
-            SettingControl::Product => (ProductParts::new(row.row).version.contains(x, y))
-                .then_some(SettingsPart::Copy(row.setting)),
+            SettingControl::Product => Some(SettingsPart::Copy(row.setting)),
             SettingControl::Link if about_link(row.setting).is_some() => {
                 Some(SettingsPart::Link(row.setting))
             }
@@ -1010,7 +1007,7 @@ fn row_height(
     setting: Setting,
     (row, editing, described): (Rect, bool, bool),
     themes: &Themes,
-    measure: &mut dyn FnMut(&str) -> f32,
+    measure: &mut dyn FnMut(&str, SettingsText) -> f32,
 ) -> f32 {
     match setting.control() {
         SettingControl::ThemeList => {
@@ -1026,8 +1023,11 @@ fn row_height(
         SettingControl::Product => SETTINGS_PRODUCT_H,
         _ => match setting.description().filter(|_| described) {
             Some(text) => {
-                let room = description_room(row, control_rect(setting, row, editing));
-                let lines = description_lines(setting, &text, room, measure).len();
+                let room = description_room(row, control_rect(setting, row, editing, measure));
+                let lines = description_lines(setting, &text, room, &mut |text| {
+                    measure(text, SettingsText::Description)
+                })
+                .len();
                 SETTINGS_ROW_TALL + lines.saturating_sub(1) as f32 * SETTINGS_DESC_LINE
             }
             None => SETTINGS_ROW,

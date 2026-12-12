@@ -3,7 +3,7 @@
 use inlay_i18n::t;
 
 use super::Setting;
-use crate::layout::{SETTINGS_GLYPH_PAD, SETTINGS_LOGO};
+use crate::layout::SETTINGS_LOGO;
 use cpui_render::Rect;
 
 /// 链接文字与其后外链箭头之间的距离，加上箭头的宽度（逻辑像素）。
@@ -57,35 +57,34 @@ pub fn legal_line() -> String {
     t!("settings-legal", license = env!("CARGO_PKG_LICENSE"))
 }
 
-/// 返回「关于」页中链接的显示名（如「amazingboom.app/inlay」）；不是链接时返回 `None`。
-///
-/// 官网和仓库取自 `Cargo.toml` 的 `homepage` 和 `repository`；许可一行显示同一文件里的
-/// `license` 标识。更新日志在应用内打开，显示「查看」。
-pub fn about_value(setting: Setting) -> Option<String> {
-    let text = match setting {
-        Setting::ReleaseNotes => return Some(t!("settings-release-notes-view").to_owned()),
-        Setting::License => env!("CARGO_PKG_LICENSE").to_owned(),
-        _ => about_link(setting)?,
-    };
-    let text = text.trim_start_matches("https://");
-    Some(text.strip_prefix("github.com/").unwrap_or(text).to_owned())
+/// 「关于」页的链接目标。更新日志在应用内打开，不需要网址。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AboutLink {
+    ReleaseNotes,
+    External(&'static str),
 }
 
-/// 返回「关于」页中链接的地址；不是链接时返回 `None`。
-pub fn about_link(setting: Setting) -> Option<String> {
+impl AboutLink {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ReleaseNotes => t!("settings-release-notes-view"),
+            Self::External(url) => {
+                let name = url.trim_start_matches("https://");
+                name.strip_prefix("github.com/").unwrap_or(name)
+            }
+        }
+    }
+}
+
+/// 官网和仓库取自 Cargo.toml。许可标识是纯文字，没有链接目标。
+pub fn about_link(setting: Setting) -> Option<AboutLink> {
     let url = match setting {
+        Setting::ReleaseNotes => return Some(AboutLink::ReleaseNotes),
         Setting::Website => env!("CARGO_PKG_HOMEPAGE"),
         Setting::Repository => env!("CARGO_PKG_REPOSITORY"),
         _ => return None,
     };
-    (!url.is_empty()).then(|| url.to_owned())
-}
-
-/// 返回链接实际占的区域：右缘与控件 `control` 对齐，宽为内容宽 `content` 加左右内边距，不超过
-/// 控件；悬停底色和点击范围都取这一块。
-pub fn value_area(control: Rect, content: f32) -> Rect {
-    let w = (content + 10.0 + SETTINGS_GLYPH_PAD).min(control.w);
-    Rect::new(control.right() - w, control.y, w, control.h)
+    (!url.is_empty()).then_some(AboutLink::External(url))
 }
 
 /// 「关于」页的版本号：版本和处理器架构，例如「0.1.368 (arm64)」。

@@ -1,6 +1,7 @@
 //! 「关于」页：产品图标及其入场动画、链接、检查更新，以及复制版本信息。
 
 use super::*;
+use crate::layout::AboutLink;
 
 /// 「关于」页「软件更新」一行的按钮，见 [`App::update_action`]。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,14 +105,15 @@ impl App {
     /// 打开「关于」页的链接 `setting`：更新日志在阅读标签中打开，其余的在浏览器中打开，打不开
     /// 时在状态栏说明原因。
     pub(in crate::app) fn settings_open_link(&mut self, setting: Setting) {
-        self.settings.selected = setting;
-        if setting == Setting::ReleaseNotes {
-            return self.settings_open_release_notes();
-        }
-        let Some(url) = crate::layout::about_link(setting) else {
+        let Some(link) = crate::layout::about_link(setting) else {
             return;
         };
-        if let Err(e) = crate::system::open_url(&url) {
+        self.settings.selected = setting;
+        let url = match link {
+            AboutLink::ReleaseNotes => return self.settings_open_release_notes(),
+            AboutLink::External(url) => url,
+        };
+        if let Err(e) = crate::system::open_url(url) {
             self.notify(
                 NoticeKind::Error,
                 t!("settings-link-open-failed", error = e.to_string()),

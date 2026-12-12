@@ -1,3 +1,10 @@
+## 0.0.043 · 2026-12-12
+
+### Fixes
+
+- Clicking View next to Release Notes in Settings → About now opens the release notes in Inlay.
+- On the About page, the hover highlight and click target now cover the full link and arrow, including the start of the website address.
+
 ## 0.0.042 · 2026-12-12
 
 ### Improvements

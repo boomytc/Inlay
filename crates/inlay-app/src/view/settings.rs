@@ -15,9 +15,9 @@ use crate::app::Focus;
 use crate::app::animation::{LayoutKey, SpringPreset};
 use crate::icons::Direction;
 use crate::layout::{
-    ActionButton, ProductParts, Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage,
-    SettingsPart, StepperParts, THEME_CHOICES, settings_thumb, theme_segment, theme_thumb,
-    theme_tile,
+    AboutLink, ActionButton, ProductParts, Setting, SettingControl, SettingRow, SettingsLayout,
+    SettingsPage, SettingsPart, StepperParts, THEME_CHOICES, settings_thumb, theme_segment,
+    theme_thumb, theme_tile,
 };
 use inlay_config::ThemeChoice;
 use inlay_i18n::t;
@@ -513,12 +513,8 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         }
         SettingControl::Action if editing => draw_field(app, frame, row, clip),
         SettingControl::Action | SettingControl::Search => None,
-        SettingControl::Link if crate::layout::about_link(row.setting).is_none() => {
-            draw_plain_value(app, frame, row, clip);
-            None
-        }
         SettingControl::Link => {
-            draw_link(app, frame, row, clip);
+            draw_about_value(app, frame, row, clip);
             None
         }
         SettingControl::Preview => {
@@ -695,50 +691,34 @@ fn draw_reset(
     app.hits.reset_links.push((setting, hit));
 }
 
-/// 绘制「关于」页右侧的纯文字，例如许可标识：右对齐，不可点击。
-fn draw_plain_value(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
-    let text = crate::layout::about_value(row.setting).unwrap_or_default();
-    let text_w = frame.measure(Font::ui(app.fonts.ui), &text);
-    let area = crate::layout::value_area(row.control, text_w);
-    ui_text(
-        frame,
-        app,
-        area.right() - SETTINGS_GLYPH_PAD - text_w,
-        area,
-        &text,
-        app.palette.text_muted,
-        clip,
-    );
-}
-
-/// 绘制「关于」页的链接：右对齐的显示名后跟外链箭头；在应用内打开的更新日志后跟朝右的箭头。
-///
-/// 悬停时只在内容处铺悬停底色（[`crate::layout::value_area`]），点击范围与之相同。
-fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
+/// 「关于」页右侧的链接与许可标识。悬停底色与点击都使用布局量出的控件范围。
+fn draw_about_value(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let p = &*app.palette;
-    let text = crate::layout::about_value(row.setting).unwrap_or_default();
-    let text_w = frame.measure(Font::ui(app.fonts.ui), &text);
-    let icon_w = crate::layout::LINK_ICON_W;
-    let area = crate::layout::value_area(row.control, text_w + icon_w);
-    if app.settings.hover == Some(SettingsPart::Link(row.setting)) {
-        frame.rect_clipped(area, RADIUS_ROW, p.hover, clip);
-    }
-    let right = area.right() - SETTINGS_GLYPH_PAD;
-    let center = (right - 4.5, area.y + area.h / 2.0);
-    if row.setting == Setting::ReleaseNotes {
-        icons::chevron(frame, center, 6.5, Direction::Right, p.text_dim, clip);
+    let area = row.control;
+    let clip = clip.intersect(area);
+    let mut right = area.right() - SETTINGS_GLYPH_PAD;
+    let text = if let Some(link) = crate::layout::about_link(row.setting) {
+        if app.settings.hover == Some(SettingsPart::Link(row.setting)) {
+            frame.rect_clipped(area, RADIUS_ROW, p.hover, clip);
+        }
+        let center = (right - 4.5, area.y + area.h / 2.0);
+        match link {
+            AboutLink::ReleaseNotes => {
+                icons::chevron(frame, center, 6.5, Direction::Right, p.text_dim, clip);
+            }
+            AboutLink::External(_) => icons::external(frame, center, p.text_dim, clip),
+        }
+        right -= crate::layout::LINK_ICON_W;
+        link.label()
+    } else if row.setting == Setting::License {
+        env!("CARGO_PKG_LICENSE")
     } else {
-        icons::external(frame, center, p.text_dim, clip);
-    }
-    ui_text(
-        frame,
-        app,
-        right - icon_w - text_w,
-        area,
-        &text,
-        p.text_muted,
-        clip,
-    );
+        return;
+    };
+    let room = (right - area.x - SETTINGS_GLYPH_PAD).max(0.0);
+    let text = ellipsize(frame, text, app.fonts.ui, room);
+    let width = frame.measure(Font::ui(app.fonts.ui), &text);
+    ui_text(frame, app, right - width, area, &text, p.text_muted, clip);
 }
 
 /// 绘制「关于」页顶部的产品信息：应用图标、名称和版本号，水平居中（[`ProductParts`]）。
@@ -761,7 +741,7 @@ fn draw_product(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Re
 
     let text = crate::layout::version_line();
     let w = frame.measure(Font::ui(app.fonts.ui), &text);
-    let area = parts.version_area(w);
+    let area = row.control;
     if app.settings.hover == Some(SettingsPart::Copy(row.setting)) {
         frame.rect_clipped(area, RADIUS_ROW, p.hover, clip);
     }
