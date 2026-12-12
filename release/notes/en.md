@@ -1,3 +1,13 @@
+## 0.0.047 · 2026-12-13
+
+### Improvements
+
+- This stable release removes built-in model requests and Git commit message generation. Copy selections or pending changes as Markdown prompts for your preferred tools. Saving settings removes old model fields. Existing backups may still contain credentials.
+
+### Fixes
+
+- On Windows, saving files or backing up settings now stops if a directory occupies the destination, leaving the directory and its contents intact.
+
 ## 0.0.046 · 2026-12-12
 
 ### Improvements

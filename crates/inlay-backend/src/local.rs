@@ -45,6 +45,10 @@ pub fn replace_file(temp: &Path, path: &Path) -> std::io::Result<()> {
 /// 程序短暂打开着时删除会失败，稍等再试；仍删不掉时标为关闭后删除（[`delete_on_close`]），等
 /// 其他打开该文件的进程都关掉以后由系统删除。
 fn replace_aside(temp: &Path, path: &Path) -> std::io::Result<()> {
+    // Windows 也会对目录返回拒绝访问。只有被占用的普通文件才适用移开后替换。
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path
         .file_name()

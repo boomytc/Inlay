@@ -22,6 +22,25 @@ fn temporary_names_fit_for_long_file_names() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn fallback_never_moves_a_directory_aside() {
+    let dir = scratch("aside-directory");
+    let path = dir.join("config.json.bak");
+    let temp = dir.join("new.tmp");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("keep"), "original").unwrap();
+    std::fs::write(&temp, "new").unwrap();
+    let result = replace_aside(&temp, &path);
+    assert!(result.is_err());
+    assert_eq!(
+        std::fs::read_to_string(path.join("keep")).unwrap(),
+        "original"
+    );
+    assert_eq!(std::fs::read_to_string(temp).unwrap(), "new");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 回归（Windows）：大文件文档一直开着原文件、文件系统不支持 POSIX 式的替换时，保存曾报拒绝访问。
 ///
 /// 先移开旧文件再换上新文件：换完以后没有留下移开的文件；新文件换不上时旧文件回到原处。
