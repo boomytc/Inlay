@@ -961,6 +961,12 @@
   color: var(--ink-muted);
 }
 
+[data-deb-verification] a {
+  color: var(--seal);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 /* Manuscript changelog sheet with progressive disclosure */
 .notes-sheet {
   max-width: 54rem;

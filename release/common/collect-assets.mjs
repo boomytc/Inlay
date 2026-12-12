@@ -11,6 +11,7 @@ const specifications = {
   "macos-x64": [["dmg", ".dmg", "update"], ["updates", "appcast-macos-x86_64.xml", "feed"]],
   "linux-x64": [
     ["appimage", ".AppImage", "update"], ["deb", ".deb", "download"],
+    ["deb", ".deb.sig", "signature"],
     ["updates", "appcast-linux.xml", "feed"],
   ],
   "windows-x64": [
@@ -24,7 +25,7 @@ export function releaseAssets(platform, version) {
   numericVersion(version);
   if (!specifications[platform]) throw new Error(`unsupported release platform: ${platform}`);
   return specifications[platform].map(([directory, suffix, role]) => ({
-    directory, extension: suffix, update: role === "update", feed: role === "feed",
+    directory, extension: suffix, detached: role === "download", update: role === "update", feed: role === "feed",
     name: role === "feed" ? suffix : `Inlay-${version}-${platform}${suffix}`,
   }));
 }
@@ -33,7 +34,7 @@ export function requireFile(file) {
   if (!existsSync(file) || !statSync(file).isFile() || !statSync(file).size) throw new Error(`missing or empty release asset: ${file}`);
 }
 
-function collectReleaseAssets({ platform, version, bundle, out }) {
+export function collectReleaseAssets({ platform, version, bundle, out }) {
   const plan = [];
   for (const spec of releaseAssets(platform, version)) {
     const directory = join(bundle, spec.directory);

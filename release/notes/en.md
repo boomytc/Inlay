@@ -1,3 +1,9 @@
+## 0.0.042 · 2026-12-12
+
+### Improvements
+
+- This stable release adds replacement safeguards, local history, batch review and undo, Markdown link checks, section reordering and reading statistics. Linux .deb downloads now have detached Ed25519 signatures and verification instructions.
+
 ## 0.0.041 · 2026-12-12
 
 ### Improvements

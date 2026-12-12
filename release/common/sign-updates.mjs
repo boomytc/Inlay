@@ -9,11 +9,19 @@ import { signingKey, signBytes, signFeed, verifyFeed, verificationKey, publicKey
 const escape = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
 // Download URLs point at the update channel (defaulting to dl.amazingboom.app/inlay/<channel>).
-function signUpdates({ platform, version, bundle, key, base }) {
+export function signUpdates({ platform, version, bundle, key, base }) {
   const baseUrl = (base ? base.replace(/\/+$/, "") : channelBase(version));
   const specs = releaseAssets(platform, version);
   const packages = specs.filter((spec) => spec.update);
-  for (const spec of packages) requireFile(join(bundle, spec.directory, spec.name));
+  for (const spec of specs.filter((asset) => asset.update || asset.detached)) {
+    const file = join(bundle, spec.directory, spec.name);
+    requireFile(file);
+    // Plain packages have a binary sidecar on the CDN, never an in-app update entry.
+    if (spec.detached) {
+      const signature = Buffer.from(signBytes(readFileSync(file), key), "base64");
+      writeFileSync(file + ".sig", signature);
+    }
+  }
   const items = [];
   for (const spec of packages) {
     const file = join(bundle, spec.directory, spec.name);

@@ -138,7 +138,17 @@
 | **Linux (Ubuntu / Debian)** | `Inlay-<version>-linux-x64.deb` | 系统包管理更新 | 原生 Wayland / X11 支持 |
 
 > [!NOTE]
-> 所有正式安装包与更新清单均托管于 `dl.amazingboom.app/inlay` 并附带 Ed25519 签名验证，同时同步镜像至 GitHub Releases。
+> GitHub Releases 仅镜像桌面安装包。更新清单、签名与按需下载的远程服务由 `dl.amazingboom.app/inlay` 分发。macOS、Windows 和 AppImage 的更新包签名随各自的更新清单提供。
+
+### Debian 安装包验签
+
+从 0.0.042 起，官网 Linux 下载区提供独立的 [.deb 签名](https://dl.amazingboom.app/inlay/stable/Inlay-0.0.042-linux-x64.deb.sig)。将安装包放在可信的源码检出根目录，使用仓库中的 [Ed25519 公钥](release/common/update-public.pem) 和 OpenSSL 3 验签。其他版本请替换文件名。仅在命令成功后安装。
+
+```sh
+deb=Inlay-0.0.042-linux-x64.deb
+curl -fSLO "https://dl.amazingboom.app/inlay/stable/$deb.sig"
+openssl pkeyutl -verify -pubin -inkey release/common/update-public.pem -rawin -in "$deb" -sigfile "$deb.sig"
+```
 
 > [!TIP]
 > - **macOS**：首次打开如遇访达提示，可在「系统设置 -> 隐私与安全性」中点击「仍要打开」。

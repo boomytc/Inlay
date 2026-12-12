@@ -58,7 +58,7 @@
         "gal.cap.diff": "丝滑弧线连接代码块改动，支持分块勾选暂存与行末提示。",
         "gal.cap.term": "按命令自动分块记录退出状态与耗时，长输出可一键折叠。",
         "dl.title": "下载 Inlay",
-        "dl.sub": "优先由 dl.amazingboom.app 分发并附带 Ed25519 签名，同时同步镜像至 GitHub Releases。",
+        "dl.sub": "安装包由 dl.amazingboom.app 分发并镜像到 GitHub Releases。应用内更新自动验签，.deb 支持手动验签。",
         "dl.mac.arm.title": "macOS (Apple Silicon)",
         "dl.mac.arm.arch": "M1 / M2 / M3 / M4 通用 DMG 镜像，内置 Sparkle 自动更新",
         "dl.mac.x64.title": "macOS (Intel)",
@@ -71,6 +71,8 @@
         "dl.lin.x64ai.arch": "单文件便携运行，支持应用内签名自动更新",
         "dl.lin.x64deb.title": "Linux x86_64 (.deb)",
         "dl.lin.x64deb.arch": "适用于 Ubuntu / Debian 发行版",
+        "dl.sig": "下载 .deb 签名",
+        "dl.verify": "查看验签步骤与公钥",
         "dl.lin.note": "提示：原生支持 Wayland 与 X11；在 Linux 上预览音视频需要系统安装 GStreamer（可按需安装内置 FFmpeg）。",
         "dl.btn": "下载",
         "notes.title": "更新日志",
@@ -129,7 +131,7 @@
         "gal.cap.diff": "Curved hunk ribbons linking old and new lines with per-hunk staging checkboxes.",
         "gal.cap.term": "Integrated PTY terminal grouping shell commands with timing and exit status indicators.",
         "dl.title": "Download Inlay",
-        "dl.sub": "Served via dl.amazingboom.app with Ed25519 update signatures and mirrored on GitHub Releases.",
+        "dl.sub": "Installers are mirrored on GitHub Releases. In-app updates are verified automatically. Verify .deb downloads manually.",
         "dl.mac.arm.title": "macOS (Apple Silicon)",
         "dl.mac.arm.arch": "DMG disk image for Apple Silicon with Sparkle auto-updates",
         "dl.mac.x64.title": "macOS (Intel)",
@@ -142,6 +144,8 @@
         "dl.lin.x64ai.arch": "Portable single-file bundle with signed in-app updates",
         "dl.lin.x64deb.title": "Linux x86_64 (.deb)",
         "dl.lin.x64deb.arch": "Package for Ubuntu and Debian",
+        "dl.sig": "Download .deb signature",
+        "dl.verify": "Verification guide and public key",
         "dl.lin.note": "Note: Native Wayland and X11 windowing. Audio/video playback on Linux uses system GStreamer with optional FFmpeg download.",
         "dl.btn": "Download",
         "notes.title": "Release Notes",
@@ -220,7 +224,7 @@
               </svg>
               <span data-hero-dl-label>下载 Inlay</span>
             </a>
-            <p class="hero-meta-note num-tabular"><span data-inlay-version>v0.0.036</span> · <span data-i18n="hero.meta">GPL-3.0 开源，Ed25519 签名分发（macOS / Windows / Linux）</span></p>
+            <p class="hero-meta-note num-tabular"><span data-inlay-version>v0.0.042</span> · <span data-i18n="hero.meta">GPL-3.0 开源，Ed25519 签名分发（macOS / Windows / Linux）</span></p>
           </div>
           <svg class="hero-brush-stroke" viewBox="0 0 320 14" fill="none" aria-hidden="true">
             <path d="M3 7.6C72 3.8 148 10.6 226 6.2C264 4.1 294 7.0 317 5.8C295 9.1 258 9.6 220 9.0C144 12.8 68 6.4 6 9.8C2 9.4 1.5 8.2 3 7.6Z" fill="currentColor" />
@@ -525,9 +529,9 @@
         <div class="dl-header-bar">
           <div class="section-header">
             <h2 data-i18n="dl.title">下载 Inlay</h2>
-            <p data-i18n="dl.sub">优先由 dl.amazingboom.app 分发并附带 Ed25519 签名，同时同步镜像至 GitHub Releases。</p>
+            <p data-i18n="dl.sub">安装包由 dl.amazingboom.app 分发并镜像到 GitHub Releases。应用内更新自动验签，.deb 支持手动验签。</p>
           </div>
-          <div class="dl-status num-tabular" data-dl-status>v0.0.036</div>
+          <div class="dl-status num-tabular" data-dl-status>v0.0.042</div>
         </div>
 
         <div class="tabs" data-tabs data-download-tabs>
@@ -545,7 +549,7 @@
                     <div class="dl-title" data-i18n="dl.mac.arm.title">macOS (Apple Silicon)</div>
                     <div class="dl-arch" data-i18n="dl.mac.arm.arch">M1 / M2 / M3 / M4 通用 DMG 镜像，内置 Sparkle 自动更新</div>
                   </div>
-                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-macos-arm64.dmg</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.042-macos-arm64.dmg</span><span class="dl-size" data-asset-size></span></div>
                   <div class="dl-row-actions">
                     <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
                       <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -556,7 +560,7 @@
                         <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                     </button>
-                    <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-macos-arm64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
+                    <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.042-macos-arm64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
                   </div>
                 </div>
                 <div class="dl-row" data-asset-id="macos-x64">
@@ -564,7 +568,7 @@
                     <div class="dl-title" data-i18n="dl.mac.x64.title">macOS (Intel)</div>
                     <div class="dl-arch" data-i18n="dl.mac.x64.arch">x86_64 架构 DMG 镜像，内置 Sparkle 自动更新</div>
                   </div>
-                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-macos-x64.dmg</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.042-macos-x64.dmg</span><span class="dl-size" data-asset-size></span></div>
                   <div class="dl-row-actions">
                     <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
                       <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -575,7 +579,7 @@
                         <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                     </button>
-                    <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-macos-x64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
+                    <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.042-macos-x64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
                   </div>
                 </div>
               </div>
@@ -591,7 +595,7 @@
                     <div class="dl-title" data-i18n="dl.win.x64s.title">Windows x64 安装程序</div>
                     <div class="dl-arch" data-i18n="dl.win.x64s.arch">标准桌面安装版，支持应用内签名验证自动更新</div>
                   </div>
-                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-windows-x64-setup.exe</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.042-windows-x64-setup.exe</span><span class="dl-size" data-asset-size></span></div>
                   <div class="dl-row-actions">
                     <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
                       <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -602,7 +606,7 @@
                         <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                     </button>
-                    <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-windows-x64-setup.exe" data-asset-link data-i18n="dl.btn">下载</a>
+                    <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.042-windows-x64-setup.exe" data-asset-link data-i18n="dl.btn">下载</a>
                   </div>
                 </div>
               </div>
@@ -618,7 +622,7 @@
                     <div class="dl-title" data-i18n="dl.lin.x64ai.title">Linux x86_64 AppImage</div>
                     <div class="dl-arch" data-i18n="dl.lin.x64ai.arch">单文件便携运行，支持应用内签名自动更新</div>
                   </div>
-                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-linux-x64.AppImage</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.042-linux-x64.AppImage</span><span class="dl-size" data-asset-size></span></div>
                   <div class="dl-row-actions">
                     <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
                       <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -629,7 +633,7 @@
                         <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                     </button>
-                    <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-linux-x64.AppImage" data-asset-link data-i18n="dl.btn">下载</a>
+                    <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.042-linux-x64.AppImage" data-asset-link data-i18n="dl.btn">下载</a>
                   </div>
                 </div>
                 <div class="dl-row" data-asset-id="linux-x64-deb">
@@ -637,7 +641,7 @@
                     <div class="dl-title" data-i18n="dl.lin.x64deb.title">Linux x86_64 (.deb)</div>
                     <div class="dl-arch" data-i18n="dl.lin.x64deb.arch">适用于 Ubuntu / Debian 发行版</div>
                   </div>
-                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.036-linux-x64.deb</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.042-linux-x64.deb</span><span class="dl-size" data-asset-size></span></div>
                   <div class="dl-row-actions">
                     <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
                       <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -648,10 +652,14 @@
                         <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                     </button>
-                    <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.036-linux-x64.deb" data-asset-link data-i18n="dl.btn">下载</a>
+                    <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.042-linux-x64.deb" data-asset-link data-i18n="dl.btn">下载</a>
                   </div>
                 </div>
               </div>
+              <p class="dl-note" data-deb-verification hidden>
+                <a data-deb-signature data-i18n="dl.sig">下载 .deb 签名</a>
+                · <a data-deb-guide data-i18n="dl.verify">查看验签步骤与公钥</a>
+              </p>
               <p class="dl-note" data-i18n="dl.lin.note">提示：原生支持 Wayland 与 X11；在 Linux 上预览音视频需要系统安装 GStreamer（可按需安装内置 FFmpeg）。</p>
             </div>
           </div>

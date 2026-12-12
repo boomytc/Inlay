@@ -372,6 +372,12 @@ jobs:
           path: publish-assets
           merge-multiple: true
 
+      - name: Verify detached Debian signature with the published key
+        run: |
+          set -euo pipefail
+          deb="publish-assets/Inlay-$(node release/common/version.mjs)-linux-x64.deb"
+          openssl pkeyutl -verify -pubin -inkey release/common/update-public.pem -rawin -in "$deb" -sigfile "$deb.sig"
+
       - name: Publish two-phase to Cloudflare R2
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_r2 }}
         env:
@@ -382,8 +388,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${R2_ACCESS_KEY_ID:-}" || -z "${R2_SECRET_ACCESS_KEY:-}" || -z "${R2_ENDPOINT:-}" ]]; then
-            echo "Skipping R2 upload: R2 secrets are not configured"
-            exit 0
+            echo "Requested R2 publication requires the R2 secrets" >&2
+            exit 1
           fi
           args=(--product inlay --channel "${{ needs.prepare.outputs.channel }}" --dir publish-assets)
           if [[ -d release/notes ]]; then
@@ -395,6 +401,10 @@ jobs:
         if: ${{ (github.event_name != 'workflow_dispatch' || inputs.publish_github) && startsWith(github.ref, 'refs/tags/v') }}
         uses: softprops/action-gh-release@v3
         with:
+          fail_on_unmatched_files: true
+          body: |
+            [更新日志 · Release notes](https://amazingboom.app/inlay/#changelog)
+            [Debian 安装包验签 · Verify Debian downloads](https://github.com/boomytc/Inlay/blob/${{ github.ref_name }}/README.en.md#verify-debian-downloads)
           files: |
             publish-assets/Inlay-*.dmg
             publish-assets/Inlay-*.exe

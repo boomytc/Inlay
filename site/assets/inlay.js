@@ -2,7 +2,7 @@
   const DL_BASE = "https://dl.amazingboom.app/inlay";
   const GH_LATEST_API = "https://api.github.com/repos/boomytc/Inlay/releases/latest";
   const GH_RELEASES_PAGE = "https://github.com/boomytc/Inlay/releases";
-  const FALLBACK_VERSION = "0.0.036";
+  const FALLBACK_VERSION = "0.0.042";
 
   const APPCAST_FEEDS = [
     "appcast-macos-arm64.xml",
@@ -272,6 +272,18 @@
     }
 
     const catalog = buildCatalog(ver);
+    const verification = document.querySelector("[data-deb-verification]");
+    if (verification) {
+      const version = /^(\d+)\.(\d+)\.(\d+)$/.exec(ver);
+      const signed = version && (+version[1] > 0 || +version[2] > 0 || +version[3] >= 42);
+      verification.hidden = !signed;
+      if (signed) {
+        const deb = catalog.find((item) => item.id === "linux-x64-deb");
+        verification.querySelector("[data-deb-signature]").href = DL_BASE + "/stable/" + deb.filename + ".sig";
+        const guide = lang === "zh-cn" ? "README.md#debian-安装包验签" : "README.en.md#verify-debian-downloads";
+        verification.querySelector("[data-deb-guide]").href = "https://github.com/boomytc/Inlay/blob/v" + ver + "/" + guide;
+      }
+    }
     for (const item of catalog) {
       const row = document.querySelector(`[data-asset-id="${item.id}"]`);
       if (!row) continue;
@@ -301,7 +313,8 @@
         })
       );
       const valid = results.filter((r) => r.status === "fulfilled" && r.value.entries.length > 0);
-      if (valid.length > 0) {
+      // During cache rollover, avoid mixing signatures and installers from different releases.
+      if (valid.length === APPCAST_FEEDS.length && valid.every((r) => r.value.version && r.value.version === valid[0].value.version)) {
         loadedCdn = true;
         releaseState.source = "cdn";
         for (const r of valid) {
