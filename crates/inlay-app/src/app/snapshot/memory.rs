@@ -10,7 +10,7 @@
 use super::*;
 
 /// 当前进程占用的物理内存（字节），与 `footprint` 命令输出的「Footprint」是同一个数。
-fn footprint() -> u64 {
+pub(super) fn footprint() -> u64 {
     // SAFETY: `rusage_info_v2` 只有整数字段，全零是合法的值。
     let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
     // SAFETY: `info` 是 `rusage_info_v2` 大小的可写内存，`RUSAGE_INFO_V2` 让内核按这个结构填写。

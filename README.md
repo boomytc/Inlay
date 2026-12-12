@@ -170,6 +170,12 @@ cargo doc --workspace --no-deps --locked
 
 > Windows 上通过 Git Bash / PowerShell 运行完整测试时，项目统一使用 LF 行尾，建议设置 `git config --global core.autocrlf false` 以避免行尾转换干扰。
 
+### 性能趋势
+
+`cargo xtask trend 300` 在离屏窗口建立 5,000 个文件的工程，执行搜索、打开 64 个标签并持续 300 秒切换、编辑、绘制与撤销。Unix 上还通过进程内连接模拟 250 ms 的往返延迟。加 `--desktop` 可在图形会话中运行发布版启动、滚动、输入和内存预算检查。离屏数据使用测试构建，只与相同环境和时长的记录比较。
+
+结果追加到 `target/performance/trend.tsv`，最近一次与前一次的差异在 `summary.md`。GitHub Actions 每周和手动运行固定版本的三平台任务，保留结果附件。托管机器硬件可能变化，建议在同一台电脑复测可疑退化。
+
 ### 本地打包与远端服务构建
 
 ```sh

@@ -30,6 +30,7 @@ mod lsp;
 #[cfg(target_os = "macos")]
 mod memory;
 mod notices;
+mod performance;
 mod pictures;
 mod preview;
 #[cfg(unix)]

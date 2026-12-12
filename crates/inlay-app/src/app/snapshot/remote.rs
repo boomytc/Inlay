@@ -675,21 +675,23 @@ fn measure_remote_round_trips() {
     app.config.git_enabled = Some(true);
     let mut last = remote::requests(&target);
     let mut clock = std::time::Instant::now();
-    let mut step = |what: &str| {
+    let mut step = |key: &str, what: &str| {
         let now = remote::requests(&target);
         let spent = clock.elapsed().as_secs_f32();
+        println!("TREND remote_{key}_ms {:.3}", spent * 1000.0);
+        println!("TREND remote_{key}_requests {}", now - last);
         eprintln!("TRIPS {:>3} 个请求 {spent:>5.2} 秒  {what}", now - last);
         (last, clock) = (now, std::time::Instant::now());
     };
     app.open_folder(&root);
-    step("打开目录（含仓库查找与状态）");
+    step("folder", "打开目录（含仓库查找与状态）");
     let src = row_of(&app, "src");
     app.set_dir_expanded(src, Some(true));
-    step("展开一个目录");
+    step("expand", "展开一个目录");
     app.open_path(&root.join("src/main.rs"));
-    step("打开一个文件（两层目录）");
+    step("open", "打开一个文件（两层目录）");
     app.open_path(&root.join("src/deep/er/x.rs"));
-    step("打开一个文件（四层目录）");
+    step("deep", "打开一个文件（四层目录）");
     let doc = app.editor.active_mut().unwrap();
     doc.apply(inlay_core::edit::replace_selection(
         doc.text().rope().unwrap(),
@@ -698,9 +700,9 @@ fn measure_remote_round_trips() {
         inlay_core::EditKind::Other,
     ));
     assert!(app.run_action(Action::Save));
-    step("保存");
+    step("save", "保存");
     app.check_disk();
-    step("窗口重新获得焦点");
+    step("focus", "窗口重新获得焦点");
     remote::disconnect(&target);
 }
 

@@ -46,6 +46,7 @@ mod samples;
 mod server;
 mod sparkle;
 mod syntax;
+mod trend;
 mod ui_icons;
 mod vim;
 
@@ -81,6 +82,7 @@ fn main() -> ExitCode {
         Some("vim-fixtures") => vim::fixtures(&args[1..]),
         Some("syntax") => syntax::run(&args[1..]),
         Some("ui-icons") => ui_icons::run(&args[1..]),
+        Some("trend") => trend::run(&args[1..]),
         Some("bench") => {
             // 至少测一次，否则没有样本可排序、无法取出中位数。
             let runs = args
@@ -92,7 +94,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "用法：cargo xtask samples | bench [次数] | app [--target 目标] [--no-build] | icons 目录 | server [目标…] | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | test [--all] [--base 提交] [-- 参数] | tidy | syntax [--check] [--bless] | ui-icons [--check] [--preview [路径]] | vim-fixtures [--check] [--full] [--vim 路径]"
+                "用法：cargo xtask samples | bench [次数] | trend [秒数] [--desktop] | app [--target 目标] [--no-build] | icons 目录 | server [目标…] | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | test [--all] [--base 提交] [-- 参数] | tidy | syntax [--check] [--bless] | ui-icons [--check] [--preview [路径]] | vim-fixtures [--check] [--full] [--vim 路径]"
             );
             return ExitCode::from(2);
         }

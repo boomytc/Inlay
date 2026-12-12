@@ -170,6 +170,12 @@ cargo doc --workspace --no-deps --locked
 
 > On Windows (Git Bash / PowerShell), the repository uses LF line endings. Set `git config --global core.autocrlf false` to avoid line-ending mismatches during tests.
 
+### Performance trends
+
+`cargo xtask trend 300` indexes and searches a 5,000-file project, opens 64 tabs and cycles through edits, redraws and undos for 300 seconds in an offscreen test build. Unix runs also simulate 250 ms round trips over an in-process connection. Add `--desktop` in a graphical session for release-build startup, scrolling, typing and memory budgets.
+
+Results append to `target/performance/trend.tsv` with a comparison in `summary.md`. Weekly and manual GitHub Actions runs retain reports for all three platforms. Compare like environments and durations, then confirm regressions on the same hardware.
+
 ### Local Packaging & Remote Server Binary
 
 ```sh

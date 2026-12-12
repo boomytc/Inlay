@@ -204,10 +204,16 @@ pub fn bench(runs: usize) -> Result<bool, String> {
             "有指标超出预算"
         }
     );
+    if std::env::var_os("INLAY_TREND").is_some() {
+        println!("TREND desktop_complete 1");
+    }
     Ok(ok)
 }
 
 fn report(name: &str, value: f64, budget: f64, unit: &str) -> bool {
+    if std::env::var_os("INLAY_TREND").is_some() {
+        println!("TREND {name}_{unit} {value:.4}");
+    }
     let pass = value <= budget;
     println!(
         "{name:<34} {value:>8.1}{unit} {budget:>8.0}{unit}  {}",
