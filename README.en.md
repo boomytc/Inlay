@@ -109,6 +109,12 @@ Designed for daily programming, technical writing, multi-format document reading
 
 ---
 
+### Local history
+
+Use **Local History** in the command palette to compare saved versions or restore hunks against the current document. Restoring a whole version is undoable and changes the file on disk only when saved.
+
+By default Inlay keeps plain-text snapshots of local text files up to 2 MiB in `history/` beside the state file. Saving or browsing history prunes entries older than 30 days, with limits of 30 per file and 128 MiB or 4,096 snapshots overall. Remote files are excluded. For sensitive documents, set `INLAY_DISABLE_LOCAL_HISTORY=1` before launch. Previously saved snapshots can be removed from that folder after quitting.
+
 ## Download
 
 Visit the [Inlay Download Center (amazingboom.app/inlay)](https://amazingboom.app/inlay/?lang=en#downloads) for automatic platform detection, or grab packages directly from [GitHub Releases](https://github.com/boomytc/Inlay/releases):

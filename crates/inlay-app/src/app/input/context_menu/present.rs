@@ -1037,6 +1037,7 @@ impl App {
                 .collect(),
             MenuTarget::Lsp(id) => self.lsp_menu(*id, true),
             MenuTarget::LspProblems => self.lsp_problem_menu(),
+            MenuTarget::Choices(c) => c.entries(),
             MenuTarget::LspActions => self.lsp_action_menu(),
             MenuTarget::LatexProblems => {
                 let rc = [

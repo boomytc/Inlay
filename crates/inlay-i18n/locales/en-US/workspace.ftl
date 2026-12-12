@@ -638,3 +638,10 @@ workspace-recent-clear-detail = Only recent records will be removed. Files and f
 workspace-recent-more = More…
 workspace-recent-view-all = View all ({ $count })
 workspace-recent-remote = { $name } ({ $host })
+
+history-empty = No local history yet. Keeps up to 30 versions for 30 days for local text files up to 2 MiB.
+history-compare = Compare with Current and Restore Hunks
+history-pair = Compare with Another Version…
+history-restore = Restore in Editor (Undoable)
+history-unavailable = Cannot read or write local history. Check permissions and free space.
+history-changed = Document changed. Choose a version again.

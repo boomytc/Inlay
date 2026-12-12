@@ -431,3 +431,4 @@ cmd-group-tree = File Tree
 cmd-group-view = View
 
 cmd-clear-recent = Clear Recent
+cmd-local-history = Local History

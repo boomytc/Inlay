@@ -22,6 +22,8 @@ use crate::keymap::{self, Action, Context, Stroke};
 use crate::layout::hit;
 
 mod checks;
+mod choices;
+pub(crate) use choices::Choices;
 mod labels;
 mod menu_icon;
 mod menus;
@@ -216,6 +218,7 @@ pub enum MenuCommand {
     LspCodeActions,
     /// 执行服务器返回的一项代码操作。
     LspApplyAction(usize),
+    Choice(usize),
     /// 代码操作菜单中一组的标题，参数为该组第一项的下标。
     LspActionGroup(usize),
     /// 为符号输入新名称。
@@ -792,6 +795,7 @@ impl MenuCommand {
             | MenuCommand::LspProblemFile(_)
             | MenuCommand::LspProblemsHidden
             | MenuCommand::LspApplyAction(_)
+            | MenuCommand::Choice(_)
             | MenuCommand::LspActionGroup(_) => "",
             MenuCommand::LspCodeActions => t!("cmd-lsp-code-actions"),
             MenuCommand::LspRename => t!("cmd-lsp-rename"),
@@ -1396,6 +1400,7 @@ pub enum MenuTarget {
     LspProblems,
     /// 光标处的代码操作菜单。
     LspActions,
+    Choices(Choices),
     /// 终端面板标签栏上的运行配置列表。
     RunConfigs,
     /// 终端面板标签栏上可选的 shell。

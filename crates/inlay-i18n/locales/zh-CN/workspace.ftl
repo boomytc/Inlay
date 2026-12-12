@@ -535,3 +535,10 @@ workspace-recent-clear-detail = 仅移除最近打开的记录，磁盘上的文
 workspace-recent-more = 更多…
 workspace-recent-view-all = 查看全部 ({ $count })
 workspace-recent-remote = { $name }（{ $host }）
+
+history-empty = 暂无本地历史。最多保留 30 天内的 30 个版本，限 2 MiB 以内的本机文本文件。
+history-compare = 与当前文档比较，可按块恢复
+history-pair = 与另一历史版本比较…
+history-restore = 恢复到编辑器（可撤销）
+history-unavailable = 无法读取或写入本地历史，请检查文件权限与剩余空间
+history-changed = 文档已变化，请重新选择版本

@@ -485,3 +485,83 @@ fn a_tab_is_compared_with_the_current_tab() {
     paint(&mut app);
     assert_eq!(app.editor.active().unwrap().name(), "short.rs ↔ main.rs");
 }
+
+#[test]
+fn local_history_compares_restores_hunks_and_undoes_without_touching_disk() {
+    use crate::app::input::context_menu::MenuCommand::Choice;
+    let (mut app, file) = main_open("history-restore");
+    let home = tempfile::tempdir().unwrap();
+    app.backup.root = Some(home.path().join("backups"));
+    let id = app.editor.active().unwrap().id;
+    app.run(Command::Insert("// saved\n".into()));
+    assert!(app.save_document(id, None));
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(saved, format!("// saved\n{MAIN}"));
+
+    app.run_action(Action::LocalHistory);
+    assert_eq!(app.overlays.context_menu.as_ref().unwrap().entries.len(), 2);
+    app.run_menu_command(Choice(1));
+    app.run_menu_command(Choice(0));
+    assert_eq!(active_view(&app).old.text.to_string(), MAIN);
+    assert_eq!(active_view(&app).new.text.to_string(), saved);
+    app.revert_diff_hunk(0);
+    assert_eq!(
+        app.editor
+            .document(id)
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        MAIN
+    );
+    app.activate_tab(app.editor.index_of(id).unwrap());
+    app.run(Command::Undo);
+    app.run_action(Action::LocalHistory);
+    app.run_menu_command(Choice(0));
+    app.run_menu_command(Choice(2));
+    app.run_menu_command(Choice(0));
+    assert!(active_view(&app).new.path.is_none());
+    assert_eq!(active_view(&app).new.text.to_string(), MAIN);
+
+    app.activate_tab(app.editor.index_of(id).unwrap());
+    app.run_action(Action::LocalHistory);
+    app.run_menu_command(Choice(1));
+    app.run_menu_command(Choice(1));
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        MAIN
+    );
+    app.run(Command::Undo);
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        saved
+    );
+    assert_eq!(std::fs::read_to_string(file).unwrap(), saved);
+    app.set_read_only_all(true);
+    app.run_action(Action::LocalHistory);
+    app.run_menu_command(Choice(1));
+    app.run_menu_command(Choice(1));
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        saved
+    );
+}

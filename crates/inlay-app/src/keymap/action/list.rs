@@ -29,6 +29,7 @@ pub const ACTIONS: &[Action] = {
         Fix,
         CompareWithClipboard,
         CompareWithSaved,
+        LocalHistory,
         Find,
         Replace,
         FindNext,

@@ -627,6 +627,7 @@ impl App {
             MenuTarget::Lsp(id) => {
                 self.run_lsp_command(command, id);
             }
+            MenuTarget::Choices(c) => c.accept(self, command),
             MenuTarget::LspActions => {
                 if let MenuCommand::LspApplyAction(index) = command {
                     self.accept_lsp_action(index);

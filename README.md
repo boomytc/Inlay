@@ -109,6 +109,12 @@
 
 ---
 
+### 本地历史
+
+通过命令面板的「本地历史」比较两个保存版本，或与当前文档比较并逐块恢复。整篇恢复进入编辑器，可撤销，保存后才写回原文件。
+
+默认在状态文件旁的 `history/` 中以明文保存本机文本快照（单份不超过 2 MiB）。保存或查看历史时清理 30 天前的版本，每个文件最多 30 份，全库最多 128 MiB 或 4096 份。远端文件不记录。处理敏感文档时可在启动前设置环境变量 `INLAY_DISABLE_LOCAL_HISTORY=1` 停用，已有快照可在退出后从该目录删除。
+
 ## 下载安装
 
 推荐前往 [Inlay 下载中心（amazingboom.app/inlay）](https://amazingboom.app/inlay/#downloads) 自动匹配当前系统下载，也可直接从 [GitHub Releases](https://github.com/boomytc/Inlay/releases) 获取安装包：

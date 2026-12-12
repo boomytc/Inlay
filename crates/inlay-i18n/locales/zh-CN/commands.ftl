@@ -431,3 +431,4 @@ cmd-group-tree = 文件树
 cmd-group-view = 视图
 
 cmd-clear-recent = 清空最近列表
+cmd-local-history = 本地历史

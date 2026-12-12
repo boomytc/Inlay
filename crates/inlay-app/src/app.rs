@@ -219,6 +219,7 @@ pub enum UserEvent {
     ThemesLoaded(Instant, Box<(Themes, Vec<String>)>),
     /// 已读取导入主题的扩展清单或配色文件。
     ThemeImportReady,
+    Completed(Completion),
     /// 右键菜单中选中一项，参数是 `AppKit` 菜单项的编号（`tag`）。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MenuCommand(isize),
@@ -451,6 +452,35 @@ pub enum UserEvent {
     FilesCompared,
     /// 确认框上确认了全部替换；携带确认时的范围、版本和替换文字。
     ReplaceAllConfirmed(workspace::Confirmation),
+}
+
+/// 工作线程完成后在原窗口消费一次的结果。
+pub(crate) struct Completion(Box<dyn FnOnce(&mut App) + Send>);
+
+impl std::fmt::Debug for Completion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Completion")
+    }
+}
+
+impl App {
+    fn prepare<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce() -> T + Send + 'static,
+        finish: impl FnOnce(&mut Self, T) + Send + 'static,
+    ) {
+        if let Some(proxy) = self.link.proxy.clone() {
+            inlay_editor::background::spawn(move || {
+                let result = work();
+                let _ = proxy.send_event(UserEvent::Completed(Completion(Box::new(move |app| {
+                    finish(app, result)
+                }))));
+            });
+        } else {
+            let result = inlay_backend::remote::allow_blocking(work);
+            finish(self, result);
+        }
+    }
 }
 
 /// 键盘焦点所在的区域。

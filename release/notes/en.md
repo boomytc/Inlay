@@ -1,3 +1,9 @@
+## 0.0.038 · 2026-12-12
+
+### Improvements
+
+- Browse Local History from the command palette, compare saved versions, and restore individual hunks or the entire document without Git.
+
 ## 0.0.037 · 2026-12-12
 
 ### Improvements

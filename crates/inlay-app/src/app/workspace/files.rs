@@ -1050,11 +1050,22 @@ impl App {
                 }
             }
         }
+        let history = crate::app::editor::history::Capture::before(
+            self.backup.root.as_deref(),
+            doc,
+            to.as_deref(),
+        );
         let result = match to {
             Some(path) => doc.save_as(path),
             None => doc.save(),
         };
         let name = doc.name().into_owned();
+        if result.is_ok()
+            && let Some(history) = history
+            && history.record(doc).is_err()
+        {
+            self.notify(NoticeKind::Warning, t!("history-unavailable"));
+        }
 
         match result {
             Ok(()) => {
