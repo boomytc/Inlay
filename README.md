@@ -2,9 +2,9 @@
 
 <a href="https://amazingboom.app/inlay">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/icon-dark-256.png">
-    <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/icon-light-256.png">
-    <img src="site/assets/inlay/icon-light-256.png" alt="Inlay" width="88" height="88">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/icon-dark-256.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/icon-light-256.png">
+    <img src="assets/readme/icon-light-256.png" alt="Inlay" width="88" height="88">
   </picture>
 </a>
 
@@ -41,9 +41,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/shot-markdown-dark.webp">
-    <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/shot-markdown-light.webp">
-    <img src="site/assets/inlay/shot-markdown-light.webp" alt="Inlay 原生 Markdown 与数学公式排版预览" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/shot-markdown-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/shot-markdown-light.webp">
+    <img src="assets/readme/shot-markdown-light.webp" alt="Inlay 原生 Markdown 与数学公式排版预览" width="100%">
   </picture>
 </p>
 
@@ -51,18 +51,18 @@
   <tr>
     <td width="50%" align="center">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/shot-diff-dark.webp">
-        <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/shot-diff-light.webp">
-        <img src="site/assets/inlay/shot-diff-light.webp" alt="Inlay 弧线并排差异与分块暂存">
+        <source media="(prefers-color-scheme: dark)" srcset="assets/readme/shot-diff-dark.webp">
+        <source media="(prefers-color-scheme: light)" srcset="assets/readme/shot-diff-light.webp">
+        <img src="assets/readme/shot-diff-light.webp" alt="Inlay 弧线并排差异与分块暂存">
       </picture>
       <br>
       <sub>弧线并排差异对比与分块勾选暂存</sub>
     </td>
     <td width="50%" align="center">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/shot-terminal-dark.webp">
-        <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/shot-terminal-light.webp">
-        <img src="site/assets/inlay/shot-terminal-light.webp" alt="Inlay 集成命令分块终端">
+        <source media="(prefers-color-scheme: dark)" srcset="assets/readme/shot-terminal-dark.webp">
+        <source media="(prefers-color-scheme: light)" srcset="assets/readme/shot-terminal-light.webp">
+        <img src="assets/readme/shot-terminal-light.webp" alt="Inlay 集成命令分块终端">
       </picture>
       <br>
       <sub>集成伪终端（inlay-pty）命令分块与长输出折叠</sub>

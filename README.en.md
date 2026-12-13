@@ -2,9 +2,9 @@
 
 <a href="https://amazingboom.app/inlay/?lang=en">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/icon-dark-256.png">
-    <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/icon-light-256.png">
-    <img src="site/assets/inlay/icon-light-256.png" alt="Inlay" width="88" height="88">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/icon-dark-256.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/icon-light-256.png">
+    <img src="assets/readme/icon-light-256.png" alt="Inlay" width="88" height="88">
   </picture>
 </a>
 
@@ -41,9 +41,9 @@ Designed for daily programming, technical writing, multi-format document reading
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/shot-markdown-dark.webp">
-    <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/shot-markdown-light.webp">
-    <img src="site/assets/inlay/shot-markdown-light.webp" alt="Inlay native Markdown and TeX math preview" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/shot-markdown-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="assets/readme/shot-markdown-light.webp">
+    <img src="assets/readme/shot-markdown-light.webp" alt="Inlay native Markdown and TeX math preview" width="100%">
   </picture>
 </p>
 
@@ -51,18 +51,18 @@ Designed for daily programming, technical writing, multi-format document reading
   <tr>
     <td width="50%" align="center">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/shot-diff-dark.webp">
-        <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/shot-diff-light.webp">
-        <img src="site/assets/inlay/shot-diff-light.webp" alt="Inlay curved side-by-side Git diff">
+        <source media="(prefers-color-scheme: dark)" srcset="assets/readme/shot-diff-dark.webp">
+        <source media="(prefers-color-scheme: light)" srcset="assets/readme/shot-diff-light.webp">
+        <img src="assets/readme/shot-diff-light.webp" alt="Inlay curved side-by-side Git diff">
       </picture>
       <br>
       <sub>Curved side-by-side diff with per-hunk staging checkboxes</sub>
     </td>
     <td width="50%" align="center">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="site/assets/inlay/shot-terminal-dark.webp">
-        <source media="(prefers-color-scheme: light)" srcset="site/assets/inlay/shot-terminal-light.webp">
-        <img src="site/assets/inlay/shot-terminal-light.webp" alt="Inlay integrated terminal with command blocks">
+        <source media="(prefers-color-scheme: dark)" srcset="assets/readme/shot-terminal-dark.webp">
+        <source media="(prefers-color-scheme: light)" srcset="assets/readme/shot-terminal-light.webp">
+        <img src="assets/readme/shot-terminal-light.webp" alt="Inlay integrated terminal with command blocks">
       </picture>
       <br>
       <sub>Integrated PTY terminal (inlay-pty) with collapsible command blocks</sub>
