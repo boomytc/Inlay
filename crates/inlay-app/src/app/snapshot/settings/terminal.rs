@@ -251,7 +251,12 @@ fn a_font_weight_edited_in_the_config_file_reloads_the_fonts() {
 fn imported_missing_terminal_flag_closes_tabs_just_like_the_switch() {
     let mut app = blank_app(false);
     app.config.terminal_enabled = Some(true);
-    crate::app::snapshot::terminal::show_terminal(&mut app, "ok");
+    app.terminal.primary.open = true;
+    app.relayout();
+    let tab = crate::app::terminal::TermTab::new(1, app.terminal_size());
+    app.terminal.tabs.push(tab);
+    app.focus = Focus::Terminal;
+    assert!(app.focus.in_terminal());
     assert_eq!(app.terminal.tab_count(), 1);
     let mut config = app.config.clone();
     config.terminal_enabled = None;
