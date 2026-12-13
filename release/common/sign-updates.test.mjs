@@ -79,3 +79,40 @@ test("public update checks reject stale feeds, partial GETs and corrupted downlo
   await assert.rejects(check("payload"), /invalid signature/);
   await assert.rejects(check(null, "0.0.050"), /0.0.050/);
 });
+
+test("public notes require complete bilingual files and a matching first byte range", async () => {
+  const { verifyNotes } = await import("../infra/verify-publication.mjs");
+  const check = async (channel, fault) => {
+    const root = "https://example.test/custom/inlay";
+    const seen = [];
+    await verifyNotes({
+      base: root + "/" + channel,
+      request: async (url, { headers }) => {
+        const file = url.split("/").pop();
+        assert.equal(url, root + "/notes/" + file);
+        const bytes = readFileSync(new URL("../notes/" + file, import.meta.url));
+        const error = file === "en.md" && fault;
+        if (headers?.Range) {
+          assert.equal(headers.Range, "bytes=0-0");
+          seen.push(file);
+          return new Response(error === "byte" ? Buffer.from([0]) : bytes.subarray(0, 1), {
+            status: error === "range" ? 200 : 206,
+            headers: { "Content-Range": "bytes 0-0/" + bytes.length },
+          });
+        }
+        return new Response(error === "stale" ? bytes.subarray(1) : bytes, {
+          status: error === "partial" ? 206 : 200,
+          headers: error === "header" ? { "Content-Range": "bytes 0-0/1" } : {},
+        });
+      },
+    });
+    assert.deepEqual(seen.sort(), ["en.md", "zh-cn.md"]);
+  };
+  await check("stable");
+  await check("beta");
+  await assert.rejects(check("stable", "partial"), /GET returned 206/);
+  await assert.rejects(check("stable", "header"), /unexpected Content-Range/);
+  await assert.rejects(check("stable", "stale"), /differs from release notes/);
+  await assert.rejects(check("stable", "range"), /Range returned 200/);
+  await assert.rejects(check("stable", "byte"), /wrong first byte/);
+});

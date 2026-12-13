@@ -11,32 +11,52 @@ import { verifyFeed } from "../common/update-signing.mjs";
 
 const publishedKey = readFileSync(new URL("../common/update-public.pem", import.meta.url));
 
+async function download(url, request) {
+  const res = await request(url, { signal: AbortSignal.timeout(120_000) });
+  assert.equal(res.status, 200, url + " GET returned " + res.status);
+  assert.equal(res.headers.get("content-range"), null, url + " unexpected Content-Range");
+  const bytes = Buffer.from(await res.arrayBuffer());
+  assert.ok(bytes.length, url + " empty response");
+  return bytes;
+}
+
+async function verifyRange(url, bytes, request) {
+  const res = await request(url, {
+    headers: { Range: "bytes=0-0" }, signal: AbortSignal.timeout(30_000),
+  });
+  assert.equal(res.status, 206, url + " Range returned " + res.status);
+  assert.equal(res.headers.get("content-range"), "bytes 0-0/" + bytes.length, url + " invalid range");
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), bytes.subarray(0, 1), url + " wrong first byte");
+}
+
+export async function verifyNotes({ base = channelBase(version()), request = fetch } = {}) {
+  // Both stable and beta publish to the same notes directory alongside the channels.
+  for (const file of ["zh-cn.md", "en.md"]) {
+    const url = new URL("../notes/" + file, base + "/").href;
+    const bytes = await download(url, request);
+    const expected = readFileSync(new URL("../notes/" + file, import.meta.url));
+    assert.ok(bytes.equals(expected), url + " differs from release notes");
+    await verifyRange(url, bytes, request);
+  }
+}
+
 export async function verifyPlatform(platform, expected, {
   dir, base = channelBase(expected), key = publishedKey, request = fetch,
 } = {}) {
   const assets = releaseAssets(platform, expected);
   const url = name => base + "/" + encodeURIComponent(name);
-  async function download(name) {
-    const res = await request(url(name), { signal: AbortSignal.timeout(120_000) });
-    assert.equal(res.status, 200, name + " GET returned " + res.status);
-    assert.equal(res.headers.get("content-range"), null, name + " unexpected Content-Range");
-    const bytes = Buffer.from(await res.arrayBuffer());
-    assert.ok(bytes.length, name + " empty response");
+  async function asset(name) {
+    const bytes = await download(url(name), request);
     if (dir) assert.ok(bytes.equals(readFileSync(join(dir, name))), name + " differs from staged artifact");
     return bytes;
   }
   async function payload(name, signature) {
-    const bytes = await download(name);
+    const bytes = await asset(name);
     assert.ok(verify(null, bytes, key, signature), name + " invalid signature");
-    const res = await request(url(name), {
-      headers: { Range: "bytes=0-0" }, signal: AbortSignal.timeout(30_000),
-    });
-    assert.equal(res.status, 206, name + " Range returned " + res.status);
-    assert.equal(res.headers.get("content-range"), "bytes 0-0/" + bytes.length);
-    assert.deepEqual(Buffer.from(await res.arrayBuffer()), bytes.subarray(0, 1));
+    await verifyRange(url(name), bytes, request);
     return bytes.length;
   }
-  const feed = await download(assets.find(a => a.feed).name);
+  const feed = await asset(assets.find(a => a.feed).name);
   assert.ok(verifyFeed(feed, key), platform + " invalid feed signature");
   const xml = feed.toString("utf8");
   assert.equal(/<sparkle:version>([^<]+)<\/sparkle:version>/.exec(xml)?.[1], expected);
@@ -51,21 +71,25 @@ export async function verifyPlatform(platform, expected, {
   const size = await payload(update.name, Buffer.from(attrs["sparkle:edSignature"], "base64"));
   assert.equal(Number(attrs.length), size);
   for (const { name } of assets.filter(a => a.detached)) {
-    await payload(name, await download(name + ".sig"));
+    await payload(name, await asset(name + ".sig"));
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  for (const platform of releasePlatforms) {
-    // Mutable feeds can still be cached for five minutes after a release.
+  const checks = releasePlatforms.map(platform => [
+    platform, () => verifyPlatform(platform, version(), { dir: process.argv[2] }),
+  ]);
+  checks.push(["notes", () => verifyNotes()]);
+  for (const [label, check] of checks) {
+    // Mutable feeds and notes can still be cached for five minutes after a release.
     for (const backoff of [10, 30, 60, 90, 120, 0]) {
       try {
-        await verifyPlatform(platform, version(), { dir: process.argv[2] });
-        console.log(platform, version(), "verified");
+        await check();
+        console.log(label, version(), "verified");
         break;
       } catch (error) {
         if (!backoff) throw error;
-        console.warn(platform, error.message, "retry in", backoff, "seconds");
+        console.warn(label, error.message, "retry in", backoff, "seconds");
         await delay(backoff * 1000);
       }
     }

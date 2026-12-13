@@ -76,8 +76,10 @@ export default {
     }
 
     // R2 can report a full span as a range. Keep other products' routing unchanged.
-    const fullInlayRelease = !request.headers.has("range") &&
-      (key.startsWith("inlay/stable/") || key.startsWith("inlay/beta/"));
+    const inlayNote = key === "inlay/notes/zh-cn.md" || key === "inlay/notes/en.md";
+    const fullInlayRelease = inlayNote
+      ? request.method === "HEAD" || !request.headers.has("range")
+      : !request.headers.has("range") && (key.startsWith("inlay/stable/") || key.startsWith("inlay/beta/"));
     const options = { onlyIf: request.headers };
     if (!fullInlayRelease) options.range = request.headers;
     const object = await env.RELEASES.get(key, options);

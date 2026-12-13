@@ -49,9 +49,36 @@ test("full Inlay downloads are 200 for every release asset and channel", async (
   }
 });
 
+const notes = ["inlay/notes/zh-cn.md", "inlay/notes/en.md"];
+
+test("Inlay notes use full reads for GET and HEAD, including HEAD with Range", async () => {
+  for (const key of notes) {
+    for (const options of [{}, { method: "HEAD" }, { method: "HEAD", headers: { range: "bytes=1-2" } }]) {
+      const { response, lookup, request } = await read(key + "?v=1", options);
+      assert.equal(response.status, 200, key);
+      assert.equal(lookup.key, key);
+      assert.deepEqual(lookup.options, { onlyIf: request.headers });
+      assert.equal(response.headers.get("content-range"), null);
+      assert.equal(response.headers.get("content-length"), "4");
+      assert.equal(response.headers.get("access-control-allow-origin"), origin);
+      assert.equal(response.headers.get("cache-control"), "no-cache");
+      assert.equal(await response.text(), options.method === "HEAD" ? "" : "abcd");
+    }
+    const path = key.replace("inlay/", "releases/");
+    const mapped = await read(path, { prefix: "/inlay/" });
+    assert.equal(mapped.lookup.key, key);
+    assert.equal(mapped.response.status, 200);
+    const cached = await read(key, { headers: { "if-none-match": '"tag"' } });
+    assert.equal(cached.response.status, 304);
+    assert.equal(cached.response.body, null);
+    assert.equal((await read(key, { missing: true })).response.status, 404);
+  }
+});
+
 test("explicit ranges including the complete span still get 206", async () => {
-  for (const file of assets) for (const range of ["bytes=1-2", "bytes=0-3"]) {
-    const { response, request, lookup } = await read("inlay/stable/" + file, { headers: { range } });
+  const keys = [...assets.map(file => "inlay/stable/" + file), ...notes];
+  for (const key of keys) for (const range of ["bytes=1-2", "bytes=0-3"]) {
+    const { response, request, lookup } = await read(key, { headers: { range } });
     assert.equal(lookup.options.range, request.headers);
     assert.equal(response.status, 206);
     assert.equal(response.headers.get("content-range"), range.replace("=", " ") + "/4");
@@ -71,12 +98,17 @@ test("use the resolved bucket key and preserve conditional requests", async () =
   assert.equal((await read(path, { prefix: "inlay", missing: true })).response.status, 404);
 });
 
-test("other products and paths outside Inlay release channels retain their R2 contract", async () => {
+test("other products and unrelated Inlay paths retain their R2 contract", async () => {
   const unrelated = assets.flatMap(file => [
     ["another/stable/" + file], ["inlay-pro/stable/" + file], ["releases/stable/" + file, "another"],
     ["inlay/archive/" + file], ["inlay/stable-preview/" + file], ["inlay/beta2/" + file],
     ["inlay/stable/" + file, "another"],
   ]);
+  unrelated.push(
+    ["another/notes/en.md"], ["inlay-pro/notes/zh-cn.md"], ["shared/notes/en.md"],
+    ["inlay/notes/fr.md"], ["inlay/notes/en.md.old"], ["inlay/notes/archive/zh-cn.md"],
+    ["releases/notes/en.md", "another"], ["inlay/notes/zh-cn.md", "another"],
+  );
   for (const [path, prefix] of unrelated) {
     const { response, request, lookup } = await read(path, { prefix });
     assert.equal(lookup.key, prefix ? prefix + "/" + path.replace(/^releases\//, "") : path);
