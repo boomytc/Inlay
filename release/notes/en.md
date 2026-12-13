@@ -1,3 +1,10 @@
+## 0.0.048 · 2026-12-13
+
+### Fixes
+
+- Fixed an issue that could cause background checks on macOS to miss new versions. Update feeds and installers now distinguish full downloads from partial requests on all platforms.
+- Windows updates no longer depend on the PowerShell `Get-FileHash` command. If an older version finishes downloading an update but stays on the same version, download the latest installer from the Inlay website and run it once over your existing installation.
+
 ## 0.0.047 · 2026-12-13
 
 ### Improvements
