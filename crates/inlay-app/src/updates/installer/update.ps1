@@ -12,6 +12,12 @@ function Get-Sha256([IO.Stream]$stream) {
     try { -join ($sha.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') }) }
     finally { $sha.Dispose() }
 }
+# Windows PowerShell may inherit a module path without Get-FileHash.
+function Get-ExecutableHash([string]$path) {
+    $stream = [IO.File]::OpenRead($path)
+    try { Get-Sha256 $stream }
+    finally { $stream.Dispose() }
+}
 # Kept for the catch block: the environment variables are removed before the installer runs.
 $Log = if ($Setup) { Join-Path (Split-Path -Parent $Setup) 'install-error.log' }
 try {
@@ -27,12 +33,12 @@ try {
     if (-not $Expected -or (Get-Sha256 $held) -ne $Expected) {
         throw 'the update package changed after it was verified'
     }
-    $before = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
+    $before = Get-ExecutableHash $Executable
     # NSIS requires /D to be last and unquoted; it consumes the remaining command line.
     $process = Start-Process -FilePath $Setup -ArgumentList "/S /D=$directory" -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "installer failed with $($process.ExitCode)" }
     # The silent NSIS installer skips a file that is still in use and reports success all the same.
-    $after = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
+    $after = Get-ExecutableHash $Executable
     if ($after -eq $before) {
         throw 'the installer left the application unchanged'
     }

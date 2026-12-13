@@ -160,7 +160,9 @@ try {
     }
     $log = Join-Path (Split-Path -Parent $setup) 'install-error.log'
     Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
-    & powershell.exe -NoProfile -NonInteractive -Command (Get-Content -LiteralPath $update -Raw)
+    # Get-FileHash can be unavailable when an intermediate process inherits pwsh's module path.
+    $withoutFileHash = 'function Get-FileHash { throw ''Get-FileHash unavailable'' }'
+    & powershell.exe -NoProfile -NonInteractive -Command ($withoutFileHash + "`n" + (Get-Content -LiteralPath $update -Raw))
     $status = $LASTEXITCODE
     foreach ($var in @('INLAY_UPDATE_PARENT', 'INLAY_UPDATE_SETUP', 'INLAY_UPDATE_SHA256', 'INLAY_UPDATE_EXE', 'INLAY_UPDATE_RELAUNCH')) {
         Remove-Item "Env:$var" -ErrorAction SilentlyContinue
