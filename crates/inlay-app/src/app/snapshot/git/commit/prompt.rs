@@ -16,6 +16,8 @@ fn pending_copy_rechecks_the_selection_and_clipboard_on_delivery() {
     let Some((mut app, root)) = git_app("prompt-races", false) else {
         return;
     };
+    app.stage_paths(&[root.join("src/main.rs")], true);
+    app.poll_commit();
     let action = Action::GitCopyPendingChangesAsPrompt;
     app.run_action(Action::ShowCommit);
     let copy = MenuEntry::Item(MenuCommand::GitAction(action), true);
@@ -36,23 +38,21 @@ fn pending_copy_rechecks_the_selection_and_clipboard_on_delivery() {
     assert!(app.clipboard_text().unwrap().contains("src/main.rs"));
     let main = root.join("src/main.rs");
     app.set_clipboard("keep".into(), false);
+    app.poll_commit();
     let deliver = app.delayed_prompt();
-    app.set_commit_checked(std::slice::from_ref(&main), false);
+    app.stage_paths(std::slice::from_ref(&main), false);
     deliver(&mut app);
     assert_eq!(app.clipboard_text().as_deref(), Some("keep"));
     app.run_action(action);
     app.poll_commit();
     assert_eq!(app.clipboard_text().as_deref(), Some("keep"));
-    app.set_commit_checked(&[main], true);
+    app.stage_paths(&[main], true);
+    app.poll_commit();
     let deliver = app.delayed_prompt();
     app.set_clipboard("newer".into(), false);
     deliver(&mut app);
     assert_eq!(app.clipboard_text().as_deref(), Some("newer"));
-    app.git.commit.set_staging(true);
-    app.run_action(action);
     app.poll_commit();
-    assert_eq!(app.clipboard_text().as_deref(), Some("newer"));
-    app.git.commit.set_staging(false);
     let deliver = app.delayed_prompt();
     app.settings_toggle(Setting::GitModule);
     deliver(&mut app);
@@ -81,7 +81,8 @@ fn new_file_prompt_bounds_binary_and_markdown_content() {
         selected.push(file);
     }
     app.git_refresh();
-    app.set_commit_checked(&selected, true);
+    app.stage_paths(&selected, true);
+    app.poll_commit();
     let text = pending_text(&mut app);
     assert!(text.contains("Binary file") && !text.contains("private binary"));
     assert!(text.contains("````diff") && !text.contains("end marker"));
@@ -105,8 +106,12 @@ fn untracked_link_does_not_read_its_target() {
     fs::write(root.join(".git/target"), "do not copy").unwrap();
     std::os::unix::fs::symlink(".git/target", &path).unwrap();
     app.git_refresh();
-    app.set_commit_checked(&[path], true);
+    app.stage_paths(&[path], true);
+    app.poll_commit();
     let text = pending_text(&mut app);
-    assert!(text.contains("symbolic link") && !text.contains("do not copy"));
+    assert!(
+        text.contains("120000") && !text.contains("do not copy"),
+        "{text}"
+    );
     let _ = fs::remove_dir_all(root);
 }

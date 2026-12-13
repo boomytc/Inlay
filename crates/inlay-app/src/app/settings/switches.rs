@@ -78,7 +78,6 @@ impl App {
             Setting::GitLineCounts => self.config.git_line_counts != Some(false),
             Setting::GitAutoFetch => self.config.git_auto_fetch == Some(true),
             Setting::GitTree => !self.git.commit.flat(),
-            Setting::GitStagingArea => self.config.git_staging_area == Some(true),
             Setting::GitCombinedDiff => self.config.git_combined_diff == Some(true),
             Setting::TerminalModule => self.terminal_enabled(),
             Setting::RemoteModule => self.remote_enabled(),
@@ -89,7 +88,7 @@ impl App {
             Setting::TerminalCursorBlinking => self.terminal_cursor_blinks(),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select == Some(true),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close != Some(false),
-            Setting::TerminalRestoreOutput => self.config.terminal_restore_output != Some(false),
+            Setting::TerminalRestoreOutput => self.config.saves_terminal_output(&self.state),
             Setting::TerminalPrompt => self.config.terminal_prompt != Some(false),
             Setting::TerminalApplicationPriority => {
                 self.config.terminal_application_priority == Some(true)
@@ -113,6 +112,7 @@ impl App {
         if self.switch_on(setting) == on {
             return;
         }
+        let modules = self.settings_modules();
         self.vim_forget_option(setting);
         match setting {
             Setting::TrimTrailingWhitespace => {
@@ -212,7 +212,6 @@ impl App {
             Setting::GitTrustAllRepositories => self.config.git_trust_all_repositories = Some(on),
             Setting::GitTree if on == self.git.commit.flat() => self.toggle_commit_layout(),
             Setting::GitTree => {}
-            Setting::GitStagingArea => self.config.git_staging_area = Some(on),
             Setting::GitCombinedDiff => self.config.git_combined_diff = Some(on),
             Setting::GitInlineBlame => self.config.git_inline_blame = Some(on),
             Setting::GitCommitHistory => self.config.git_commit_history = Some(on),
@@ -246,7 +245,7 @@ impl App {
             Setting::TerminalShellIntegration => self.config.terminal_shell_integration = Some(on),
             _ => return,
         }
-        // 由命令切换（如 ⌥Z 自动换行）时看不到开关，不必播放动画；开关在设置浮层和「首次设置」
+        // 由命令切换（如 ⌥Z 自动换行）时看不到开关，不必播放动画；开关在设置浮层和「快速设置」
         // 中可见。
         let visible = self.settings.open || self.setup_shown();
         self.settings.switch_slide = visible
@@ -284,9 +283,6 @@ impl App {
         if setting == Setting::DiffCollapse {
             self.apply_diff_collapse();
         }
-        if setting == Setting::GitStagingArea {
-            self.apply_staging_view();
-        }
         if setting == Setting::GitCombinedDiff {
             self.apply_combined_view();
         }
@@ -310,31 +306,13 @@ impl App {
         if setting == Setting::RemoteImages {
             self.preview.markdown.forget_images();
         }
-        if setting == Setting::GitModule {
-            self.git_folder_changed();
-        }
+        self.apply_module_changes(modules);
         if setting == Setting::GitTrustAllRepositories {
             self.git_trust_all_changed();
-        }
-        if setting == Setting::RemoteModule {
-            match on {
-                true => self.prepare_remote_servers(false),
-                false => self.stop_remote(),
-            }
-        }
-        if setting == Setting::LspModule {
-            self.lsp_module_changed();
         }
         if setting == Setting::SystemTitleBar {
             self.sync_title_bar();
             self.relayout();
-        }
-        // 关闭终端模块时辅助进程和里面的 shell 一起结束；开着时等用户按 ⌃` 再启动。
-        if setting == Setting::TerminalModule {
-            if !on {
-                self.stop_terminal();
-            }
-            self.reload_run_configs();
         }
         if setting == Setting::TerminalRestoreOutput && !on {
             self.stop_terminal_outputs();

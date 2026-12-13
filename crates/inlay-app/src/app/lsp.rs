@@ -74,6 +74,8 @@ impl ServerKey {
 /// 后台查找的结果，带有验证文档身份所需的信息。
 #[derive(Debug)]
 pub struct Probe {
+    /// 只接受当前文档最后发起的查找。
+    request: u64,
     /// 发起查找的文档。
     id: DocumentId,
     /// 查找时的文件路径。
@@ -143,7 +145,8 @@ pub(crate) struct Manager {
     /// 各文档最近一次查找的结果。
     probes: HashMap<DocumentId, Probe>,
     /// 正在查找的文档身份，避免重复提交后台任务。
-    pending: HashMap<DocumentId, (PathBuf, &'static str)>,
+    pending: HashMap<DocumentId, (PathBuf, &'static str, u64)>,
+    last_probe: u64,
     /// 同一文件已由另一个窗口向服务器打开、因而未关联的文档。每次同步文档时重建。
     elsewhere: std::collections::HashSet<DocumentId>,
     /// 上一次为它查找服务器的活动文档。
@@ -245,7 +248,11 @@ impl App {
         let configured = configured.cloned();
         let path = path.clone();
         let folder = folder.map(PathBuf::from);
-        self.lsp.pending.insert(id, (path.clone(), language));
+        self.lsp.last_probe += 1;
+        let request = self.lsp.last_probe;
+        self.lsp
+            .pending
+            .insert(id, (path.clone(), language, request));
         let shell = self.format.formatter.shell().clone();
         let settings = self.config.lsp_servers.clone();
         let work = move || {
@@ -306,6 +313,7 @@ impl App {
                 servers.push(Found { server, own: None });
             }
             Probe {
+                request,
                 id,
                 path,
                 language,
@@ -331,10 +339,11 @@ impl App {
             .lsp
             .pending
             .get(&id)
-            .is_some_and(|p| p.0 == probe.path && p.1 == probe.language)
+            .is_none_or(|pending| pending.2 != probe.request)
         {
-            self.lsp.pending.remove(&id);
+            return;
         }
+        self.lsp.pending.remove(&id);
         let matches = self.editor.document(id).is_some_and(|doc| {
             doc.path.as_ref() == Some(&probe.path)
                 && doc.highlighter.language().id == probe.language

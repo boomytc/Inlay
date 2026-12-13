@@ -2,7 +2,7 @@
   const DL_BASE = "https://dl.amazingboom.app/inlay";
   const GH_LATEST_API = "https://api.github.com/repos/boomytc/Inlay/releases/latest";
   const GH_RELEASES_PAGE = "https://github.com/boomytc/Inlay/releases";
-  const FALLBACK_VERSION = "0.0.042";
+  const LATEST = GH_RELEASES_PAGE + "/latest";
 
   const APPCAST_FEEDS = [
     "appcast-macos-arm64.xml",
@@ -199,7 +199,7 @@
   }
 
   const releaseState = {
-    version: FALLBACK_VERSION,
+    version: "",
     source: "baseline",
     assetsByName: new Map(),
     githubBody: "",
@@ -213,7 +213,7 @@
     if (releaseState.source === "cdn") {
       return `${DL_BASE}/stable/${encodeURIComponent(filename)}`;
     }
-    return `${GH_RELEASES_PAGE}/download/v${releaseState.version}/${encodeURIComponent(filename)}`;
+    return LATEST;
   }
 
   function primaryDownloadForClient(client, version) {
@@ -245,6 +245,10 @@
   function applyReleaseUI() {
     const lang = window.AmazingBoomSite.currentLang();
     const ver = releaseState.version;
+    if (!ver) {
+      for (const el of document.querySelectorAll("[data-copy-asset]")) el.dataset.copyUrl = LATEST;
+      return;
+    }
     const primary = primaryDownloadForClient(releaseState.client, ver);
 
     for (const el of document.querySelectorAll("[data-inlay-version]")) {
@@ -352,7 +356,7 @@
           }
         }
       } catch {
-        // Keep baseline fallback catalog.
+        // Keep the latest release link available offline.
       }
     }
 
@@ -385,8 +389,8 @@
 
     const fallback =
       noteLang === "zh-cn"
-        ? `### v${releaseState.version}\n\n- 已支持 macOS、Windows 与 Linux 的多架构原生构建与自动更新签名。\n- 完整发布记录可前往 [GitHub Releases](${GH_RELEASES_PAGE}) 查看。`
-        : `### v${releaseState.version}\n\n- Native builds and signed update channels across macOS, Windows, and Linux.\n- View full release artifacts on [GitHub Releases](${GH_RELEASES_PAGE}).`;
+        ? `### ${releaseState.version ? "v" + releaseState.version : "Inlay"}\n\n- 已支持 macOS、Windows 与 Linux 的多架构原生构建与自动更新签名。\n- 完整发布记录可前往 [GitHub Releases](${GH_RELEASES_PAGE}) 查看。`
+        : `### ${releaseState.version ? "v" + releaseState.version : "Inlay"}\n\n- Native builds and signed update channels across macOS, Windows, and Linux.\n- View full release artifacts on [GitHub Releases](${GH_RELEASES_PAGE}).`;
     renderSafeMarkdown(container, fallback);
   }
 
@@ -860,7 +864,7 @@
       {
         group: dlGroup,
         label: zh ? "下载 Inlay（自动匹配当前系统）" : "Download Inlay for this OS",
-        sub: `v${releaseState.version}`,
+        sub: releaseState.version ? `v${releaseState.version}` : "GitHub Releases",
         run: () => document.querySelector("[data-hero-download]")?.click(),
       },
       {
@@ -949,6 +953,7 @@
 
     for (const link of document.querySelectorAll("[data-asset-link], [data-hero-download]")) {
       link.addEventListener("click", () => {
+        if (!releaseState.version) return;
         const zh = window.AmazingBoomSite.currentLang() === "zh-cn";
         window.AmazingBoomSite.toast?.(
           zh ? "正在准备下载签名安装包..." : "Starting signed installer download..."

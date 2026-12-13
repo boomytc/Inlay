@@ -199,7 +199,6 @@ fn rolling_back_a_conflict_in_the_staging_view_restores_head() {
     if git_unusable(&app) {
         return;
     }
-    app.git.commit.set_staging(true);
     let main = dir.join("src/main.rs");
     app.open_context_menu(MenuTarget::Tree(Some(main.clone())), (0.0, 0.0));
     let listed = menu_commands(&app);

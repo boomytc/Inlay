@@ -177,7 +177,6 @@ fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             .terminal
             .opacity(app.terminal_enabled()),
         SettingsPage::Git => app.motion.module_fx.git.opacity(app.git_enabled()),
-        SettingsPage::Remote => app.motion.module_fx.remote.opacity(app.remote_enabled()),
         SettingsPage::LanguageServices => app.motion.module_fx.lsp.opacity(app.lsp_enabled()),
         _ => 1.0,
     };
@@ -258,7 +257,7 @@ fn draw_nav_row(
         SettingsPage::LanguageServices => icons::language_server(frame, icon, p.text, layout.nav),
         SettingsPage::Git => icons::git(frame, icon, 1.0, p.text, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, p.text, layout.nav),
-        SettingsPage::Remote => icons::remote(frame, icon, p.text, layout.nav),
+        SettingsPage::Advanced => icons::gear(frame, icon, p.text, layout.nav),
         SettingsPage::Modules => icons::modules(frame, icon, p.text, layout.nav),
         SettingsPage::Keys => icons::keyboard(frame, icon, p.text, layout.nav),
         SettingsPage::About => icons::about(frame, icon, p.text, layout.nav),

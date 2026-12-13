@@ -56,7 +56,7 @@ use workspace::sidebar::{
 };
 use workspace::top_bar::{draw_top_bar, draw_window_controls};
 
-/// 首次设置和「关于」页共用的图标入场绘制。`opacity` 还可叠加整个图标的退场淡出。
+/// 快速设置和「关于」页共用的图标入场绘制。`opacity` 还可叠加整个图标的退场淡出。
 fn draw_product_logo(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -148,7 +148,7 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
     if let Some((drop, area)) = app.editor_terminal_panel_drop(&app.tabs_dragged_out()) {
         if matches!(
             drop,
-            crate::app::terminal::groups::GroupDrop::Into { at: Some(_), .. }
+            crate::app::terminal::groups::GroupDrop { at: Some(_), .. }
         ) {
             frame.rect(area, app.palette.accent);
         } else {
@@ -925,27 +925,6 @@ fn draw_button(
     if hovered {
         frame.rect_clipped(rect, RADIUS_ROW, p.hover, clip);
     }
-}
-
-/// 独立、Markdown 内嵌和差异播放器共用的循环开关。
-pub(crate) fn draw_loop_button(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    rect: Rect,
-    clip: Rect,
-    looping: bool,
-    hovered: bool,
-) {
-    let clip = clip.intersect(rect);
-    draw_button(frame, p, rect, clip, hovered, looping);
-    let color = if looping {
-        p.accent
-    } else if hovered {
-        p.text
-    } else {
-        p.text_muted
-    };
-    crate::icons::repeat(frame, center(rect), 12.0, color, clip);
 }
 
 /// 绘制选项开关（`Aa`、`ab`、`.*`）的底色：打开时用淡强调色，悬停时再叠加一层浅色。

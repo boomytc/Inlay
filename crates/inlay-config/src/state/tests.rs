@@ -248,8 +248,6 @@ fn sample() -> State {
         commit_fix: true,
         sign_off_repos: vec![PathBuf::from("/a/项目")],
         pdf_thumbnails_hidden: true,
-        media_volume: Some(0.625),
-        media_muted: true,
         markdown_toc_pinned: true,
         recent_languages: vec!["markdown".to_owned(), "json".to_owned()],
         vim_marks: vec![('A', PathBuf::from("/a/项目/x.rs"), 12, 3)],
@@ -266,7 +264,6 @@ fn sample() -> State {
         ]
         .into(),
         version: Some("0.1.626".into()),
-        setup_pending: true,
         window: Some(WindowFrame {
             position: Some((-1280.0, 40.0)),
             width: 900.5,
@@ -410,6 +407,11 @@ fn terminal_outputs_are_plain_names() {
     );
     let outputs: Vec<_> = state.terminal_outputs().collect();
     assert_eq!(outputs, ["19a2f-3c-0"]);
+    let mut config = crate::Config::default();
+    assert!(!config.saves_terminal_output(&State::default()));
+    assert!(config.saves_terminal_output(&state));
+    config.terminal_restore_output = Some(false);
+    assert!(!config.saves_terminal_output(&state));
 }
 
 #[test]
@@ -951,4 +953,15 @@ fn commit_messages_keep_the_newest_without_repeats() {
         state.commit_messages.iter().filter(|m| *m == "m10").count(),
         1
     );
+}
+
+#[test]
+fn output_restore_defaults_to_off_except_for_existing_output() {
+    let mut config = crate::Config::default();
+    assert!(!config.saves_terminal_output(&State::default()));
+    assert!(config.saves_terminal_output(&sample()));
+    config.terminal_restore_output = Some(false);
+    assert!(!config.saves_terminal_output(&sample()));
+    config.terminal_restore_output = Some(true);
+    assert!(config.saves_terminal_output(&State::default()));
 }

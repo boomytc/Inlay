@@ -18,7 +18,8 @@ fn last_message(root: &Path) -> String {
 fn ready_to_commit(app: &mut App, message: &str) {
     let entries = app.git.status.iter().flat_map(|s| &s.entries);
     let paths: Vec<PathBuf> = entries.map(|e| e.path.clone()).collect();
-    app.set_commit_checked(&paths, true);
+    app.stage_paths(&paths, true);
+    app.poll_commit();
     app.git.commit.message.set_text(message);
 }
 
@@ -114,7 +115,7 @@ fn new_todos_are_confirmed_before_committing() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 提交前格式化：开着时要提交的文件先用格式化工具整理再提交，勾选式和暂存视图都是；关着时
+/// 提交前格式化：开着时要提交的文件先用格式化工具整理再提交，关着时
 /// 照原样提交。提交前修复同时开着时先修复、再格式化，其中一步失败时照原样提交。
 #[cfg(unix)]
 #[test]
@@ -141,10 +142,10 @@ fn files_are_reformatted_before_committing() {
     app.run_menu_command(MenuCommand::CommitReformat);
     assert!(app.state.commit_reformat && app.menu_checked(MenuCommand::CommitReformat));
 
-    ready_to_commit(&mut app, "勾选式");
+    ready_to_commit(&mut app, "整理暂存文件");
     app.git_commit();
     app.poll_commit();
-    assert_eq!(last_message(&root), "勾选式");
+    assert_eq!(last_message(&root), "整理暂存文件");
     assert_eq!(committed("src/main.rs"), "FN MAIN() {}\n");
     assert_eq!(committed("src/new.rs"), "\n");
     assert_eq!(
@@ -153,7 +154,6 @@ fn files_are_reformatted_before_committing() {
     );
 
     // 暂存视图：整个暂存的文件整理后重新暂存，提交的是整理过的内容。
-    app.git.commit.set_staging(true);
     std::fs::write(root.join("src/main.rs"), "fn other() {}\n").unwrap();
     git_in(&root, &["add", "src/main.rs"]);
     app.git_refresh();
@@ -223,7 +223,6 @@ fn reformatting_staged_files_leaves_unstaged_edits_out() {
         .insert("rust".to_owned(), command);
     app.run_action(Action::ShowCommit);
     app.run_commit_button_command(MenuCommand::CommitReformat);
-    app.git.commit.set_staging(true);
 
     // 暂存之后磁盘上又改了，状态还没有刷新：照暂存的内容提交，磁盘上的修改留着。
     std::fs::write(&main, "fn staged() {}\n").unwrap();
@@ -387,4 +386,39 @@ fn legacy_generation_settings_cannot_send_a_commit() {
     assert_eq!(last_message(&root), "manual");
     assert_eq!(server.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
     let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn reformatting_does_not_overwrite_edits_made_while_the_tool_runs() {
+    let Some((mut app, root)) = git_app("git-reformat-race", false) else {
+        return;
+    };
+    let main = root.join("src/main.rs");
+    app.run_action(Action::ShowCommit);
+    app.stage_paths(std::slice::from_ref(&main), true);
+    app.poll_commit();
+    app.git.commit.message.set_text("保留整理期间的编辑");
+    let script = root.join("format.sh");
+    std::fs::write(
+        &script,
+        format!("echo later > '{}'\ntr a-z A-Z\n", main.display()),
+    )
+    .unwrap();
+    app.config
+        .format_commands
+        .insert("rust".to_owned(), format!("sh '{}'", script.display()));
+    app.run_commit_button_command(MenuCommand::CommitReformat);
+    app.git_commit();
+    app.poll_commit();
+    assert_eq!(last_message(&root), "保留整理期间的编辑");
+    assert_eq!(std::fs::read_to_string(&main).unwrap(), "later\n");
+    let committed = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["show", "HEAD:src/main.rs"])
+        .output()
+        .unwrap();
+    assert_eq!(committed.stdout, b"fn main() {}\n");
+    let _ = std::fs::remove_dir_all(root);
 }

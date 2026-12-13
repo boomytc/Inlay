@@ -1,3 +1,21 @@
+## 0.0.049 · 2026-12-13
+
+### Improvements
+
+- Open projects immediately and revisit Quick Setup from the start page. Related commands are grouped in the palette. Existing shortcuts still work.
+- Place the terminal panel at the bottom or on the right. Tabs, splits and editor terminals remain available. Restoring an older session merges its terminal panels.
+- SSH connections download and verify the remote service on demand.
+
+### Changes to existing workflows
+
+- Git commits include only staged changes. Stage files, hunks or selected lines first. An empty index no longer triggers a commit of all changes. The current repository is selected by default. Enable Show All Repositories to include others. Use the combined diff for review, search and staging, and open a file diff to edit.
+- Open audio and video in system apps. Built-in playback, transcoding and audio/video comparisons have been removed. Image comparisons remain available. HTTP request files retain editing and syntax highlighting. Built-in request execution and custom wallpapers have been removed.
+
+### Fixes
+
+- If another tool changes the contents of an open diff, staging a line or hunk now prompts you to refresh so that unseen edits cannot be staged by mistake.
+- Formatting before a commit preserves edits made while the formatter runs and keeps them out of the commit.
+
 ## 0.0.048 · 2026-12-13
 
 ### Fixes

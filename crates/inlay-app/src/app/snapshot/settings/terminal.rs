@@ -246,3 +246,17 @@ fn a_font_weight_edited_in_the_config_file_reloads_the_fonts() {
     assert!(ink(&mut app, FontKind::Mono) > mono);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn imported_missing_terminal_flag_closes_tabs_just_like_the_switch() {
+    let mut app = blank_app(false);
+    app.config.terminal_enabled = Some(true);
+    crate::app::snapshot::terminal::show_terminal(&mut app, "ok");
+    assert_eq!(app.terminal.tab_count(), 1);
+    let mut config = app.config.clone();
+    config.terminal_enabled = None;
+    app.adopt_config(config);
+    assert!(!app.terminal_enabled());
+    assert_eq!(app.terminal.tab_count(), 0);
+    assert!(!app.focus.in_terminal());
+}

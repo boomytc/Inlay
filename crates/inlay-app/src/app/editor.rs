@@ -18,7 +18,6 @@ pub(super) mod format;
 pub(crate) mod hex;
 pub(super) mod hint;
 pub(in crate::app) mod history;
-pub(crate) mod http;
 pub(crate) mod links;
 pub(super) mod navigation;
 pub(super) mod paste;
@@ -29,7 +28,6 @@ pub(super) mod symbols;
 /// 行号左侧各类标记的列。绘制和窗口布局共用这套相对坐标。
 pub(crate) struct GutterMarks {
     pub(crate) width: f32,
-    pub(crate) quick_fix_x: f32,
     pub(crate) diagnostic_x: f32,
     pub(crate) latex_x: f32,
     pub(crate) bookmark_x: f32,
@@ -50,10 +48,6 @@ impl GutterMarks {
             }
         };
         let lsp = doc.is_some_and(inlay_editor::Document::lsp_attached);
-        let quick_fix_x = reserve(
-            lsp && doc.is_some_and(http::is_request_file),
-            GUTTER_PADDING,
-        );
         let diagnostic_x = reserve(lsp, Self::MARK_WIDTH);
         let latex_x = reserve(
             doc.is_some_and(|d| d.preview_kind() == Some(inlay_editor::PreviewKind::Latex)),
@@ -65,7 +59,6 @@ impl GutterMarks {
         );
         Self {
             width,
-            quick_fix_x,
             diagnostic_x,
             latex_x,
             bookmark_x,

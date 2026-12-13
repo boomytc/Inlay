@@ -79,17 +79,11 @@ impl App {
         if command == MenuCommand::CommitList {
             return Some(self.git.commit.flat());
         }
-        if command == MenuCommand::CommitChangeList {
-            return Some(!self.git.commit.staging());
-        }
         if let MenuCommand::CommitSortBy(sort) = command {
             return Some(self.git.commit.sort() == sort);
         }
         if command == MenuCommand::CommitAllRepositories {
             return Some(self.commit_all_repositories());
-        }
-        if command == MenuCommand::CommitStagingArea {
-            return Some(self.git.commit.staging());
         }
         if command == MenuCommand::CommitSignOff {
             return Some(self.commit_signs_off());
@@ -269,14 +263,9 @@ impl App {
             MenuCommand::Zoom(i) => {
                 crate::app::settings::ZOOM_STEPS.get(i) == Some(&self.config.ui_zoom.unwrap_or(100))
             }
-            MenuCommand::BackgroundNone => self.config.ui_background_image.is_none(),
             MenuCommand::TextWidth(i) => {
                 inlay_config::TextWidth::ALL.get(i)
                     == Some(&self.config.markdown_text_width.unwrap_or_default())
-            }
-            MenuCommand::BackgroundFit(i) => {
-                inlay_config::BackgroundFit::ALL.get(i)
-                    == Some(&self.config.ui_background_fit.unwrap_or_default())
             }
             MenuCommand::RightClick(i) => {
                 inlay_config::TerminalRightClick::ALL.get(i)

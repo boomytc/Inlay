@@ -13,6 +13,18 @@ struct SavedShell {
     output: String,
 }
 
+/// 恢复时依原顺序启动，面板栏合并后焦点按最终的分组顺序计算。
+fn restored_focus(groups: &[usize], active: usize) -> usize {
+    let Some(&group) = groups.get(active) else {
+        return active;
+    };
+    groups
+        .iter()
+        .enumerate()
+        .filter(|&(i, &g)| g < group || (g == group && i < active))
+        .count()
+}
+
 impl App {
     /// `slots` 只包括会保存的文件和备份；终端位置不计算临时输出和无备份的新文件。
     pub(in crate::app) fn terminal_session_with_tabs(
@@ -85,8 +97,8 @@ impl App {
             .filter(|(_, column)| !column.is_empty())
             .map(|(at, column)| TerminalGroup {
                 tabs: column.len(),
-                share: t.groups.get(at).map_or(1.0, |group| group.share),
-                other_dock: t.editor_at(at).is_none() && t.group_dock(at) == Dock::Other,
+                share: 1.0,
+                other_dock: false,
                 editor: t.editor_at(at).and_then(|id| {
                     placements
                         .iter()
@@ -109,17 +121,13 @@ impl App {
                 .map(|s| s.output.clone())
                 .collect(),
             open: t.primary.open,
-            other_open: t.other.open && groups.iter().any(|g| g.other_dock),
+            other_open: false,
             height: t.height,
             width: t.width,
             maximized: t.primary.maximized,
-            other_maximized: t.other.maximized && groups.iter().any(|g| g.other_dock),
-            right: groups
-                .iter()
-                .any(|g| g.other_dock)
-                .then(|| self.terminal_right()),
-            groups: if groups.len() > 1 || groups.iter().any(|g| g.editor.is_some() || g.other_dock)
-            {
+            other_maximized: false,
+            right: None,
+            groups: if groups.iter().any(|g| g.editor.is_some()) {
                 groups
             } else {
                 Vec::new()
@@ -224,18 +232,28 @@ impl App {
                 .iter()
                 .any(|g| g.editor.is_some() || g.other_dock)
         {
+            // 旧版本的多个面板栏合并。保留每个 shell 的原始下标，目录、名称、输出和焦点仍一一对应。
+            let mut panel = None;
             for (at, group) in session.groups.iter().enumerate() {
-                // 正在用的一栏的标签在 `tabs` 里，这里仍记该栏原来的份额和编辑器标签。
-                let mut restored = groups::TermGroup::empty(group.share);
-                restored.editor = markers.get(at).copied().flatten();
-                if restored.editor.is_none() && group.other_dock {
-                    restored.dock = Dock::Other;
-                }
-                t.groups.push(restored);
-                t.want_groups.extend(std::iter::repeat_n(at, group.tabs));
+                let editor = markers.get(at).copied().flatten();
+                let target = if let Some(id) = editor {
+                    t.groups.push(groups::TermGroup {
+                        editor: Some(id),
+                        ..Default::default()
+                    });
+                    t.groups.len() - 1
+                } else {
+                    *panel.get_or_insert_with(|| {
+                        t.groups.push(groups::TermGroup::default());
+                        t.groups.len() - 1
+                    })
+                };
+                t.want_groups
+                    .extend(std::iter::repeat_n(target, group.tabs));
             }
             let panel = t.panel_groups().next().unwrap_or(0);
             t.panel_at = panel;
+            t.want_active = Some(restored_focus(&t.want_groups, session.active));
         }
         if session.height > 0.0 {
             t.height = session.height;
@@ -243,33 +261,14 @@ impl App {
         if session.width > 0.0 {
             t.width = session.width;
         }
-        let other = session
-            .groups
-            .iter()
-            .any(|group| group.other_dock && group.editor.is_none());
-        t.primary.maximized = session.maximized;
-        t.primary.grow = None;
-        t.other = DockState {
-            maximized: other && session.other_maximized,
-            ..DockState::default()
-        };
-        if session.open && session.maximized && session.other_open {
-            t.other.maximized = false;
-        }
         let editor_sessions = t.groups.iter().any(|group| group.editor.is_some());
-        let (mut open, mut other_open) = (session.open, other && session.other_open);
-        // 保存之后默认位置换了边：对调两侧，各栏回到原来的一侧。
-        if session
-            .right
-            .is_some_and(|right| right != self.terminal_right())
-        {
-            self.terminal.swap_docks();
-            (open, other_open) = (other_open, open);
-        }
+        let open = session.open || session.other_open;
+        self.terminal.primary.maximized =
+            session.maximized || (session.other_open && session.other_maximized);
+        self.terminal.primary.grow = None;
         self.sync_terminal_editor_visibility();
         self.set_terminal_open(open);
-        self.set_dock_open(Dock::Other, other_open);
-        if open || other_open || editor_sessions {
+        if open || editor_sessions {
             self.start_terminal();
         }
     }

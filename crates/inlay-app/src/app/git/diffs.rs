@@ -8,7 +8,7 @@ use super::*;
 /// 提交视图打开的差异比较哪两份内容。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum DiffKind {
-    /// 上次提交 ↔ 工作区：勾选式，以及暂存区视图中未跟踪、有冲突的文件。
+    /// 上次提交 ↔ 工作区：整个文件的差异，或尚未解决的冲突。
     #[default]
     Whole,
     /// 暂存区 ↔ 工作区：暂存区视图「更改」一组中的文件。
@@ -94,10 +94,8 @@ pub(super) fn prepare(
     if inlay_backend::fs::is_dir(path) {
         return Err(t!("git-diff-submodule", name = name));
     }
-    if let Some(
-        media_kind @ (inlay_editor::diff_view::MediaDiffKind::Image
-        | inlay_editor::diff_view::MediaDiffKind::AudioVideo(_)),
-    ) = crate::app::diff::media::prepare::classify_path(path)
+    if let Some(inlay_editor::diff_view::MediaDiffKind::Image) =
+        crate::app::diff::media::prepare::classify_path(path)
     {
         return crate::app::diff::media::prepare::prepare_git_worktree_media(
             git,
@@ -105,7 +103,6 @@ pub(super) fn prepare(
             path,
             oid,
             kind,
-            media_kind,
             reuse_media,
         );
     }
@@ -296,6 +293,11 @@ impl App {
 
     /// 当前标签是 Git 差异时比较的两份内容；其他标签为 [`DiffKind::Whole`]。
     pub(crate) fn active_diff_kind(&self) -> DiffKind {
+        if let Some(tab) = self.combined_tab()
+            && let Some(i) = tab.inside
+        {
+            return tab.sections[i].kind;
+        }
         let tab = (self.editor.active()).and_then(|d| self.git.diff_tabs.get(&d.id));
         tab.map_or(DiffKind::Whole, |tab| tab.kind)
     }

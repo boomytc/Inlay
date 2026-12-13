@@ -486,17 +486,6 @@ pub fn spin_turn() -> f32 {
     start.elapsed().as_secs_f32() * crate::theme::SPIN_SPEED
 }
 
-/// 运行（实心三角形，宽 7、高 8）：行号栏这类窄处的运行按钮，描边的 [`play`] 在其中显得拥挤。
-///
-/// 专用于极窄行号栏的小号实心三角形，直接填充多边形。三角形的重心在宽度的三分之一处，整体右移
-/// 宽度的六分之一，看起来位于 `(cx, cy)` 的正中。
-pub fn play_solid(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (w, h) = (7.0, 8.0);
-    let left = cx - w / 2.0 + w / 6.0;
-    let points = [(left, cy - h / 2.0), (left + w, cy), (left, cy + h / 2.0)];
-    frame.polygon(&points, color, clip);
-}
-
 /// 绘制按 `turn`（圈数，可为任意实数）顺时针转动的四分之三圆弧，表示操作正在进行，半径为
 /// `radius`（逻辑像素）。
 pub fn spinner(
@@ -510,20 +499,6 @@ pub fn spinner(
     let angle = turn_angle(turn);
     let arc = Stroke::Arc(cx, cy, radius, angle, angle + 1.5 * PI);
     frame.stroke(&[arc], RING_STROKE, color, clip);
-}
-
-/// 可取消任务的停止方块，可选的外圈动画表示任务仍在运行。
-pub fn cancel_progress(
-    frame: &mut Frame<'_>,
-    (cx, cy): (f32, f32),
-    turn: Option<f32>,
-    color: Color,
-    clip: Rect,
-) {
-    if let Some(turn) = turn {
-        spinner(frame, (cx, cy), 5.5, turn, color, clip);
-    }
-    frame.rect_clipped(Rect::new(cx - 2.5, cy - 2.5, 5.0, 5.0), 0.8, color, clip);
 }
 
 /// 绘制按 `turn`（圈数，可为任意实数）顺时针旋转后的「刷新」图标，表示操作正在进行。
@@ -929,40 +904,6 @@ pub fn shrink(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
 /// 绘制「复制」图标，约 12×12：两张错开叠放的圆角方块，前面一张完整，后面一张只露出左上角。
 pub fn copy(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(frame, Icon::Copy, center, 11.5, STROKE, color, clip);
-}
-
-/// 绘制「播放」三角形图标，中心在 `center`，外形约 `size` 逻辑像素。
-pub fn media_play(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color, clip: Rect) {
-    draw(frame, Icon::Play, center, size, STROKE, color, clip);
-}
-
-/// 绘制「暂停」双竖线图标，中心在 `center`，外形约 `size` 逻辑像素。
-pub fn pause(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color, clip: Rect) {
-    draw(frame, Icon::Pause, center, size, STROKE, color, clip);
-}
-
-/// 绘制「音量」图标，中心在 `center`，外形约 `size` 逻辑像素。
-pub fn volume(
-    frame: &mut Frame<'_>,
-    center: (f32, f32),
-    size: f32,
-    state: crate::app::preview::media::VolumeState,
-    color: Color,
-    clip: Rect,
-) {
-    use crate::app::preview::media::VolumeState;
-    let icon = match state {
-        VolumeState::Muted => Icon::VolumeOff,
-        VolumeState::Zero => Icon::VolumeZero,
-        VolumeState::Low => Icon::Volume,
-        VolumeState::High => Icon::VolumeHigh,
-    };
-    draw(frame, icon, center, size, STROKE, color, clip);
-}
-
-/// 绘制「循环播放」图标，中心在 `center`，外形约 `size` 逻辑像素。
-pub fn repeat(frame: &mut Frame<'_>, center: (f32, f32), size: f32, color: Color, clip: Rect) {
-    draw(frame, Icon::Repeat, center, size, STROKE, color, clip);
 }
 
 /// 绘制「音频」音符图标，中心在 `center`，外形约 `size` 逻辑像素。

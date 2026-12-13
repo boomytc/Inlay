@@ -149,14 +149,6 @@ impl App {
                 self.resize_search_dialog((x, y), edge, (from, rect));
             }
             Drag::Picture { at } => self.drag_picture(x, y, at),
-            Drag::MediaSeek { track, embedded } => {
-                let frac = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
-                self.seek_media_fraction(embedded, frac, false);
-            }
-            Drag::MediaVolume { track, .. } => {
-                let vol = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
-                self.set_media_volume(vol);
-            }
             Drag::TerminalSelect | Drag::TerminalMouse(_) => self.terminal_mouse_drag(x, y),
             Drag::None if self.terminal_group_focused_at(x, y) => self.terminal_mouse_hover(x, y),
             Drag::Select { by_word, origin } => self.drag_select(x, y, by_word, origin),
@@ -186,14 +178,6 @@ impl App {
             Drag::DiffOpacity { track } => {
                 let opacity = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
                 self.set_diff_overlay_opacity(opacity);
-            }
-            Drag::DiffMediaSeek { side, track } => {
-                let frac = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
-                self.seek_diff_media_fraction(side, frac, false);
-            }
-            Drag::DiffMediaVolume { side, track } => {
-                let vol = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
-                self.set_diff_media_volume(side, vol);
             }
             Drag::Splitter {
                 start_x,
@@ -286,7 +270,6 @@ impl App {
             }
             Drag::PaneDivider { index } => self.drag_pane_divider(index, (x, y)),
             Drag::TerminalSplit { index } => self.drag_terminal_split(index, (x, y)),
-            Drag::TerminalGroupSplit { index } => self.drag_terminal_group_split(index, (x, y)),
             Drag::SplitDivider { start, first } => {
                 // 比例按分栏前编辑区的总宽度（上下分栏为总高度）计算，排版时再限制在两边的最小
                 // 尺寸之间。

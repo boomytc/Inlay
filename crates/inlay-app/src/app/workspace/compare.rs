@@ -91,19 +91,11 @@ fn compare_view(
     paths: [PathBuf; 2],
     titles: [String; 2],
     opened: [Option<OpenedText>; 2],
-    shell: &inlay_editor::shell::Shell,
 ) -> Result<DiffView, String> {
-    if let Some(
-        media_kind @ (inlay_editor::diff_view::MediaDiffKind::Image
-        | inlay_editor::diff_view::MediaDiffKind::AudioVideo(_)),
-    ) = crate::app::diff::media::prepare::classify_pair(&paths[0], &paths[1])
+    if let Some(inlay_editor::diff_view::MediaDiffKind::Image) =
+        crate::app::diff::media::prepare::classify_pair(&paths[0], &paths[1])
     {
-        return crate::app::diff::media::prepare::prepare_file_pair_media(
-            paths,
-            titles,
-            media_kind,
-            Some(shell),
-        );
+        return crate::app::diff::media::prepare::prepare_file_pair_media(paths, titles);
     }
     let versions = opened
         .each_ref()
@@ -264,10 +256,9 @@ impl App {
             })
             .collect();
         let sender = self.disk.compares.results.0.clone();
-        let shell = self.format.formatter.shell().clone();
         self.spawn_then(UserEvent::FilesCompared, move || {
             for (left, right, titles, paths, opened) in titled {
-                let view = compare_view(paths, titles, opened, &shell);
+                let view = compare_view(paths, titles, opened);
                 let names = [&left, &right].map(|path| display_name(path).into_owned());
                 let compared = Compared {
                     origin,

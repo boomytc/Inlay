@@ -8,13 +8,11 @@ impl App {
         // 按下标找文件的目标，状态在绘制以后变过就不处理：下标可能已经指向别的文件。
         let indexed = matches!(
             target,
-            CommitTarget::Check(_)
-                | CommitTarget::File(_)
+            CommitTarget::File(_)
                 | CommitTarget::OpenFile(_)
                 | CommitTarget::RevertFile(_)
                 | CommitTarget::StageFile(..)
                 | CommitTarget::Dir(_)
-                | CommitTarget::DirCheck(_)
                 | CommitTarget::DirStage(..)
                 | CommitTarget::DirRevert(_)
                 | CommitTarget::StashDropAll
@@ -46,11 +44,8 @@ impl App {
             | CommitTarget::WorktreeMenu(_)
             | CommitTarget::WorktreeMore => self.press_commit_worktree(target),
             CommitTarget::Group(_)
-            | CommitTarget::GroupCheck(_)
             | CommitTarget::GroupRevert(_)
             | CommitTarget::Dir(_)
-            | CommitTarget::DirCheck(_)
-            | CommitTarget::Check(_)
             | CommitTarget::File(_)
             | CommitTarget::Sticky(..)
             | CommitTarget::OpenFile(_)
@@ -70,15 +65,6 @@ impl App {
             CommitTarget::CurrentFold => self.toggle_other_fold(None, None),
             CommitTarget::CurrentRepository => self.focus = Focus::CommitList,
             CommitTarget::QuietRepositories => self.toggle_quiet_repositories(),
-            CommitTarget::CurrentCheck => {
-                let entries = self.git.status.iter().flat_map(|s| &s.entries);
-                let paths: Vec<PathBuf> = entries.map(|e| e.path.clone()).collect();
-                let all =
-                    self.git.status.as_ref().is_some_and(|s| {
-                        self.git.commit.picked_entries(s).count() == s.entries.len()
-                    });
-                self.set_commit_checked(&paths, !all);
-            }
             CommitTarget::OtherStage(..) | CommitTarget::OtherGroupStage(..) => {
                 self.press_other_stage(target);
             }
@@ -91,11 +77,6 @@ impl App {
                 self.press_other(CommitTarget::OtherRepository(repo));
                 self.paint_now();
                 self.open_branch_picker(GitAnchor::Branch);
-            }
-            CommitTarget::OtherGroupCheck(_)
-            | CommitTarget::OtherGroupFiles(..)
-            | CommitTarget::OtherCheck(..) => {
-                self.press_other_check(target);
             }
             _ => self.press_commit_button(target),
         }
@@ -176,16 +157,6 @@ impl App {
                     self.toggle_commit_row(row);
                 }
             }
-            CommitTarget::GroupCheck(group) => {
-                let Some(status) = self.git.status.as_ref() else {
-                    return;
-                };
-                let on = self.git.commit.group_state(status, group) != Some(true);
-                let staging = self.git.commit.staging();
-                let held = status.entries.iter().filter(|e| group.holds(e, staging));
-                let paths: Vec<PathBuf> = held.map(|e| e.path.clone()).collect();
-                self.set_commit_checked(&paths, on);
-            }
             CommitTarget::GroupRevert(group) => self.ask_rollback(group),
             // ⌘ 单击目录把它下面的文件加入或移出选区，⇧ 单击选到它：只改选区，不收起展开。
             CommitTarget::Dir(row) if self.command_held() => {
@@ -201,21 +172,6 @@ impl App {
                 self.toggle_commit_dir_recursively(row);
             }
             CommitTarget::Dir(row) => self.toggle_commit_row(row),
-            CommitTarget::DirCheck(row) => {
-                let rows = self.commit_rows();
-                let (Some(CommitRow::Dir { group, dir, .. }), Some(status)) =
-                    (rows.get(row), self.git.status.as_ref())
-                else {
-                    return;
-                };
-                let members = rows.dir(*group, dir);
-                let on = self.git.commit.members_state(status, members) != Some(true);
-                let paths: Vec<PathBuf> = (members.iter())
-                    .map(|&i| status.entries[i].path.clone())
-                    .collect();
-                self.set_commit_checked(&paths, on);
-            }
-            CommitTarget::Check(i) => self.toggle_commit_check(i),
             CommitTarget::File(i) => {
                 let Some(entry) = self.commit_entry(i) else {
                     return;
@@ -311,7 +267,7 @@ impl App {
                 let Some(status) = self.git.status.as_ref() else {
                     return;
                 };
-                let held = status.entries.iter().filter(|e| group.holds(e, true));
+                let held = status.entries.iter().filter(|e| group.holds(e));
                 let paths: Vec<PathBuf> = held.map(|e| e.path.clone()).collect();
                 self.stage_paths(&paths, group != CommitGroup::Staged);
             }

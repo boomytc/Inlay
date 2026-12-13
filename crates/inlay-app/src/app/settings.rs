@@ -228,7 +228,10 @@ impl App {
         self.settings.error = self.broken_font(self.settings.selected.page());
         self.settings.keyboard = false;
         self.settings.hover = None;
-        self.settings.listed = Listed::default();
+        self.settings.listed = Listed {
+            remote: self.remote_enabled(),
+            ..Default::default()
+        };
         self.motion
             .animator
             .remove_layout(super::animation::LayoutKey::SettingsNavPill);
@@ -377,7 +380,6 @@ impl App {
                 .terminal
                 .share(self.terminal_enabled()),
             git: self.motion.module_fx.git.share(self.git_enabled()),
-            remote: self.motion.module_fx.remote.share(self.remote_enabled()),
             lsp: self.motion.module_fx.lsp.share(self.lsp_enabled()),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             nav_scroll: self.settings.nav_scroll,
@@ -390,6 +392,38 @@ impl App {
     /// 是否在显示搜索结果：分类栏顶部的搜索框不为空白。
     pub(crate) fn settings_searching(&self) -> bool {
         !self.settings.search.text().trim().is_empty()
+    }
+
+    /// 所有配置来源按实际启用状态切换资源。缺省和显式关闭等价。
+    fn apply_module_changes(&mut self, old: crate::layout::Modules) {
+        let new = self.settings_modules();
+        if old == new {
+            return;
+        }
+        if old.git != new.git {
+            self.git_folder_changed();
+        }
+        if old.terminal != new.terminal {
+            if !new.terminal {
+                self.stop_terminal();
+            }
+            self.reload_run_configs();
+        }
+        if old.remote != new.remote {
+            self.settings.listed.remote = new.remote;
+            if !new.remote {
+                self.stop_remote();
+                if self.settings.selected == Setting::RemoteRememberPasswords {
+                    self.settings.selected = Setting::RemoteModule;
+                }
+            }
+        }
+        if old.lsp != new.lsp {
+            self.lsp_module_changed();
+        }
+        if self.overlays.picker.open && self.picker_lists_commands() {
+            self.picker_refresh();
+        }
     }
 
     /// 各可选模块是否开启，决定设置中列出哪些页。

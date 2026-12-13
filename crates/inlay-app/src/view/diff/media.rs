@@ -1,11 +1,8 @@
-//! 图片、视觉 SVG 与音视频差异的正文绘制（独立差异标签与合并差异内嵌段共用）。
+//! 图片、视觉 SVG 差异的正文绘制（独立差异标签与合并差异内嵌段共用）。
 //!
 //! 图片差异支持三种模式：并排（默认，联动缩放/平移）、卷帘滑块（共同画布居中对齐）、
 //! 叠图透明（共同画布居中对齐 + 可调不透明度）；新增或删除时仅展示存在的一侧。
-//! 音视频差异在独立标签中提供左右独立控制栏（默认单活互斥 + 顶栏可选同步播放），
-//! 在合并差异中以静态首帧/音频卡片展示，点击后单活播放、滚出视口自动暂停。
 
-mod audio_video;
 pub(super) mod header;
 mod image;
 
@@ -14,14 +11,13 @@ use inlay_editor::diff_view::{DiffView, MediaSideState};
 use inlay_editor::size_text;
 use inlay_i18n::t;
 
-use self::audio_video::draw_av_body;
 use self::image::draw_image_body;
 use crate::app::{App, DiffTarget, Hover};
 use crate::icons;
 use crate::theme::RADIUS_ROW;
 use crate::view::{ellipsize, ui_text, ui_text_small};
 
-/// 绘制独立差异标签中的媒体正文区域（图片 / 视觉 SVG / 音视频）。
+/// 绘制独立差异标签中的媒体正文区域（图片 / 视觉 SVG）。
 pub(super) fn draw_standalone(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -39,14 +35,11 @@ pub(super) fn draw_standalone(
     frame.surface(body, bg);
     if media.is_image_visual() {
         draw_image_body(app, frame, view, media, body, body, None, hits);
-    } else if media.is_audio_video() {
-        draw_av_body(app, frame, view, media, body, body, None, hits);
     }
 }
 
 /// 绘制合并差异中某一段的媒体正文区域（按完整 `area` 排版，裁剪到可见视口 `clip`）。
 ///
-/// 返回当前段内激活的合并音视频播放器是否处于可见视口内（用于滚出视口自动暂停）。
 pub(super) fn draw_combined_body(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -55,13 +48,13 @@ pub(super) fn draw_combined_body(
     area: Rect,
     clip: Rect,
     hits: &mut Vec<(Rect, DiffTarget)>,
-) -> bool {
+) {
     let visible = area.intersect(clip);
     if visible.w <= 0.0 || visible.h <= 0.0 {
-        return false;
+        return;
     }
     let Some(media) = view.media.as_ref() else {
-        return false;
+        return;
     };
     let bg = app.palette.editor_bg;
     frame.surface(visible, bg);
@@ -76,24 +69,9 @@ pub(super) fn draw_combined_body(
             Some(section_id),
             hits,
         );
-        false
-    } else if media.is_audio_video() {
-        draw_av_body(
-            app,
-            frame,
-            view,
-            media,
-            area,
-            visible,
-            Some(section_id),
-            hits,
-        )
-    } else {
-        false
     }
 }
 
-/// 居中绘制一行提示文案及下方 1～2 枚操作按钮（支持 `FFmpeg` 安装、重试与转码取消）。
 #[allow(clippy::too_many_arguments)]
 fn draw_status_with_action(
     app: &App,
@@ -402,7 +380,7 @@ fn draw_side_status_card(
                 draw_status_with_action(app, frame, pane, clip, &msg, p.error, &[], hits);
             }
         }
-        MediaSideState::Image(_) | MediaSideState::AudioVideo { .. } => {}
+        MediaSideState::Image(_) => {}
     }
 }
 

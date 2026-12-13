@@ -11,7 +11,7 @@ pub(crate) mod mounts;
 pub(crate) mod passwords;
 pub(crate) mod picker;
 pub(crate) mod ports;
-mod programs;
+pub(super) mod programs;
 mod shell_setup;
 
 use std::collections::HashMap;
@@ -550,7 +550,15 @@ fn connect(
         connection.on_close(move || notify(Signal::Ended));
         connection.on_stall(move || stalled(Signal::Health));
     }
+    if abort.is_aborted() {
+        return Err(t!("workspace-remote-canceled").to_owned());
+    }
     remote::register(target.clone(), connection);
+    // 注册与关闭模块可能在两个线程并发。此处仍持有该主机的连接锁。
+    if abort.is_aborted() {
+        remote::disconnect(target);
+        return Err(t!("workspace-remote-canceled").to_owned());
+    }
     // 在另一个线程上写集成脚本，不阻塞打开目录；那台主机上的终端在结束后启动。
     let done = notify.cloned().map(|notify| {
         let done: Box<dyn Fn() + Send> = Box::new(move || notify(Signal::Shells));
@@ -682,17 +690,6 @@ impl App {
     /// 远程模块是否启用。
     pub(crate) fn remote_enabled(&self) -> bool {
         self.config.remote_enabled.unwrap_or(false)
-    }
-
-    /// 在后台整理本机缓存的远端服务进程，远程模块打开着时预先取得最常用的一个（见
-    /// [`programs::maintain`]）。`startup` 为真时在本进程中只做一次：每个窗口启动时都会调用。
-    pub(in crate::app) fn prepare_remote_servers(&self, startup: bool) {
-        static STARTED: std::sync::Once = std::sync::Once::new();
-        let prefetch = self.remote_enabled();
-        match startup {
-            true => STARTED.call_once(|| programs::maintain(prefetch)),
-            false => programs::maintain(prefetch),
-        }
     }
 
     /// 连接主机 `host`（项目名菜单中列出的主机），连接后在面板中浏览其上的目录。
@@ -1021,7 +1018,11 @@ impl App {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        let (Some(outcome), Some(target)) = (outcome, self.remote.connecting.take()) else {
+        // 旧任务的唤醒事件可能在重启连接后到达，不能取走新任务的目标。
+        let Some(outcome) = outcome else {
+            return;
+        };
+        let Some(target) = self.remote.connecting.take() else {
             return;
         };
         let files = self.remote.files.take();
@@ -1215,6 +1216,22 @@ impl App {
 
     /// 关闭远程模块时调用：断开全部连接。
     pub(in crate::app) fn stop_remote(&mut self) {
+        self.cancel_remote();
+        self.end_remote_questions();
+        if self.overlays.picker.remote.is_some() {
+            self.close_picker();
+        }
+        if self
+            .overlays
+            .form_dialog
+            .as_ref()
+            .is_some_and(|d| matches!(d.kind, FormKind::Connect))
+        {
+            self.close_form_dialog();
+        }
+        self.dismiss_notice(NoticeKey::Connect);
+        // 更换结果槽、进度槽和询问通道。旧任务只能写入已废弃的状态。
+        self.remote = RemoteState::default();
         remote::disconnect_all();
     }
 }

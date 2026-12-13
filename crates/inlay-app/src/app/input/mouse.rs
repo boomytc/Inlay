@@ -110,7 +110,6 @@ impl App {
                 | Drag::SplitDivider { .. }
                 | Drag::PaneDivider { .. }
                 | Drag::TerminalSplit { .. }
-                | Drag::TerminalGroupSplit { .. }
                 | Drag::OutlineDivider { .. }
                 | Drag::HistoryDivider { .. }
         );
@@ -125,14 +124,6 @@ impl App {
         }
         if matches!(self.pointer.drag, Drag::ImageResize) {
             self.finish_image_resize();
-        }
-        if let Drag::MediaSeek { track, embedded } = self.pointer.drag {
-            let frac = ((self.pointer.mouse.0 - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
-            self.seek_media_fraction(embedded, frac, true);
-        }
-        if let Drag::DiffMediaSeek { side, track } = self.pointer.drag {
-            let frac = ((self.pointer.mouse.0 - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
-            self.seek_diff_media_fraction(side, frac, true);
         }
         if button == MouseButton::Left && matches!(self.pointer.drag, Drag::MarkdownText) {
             self.offer_selection_toolbar();

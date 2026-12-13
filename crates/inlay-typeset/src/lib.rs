@@ -186,7 +186,6 @@ impl LaidBlock {
             .iter()
             .flat_map(|item| match item {
                 Item::Image { path, .. } => [Some(path), None],
-                Item::Media { path, poster, .. } => [path.as_ref(), poster.as_ref()],
                 _ => [None, None],
             })
             .flatten()
@@ -239,7 +238,6 @@ impl LaidBlock {
             .iter()
             .flat_map(|item| match item {
                 Item::Image { path, .. } => [Some(path), None],
-                Item::Media { path, poster, .. } => [path.as_ref(), poster.as_ref()],
                 _ => [None, None],
             })
             .flatten();
@@ -522,22 +520,14 @@ pub enum Item {
         /// 颜色。
         color: Color,
     },
-    /// 内嵌的视频或音频播放器。
+    /// 视频或音频链接卡片。
     Media {
-        /// 整体范围（含底部控制栏）。
+        /// 卡片范围。
         rect: Rect,
-        /// 本地或远端工作区文件路径；HTTP/HTTPS 网络地址为 `None`。
-        path: Option<PathBuf>,
         /// 原文中写的原始地址。
         url: Arc<str>,
         /// 视频或音频种类。
         kind: inlay_preview::media::MediaKind,
-        /// `<video poster="…">` 解析后的本地图片路径。
-        poster: Option<PathBuf>,
-        /// 是否启用循环。
-        looping: bool,
-        /// 是否默认静音。
-        muted: bool,
         /// 原文位置（相对顶层块）。
         source: u32,
     },
@@ -712,10 +702,6 @@ pub struct Cx<'a, 'f> {
     pub images: &'a HashMap<PathBuf, ImageSlot>,
     /// 返回图片地址对应的本地文件；不显示该图片时返回 `None`。
     pub image_path: &'a dyn Fn(&str) -> Option<PathBuf>,
-    /// 已读取分辨率的本地音视频尺寸（像素），按路径查。
-    pub media_sizes: &'a HashMap<PathBuf, (u32, u32)>,
-    /// 返回音视频地址对应的本地文件；HTTP/HTTPS 网络地址返回 `None`。
-    pub media_path: &'a dyn Fn(&str) -> Option<PathBuf>,
     /// 排版时遇到、还没读过的图片：本地路径和文件里写的地址。
     pub wanted: Vec<(PathBuf, String)>,
     /// 跨次排版留着的排版缓存。

@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::app::diff::DIFF_HSCROLL;
-use crate::app::editor::http::HttpRunTarget;
 use crate::app::lsp::tip::TipCard;
 
 impl App {
@@ -234,7 +233,6 @@ impl App {
                 | Target::SplitDivider
                 | Target::PaneDivider(_)
                 | Target::TerminalSplit(_)
-                | Target::TerminalGroupSplit(_)
                 | Target::Log(crate::app::git::log::LogTarget::Divider)
                 | Target::Log(crate::app::git::log::LogTarget::BranchesEdge)
                 | Target::Log(crate::app::git::log::LogTarget::AuthorEdge)
@@ -243,11 +241,6 @@ impl App {
                         | crate::app::DiffTarget::Split
                         | crate::app::DiffTarget::ImageSwipeHandle
                         | crate::app::DiffTarget::ImageOverlaySlider
-                        | crate::app::DiffTarget::MediaControl(
-                            _,
-                            crate::app::preview::media::MediaControl::SeekTrack
-                                | crate::app::preview::media::MediaControl::VolumeTrack,
-                        )
                 )
         )
     }
@@ -327,8 +320,6 @@ impl App {
                 Hover::None
             }
             Target::PdfTool(tool) => Hover::PdfTool(tool),
-            Target::MediaControl(hit) => Hover::MediaControl(hit),
-            Target::MarkdownMedia(i) => Hover::MarkdownMedia(i),
             Target::LatexStatus => Hover::LatexStatus,
             Target::LatexProblem(line) => Hover::LatexProblem(line),
             Target::LatexSource => Hover::None,
@@ -351,7 +342,6 @@ impl App {
             Target::Start(action) => Hover::Start(action),
             Target::Sticky(row) => Hover::Sticky(row.depth),
             Target::Folded(line) => Hover::Folded(line),
-            Target::HttpRun(target) => Hover::HttpRun(target),
             Target::LongLine(line) => Hover::LongLine(line),
             Target::Blame(line) => Hover::Blame(line),
             Target::InlineBlame(line) => Hover::InlineBlame(line),
@@ -374,7 +364,6 @@ impl App {
             Target::SplitDivider => Hover::SplitDivider,
             Target::PaneDivider(index) => Hover::PaneDivider(index),
             Target::TerminalSplit(index) => Hover::TerminalSplit(index),
-            Target::TerminalGroupSplit(index) => Hover::TerminalGroupSplit(index),
             Target::TerminalHeader(hit) => Hover::TerminalHeader(hit),
             Target::TerminalBlock(hit) => Hover::TerminalBlock(hit),
             // 遮挡下方但没有按钮的区域，以及没有悬停效果的部件：输入条、顶栏空白、编辑区文字。
@@ -666,9 +655,6 @@ impl App {
         if let Some(index) = self.pane_divider_at(x, y) {
             return Target::PaneDivider(index);
         }
-        if let Some(index) = self.terminal_group_split_at(x, y) {
-            return Target::TerminalGroupSplit(index);
-        }
         if let Some(index) = self.terminal_split_at(x, y) {
             return Target::TerminalSplit(index);
         }
@@ -747,9 +733,6 @@ impl App {
         if let Some(hunk) = self.change_mark_at(x, y) {
             return Target::ChangeMark(hunk);
         }
-        if let Some(hit) = self.http_run_at(x, y) {
-            return Target::HttpRun(hit.target);
-        }
         if self.editor.active.is_some()
             && self.active_shows_text()
             && l.gutter.contains(x, y)
@@ -792,16 +775,6 @@ impl App {
         if let Some(tool) = hit(&self.hits.pdf_tools, x, y) {
             return Target::PdfTool(tool);
         }
-        if let Some(hit) = self
-            .hits
-            .media_controls
-            .iter()
-            .rev()
-            .find(|(rect, _)| rect.contains(x, y))
-            .map(|&(_, hit)| hit)
-        {
-            return Target::MediaControl(hit);
-        }
         if self.hits.latex_status.contains(x, y) {
             return Target::LatexStatus;
         }
@@ -824,14 +797,6 @@ impl App {
         // 在预览上按下时选择文字并获得焦点，以便用键盘滚动和复制。可编辑的预览中停在链接上时
         // 记下是哪个链接，用来提示地址。
         if self.preview.markdown.area.contains(x, y) {
-            if let Some(index) = self
-                .hits
-                .markdown_media
-                .iter()
-                .rposition(|(rect, _)| rect.contains(x, y))
-            {
-                return Target::MarkdownMedia(index);
-            }
             return Target::MarkdownText(self.markdown_link_at(x, y));
         }
         if self.picture_at(x, y) {
@@ -1154,10 +1119,6 @@ pub(super) enum Target {
     PdfThumb(f32),
     /// PDF 预览右下角工具栏上的按钮。
     PdfTool(crate::app::preview::pdf::PdfTool),
-    /// 音视频播放控制栏上的按钮与轨道。
-    MediaControl(crate::app::preview::media::MediaControlHit),
-    /// Markdown 预览中未激活的内嵌音视频卡片。
-    MarkdownMedia(usize),
     /// LaTeX 预览右上角的编译状态：点击列出各处错误。
     LatexStatus,
     /// 行号栏里 LaTeX 编译出错的红点：悬停说明错误，点击把光标移到这一行。
@@ -1236,8 +1197,6 @@ pub(super) enum Target {
     InlineBlame(usize),
     /// 行号栏上标出的改动，参数为改动块的序号。
     ChangeMark(usize),
-    /// `.http` 文件行号栏中发送或取消请求的按钮。
-    HttpRun(HttpRunTarget),
     /// 行号栏（包含折叠箭头）。
     Gutter,
     /// 日志详情中的文字。
@@ -1263,8 +1222,6 @@ pub(super) enum Target {
     PaneDivider(usize),
     /// 拆分的终端标签中第几条分隔线。
     TerminalSplit(usize),
-    /// 终端分栏之间的第几条分隔线。
-    TerminalGroupSplit(usize),
     /// 编辑区右侧的缩略图。
     Minimap,
     /// 终端面板标签栏上的按钮。

@@ -8,7 +8,7 @@ pub enum SettingsPage {
     /// 通用：界面语言和缩放、启动、保存与退出、更新。
     #[default]
     General,
-    /// 外观：主题、界面字体、界面的组成部分和背景图片。
+    /// 外观：主题、界面字体、界面的组成部分。
     Appearance,
     /// 编辑器：编辑区的字体和显示的内容、新建文件的语言、Vim 模式。
     Editor,
@@ -24,8 +24,8 @@ pub enum SettingsPage {
     Git,
     /// 终端：默认 shell、面板位置、字体、字号、字重和终端行为。
     Terminal,
-    /// 远程：SSH 远程的选项；模块关闭时不列出。
-    Remote,
+    /// 高级编辑选项。
+    Advanced,
     /// 模块：可选模块的开关。
     Modules,
     /// 快捷键：只列出键位，不含设置项，整页由 [`KeysLayout`] 单独布局。
@@ -49,13 +49,13 @@ impl SettingsPage {
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Editor,
+        SettingsPage::Advanced,
         SettingsPage::Files,
         SettingsPage::Markdown,
         SettingsPage::Format,
         SettingsPage::LanguageServices,
         SettingsPage::Git,
         SettingsPage::Terminal,
-        SettingsPage::Remote,
         SettingsPage::Modules,
         SettingsPage::Keys,
         SettingsPage::About,
@@ -66,7 +66,6 @@ impl SettingsPage {
         Self::ALL.into_iter().filter(move |&page| match page {
             SettingsPage::Git => modules.git,
             SettingsPage::Terminal => modules.terminal,
-            SettingsPage::Remote => modules.remote,
             SettingsPage::LanguageServices => modules.lsp,
             _ => true,
         })
@@ -84,7 +83,7 @@ impl SettingsPage {
             SettingsPage::LanguageServices => t!("settings-page-language-services"),
             SettingsPage::Git => t!("settings-page-git"),
             SettingsPage::Terminal => t!("settings-page-terminal"),
-            SettingsPage::Remote => t!("settings-page-remote"),
+            SettingsPage::Advanced => t!("settings-page-advanced"),
             SettingsPage::Modules => t!("settings-page-modules"),
             SettingsPage::Keys => t!("settings-page-keys"),
             SettingsPage::About => t!("settings-page-about"),
@@ -169,10 +168,6 @@ impl SettingsPage {
                         vec![S::UiFont, S::UiSize, S::FontWeight],
                     ),
                     group(t!("settings-group-interface"), interface),
-                    group(
-                        t!("settings-group-background"),
-                        vec![S::BackgroundImage, S::BackgroundFit, S::BackgroundOpacity],
-                    ),
                 ]
             }
             SettingsPage::Editor => vec![
@@ -209,38 +204,21 @@ impl SettingsPage {
                     ],
                 ),
                 group(
-                    t!("settings-group-brackets"),
-                    vec![
-                        S::BracketGuides,
-                        S::BracketGuidesHorizontal,
-                        S::HighlightActiveBracketPair,
-                    ],
-                ),
-                group(
-                    t!("settings-group-caret"),
-                    vec![
-                        S::CursorStyle,
-                        S::CursorBlinking,
-                        S::SmoothCaret,
-                        S::DragAndDrop,
-                    ],
-                ),
-                group(
-                    t!("settings-group-auto-pair"),
-                    AutoPair::ALL.into_iter().map(S::AutoPair).collect(),
-                ),
-                group(
                     t!("settings-group-new-files"),
                     vec![S::DefaultLanguage, S::DetectLanguageOnPaste],
                 ),
                 group(
                     t!("settings-group-vim"),
-                    vec![
-                        S::VimMode,
-                        S::VimClipboard,
-                        S::VimRelativeNumber,
-                        S::VimYankHighlight,
-                    ],
+                    if !listed.vim {
+                        vec![S::VimMode]
+                    } else {
+                        vec![
+                            S::VimMode,
+                            S::VimClipboard,
+                            S::VimRelativeNumber,
+                            S::VimYankHighlight,
+                        ]
+                    },
                 ),
                 // Vim 模式开着、有冲突的键时列出。
                 group(
@@ -360,12 +338,7 @@ impl SettingsPage {
                 ),
                 group(
                     t!("settings-group-commit"),
-                    vec![
-                        S::GitStagingArea,
-                        S::GitTree,
-                        S::GitLineCounts,
-                        S::GitCommitHistory,
-                    ],
+                    vec![S::GitTree, S::GitLineCounts, S::GitCommitHistory],
                 ),
                 group(
                     t!("settings-group-diff"),
@@ -386,19 +359,47 @@ impl SettingsPage {
                     ],
                 ),
             ],
-            SettingsPage::Remote => vec![group(
-                t!("settings-group-sign-in"),
-                vec![S::RemoteRememberPasswords],
-            )],
-            SettingsPage::Modules => vec![group(
-                t!("settings-page-modules"),
-                vec![
-                    S::GitModule,
-                    S::TerminalModule,
-                    S::RemoteModule,
-                    S::LspModule,
-                ],
-            )],
+            SettingsPage::Advanced => vec![
+                group(
+                    t!("settings-group-brackets"),
+                    vec![
+                        S::BracketGuides,
+                        S::BracketGuidesHorizontal,
+                        S::HighlightActiveBracketPair,
+                    ],
+                ),
+                group(
+                    t!("settings-group-caret"),
+                    vec![
+                        S::CursorStyle,
+                        S::CursorBlinking,
+                        S::SmoothCaret,
+                        S::DragAndDrop,
+                    ],
+                ),
+                group(
+                    t!("settings-group-auto-pair"),
+                    AutoPair::ALL.into_iter().map(S::AutoPair).collect(),
+                ),
+            ],
+            SettingsPage::Modules => {
+                let mut sections = vec![group(
+                    t!("settings-page-modules"),
+                    vec![
+                        S::GitModule,
+                        S::TerminalModule,
+                        S::RemoteModule,
+                        S::LspModule,
+                    ],
+                )];
+                if listed.remote {
+                    sections.push(group(
+                        t!("settings-group-sign-in"),
+                        vec![S::RemoteRememberPasswords],
+                    ));
+                }
+                sections
+            }
             SettingsPage::Format => {
                 let tools = |ids: &[&'static str], make: fn(&'static str) -> Setting, add| {
                     ids.iter().map(|&id| make(id)).chain([add]).collect()
@@ -485,10 +486,7 @@ impl Setting {
             | S::Animations
             | S::SmoothScrolling
             | S::SystemTitleBar => SettingsPage::Appearance,
-            S::BackgroundImage
-            | S::BackgroundFit
-            | S::BackgroundOpacity
-            | S::NewTheme(_)
+            S::NewTheme(_)
             | S::ImportTheme
             | S::ThemePreview
             | S::SaveTheme
@@ -506,11 +504,12 @@ impl Setting {
                 SettingsPage::Editor
             }
             S::BracketGuides | S::BracketGuidesHorizontal | S::HighlightActiveBracketPair => {
-                SettingsPage::Editor
+                SettingsPage::Advanced
             }
             S::UnsavedChanges => SettingsPage::Editor,
-            S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
-            S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
+            S::WholeLines => SettingsPage::Editor,
+            S::CursorStyle | S::SmoothCaret => SettingsPage::Advanced,
+            S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Advanced,
             S::FullTabNames | S::CloseTabOnDoubleClick | S::NewFileOnDoubleClick => {
                 SettingsPage::Files
             }
@@ -569,7 +568,6 @@ impl Setting {
             S::GitPath
             | S::GitOpenWorktree
             | S::GitLogPlacement
-            | S::GitStagingArea
             | S::GitTree
             | S::DiffInline
             | S::DiffCollapse => SettingsPage::Git,
@@ -584,7 +582,7 @@ impl Setting {
             S::GitModule | S::TerminalModule | S::RemoteModule | S::LspModule => {
                 SettingsPage::Modules
             }
-            S::RemoteRememberPasswords => SettingsPage::Remote,
+            S::RemoteRememberPasswords => SettingsPage::Modules,
             S::Version | S::Updates | S::ReleaseNotes | S::Website | S::Repository => {
                 SettingsPage::About
             }

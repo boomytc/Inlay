@@ -47,8 +47,6 @@ cmd-next-pane = 下一个窗格
 cmd-previous-pane = 上一个窗格
 cmd-toggle-expanded-pane = 切换展开当前窗格
 cmd-split-terminal = 拆分终端
-cmd-move-terminal-to-group = 终端：移到新分栏
-cmd-move-terminal-to-other-dock = 终端：移到另一侧面板
 cmd-move-terminal-to-editor = 终端：移到编辑区
 cmd-new-editor-terminal = 终端：在编辑区新建
 cmd-move-terminal-to-panel = 终端：移到面板
@@ -302,15 +300,12 @@ cmd-show-commit = Git：提交…
 cmd-git-revert-change = Git：回滚光标处的更改
 cmd-toggle-terminal = 聚焦或隐藏终端
 cmd-toggle-terminal-panel = 终端：显示或隐藏面板
-cmd-toggle-other-terminal-panel = 终端：展开或收起另一侧面板
 cmd-enable-terminal = 终端：启用内置终端
 cmd-run-configuration = 运行当前配置
 cmd-run-current-file = 运行当前文件
 cmd-select-python-interpreter = 选择 Python 解释器
 cmd-stop-configuration = 停止当前配置
 cmd-edit-run-configurations = 编辑运行配置
-cmd-send-http-request = 发送请求
-cmd-cancel-http-request = 取消 HTTP 请求
 cmd-clear-terminal = 终端：清除
 cmd-terminal-copy = 终端：复制
 cmd-terminal-paste = 终端：粘贴
@@ -439,3 +434,11 @@ cmd-section-down = Markdown 下移章节
 cmd-section-up = Markdown 上移章节
 cmd-section-nav = Markdown 跳转到标题
 cmd-check-links = 检查工作区 Markdown 链接
+
+cmd-family-tab = 转到标签页 (1–9)…
+
+cmd-family-terminal = 聚焦终端标签页 (1–9)…
+
+cmd-family-heading = Markdown 标题级别 (1–6)…
+
+cmd-family-fold = 折叠级别 (1–7)…

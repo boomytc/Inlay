@@ -1,7 +1,6 @@
 //! 鼠标悬停的目标，用于绘制悬停效果；以及哪些目标悬停片刻后显示提示。
 
 use super::*;
-use crate::app::editor::http::HttpRunTarget;
 
 /// 鼠标悬停的目标，用于绘制悬停效果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,10 +54,6 @@ pub enum Hover {
     MarkdownToc(crate::app::preview::markdown::TocTarget),
     /// PDF 预览右下角工具栏上的按钮。
     PdfTool(crate::app::preview::pdf::PdfTool),
-    /// 音视频播放控制栏上的按钮与轨道。
-    MediaControl(crate::app::preview::media::MediaControlHit),
-    /// Markdown 预览中未激活的内嵌音视频卡片。
-    MarkdownMedia(usize),
     /// LaTeX 预览右上角的编译状态（有错误时）。
     LatexStatus,
     /// 行号栏里 LaTeX 编译出错的红点，参数是行（从 0 起）。
@@ -86,8 +81,6 @@ pub enum Hover {
     PaneDivider(usize),
     /// 拆分的终端标签中第几条分隔线（见 `App::terminal_split_at`）。
     TerminalSplit(usize),
-    /// 终端分栏之间第几条分隔线（见 `App::terminal_group_split_at`）。
-    TerminalGroupSplit(usize),
     /// 「未提交的更改」标签上的段头、按钮。
     Combined(git::combined::CombinedHit),
     /// 终端面板标签栏上的标签、关闭按钮、「+」和位置按钮。
@@ -121,8 +114,6 @@ pub enum Hover {
     Gutter,
     /// 已折叠行末尾的 `⋯`，参数是行号（从 0 起）。
     Folded(usize),
-    /// `.http` 文件行号栏中发送或取消请求的按钮。
-    HttpRun(HttpRunTarget),
     /// 超长行截断说明中的「显示整行」，参数是行号（从 0 起）。
     LongLine(usize),
     /// 滚动条的可点击区域。
@@ -179,7 +170,6 @@ impl Hover {
                         | StatusItem::GitPanel
                         | StatusItem::Remote
                         | StatusItem::Notices
-                        | StatusItem::HttpCancel
                         | StatusItem::Lsp
                         | StatusItem::Settings
                 )
@@ -282,7 +272,6 @@ impl Hover {
                         | CommitTarget::OpenFile(_)
                         | CommitTarget::RevertFile(_)
                         | CommitTarget::GroupRevert(_)
-                        | CommitTarget::Check(_)
                         | CommitTarget::StageFile(..)
                         | CommitTarget::GroupStage(_)
                         | CommitTarget::DirStage(..)
@@ -315,14 +304,6 @@ impl Hover {
                         | DiffTarget::MediaVisualToggle
                         | DiffTarget::ImageMode(_)
                         | DiffTarget::ImageZoomReset
-                        | DiffTarget::MediaSyncToggle
-                        | DiffTarget::MediaControl(
-                            _,
-                            crate::app::preview::media::MediaControl::TogglePlay
-                                | crate::app::preview::media::MediaControl::Mute(_)
-                                | crate::app::preview::media::MediaControl::Speed
-                                | crate::app::preview::media::MediaControl::Loop
-                        )
                 )
                 | Hover::Merge(
                     git::merge::MergeTarget::Previous
@@ -332,13 +313,6 @@ impl Hover {
                 | Hover::LatexStatus
                 | Hover::LatexProblem(_)
                 | Hover::LspDiagnostic(_)
-                | Hover::MediaControl(crate::app::preview::media::MediaControlHit {
-                    control: crate::app::preview::media::MediaControl::TogglePlay
-                        | crate::app::preview::media::MediaControl::Mute(_)
-                        | crate::app::preview::media::MediaControl::Speed
-                        | crate::app::preview::media::MediaControl::Loop,
-                    ..
-                })
         )
     }
 }

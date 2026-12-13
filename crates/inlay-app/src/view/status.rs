@@ -60,9 +60,6 @@ const PICTURE: &[StatusKey] = &[
 /// PDF 预览组的项。
 const PDF: &[StatusKey] = &[StatusKey::PdfPage];
 
-/// 音视频预览组的项。
-const MEDIA: &[StatusKey] = &[StatusKey::MediaInfo];
-
 /// 分支图标的宽度（逻辑像素），位于分支名左侧。
 const BRANCH_ICON: f32 = 14.0;
 
@@ -599,37 +596,6 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         &mut status_hits,
     );
 
-    // 音视频预览：格式、分辨率与时长。
-    let mut items = Vec::new();
-    if app
-        .editor
-        .active()
-        .is_some_and(|d| matches!(d.unsupported, Some(inlay_editor::Unsupported::Media(_))))
-        && matches!(
-            app.preview.media.phase,
-            crate::app::preview::media::MediaPhase::Ready
-        )
-        && let (Some(path), Some(info)) = (
-            app.preview.media.path.as_deref(),
-            app.preview.media.session.info.as_ref(),
-        )
-    {
-        let text = crate::app::preview::media::media_status_summary(path, info);
-        items.push((StatusKey::MediaInfo, text, None));
-    }
-    draw_group(
-        frame,
-        app,
-        &mut motion,
-        animate,
-        MEDIA,
-        items,
-        1.0,
-        bar,
-        &mut right,
-        &mut status_hits,
-    );
-
     let mut items = Vec::new();
     if let Some(doc) = shown {
         let (line, col) = doc.text().pos_to_line_col(doc.selection.head);
@@ -823,24 +789,6 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     // Vim 模式的状态（模式、未完成的按键）排在消息之前。
     if let Some(vim) = vim {
         x = ui_text_small(frame, app, x, bar, &vim, p.text, left) + 16.0;
-    }
-
-    // 即使请求行被删除、滚出视口或切到其他标签，仍可取消发送。
-    let stop = Rect::new(x - BUTTON_PAD, bar.y, 24.0, bar.h);
-    if app.http_busy() && stop.right() <= left.right() {
-        let item = StatusItem::HttpCancel;
-        let hovered = app.pointer.hover == Hover::Status(item);
-        draw_button(frame, p, stop, left, hovered, false);
-        let ink = if hovered { p.text } else { p.text_muted };
-        icons::cancel_progress(
-            frame,
-            super::center(stop),
-            app.animations_on().then(icons::spin_turn),
-            ink,
-            stop,
-        );
-        status_hits.push((stop, item));
-        x = stop.right() + BUTTON_PAD;
     }
 
     // 消息放不下时从中间截短，悬停时提示全文；可用宽度不超过 `MIN_TEXT` 时不显示。

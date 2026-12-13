@@ -51,6 +51,7 @@ impl App {
 
     /// 重新算出设置页中列出的冲突键：Vim 模式开关、键位表变化之后调用。
     pub(in crate::app) fn refresh_vim_key_rows(&mut self) {
+        self.settings.listed.vim = self.vim.is_some();
         self.settings.listed.vim_keys = self.vim_key_conflicts();
     }
 

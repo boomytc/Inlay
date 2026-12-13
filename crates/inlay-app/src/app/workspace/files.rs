@@ -42,14 +42,14 @@ pub enum PlaceholderAction {
     Retry,
     /// 用系统默认应用打开。
     OpenWithDefaultApp,
+    /// 将远端文件另存到本地目录。
+    Download,
     /// 在系统文件管理器中显示。
     Reveal,
     /// SVG 预览无法绘制时切回源代码。
     ShowSource,
     /// 阅读标签的内容未能取回时，在浏览器中查看。
     OpenInBrowser,
-    /// 缺少系统解码器时，按需下载内置 `ffmpeg` 到私有缓存目录并重试。
-    InstallFfmpeg,
 }
 
 /// 一个标签在标签栏上的位置，绘制时记录，点击时使用。
@@ -498,14 +498,7 @@ impl App {
             PlaceholderAction::ShowSource => self.toggle_preview(),
             PlaceholderAction::ShowHex => self.show_hex(),
             PlaceholderAction::OpenAsText | PlaceholderAction::Retry => {
-                if action == PlaceholderAction::Retry
-                    && matches!(
-                        self.editor.documents[index].unsupported,
-                        Some(inlay_editor::Unsupported::Media(_))
-                    )
                 {
-                    self.retry_media();
-                } else {
                     let as_text = action == PlaceholderAction::OpenAsText;
                     // 读好后由 `poll_loads` 换入标签并提示只读的原因。
                     if self.editor.reopen(index, as_text) {
@@ -513,9 +506,9 @@ impl App {
                     }
                 }
             }
+            PlaceholderAction::Download => self.pick(Pick::Download(vec![path])),
             PlaceholderAction::OpenWithDefaultApp => self.open_with_default_app(&path),
             PlaceholderAction::Reveal => self.reveal_in_file_manager(&path),
-            PlaceholderAction::InstallFfmpeg => self.install_ffmpeg(),
             PlaceholderAction::OpenInBrowser => {}
         }
 
@@ -1162,7 +1155,6 @@ impl App {
             | Pick::WslFolder(_)
             | Pick::WorktreeFolder
             | Pick::AddFolder
-            | Pick::BackgroundImage
             | Pick::OpenProject
             | Pick::ImportSettings
             | Pick::ImportTheme
@@ -1177,7 +1169,7 @@ impl App {
                 return;
             };
             let panel = match &kind {
-                Pick::Open | Pick::BackgroundImage | Pick::KeyFile => Panel::Open {
+                Pick::Open | Pick::KeyFile => Panel::Open {
                     files: true,
                     dir: dir.as_deref(),
                     types: &[],
@@ -1223,7 +1215,7 @@ impl App {
             use crate::portal::Choose;
             // 门户的面板只能选文件或者只能选目录：「打开…」选文件，目录从「打开目录…」选。
             let (choose, title) = match &kind {
-                Pick::Open | Pick::BackgroundImage => {
+                Pick::Open => {
                     let choose = Choose::Open {
                         directory: false,
                         dir: None,
@@ -1320,7 +1312,7 @@ impl App {
         {
             // 系统的对话框只能选文件或者只能选目录：「打开…」选文件，目录从「打开目录…」选。
             let title = match &kind {
-                Pick::Open | Pick::BackgroundImage => t!("cmd-open-file"),
+                Pick::Open => t!("cmd-open-file"),
                 Pick::OpenProject => t!("cmd-open-project"),
                 Pick::KeyFile => t!("workspace-remote-dialog-key-choose"),
                 Pick::OpenFolder | Pick::FolderOf(_) | Pick::WorktreeFolder => {
@@ -1368,7 +1360,6 @@ impl App {
                 }
                 let path = match &kind {
                     Pick::Open
-                    | Pick::BackgroundImage
                     | Pick::KeyFile
                     | Pick::OpenProject
                     | Pick::ImportTheme
@@ -1426,7 +1417,6 @@ impl App {
             | Pick::WslFolder(_)
             | Pick::WorktreeFolder
             | Pick::AddFolder
-            | Pick::BackgroundImage
             | Pick::KeyFile
             | Pick::Download(_)
             | Pick::SaveProject
@@ -1443,7 +1433,6 @@ impl App {
             Pick::OpenFolder | Pick::FolderOf(_) | Pick::WslFolder(_) => self.open_path(&path),
             Pick::WorktreeFolder => self.worktree_folder_picked(path),
             Pick::AddFolder => self.add_folder(&path),
-            Pick::BackgroundImage => self.set_background_image(Some(path)),
             Pick::KeyFile => self.key_file_picked(&path),
             Pick::Download(paths) => self.download(paths, path),
             Pick::SaveProject => self.save_project_as(path),

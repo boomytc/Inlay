@@ -1,5 +1,3 @@
-//! 媒体差异顶栏绘制（模式切换胶囊、同步播放开关、体积差、缩放重置与双侧/单侧标题）。
-
 use cpui_render::{Font, Frame, Rect};
 use inlay_editor::diff_view::{DiffView, ImageDiffMode, LEFT, MediaDiffKind, RIGHT};
 use inlay_i18n::t;
@@ -10,7 +8,7 @@ use crate::icons::{self, Direction};
 use crate::view::diff::{BUTTON, TITLE_MIN};
 use crate::view::{center, draw_button, ellipsize, ui_text, ui_text_small};
 
-/// 绘制媒体差异（图片 / 视觉 SVG / 音视频）的顶栏控件、大小变化与标题。
+/// 绘制媒体差异（图片 / 视觉 SVG）的顶栏控件、大小变化与标题。
 #[allow(clippy::too_many_arguments)]
 pub(in crate::view::diff) fn draw_media_header(
     app: &App,
@@ -113,21 +111,6 @@ pub(in crate::view::diff) fn draw_media_header(
                 &zoom_label,
                 DiffTarget::ImageZoomReset,
                 false,
-                hits,
-            );
-        }
-        // 音视频双侧均存在时提供「同步播放」开关。
-        if media.is_audio_video() && media.has_both_sides() {
-            right -= 4.0;
-            right = draw_header_pill(
-                app,
-                frame,
-                header,
-                right,
-                y,
-                t!("git-diff-media-sync"),
-                DiffTarget::MediaSyncToggle,
-                media.sync_playback,
                 hits,
             );
         }

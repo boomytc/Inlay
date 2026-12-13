@@ -7,26 +7,12 @@ use inlay_editor::DocumentId;
 use inlay_editor::diff_view::{LEFT, MediaDiffKind, MediaSideState, MediaSource, RIGHT};
 use inlay_editor::git::parse_lfs_pointer;
 use inlay_preview::image::Picture;
-use inlay_preview::media::PlaybackSnapshot;
 use inlay_preview::svg;
 
 use super::{MediaTargetKey, prepare};
 use crate::app::git::combined::Body;
 use crate::app::preview::images::system_glyphs;
-use crate::app::preview::media::ffmpeg;
-use crate::app::preview::media::session::{MediaCommand, SessionEvent};
 use crate::app::{App, UserEvent};
-
-/// 差异音视频按需下载内置 `FFmpeg` 的状态。
-pub(crate) struct DiffFfmpegInstall {
-    pub(crate) downloaded: u64,
-    pub(crate) cancel: Arc<AtomicBool>,
-}
-
-pub(super) enum DiffFfmpegEvent {
-    Progress(u64, u64),
-    Done(u64, Result<(), String>),
-}
 
 pub(super) enum FetchEvent {
     Progress {
@@ -170,7 +156,7 @@ impl App {
         }
     }
 
-    /// 轮询按需提取/下载进度、SVG 视觉光栅化结果和独立/内嵌音视频播放会话事件。
+    /// 轮询按需提取/下载进度、SVG 视觉光栅化结果。
     pub(crate) fn poll_diff_media(&mut self) {
         let mut changed = false;
 
@@ -315,170 +301,6 @@ impl App {
             }
         }
 
-        // 3. 独立音视频差异双播放器会话事件
-        for side in [LEFT, RIGHT] {
-            if let Some(player) = &mut self.diff.media.players.sides[side] {
-                while let Ok(ev) = player.session.events_rx.try_recv() {
-                    match ev {
-                        SessionEvent::Transcoding(g) if g == player.session.generation => {
-                            player.transcoding = true;
-                            changed = true;
-                        }
-                        SessionEvent::Opened(g, res) if g == player.session.generation => {
-                            player.loading = false;
-                            player.transcoding = false;
-                            match res {
-                                Ok((info, first)) => {
-                                    player.session.info = Some(info);
-                                    player.session.snapshot = PlaybackSnapshot {
-                                        playing: false,
-                                        ended: false,
-                                        position_secs: 0.0,
-                                        duration_secs: info.duration_secs,
-                                    };
-                                    player.session.frame = first.map(Arc::new);
-                                    player.failed = None;
-                                    player.offer_ffmpeg = false;
-                                }
-                                Err((reason, offer_ffmpeg)) => {
-                                    player.failed = Some(reason);
-                                    player.offer_ffmpeg = offer_ffmpeg;
-                                }
-                            }
-                            changed = true;
-                        }
-                        SessionEvent::Update(g, snap, frame) if g == player.session.generation => {
-                            player.session.snapshot = snap;
-                            if let Some(info) = &mut player.session.info
-                                && snap.duration_secs > 0.0
-                            {
-                                info.duration_secs = snap.duration_secs;
-                            }
-                            if let Some(px) = frame {
-                                player.session.frame = Some(Arc::new(px));
-                            }
-                            changed = true;
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-
-        // 4. 合并差异内嵌单活播放器事件
-        if let Some(cp) = &mut self.diff.media.combined_player {
-            while let Ok(ev) = cp.session.events_rx.try_recv() {
-                match ev {
-                    SessionEvent::Transcoding(g) if g == cp.session.generation => {
-                        cp.transcoding = true;
-                        changed = true;
-                    }
-                    SessionEvent::Opened(g, res) if g == cp.session.generation => {
-                        cp.loading = false;
-                        cp.transcoding = false;
-                        match res {
-                            Ok((info, first)) => {
-                                let should_play = cp.visible;
-                                if !should_play {
-                                    cp.session.send(MediaCommand::Pause);
-                                }
-                                cp.session.info = Some(info);
-                                cp.session.snapshot = PlaybackSnapshot {
-                                    playing: should_play,
-                                    ended: false,
-                                    position_secs: 0.0,
-                                    duration_secs: info.duration_secs,
-                                };
-                                cp.session.frame = first.map(Arc::new);
-                                cp.failed = None;
-                                cp.offer_ffmpeg = false;
-                            }
-                            Err((reason, offer_ffmpeg)) => {
-                                cp.failed = Some(reason);
-                                cp.offer_ffmpeg = offer_ffmpeg;
-                            }
-                        }
-                        changed = true;
-                    }
-                    SessionEvent::Update(g, snap, frame) if g == cp.session.generation => {
-                        cp.session.snapshot = snap;
-                        if let Some(info) = &mut cp.session.info
-                            && snap.duration_secs > 0.0
-                        {
-                            info.duration_secs = snap.duration_secs;
-                        }
-                        if let Some(px) = frame {
-                            cp.session.frame = Some(Arc::new(px));
-                        }
-                        changed = true;
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        // 5. 内置 FFmpeg 按需下载事件
-        let mut ffmpeg_events = Vec::new();
-        while let Ok(ev) = self.diff.media.ffmpeg_rx.try_recv() {
-            ffmpeg_events.push(ev);
-        }
-        let mut retry_after_ffmpeg = false;
-        for ev in ffmpeg_events {
-            let cur_gen = self.diff.media.ffmpeg_install_gen;
-            match ev {
-                DiffFfmpegEvent::Progress(g, bytes) if g == cur_gen => {
-                    if let Some(install) = &mut self.diff.media.ffmpeg_install {
-                        install.downloaded = bytes;
-                        changed = true;
-                    }
-                }
-                DiffFfmpegEvent::Done(g, res) if g == cur_gen => {
-                    self.diff.media.ffmpeg_install = None;
-                    match res {
-                        Ok(()) => {
-                            retry_after_ffmpeg = true;
-                        }
-                        Err(reason) => {
-                            let offer = ffmpeg::download_url().is_some();
-                            for p in self.diff.media.players.sides.iter_mut().flatten() {
-                                if p.offer_ffmpeg {
-                                    p.failed = Some(reason.clone());
-                                    p.offer_ffmpeg = offer;
-                                }
-                            }
-                            if let Some(cp) = &mut self.diff.media.combined_player
-                                && cp.offer_ffmpeg
-                            {
-                                cp.failed = Some(reason);
-                                cp.offer_ffmpeg = offer;
-                            }
-                        }
-                    }
-                    changed = true;
-                }
-                _ => {}
-            }
-        }
-        if retry_after_ffmpeg {
-            for side in [LEFT, RIGHT] {
-                if self.diff.media.players.sides[side]
-                    .as_ref()
-                    .is_some_and(|p| p.failed.is_some())
-                {
-                    self.retry_standalone_diff_player(side);
-                }
-            }
-            if self
-                .diff
-                .media
-                .combined_player
-                .as_ref()
-                .is_some_and(|cp| cp.failed.is_some())
-            {
-                self.retry_combined_diff_player();
-            }
-        }
-
         if changed {
             self.request_redraw();
         }
@@ -501,7 +323,6 @@ impl App {
             let Some(media) = &mut view.media else {
                 return;
             };
-            let kind = media.kind;
             let info = match &media.sides[side] {
                 MediaSideState::NeedsFetch {
                     size,
@@ -524,9 +345,9 @@ impl App {
                 source: source.clone(),
             };
             let signature = media.signatures[side].clone();
-            (kind, size, source, signature)
+            (size, source, signature)
         };
-        let (kind, size, source, expected_signature) = extracted;
+        let (size, source, expected_signature) = extracted;
 
         if let Some(prev) = self.diff.media.fetches.remove(&key) {
             prev.cancel.store(true, Ordering::Relaxed);
@@ -544,7 +365,6 @@ impl App {
         );
         let tx = self.diff.media.fetch_tx.clone();
         let proxy = self.link.proxy.clone();
-        let shell = self.format.formatter.shell().clone();
         let needs_git = matches!(source, MediaSource::GitBlob { .. });
 
         let notify = move || {
@@ -556,14 +376,8 @@ impl App {
         if needs_git {
             self.spawn_git(UserEvent::ImageReady, move |tool| {
                 let result = match tool {
-                    Ok(git) => prepare::fetch_media_side(
-                        Some(&git),
-                        &source,
-                        kind,
-                        size,
-                        Some(&shell),
-                        &cancel,
-                        |done| {
+                    Ok(git) => {
+                        prepare::fetch_media_side(Some(&git), &source, size, &cancel, |done| {
                             let _ = tx.send(FetchEvent::Progress {
                                 key,
                                 gen_id,
@@ -571,8 +385,8 @@ impl App {
                                 total: size.max(done),
                             });
                             notify();
-                        },
-                    ),
+                        })
+                    }
                     Err(e) => Err(crate::app::git::unusable(&e)),
                 };
                 let _ = tx.send(FetchEvent::Done {
@@ -584,23 +398,15 @@ impl App {
             });
         } else {
             inlay_editor::background::spawn_blocking(move || {
-                let result = prepare::fetch_media_side(
-                    None,
-                    &source,
-                    kind,
-                    size,
-                    Some(&shell),
-                    &cancel,
-                    |done| {
-                        let _ = tx.send(FetchEvent::Progress {
-                            key,
-                            gen_id,
-                            downloaded: done,
-                            total: size.max(done),
-                        });
-                        notify();
-                    },
-                );
+                let result = prepare::fetch_media_side(None, &source, size, &cancel, |done| {
+                    let _ = tx.send(FetchEvent::Progress {
+                        key,
+                        gen_id,
+                        downloaded: done,
+                        total: size.max(done),
+                    });
+                    notify();
+                });
                 let _ = tx.send(FetchEvent::Done {
                     key,
                     gen_id,

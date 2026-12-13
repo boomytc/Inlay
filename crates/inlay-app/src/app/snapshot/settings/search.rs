@@ -58,17 +58,11 @@ fn search_finds_settings_on_every_page() {
     // 组标题也参与匹配：按「Vim」一次搜到这一组的全部设置项，以及说明中提到 Vim 的光标样式。
     search(&mut app, "vim");
     let (rows, titles) = listed(&app);
-    assert_eq!(
-        rows,
-        [
-            Setting::CursorStyle,
-            Setting::VimMode,
-            Setting::VimClipboard,
-            Setting::VimRelativeNumber,
-            Setting::VimYankHighlight
-        ]
-    );
-    assert_eq!(titles, ["编辑器"]);
+    assert_eq!(rows, [Setting::VimMode, Setting::CursorStyle]);
+    assert_eq!(titles, ["编辑器", "高级编辑"]);
+    app.settings_toggle(Setting::VimMode);
+    assert!(listed(&app).0.contains(&Setting::VimClipboard));
+    app.settings_toggle(Setting::VimMode);
 
     search(&mut app, "光标与编辑");
     assert_eq!(
@@ -91,7 +85,7 @@ fn search_finds_settings_on_every_page() {
     let trim = Setting::TrimTrailingWhitespace;
     let expected = std::iter::once(cjk).chain(all).chain([trim]);
     assert_eq!(rows, expected.collect::<Vec<_>>());
-    assert_eq!(titles, ["编辑器", "Markdown", "格式化"]);
+    assert_eq!(titles, ["高级编辑", "Markdown", "格式化"]);
 
     // 没有匹配时正文为空，键盘移动不做任何事。
     search(&mut app, "没有这一项");

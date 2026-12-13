@@ -21,6 +21,8 @@ fn the_commit_button_menu_pushes_after_committing_or_amends() {
             _ => None,
         })
     };
+    app.stage_paths(&[root.join("src/main.rs")], true);
+    app.poll_commit();
     let menu = app.commit_button_menu();
     assert_eq!(pushes(&menu), Some(true));
     assert!(menu.contains(&amend));
@@ -29,11 +31,6 @@ fn the_commit_button_menu_pushes_after_committing_or_amends() {
     assert!((parts.commit.right() - parts.commit_menu.x).abs() < 0.5);
     assert_eq!(parts.commit.x, parts.message.x);
     assert_eq!(parts.commit_menu.right(), parts.message.right());
-    // 暂存区视图中卡片的排法相同。
-    app.git.commit.set_staging(true);
-    assert_eq!(app.commit_parts().amend, parts.amend);
-    assert_eq!(app.commit_parts().commit.x, parts.commit.x);
-    app.git.commit.set_staging(false);
 
     // 修改上一次提交时「修改上次提交」勾选框出现在按钮下方，即使没有改动也可以「提交并推送」；
     // 没有要提交的更改且不在修改上一次提交时，菜单里的「提交并推送」灰显。
@@ -70,6 +67,8 @@ fn the_last_local_commit_can_be_undone() {
         Some(first.clone())
     );
 
+    app.stage_paths(&[root.join("src/main.rs")], true);
+    app.poll_commit();
     app.git.commit.message.set_text("加上改动\n\n正文");
     app.git_commit();
     let second = app.git.status.as_ref().unwrap().oid.clone().unwrap();

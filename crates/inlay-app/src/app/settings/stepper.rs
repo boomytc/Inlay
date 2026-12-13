@@ -4,9 +4,6 @@ use std::ops::RangeInclusive;
 
 use super::*;
 
-/// 设置页中背景图片不透明度每次调整的量（百分比）。
-const OPACITY_STEP: f32 = 5.0;
-
 /// 设置页中字重每次调整的量。
 const FONT_WEIGHT_STEP: u16 = 100;
 
@@ -81,10 +78,6 @@ impl App {
                 f32::from(editor_font_weight(&self.config)),
                 Config::FONT_WEIGHT_RANGE,
             ),
-            Setting::BackgroundOpacity => (
-                (self.config.ui_background_opacity).unwrap_or(Config::BACKGROUND_OPACITY),
-                Config::BACKGROUND_OPACITY_RANGE,
-            ),
             Setting::TerminalSize => (
                 ViewFonts::of(&self.config).terminal,
                 Config::EDITOR_SIZE_RANGE,
@@ -153,13 +146,6 @@ impl App {
                 let next = step_weight(current, up, Config::FONT_WEIGHT_RANGE);
                 self.config.terminal_font_weight = Some(next);
                 self.apply_fonts().ok();
-            }
-            Setting::BackgroundOpacity => {
-                let range = Config::BACKGROUND_OPACITY_RANGE;
-                let current =
-                    (self.config.ui_background_opacity).unwrap_or(Config::BACKGROUND_OPACITY);
-                let next = current + if up { OPACITY_STEP } else { -OPACITY_STEP };
-                self.config.ui_background_opacity = Some(next.clamp(*range.start(), *range.end()));
             }
             // 只改字号，无需重新加载字体。
             Setting::TerminalSize => {

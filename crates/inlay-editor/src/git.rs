@@ -125,8 +125,6 @@ pub struct LastCommit {
 /// 提交时的选项，见 [`Git::commit_with`]。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CommitOptions {
-    /// 把全部已跟踪文件的改动一并提交（`git commit --all`）；提交失败时暂存区保持原状。
-    pub all: bool,
     /// 修改上一次提交；暂存区没有改动时只改提交信息。
     pub amend: bool,
     /// 在提交信息末尾附加提交者的签署行（`--signoff`）。

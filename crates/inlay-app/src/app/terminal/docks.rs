@@ -77,35 +77,13 @@ impl TerminalPanel {
     pub(in crate::app) fn dock_visible(&self, dock: Dock) -> bool {
         self.dock(dock).open && self.fullscreen_dock().is_none_or(|full| full == dock)
     }
-
-    /// 另一侧面板是否在用：有标签、开着或正在动画中。
-    pub(crate) fn other_dock_in_use(&self) -> bool {
-        self.dock_has_tabs(Dock::Other) || self.other.open || self.other.motion.is_some()
-    }
-
-    /// 交换两个面板的归属：原来另一侧的面板成为默认面板，各栏和展开、最大化状态随之对调。
-    ///
-    /// 默认位置改变时调用，两侧的终端都留在原来的位置。
-    pub(super) fn swap_docks(&mut self) {
-        std::mem::swap(&mut self.primary, &mut self.other);
-        for group in self
-            .groups
-            .iter_mut()
-            .filter(|group| group.editor.is_none())
-        {
-            group.dock = group.dock.opposite();
-        }
-        self.primary.motion = None;
-        self.other.motion = None;
-    }
 }
 
 impl App {
     /// 状态栏是否有另一侧面板的开关：该面板中有终端（终端模块开着时），或者放着辅助标签。面板
     /// 收起后从这里展开，不必先打开默认面板。
     pub(crate) fn other_terminal_button(&self) -> bool {
-        (self.terminal_enabled() && self.terminal.dock_has_tabs(Dock::Other))
-            || self.has_aux_tabs_in(Dock::Other)
+        self.has_aux_tabs_in(Dock::Other)
     }
 
     /// 是否把默认面板放在编辑区右边（`terminal.position` 为 `"right"`）。
@@ -288,11 +266,6 @@ impl App {
         if self.terminal.other.open {
             self.set_dock_open(Dock::Other, false);
         } else if self.terminal.dock_has_tabs(Dock::Other) {
-            self.reveal_terminal_dock(Dock::Other);
-            self.set_dock_open(Dock::Other, true);
-            self.focus_terminal_dock(Dock::Other);
-            self.start_terminal();
-        } else if self.has_aux_tabs_in(Dock::Other) {
             // 只放着辅助标签：显示最后一个辅助标签。
             if let Some(&tab) = self.aux_tabs_in(Dock::Other).last() {
                 self.show_aux_tab(tab);
@@ -349,6 +322,12 @@ impl App {
 
     /// 将焦点放进指定面板。上一次使用的栏属于该面板时优先使用该栏，否则使用第一栏。
     pub(in crate::app) fn focus_terminal_dock(&mut self, dock: Dock) {
+        if dock == Dock::Other {
+            if let Some(&tab) = self.aux_tabs_in(dock).last() {
+                self.show_aux_tab(tab);
+            }
+            return;
+        }
         self.hide_aux_tab(dock);
         if let Some(at) = self.terminal.last_dock_group(dock) {
             self.focus_terminal_group(at);
@@ -456,12 +435,16 @@ impl App {
         self.request_redraw();
     }
 
-    /// `terminal.position` 已经改变：只用默认面板时，面板换到新位置，开着时先在原处收起再从新
-    /// 位置出来；另一侧面板也在用时，两侧的终端都留在原处，只有默认面板换成新位置的那一个。
     pub(in crate::app) fn terminal_position_changed(&mut self) {
-        if self.terminal.other_dock_in_use() {
-            self.terminal.swap_docks();
-        } else if self.terminal.primary.open {
+        // 终端跟随默认位置。大纲和搜索保留各自的停靠偏好。
+        self.collapse_empty_docks(false);
+        for dock in Dock::ALL {
+            if self.shown_aux_tab_in(dock).is_some() {
+                self.ensure_terminal_dock_group(dock);
+                self.set_dock_open(dock, true);
+            }
+        }
+        if self.terminal.primary.open {
             self.terminal.primary.motion = self
                 .panel_unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout)
                 .map(|spring| PanelMotion {

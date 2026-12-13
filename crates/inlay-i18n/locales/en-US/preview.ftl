@@ -184,29 +184,5 @@ preview-tool-link = Link
 
 ## Media preview
 
-preview-media-unsupported = Unsupported media format or missing system codec
-preview-media-gstreamer-missing = GStreamer isn’t installed on this system, so media can’t be played
-preview-media-open-failed = Couldn’t open media file ({ $error })
-preview-media-not-regular-file = Not a regular file
-preview-media-remote-title = Remote media file ({ $size })
-preview-media-remote-detail = Remote media files aren’t downloaded automatically to save bandwidth
-preview-media-download = Download and Preview
-preview-media-downloading = Downloading “{ $name }”… ({ $done } / { $total })
-preview-media-cancel = Cancel
-preview-media-remote-url-video = Network video · Click to open in browser
-preview-media-remote-url-audio = Network audio · Click to open in browser
-preview-media-play = Play
-preview-media-pause = Pause
-preview-media-mute = Mute
-preview-media-unmute = Unmute
-preview-media-loop-on = Enable Loop
-preview-media-loop-off = Disable Loop
-preview-media-speed = Playback Speed
-preview-media-status-video = { $format } · { $width } × { $height } · { $duration }
-preview-media-status-audio = { $format } · { $duration }
-preview-media-transcoding = Transcoding “{ $name }” with FFmpeg…
-preview-media-install-ffmpeg = Download Built-in FFmpeg
-preview-media-installing-ffmpeg = Downloading built-in FFmpeg… ({ $done })
-preview-media-ffmpeg-unsupported-arch = No built-in FFmpeg download is available for this platform
-preview-media-transcode-failed = FFmpeg transcoding failed ({ $error })
-preview-media-transcode-canceled = FFmpeg transcoding canceled
+preview-media-remote-url-video = Video · Open link
+preview-media-remote-url-audio = Audio · Open link

@@ -24,7 +24,6 @@ mod media;
 
 pub use media::{
     AUTO_MEDIA_LIMIT, ImageDiffMode, MediaDiff, MediaDiffKind, MediaSideState, MediaSource,
-    TempMedia,
 };
 
 /// 改动前后各自保留的未改动行数（行）。
@@ -409,7 +408,7 @@ pub struct DiffView {
     ///
     /// 多个文件的差异上下排在一起时用：每段改动在较短的一侧留空，整段内容不随滚动错位。
     pub aligned: bool,
-    /// 媒体（图片 / SVG / 音视频）差异的数据与模式；纯文本差异时为 `None`。
+    /// 媒体（图片 / SVG）差异的数据与模式；纯文本差异时为 `None`。
     pub media: Option<MediaDiff>,
 }
 
@@ -472,7 +471,7 @@ impl DiffView {
         view
     }
 
-    /// 创建用于位图或音视频的差异视图（两侧文本为空，不进行文本逐行比较）。
+    /// 创建用于图片的差异视图（两侧文本为空，不进行文本逐行比较）。
     pub fn with_media_only(old: DiffSide, new: DiffSide, media: MediaDiff) -> DiffView {
         let mut view = DiffView {
             old,
@@ -512,7 +511,7 @@ impl DiffView {
         view
     }
 
-    /// 当前是否以图片/音视频可视化界面渲染正文（位图和音视频恒为 `true`，SVG 切到视觉对比时为 `true`）。
+    /// 当前是否以图片可视化界面渲染正文（位图恒为 `true`，SVG 切到视觉对比时为 `true`）。
     pub fn shows_visual_media(&self) -> bool {
         self.media.as_ref().is_some_and(|m| m.visual)
     }

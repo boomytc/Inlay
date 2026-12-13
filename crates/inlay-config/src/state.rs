@@ -83,7 +83,7 @@ pub struct State {
     pub commit_sort: String,
     /// 提交视图是否在当前仓库的更改之后列出打开的目录中其他仓库的更改。
     ///
-    /// `None`（没有选过）时由提交视图的样式决定：勾选式列出，暂存区视图只显示当前仓库。所有
+    /// `None`（没有选过）时默认只显示当前仓库。所有
     /// 窗口共用，下次启动沿用。
     pub commit_all_repositories: Option<bool>,
     /// Git 日志左侧是否显示分支面板；`None`（没有选过）时显示。所有窗口共用，下次启动沿用。
@@ -117,11 +117,6 @@ pub struct State {
     pub sign_off_repos: Vec<PathBuf>,
     /// PDF 预览是否隐藏页面缩略图栏；默认显示。所有窗口共用，下次启动沿用。
     pub pdf_thumbnails_hidden: bool,
-    /// 音视频预览的全局音量（0.0 到 1.0）；`None` 表示尚未调整过，默认 1.0。所有窗口共用，
-    /// 下次启动沿用。
-    pub media_volume: Option<f32>,
-    /// 音视频预览是否全局静音；默认不静音。所有窗口共用，下次启动沿用。
-    pub media_muted: bool,
     /// Markdown 预览左侧的标题列表是否钉住、一直展开；默认只在鼠标停留时展开。所有窗口共用，
     /// 下次启动沿用。
     pub markdown_toc_pinned: bool,
@@ -144,9 +139,6 @@ pub struct State {
     /// 上次运行的程序的版本号（如 `0.1.626`）；没有记录时为 `None`。启动时与当前版本比较，
     /// 得知这是否为更新之后的第一次启动。
     pub version: Option<String>,
-    /// 首次设置（第一次运行时开始页上的语言、外观、主题和模块）是否尚未完成：第一次运行时
-    /// 置位，用户点击「完成」后清除；未完成时下次启动仍然显示。
-    pub setup_pending: bool,
     /// 从磁盘映像等位置运行时不询问是否移到「应用程序」文件夹：用户曾选择不移动并勾选「不再
     /// 询问」。仅在 macOS 上使用。
     pub stay_outside_applications: bool,
@@ -518,12 +510,6 @@ impl State {
             .get("pdfThumbnailsHidden")
             .and_then(Json::as_bool)
             .unwrap_or(false);
-        state.media_volume = root
-            .get("mediaVolume")
-            .and_then(Json::as_number)
-            .filter(|v| v.is_finite())
-            .map(|v| (v as f32).clamp(0.0, 1.0));
-        state.media_muted = root.get("mediaMuted").and_then(Json::as_bool) == Some(true);
         state.markdown_toc_pinned =
             root.get("markdownTocPinned").and_then(Json::as_bool) == Some(true);
         state.vim_keys_noticed = root.get("vimKeysNoticed").and_then(Json::as_bool) == Some(true);
@@ -555,7 +541,6 @@ impl State {
             .get("window")
             .and_then(Json::as_object)
             .and_then(window_frame);
-        state.setup_pending = root.get("setupPending").and_then(Json::as_bool) == Some(true);
         state.version = root
             .get("version")
             .and_then(Json::as_str)
@@ -737,15 +722,6 @@ impl State {
         if self.pdf_thumbnails_hidden {
             fields.push(("pdfThumbnailsHidden", Json::Bool(true)));
         }
-        if let Some(volume) = self.media_volume {
-            fields.push((
-                "mediaVolume",
-                Json::Number(f64::from(volume.clamp(0.0, 1.0))),
-            ));
-        }
-        if self.media_muted {
-            fields.push(("mediaMuted", Json::Bool(true)));
-        }
         if self.markdown_toc_pinned {
             fields.push(("markdownTocPinned", Json::Bool(true)));
         }
@@ -778,9 +754,6 @@ impl State {
         }
         if let Some(version) = &self.version {
             fields.push(("version", Json::String(version.clone())));
-        }
-        if self.setup_pending {
-            fields.push(("setupPending", Json::Bool(true)));
         }
         if let Some(frame) = &self.window {
             fields.push(("window", window_json(frame)));

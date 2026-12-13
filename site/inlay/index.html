@@ -40,9 +40,9 @@
         "c1.title": "原生编辑与语言智能",
         "c1.body": "由 Rust 文本引擎与自研 GPU 绘制层（cpui-render）驱动，内置 Vim 模式、多光标与正则替换；接入本地 LSP 提供补全、跳转定义、重命名与 Inlay Hints，并支持导入 VS Code 配色与快捷键。",
         "c2.title": "Markdown 排版与多格式阅览",
-        "c2.body": "分栏实时预览 Markdown、数学公式与 Mermaid 图表，支持斜杠（/）命令与专注打字机模式；内置 LaTeX 编译预览，并可直接翻阅 PDF、EPUB、DOCX、XLSX、CSV、SVG 与音视频。",
+        "c2.body": "分栏实时预览 Markdown、数学公式与 Mermaid 图表，支持斜杠（/）命令与专注打字机模式；内置 LaTeX 编译预览，并可直接翻阅 PDF、EPUB、DOCX、XLSX、CSV 与 SVG。",
         "c3.title": "内置 Git 与集成终端",
-        "c3.body": "支持暂存区、分支与 Worktree、储藏管理、内联与并排差异以及行末 Blame；集成伪终端（inlay-pty）支持分栏停靠、按命令分块输出、WSL 目录及自动识别 Python 环境。",
+        "c3.body": "支持暂存区、分支与 Worktree、储藏管理、内联与并排差异以及行末 Blame；集成伪终端（inlay-pty）支持底部或右侧停靠、标签内拆分、按命令分块输出、WSL 目录及自动识别 Python 环境。",
         "c4.title": "SSH 远程目录与自由裁减",
         "c4.body": "通过 SSH 连接远端主机并拉起轻量服务进程；自带宣纸、晴昼、夜航、远山等 16 套柔和主题，支持配置导入导出与简体中文 / English 双语界面。",
         "gal.title": "原生渲染桌面实景",
@@ -73,7 +73,7 @@
         "dl.lin.x64deb.arch": "适用于 Ubuntu / Debian 发行版",
         "dl.sig": "下载 .deb 签名",
         "dl.verify": "查看验签步骤与公钥",
-        "dl.lin.note": "提示：原生支持 Wayland 与 X11；在 Linux 上预览音视频需要系统安装 GStreamer（可按需安装内置 FFmpeg）。",
+        "dl.lin.note": "支持 Wayland 与 X11。音视频由系统默认应用打开。",
         "dl.btn": "下载",
         "notes.title": "更新日志",
         "notes.sub": "与内置更新日志面板同源，读取自 dl.amazingboom.app/inlay/notes 与最新版本说明。",
@@ -146,7 +146,7 @@
         "dl.lin.x64deb.arch": "Package for Ubuntu and Debian",
         "dl.sig": "Download .deb signature",
         "dl.verify": "Verification guide and public key",
-        "dl.lin.note": "Note: Native Wayland and X11 windowing. Audio/video playback on Linux uses system GStreamer with optional FFmpeg download.",
+        "dl.lin.note": "Note: Native Wayland and X11 windowing. Audio and video open in the default system application.",
         "dl.btn": "Download",
         "notes.title": "Release Notes",
         "notes.sub": "Synchronized with the in-app release notes feed at dl.amazingboom.app/inlay/notes.",
@@ -218,13 +218,13 @@
           </h1>
           <p class="hero-lead" data-i18n="hero.lead">用 Rust 与原生 GPU 渲染打造轻量桌面工作区。内置 Vim、LSP、Markdown 实时排版、多格式预览、Git 与 SSH 远程连接。</p>
           <div class="hero-cta-wrap">
-            <a class="btn-seal" href="#downloads" data-hero-download>
+            <a class="btn-seal" href="https://github.com/boomytc/Inlay/releases/latest" data-hero-download>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
                 <path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
               <span data-hero-dl-label>下载 Inlay</span>
             </a>
-            <p class="hero-meta-note num-tabular"><span data-inlay-version>v0.0.042</span> · <span data-i18n="hero.meta">GPL-3.0 开源，Ed25519 签名分发（macOS / Windows / Linux）</span></p>
+            <p class="hero-meta-note num-tabular"><span data-inlay-version>GitHub Releases</span> · <span data-i18n="hero.meta">GPL-3.0 开源，Ed25519 签名分发（macOS / Windows / Linux）</span></p>
           </div>
           <svg class="hero-brush-stroke" viewBox="0 0 320 14" fill="none" aria-hidden="true">
             <path d="M3 7.6C72 3.8 148 10.6 226 6.2C264 4.1 294 7.0 317 5.8C295 9.1 258 9.6 220 9.0C144 12.8 68 6.4 6 9.8C2 9.4 1.5 8.2 3 7.6Z" fill="currentColor" />
@@ -407,7 +407,7 @@
               </svg>
               <h3 data-i18n="c2.title">Markdown 排版与多格式阅览</h3>
             </div>
-            <p data-i18n="c2.body">分栏实时预览 Markdown、数学公式与 Mermaid 图表，支持斜杠（/）命令与专注打字机模式；内置 LaTeX 编译预览，并可直接翻阅 PDF、EPUB、DOCX、XLSX、CSV、SVG 与音视频。</p>
+            <p data-i18n="c2.body">分栏实时预览 Markdown、数学公式与 Mermaid 图表，支持斜杠（/）命令与专注打字机模式；内置 LaTeX 编译预览，并可直接翻阅 PDF、EPUB、DOCX、XLSX、CSV 与 SVG。</p>
           </article>
           <article class="cap-item">
             <div class="cap-item-head">
@@ -416,7 +416,7 @@
               </svg>
               <h3 data-i18n="c3.title">内置 Git 与集成终端</h3>
             </div>
-            <p data-i18n="c3.body">支持暂存区、分支与 Worktree、储藏管理、内联与并排差异以及行末 Blame；集成伪终端（inlay-pty）支持分栏停靠、按命令分块输出、WSL 目录及自动识别 Python 环境。</p>
+            <p data-i18n="c3.body">支持暂存区、分支与 Worktree、储藏管理、内联与并排差异以及行末 Blame；集成伪终端（inlay-pty）支持底部或右侧停靠、标签内拆分、按命令分块输出、WSL 目录及自动识别 Python 环境。</p>
           </article>
           <article class="cap-item">
             <div class="cap-item-head">
@@ -531,7 +531,7 @@
             <h2 data-i18n="dl.title">下载 Inlay</h2>
             <p data-i18n="dl.sub">安装包由 dl.amazingboom.app 分发并镜像到 GitHub Releases。应用内更新自动验签，.deb 支持手动验签。</p>
           </div>
-          <div class="dl-status num-tabular" data-dl-status>v0.0.042</div>
+          <div class="dl-status num-tabular" data-dl-status>GitHub Releases</div>
         </div>
 
         <div class="tabs" data-tabs data-download-tabs>
@@ -549,7 +549,7 @@
                     <div class="dl-title" data-i18n="dl.mac.arm.title">macOS (Apple Silicon)</div>
                     <div class="dl-arch" data-i18n="dl.mac.arm.arch">M1 / M2 / M3 / M4 通用 DMG 镜像，内置 Sparkle 自动更新</div>
                   </div>
-                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.042-macos-arm64.dmg</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-file"><span data-asset-filename>macos-arm64.dmg</span><span class="dl-size" data-asset-size></span></div>
                   <div class="dl-row-actions">
                     <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
                       <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -560,7 +560,7 @@
                         <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                     </button>
-                    <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.042-macos-arm64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
+                    <a class="btn-seal" href="https://github.com/boomytc/Inlay/releases/latest" data-asset-link data-i18n="dl.btn">下载</a>
                   </div>
                 </div>
                 <div class="dl-row" data-asset-id="macos-x64">
@@ -568,7 +568,7 @@
                     <div class="dl-title" data-i18n="dl.mac.x64.title">macOS (Intel)</div>
                     <div class="dl-arch" data-i18n="dl.mac.x64.arch">x86_64 架构 DMG 镜像，内置 Sparkle 自动更新</div>
                   </div>
-                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.042-macos-x64.dmg</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-file"><span data-asset-filename>macos-x64.dmg</span><span class="dl-size" data-asset-size></span></div>
                   <div class="dl-row-actions">
                     <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
                       <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -579,7 +579,7 @@
                         <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                     </button>
-                    <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.042-macos-x64.dmg" data-asset-link data-i18n="dl.btn">下载</a>
+                    <a class="btn-ink" href="https://github.com/boomytc/Inlay/releases/latest" data-asset-link data-i18n="dl.btn">下载</a>
                   </div>
                 </div>
               </div>
@@ -595,7 +595,7 @@
                     <div class="dl-title" data-i18n="dl.win.x64s.title">Windows x64 安装程序</div>
                     <div class="dl-arch" data-i18n="dl.win.x64s.arch">标准桌面安装版，支持应用内签名验证自动更新</div>
                   </div>
-                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.042-windows-x64-setup.exe</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-file"><span data-asset-filename>windows-x64-setup.exe</span><span class="dl-size" data-asset-size></span></div>
                   <div class="dl-row-actions">
                     <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
                       <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -606,7 +606,7 @@
                         <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                     </button>
-                    <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.042-windows-x64-setup.exe" data-asset-link data-i18n="dl.btn">下载</a>
+                    <a class="btn-seal" href="https://github.com/boomytc/Inlay/releases/latest" data-asset-link data-i18n="dl.btn">下载</a>
                   </div>
                 </div>
               </div>
@@ -622,7 +622,7 @@
                     <div class="dl-title" data-i18n="dl.lin.x64ai.title">Linux x86_64 AppImage</div>
                     <div class="dl-arch" data-i18n="dl.lin.x64ai.arch">单文件便携运行，支持应用内签名自动更新</div>
                   </div>
-                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.042-linux-x64.AppImage</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-file"><span data-asset-filename>linux-x64.AppImage</span><span class="dl-size" data-asset-size></span></div>
                   <div class="dl-row-actions">
                     <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
                       <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -633,7 +633,7 @@
                         <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                     </button>
-                    <a class="btn-seal" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.042-linux-x64.AppImage" data-asset-link data-i18n="dl.btn">下载</a>
+                    <a class="btn-seal" href="https://github.com/boomytc/Inlay/releases/latest" data-asset-link data-i18n="dl.btn">下载</a>
                   </div>
                 </div>
                 <div class="dl-row" data-asset-id="linux-x64-deb">
@@ -641,7 +641,7 @@
                     <div class="dl-title" data-i18n="dl.lin.x64deb.title">Linux x86_64 (.deb)</div>
                     <div class="dl-arch" data-i18n="dl.lin.x64deb.arch">适用于 Ubuntu / Debian 发行版</div>
                   </div>
-                  <div class="dl-file"><span data-asset-filename>Inlay-0.0.042-linux-x64.deb</span><span class="dl-size" data-asset-size></span></div>
+                  <div class="dl-file"><span data-asset-filename>linux-x64.deb</span><span class="dl-size" data-asset-size></span></div>
                   <div class="dl-row-actions">
                     <button type="button" class="btn-icon" data-copy-asset aria-label="复制安装包直链" title="复制安装包直链">
                       <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
@@ -652,7 +652,7 @@
                         <path d="m5 13 4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
                       </svg>
                     </button>
-                    <a class="btn-ink" href="https://dl.amazingboom.app/inlay/stable/Inlay-0.0.042-linux-x64.deb" data-asset-link data-i18n="dl.btn">下载</a>
+                    <a class="btn-ink" href="https://github.com/boomytc/Inlay/releases/latest" data-asset-link data-i18n="dl.btn">下载</a>
                   </div>
                 </div>
               </div>
@@ -660,7 +660,7 @@
                 <a data-deb-signature data-i18n="dl.sig">下载 .deb 签名</a>
                 · <a data-deb-guide data-i18n="dl.verify">查看验签步骤与公钥</a>
               </p>
-              <p class="dl-note" data-i18n="dl.lin.note">提示：原生支持 Wayland 与 X11；在 Linux 上预览音视频需要系统安装 GStreamer（可按需安装内置 FFmpeg）。</p>
+              <p class="dl-note" data-i18n="dl.lin.note">支持 Wayland 与 X11。音视频由系统默认应用打开。</p>
             </div>
           </div>
         </div>

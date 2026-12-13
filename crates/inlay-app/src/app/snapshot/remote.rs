@@ -517,8 +517,11 @@ fn disabling_the_remote_module_disconnects_hosts_and_keeps_recent_folders() {
     assert_eq!(app.editor.root(), Some(root.as_path()));
 
     // 关闭模块：连接断开。此后最近列表中的该目录不会被当作已删除的目录移除，而是提示原因。
-    app.config.remote_enabled = Some(false);
-    app.stop_remote();
+    let abandoned = app.begin_connection_for_test();
+    let mut config = app.config.clone();
+    config.remote_enabled = None;
+    app.adopt_config(config);
+    assert!(abandoned.is_aborted());
     assert!(!remote::is_connected(&target));
     assert!(app.reopen_remote(&root));
     let notice = app.notices.take_text().unwrap();
@@ -530,6 +533,10 @@ fn disabling_the_remote_module_disconnects_hosts_and_keeps_recent_folders() {
     let notice = app.notices.take_text().unwrap();
     assert!(notice.contains("缺少远端服务程序"), "{notice}");
     assert!(app.state.recent.contains(&root));
+    let next = app.begin_connection_for_test();
+    app.poll_remote();
+    app.cancel_remote();
+    assert!(next.is_aborted());
 }
 
 #[test]

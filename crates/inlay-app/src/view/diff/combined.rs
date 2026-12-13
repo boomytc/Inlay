@@ -38,16 +38,7 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
     app.note_combined_hover();
 
     app.diff.media.combined_canvases.clear();
-    // 先确定吸顶段头位置：滚到只剩 <= SECTION_ROW（32px）露在 body.y 下方时会被吸顶段头完全遮挡，
-    // 内嵌音视频播放器应视为不可见并自动暂停。
     let current = (0..count).rfind(|&i| starts[i] + f64::from(app.combined_gap(i) / lh) < scroll);
-    let sticky_bottom = current.map_or(parts.body.y, |ci| {
-        let next = y_of(starts[ci + 1]);
-        let y = (next - SECTION_ROW).min(parts.body.y);
-        (y + SECTION_ROW).max(parts.body.y)
-    });
-
-    let mut combined_media_visible = false;
     for i in 0..count {
         let (top, bottom) = (y_of(starts[i]), y_of(starts[i + 1]));
         if bottom <= parts.body.y || top >= parts.body.bottom() {
@@ -61,21 +52,16 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
                 .combined_tab()
                 .and_then(|t| t.sections.get(i))
                 .map_or(0, |s| s.id);
-            let shown = app
-                .draw_combined_section(i, |app| {
-                    draw_media_section_body(
-                        app,
-                        frame,
-                        (index, sec_id),
-                        full_rect,
-                        clip_rect,
-                        &mut diff_hits,
-                    )
-                })
-                .unwrap_or(false);
-            if shown && clip_rect.bottom() > sticky_bottom + 1.0 {
-                combined_media_visible = true;
-            }
+            app.draw_combined_section(i, |app| {
+                draw_media_section_body(
+                    app,
+                    frame,
+                    (index, sec_id),
+                    full_rect,
+                    clip_rect,
+                    &mut diff_hits,
+                )
+            });
         } else if app.combined_section_area(i).is_some() {
             app.update_combined_blame(i);
             app.draw_combined_section(i, |app| {
@@ -126,7 +112,6 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
         ui_text(frame, app, x, row, text, p.text_muted, parts.body);
     }
 
-    app.settle_combined_media_visibility(combined_media_visible);
     draw_toolbar(app, frame, parts.toolbar, &mut hits);
     draw_combined_scrollbar(app, frame, index, parts.body, &starts);
     // 段头上的按钮叠在差异上面：先列出的先命中。
@@ -214,9 +199,9 @@ fn draw_media_section_body(
     full_rect: Rect,
     clip_rect: Rect,
     hits: &mut Vec<(Rect, DiffTarget)>,
-) -> bool {
+) {
     let Some(view) = app.editor.documents[index].diff.take() else {
-        return false;
+        return;
     };
     let hovered = app
         .combined_tab()
@@ -226,11 +211,9 @@ fn draw_media_section_body(
     if !hovered {
         app.pointer.hover = Hover::None;
     }
-    let active_visible =
-        super::media::draw_combined_body(app, frame, &view, section_id, full_rect, clip_rect, hits);
+    super::media::draw_combined_body(app, frame, &view, section_id, full_rect, clip_rect, hits);
     app.pointer.hover = hover;
     app.editor.documents[index].diff = Some(view);
-    active_visible
 }
 
 /// 绘制第 `i` 段的段头（在 `rect`，裁到 `clip`），排法同提交视图的文件行：左边是折叠箭头、

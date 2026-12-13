@@ -239,21 +239,13 @@ impl Item {
             },
             Item::Media {
                 rect: r,
-                path,
                 url,
                 kind,
-                poster,
-                looping,
-                muted,
                 source,
             } => Item::Media {
                 rect: rect(r),
-                path: path.clone(),
                 url: Arc::clone(url),
                 kind: *kind,
-                poster: poster.clone(),
-                looping: *looping,
-                muted: *muted,
                 source: *source,
             },
         }

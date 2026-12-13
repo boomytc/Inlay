@@ -316,7 +316,7 @@ pub enum MenuCommand {
     /// 设置中「语言」菜单的一项，参数为 [`LocaleChoice::ALL`](inlay_i18n::LocaleChoice::ALL)
     /// 中的序号（从 0 起）。
     Locale(usize),
-    /// 「首次设置」中「主题」菜单的一项：深色（`true`）或浅色主题列表中的序号（从 0 起）。
+    /// 「快速设置」中「主题」菜单的一项：深色（`true`）或浅色主题列表中的序号（从 0 起）。
     NamedTheme(bool, usize),
     /// 设置中「空白符」菜单的一项，参数为
     /// [`RenderWhitespace::ALL`](inlay_config::RenderWhitespace::ALL) 中的序号（从 0 起）。
@@ -364,13 +364,6 @@ pub enum MenuCommand {
     /// 设置中「界面缩放」菜单的一项，参数为 [`ZOOM_STEPS`](crate::app::settings::ZOOM_STEPS)
     /// 中的序号（从 0 起）。
     Zoom(usize),
-    /// 背景图片菜单：选择一张图片。
-    BackgroundChoose,
-    /// 背景图片菜单：不使用背景图片。
-    BackgroundNone,
-    /// 设置中「背景显示方式」菜单的一项，参数为
-    /// [`BackgroundFit::ALL`](inlay_config::BackgroundFit::ALL) 中的序号（从 0 起）。
-    BackgroundFit(usize),
     /// [`TextWidth::ALL`](inlay_config::TextWidth::ALL) 中的序号（从 0 起）。
     TextWidth(usize),
     /// 分栏时预览所在的位置。
@@ -586,22 +579,14 @@ pub enum MenuCommand {
     CommitRun,
     /// 提交视图的「⋯」：放弃全部已跟踪文件的更改（先确认）。
     CommitDiscardAll,
-    /// 变更列表中放弃当前仓库已勾选文件的更改（先确认）。
-    CommitDiscardChecked,
-    /// 提交视图的「⋯」：变更列表里勾上（为真）或取消勾选全部文件。
-    CommitCheckAll(bool),
     /// 提交视图的「⋯」：按目录排成树（排成树时打勾）。
     CommitTree,
     /// 提交视图的「⋯」：平铺成列表，每个文件一行（平铺时打勾）。
     CommitList,
-    /// 提交视图的「⋯」：变更列表，用勾选框决定提交什么（是这种视图时打勾）。
-    CommitChangeList,
     /// 提交视图的「⋯」：各组里文件的排序方式（是这种方式时打勾）。
     CommitSortBy(crate::app::CommitSort),
     /// 提交视图：在当前仓库的更改之后列出其他仓库的更改（开着时打勾）。
     CommitAllRepositories,
-    /// 提交视图：显示暂存区，列表分出「已暂存的更改」一组（开着时打勾）。
-    CommitStagingArea,
     /// 提交视图的「⋯」：展开所有组和目录。
     CommitExpandAll,
     /// 提交视图的「⋯」：收起所有组。
@@ -662,12 +647,6 @@ pub enum MenuCommand {
     NewEditorTerminalShell(usize),
     /// 终端：拆分标签，新终端在当前终端的目录里启动。
     SplitTerminal,
-    /// 终端：向右分栏（面板在下方时）。
-    MoveTerminalRight,
-    /// 终端：向下分栏（面板在右侧时）。
-    MoveTerminalDown,
-    /// 将终端标签移到另一侧的面板。
-    MoveTerminalToDock(bool),
     /// 把终端标签移到编辑区。
     MoveTerminalToEditor,
     /// 把编辑区里的终端标签移回终端面板。
@@ -763,8 +742,8 @@ impl MenuCommand {
             MenuCommand::CloseLeft => t!("menu-close-tabs-left"),
             MenuCommand::OpenFiles => t!("cmd-open-selected"),
             MenuCommand::CompareFiles => t!("menu-compare-selected"),
-            MenuCommand::CommitCheck(true) => t!("menu-commit-check"),
-            MenuCommand::CommitCheck(false) => t!("menu-commit-uncheck"),
+            MenuCommand::CommitCheck(true) => t!("menu-git-stage"),
+            MenuCommand::CommitCheck(false) => t!("menu-git-unstage"),
             MenuCommand::CloseSaved => t!("menu-close-saved-tabs"),
             MenuCommand::ReadOnly(true) => t!("menu-set-read-only"),
             MenuCommand::ReadOnly(false) => t!("menu-clear-read-only"),
@@ -905,19 +884,14 @@ impl MenuCommand {
             MenuCommand::GitStash => t!("menu-git-stash"),
             MenuCommand::CommitRun => t!("git-commit-button"),
             MenuCommand::CommitDiscardAll => t!("menu-commit-discard-all"),
-            MenuCommand::CommitDiscardChecked => t!("menu-commit-discard-checked"),
-            MenuCommand::CommitCheckAll(true) => t!("menu-commit-check-all"),
-            MenuCommand::CommitCheckAll(false) => t!("menu-commit-uncheck-all"),
             MenuCommand::CommitTree => t!("menu-commit-tree"),
             MenuCommand::CommitList => t!("menu-commit-list"),
-            MenuCommand::CommitChangeList => t!("menu-commit-change-list"),
             MenuCommand::CommitSortBy(sort) => match sort {
                 crate::app::CommitSort::Path => t!("menu-commit-sort-path"),
                 crate::app::CommitSort::Name => t!("menu-commit-sort-name"),
                 crate::app::CommitSort::Status => t!("menu-commit-sort-status"),
             },
             MenuCommand::CommitAllRepositories => t!("menu-commit-all-repositories"),
-            MenuCommand::CommitStagingArea => t!("menu-commit-staging-area"),
             MenuCommand::CommitExpandAll => t!("menu-commit-expand-all"),
             MenuCommand::CommitCollapseAll => t!("menu-commit-collapse-all"),
             MenuCommand::GitShowOutput => t!("menu-git-show-output"),
@@ -945,10 +919,6 @@ impl MenuCommand {
             MenuCommand::NewUntitled => t!("cmd-new-file"),
             MenuCommand::NewEditorTerminal => t!("cmd-new-terminal"),
             MenuCommand::SplitTerminal => t!("cmd-split-terminal"),
-            MenuCommand::MoveTerminalRight => t!("menu-terminal-move-right"),
-            MenuCommand::MoveTerminalDown => t!("menu-terminal-move-down"),
-            MenuCommand::MoveTerminalToDock(true) => t!("menu-terminal-move-to-right-panel"),
-            MenuCommand::MoveTerminalToDock(false) => t!("menu-terminal-move-to-bottom-panel"),
             MenuCommand::MoveTerminalToEditor => t!("terminal-move-to-editor"),
             MenuCommand::MoveTerminalToPanel => t!("terminal-move-to-panel"),
             MenuCommand::RenameTerminal => t!("cmd-rename-file"),
@@ -1034,8 +1004,6 @@ impl MenuCommand {
                 .map_or("", |family| family.name.as_str()),
             MenuCommand::NewWindow => t!("cmd-new-window"),
             MenuCommand::MoreRecent => t!("workspace-recent-more"),
-            MenuCommand::BackgroundChoose => t!("settings-background-choose"),
-            MenuCommand::BackgroundNone => t!("settings-background-none"),
             MenuCommand::PastePlain => t!("menu-paste-plain"),
             MenuCommand::OpenImage => t!("menu-open-image"),
             MenuCommand::CopyImage => t!("menu-copy-image"),
@@ -1051,9 +1019,6 @@ impl MenuCommand {
             MenuCommand::TextWidth(i) => inlay_config::TextWidth::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::text_width_label(choice)),
-            MenuCommand::BackgroundFit(i) => inlay_config::BackgroundFit::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::background_fit_label(choice)),
             MenuCommand::OpenFolder => t!("cmd-open-folder"),
             MenuCommand::OpenWslFolder(i) => crate::system::wsl_distributions()
                 .get(i)
@@ -1163,10 +1128,6 @@ impl MenuCommand {
             MenuCommand::NewUntitled => Action::NewFile,
             MenuCommand::NewEditorTerminal => Action::NewEditorTerminal,
             MenuCommand::SplitTerminal => Action::SplitTerminal,
-            MenuCommand::MoveTerminalRight | MenuCommand::MoveTerminalDown => {
-                Action::MoveTerminalToGroup
-            }
-            MenuCommand::MoveTerminalToDock(_) => Action::MoveTerminalToOtherDock,
             MenuCommand::MoveTerminalToEditor => Action::MoveTerminalToEditor,
             MenuCommand::MoveTerminalToPanel => Action::MoveTerminalToPanel,
             MenuCommand::RenameTerminal => Action::RenameTerminal,
@@ -1290,7 +1251,7 @@ pub enum MenuTarget {
     SkipOnSave,
     /// 设置的外观页中的「语言」。
     Locale,
-    /// 「首次设置」中的「主题」：深色（`true`）或浅色主题的列表。
+    /// 「快速设置」中的「主题」：深色（`true`）或浅色主题的列表。
     NamedTheme(bool),
     /// 设置的编辑器页中的「空白符」。
     Whitespace,
@@ -1320,10 +1281,6 @@ pub enum MenuTarget {
     SmoothCaret,
     /// 设置的外观页中的「界面缩放」。
     Zoom,
-    /// 设置的外观页中的「背景图片」。
-    BackgroundImage,
-    /// 设置的外观页中的「背景显示方式」。
-    BackgroundFit,
     /// 设置中「Markdown 预览正文宽度」的选项菜单。
     TextWidth,
     /// 选择分栏时预览所在的一侧。

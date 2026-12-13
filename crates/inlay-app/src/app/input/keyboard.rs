@@ -475,7 +475,7 @@ impl App {
             self.log_key(event.key);
             return;
         }
-        // 合并差异：当前段有光标或选区时交给文本处理，激活的媒体段也可响应自己的按键。
+        // 合并差异：当前段有光标或选区时交给文本处理。
         if self.combined_active() {
             if self.combined_caret()
                 && self
@@ -484,9 +484,7 @@ impl App {
             {
                 return;
             }
-            if !self.diff_media_key(event.key) {
-                self.diff_key(event.key, cmd);
-            }
+            self.diff_key(event.key, cmd);
             return;
         }
         if self.hex_active() {
@@ -494,16 +492,12 @@ impl App {
             return;
         }
         if self.editor.active().is_some_and(|d| d.diff.is_some()) {
-            if self.diff_media_key(event.key) {
-                return;
-            }
             if !self.diff_edit_key(event, cmd) {
                 self.diff_key(event.key, cmd);
             }
             return;
         }
-        if self.media_key(event.key)
-            || self.markdown_key(event.key, cmd)
+        if self.markdown_key(event.key, cmd)
             || self.table_key(event.key, cmd)
             || self.pdf_key(event.key)
         {

@@ -64,22 +64,18 @@ impl App {
 
     /// 暂存或取消暂存第 `i` 个文件；该文件在多选的选区里时，选中的各个文件一起操作。
     ///
-    /// 只暂存了一部分的文件按未暂存处理：点击后暂存其余的改动。
-    pub(super) fn toggle_commit_check(&mut self, i: usize) {
+    /// 对部分暂存的文件按当前行所属的分组决定暂存或取消暂存。
+    pub(super) fn toggle_commit_check(&mut self, i: usize, group: Option<CommitGroup>) {
         let Some(entry) = self.commit_entry(i).cloned() else {
             return;
         };
-        // 勾选式下只提交一部分的文件算勾上，再点取消；暂存区视图中再点是暂存其余的改动。
-        let on = if self.git.commit.staging() {
-            self.git.commit.file_state(&entry) != Some(true)
-        } else {
-            !self.git.commit.checked(&entry)
-        };
+        // 部分暂存的文件在两组都有行，空格遵循当前行的方向。
+        let on = group != Some(CommitGroup::Staged);
         if self.commit_multi_selected() && self.commit_is_selected(&entry.path) {
             let paths = self.commit_selection();
-            self.set_commit_checked(&paths, on);
+            self.stage_paths(&paths, on);
         } else {
-            self.set_commit_checked(&[entry.path], on);
+            self.stage_paths(&[entry.path], on);
         }
     }
 
@@ -149,16 +145,11 @@ impl App {
             return false;
         }
         let preferred = self.commit_preferred_group(&entry.path);
-        let staging = self.git.commit.staging();
         let selected = rows
             .file_row(index, preferred)
             .and_then(|r| rows.group_of(r))
-            .or_else(|| preferred.filter(|g| g.holds(entry, staging)))
-            .or_else(|| {
-                CommitGroup::ALL
-                    .into_iter()
-                    .find(|g| g.holds(entry, staging))
-            });
+            .or_else(|| preferred.filter(|g| g.holds(entry)))
+            .or_else(|| CommitGroup::ALL.into_iter().find(|g| g.holds(entry)));
         selected == Some(group)
     }
 
@@ -166,14 +157,9 @@ impl App {
     ///
     /// 暂存区视图中按选中的一行所在的组：「暂存的更改」比较上次提交与暂存区，「更改」比较暂存区
     /// 与工作区。同一个文件有两行时优先使用选中的组，其次取第一行。两行都收起时按文件的状态
-    /// 判断。勾选式和有冲突的文件比较上次提交与工作区。
+    /// 判断。有冲突的文件比较上次提交与工作区。
     pub(in crate::app::git) fn commit_diff_kind(&self, path: &Path) -> DiffKind {
-        let Some(status) = self
-            .git
-            .status
-            .as_ref()
-            .filter(|_| self.git.commit.staging())
-        else {
+        let Some(status) = self.git.status.as_ref() else {
             return DiffKind::Whole;
         };
         let Some((index, entry)) = status
@@ -196,7 +182,7 @@ impl App {
             _ if entry.conflicted() => DiffKind::Whole,
             CommitGroup::Staged => DiffKind::Staged,
             CommitGroup::Changes => DiffKind::Unstaged,
-            CommitGroup::Conflicts | CommitGroup::Untracked => DiffKind::Whole,
+            CommitGroup::Conflicts => DiffKind::Whole,
         }
     }
 
@@ -249,7 +235,7 @@ impl App {
 
     /// 更改列表中的选区，包括「显示全部仓库」时选中的其他仓库文件。
     pub(in crate::app) fn selected_commit_paths(&self) -> Vec<PathBuf> {
-        if let Some((_, path)) = &self.git.commit.other_selected
+        if let Some((_, path, _)) = &self.git.commit.other_selected
             && self.commit_shows_others()
             && self.other_selection().is_some()
         {
@@ -576,10 +562,9 @@ impl App {
         // 目录排在其子目录之前，因此最后一个包含该文件的行即最内层。
         rows.iter().rposition(|row| match row {
             CommitRow::File { index: i, .. } => *i == index,
-            CommitRow::Group(group) => group.holds(entry, self.git.commit.staging()),
+            CommitRow::Group(group) => group.holds(entry),
             CommitRow::Dir { group, dir, .. } => {
-                group.holds(entry, self.git.commit.staging())
-                    && entry.path.starts_with(root.join(dir))
+                group.holds(entry) && entry.path.starts_with(root.join(dir))
             }
         })
     }
@@ -772,12 +757,16 @@ impl App {
             }
             Key::Named(NamedKey::Space) => {
                 if let Some(i) = at {
-                    self.toggle_commit_check(files[i].1);
+                    self.toggle_commit_check(files[i].1, rows.group_of(files[i].0));
                 }
             }
             // `⌫` 确认后回滚选中的文件。
             Key::Named(NamedKey::Backspace | NamedKey::Delete) => {
-                let paths = self.commit_selection();
+                let paths: Vec<_> = self
+                    .commit_selection()
+                    .into_iter()
+                    .filter(|path| self.commit_diff_kind(path) != DiffKind::Staged)
+                    .collect();
                 if !paths.is_empty() {
                     self.confirm_commit_rollback(paths);
                 }

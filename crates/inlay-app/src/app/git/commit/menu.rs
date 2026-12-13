@@ -17,11 +17,7 @@ impl App {
         let shown = || {
             let status = self.git.status.as_ref();
             CommitGroup::ALL.into_iter().filter(move |group| {
-                status.is_some_and(|s| {
-                    s.entries
-                        .iter()
-                        .any(|e| group.holds(e, self.git.commit.staging()))
-                })
+                status.is_some_and(|s| s.entries.iter().any(|e| group.holds(e)))
             })
         };
         let others_collapsed = !self.commit_shows_others()
@@ -93,31 +89,13 @@ impl App {
             MenuEntry::Separator,
             MenuEntry::Item(MenuCommand::CommitUndo, self.commit_undoable().is_some()),
         ]);
-        // 更改：暂存视图中是全部暂存、全部取消暂存，变更列表中是全部勾选、全部取消勾选和放弃已勾选
-        // 的更改；放弃所有更改两种视图都有。
-        let changed = status.is_some_and(|s| !s.entries.is_empty());
         let tracked = status.is_some_and(|s| s.entries.iter().any(|e| !e.untracked()));
-        let mut changes = if self.git.commit.staging() {
-            vec![item(Action::GitStageAll), item(Action::GitUnstageAll)]
-        } else {
-            vec![
-                MenuEntry::Item(MenuCommand::CommitCheckAll(true), changed),
-                MenuEntry::Item(MenuCommand::CommitCheckAll(false), changed),
-            ]
-        };
+        let mut changes = { vec![item(Action::GitStageAll), item(Action::GitUnstageAll)] };
         changes.push(MenuEntry::Item(
             MenuCommand::GitAction(Action::GitCopyPendingChangesAsPrompt),
             !busy && !self.git.commit.pending(),
         ));
         changes.push(MenuEntry::Separator);
-        if !self.git.commit.staging() {
-            let checked = self.checked_rollback_entries().next().is_some();
-            let idle = !busy && !self.git.commit.busy;
-            changes.push(MenuEntry::Item(
-                MenuCommand::CommitDiscardChecked,
-                checked && idle,
-            ));
-        }
         changes.push(MenuEntry::Item(
             MenuCommand::CommitDiscardAll,
             tracked && !busy,
@@ -132,14 +110,9 @@ impl App {
             MenuEntry::Submenu(t!("menu-git-worktrees").to_owned(), worktrees),
             MenuEntry::Submenu(t!("menu-git-repositories").to_owned(), repositories),
         ]);
-        // 显示与排序：三组单选（列表或树形、变更列表或暂存区、排序方式），下面是只在这种显示下
-        // 有用的几项。
         let mut view = vec![
             MenuEntry::Item(MenuCommand::CommitList, true),
             MenuEntry::Item(MenuCommand::CommitTree, true),
-            MenuEntry::Separator,
-            MenuEntry::Item(MenuCommand::CommitChangeList, true),
-            MenuEntry::Item(MenuCommand::CommitStagingArea, true),
             MenuEntry::Separator,
         ];
         let sorts = CommitSort::ALL.map(MenuCommand::CommitSortBy);
@@ -276,11 +249,6 @@ impl App {
                 }
             }
             MenuCommand::CommitAllRepositories => self.toggle_all_repositories(),
-            MenuCommand::CommitStagingArea | MenuCommand::CommitChangeList => {
-                if self.git.commit.staging() != (command == MenuCommand::CommitStagingArea) {
-                    self.toggle_staging_area();
-                }
-            }
             // 中止和跳过都会丢弃内容：从菜单里选也先确认，与说明条上的「中止」按钮相同。
             MenuCommand::GitAbort => self.confirm_abort(),
             MenuCommand::GitSkip => self.confirm_skip(),
@@ -291,12 +259,6 @@ impl App {
             | MenuCommand::CommitSignOff
             | MenuCommand::CommitNoVerify => self.run_commit_button_command(command),
             MenuCommand::CommitUndo => self.run_last_commit_command(command),
-            MenuCommand::CommitCheckAll(on) => {
-                let entries = self.git.status.iter().flat_map(|s| &s.entries);
-                let paths: Vec<PathBuf> = entries.map(|e| e.path.clone()).collect();
-                self.set_commit_checked(&paths, on);
-            }
-            MenuCommand::CommitDiscardChecked => self.confirm_discard_checked(),
             MenuCommand::CommitDiscardAll => {
                 let entries = self.git.status.iter().flat_map(|s| &s.entries);
                 let tracked = entries.filter(|e| !e.untracked() && !e.conflicted());
@@ -380,11 +342,7 @@ impl App {
                 .collect();
             for repo in repos {
                 self.git.commit.other_folds.insert((repo.clone(), None));
-                for group in [
-                    OtherGroup::Staged,
-                    OtherGroup::Changes,
-                    OtherGroup::Untracked,
-                ] {
+                for group in [OtherGroup::Staged, OtherGroup::Changes] {
                     self.git
                         .commit
                         .other_folds
@@ -420,7 +378,7 @@ impl App {
                 }
                 MenuCommand::GitRollbackFile => self.confirm_commit_rollback(paths),
                 MenuCommand::GitStashFiles => self.ask_stash_files(paths),
-                MenuCommand::CommitCheck(on) => self.set_commit_checked(&paths, on),
+                MenuCommand::CommitCheck(on) => self.stage_paths(&paths, on),
                 MenuCommand::CopyPath => self.copy_paths(&paths, false),
                 MenuCommand::CopyRelativePath => self.copy_paths(&paths, true),
                 MenuCommand::CopyFileName => self.copy_file_names(&paths),
@@ -438,7 +396,7 @@ impl App {
             }
             MenuCommand::GitRollbackFile => self.confirm_commit_rollback(vec![path]),
             MenuCommand::GitStashFiles => self.ask_stash_files(vec![path]),
-            MenuCommand::CommitCheck(on) => self.set_commit_checked(&[path], on),
+            MenuCommand::CommitCheck(on) => self.stage_paths(&[path], on),
             MenuCommand::GitIgnore(file, kind) => self.git_ignore(&path, file, kind),
             MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {
                 self.copy_path(&path, command == MenuCommand::CopyRelativePath);

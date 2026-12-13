@@ -39,7 +39,7 @@ fn each_side_of_a_diff_blames_its_own_version() {
     )
     .unwrap();
     app.git_refresh();
-    app.git_preview_changes(&file);
+    app.fetch_changes(&file, crate::app::git::Target::Open);
     paint(&mut app);
     let before = parts(&app);
     assert_eq!(before.panes[LEFT].blame.w, 0.0);
@@ -102,7 +102,7 @@ fn each_side_of_a_diff_blames_its_own_version() {
     assert!(app.log_active());
 
     // 回到差异，文字的右键菜单里同样有「逐行追溯」，点击两侧一起关掉。
-    app.git_preview_changes(&file);
+    app.fetch_changes(&file, crate::app::git::Target::Open);
     paint(&mut app);
     let text = parts(&app).panes[LEFT].text;
     right_click(&mut app, (text.x + 40.0, text.y + 4.0));

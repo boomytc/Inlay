@@ -160,8 +160,7 @@ impl App {
             inlay_editor::format::Task::Format => t!("workspace-status-formatting"),
             inlay_editor::format::Task::Fix => t!("workspace-status-fixing"),
         });
-        let busy = format.or_else(|| self.http_busy().then(|| t!("editor-http-sending")));
-        busy.map(Cow::Borrowed)
+        format.map(Cow::Borrowed)
     }
 
     /// 清除 [`App::flash`] 显示的消息：状态已经变化，消息不再成立时调用。

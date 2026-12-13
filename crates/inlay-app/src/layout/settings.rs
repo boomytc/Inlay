@@ -23,6 +23,8 @@ pub use pages::*;
 /// 设置页中随状态列出的行：格式化页的各语言，Vim 分组下与快捷键冲突的键。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Listed {
+    pub vim: bool,
+    pub remote: bool,
     /// 「格式化工具」一组列出的语言 id。
     pub format: Vec<&'static str>,
     /// Some 表示有待导入的主题，值表示已有同名用户主题。
@@ -211,12 +213,6 @@ define_settings! {
         Animations => ("ui.animations", t!("settings-animations"), (t!("settings-animations-desc"))),
         /// 鼠标滚轮平滑滚动（`editor.smoothScrolling`）。
         SmoothScrolling => ("editor.smoothScrolling", t!("settings-smooth-scrolling"), (t!("settings-smooth-scrolling-desc"))),
-        /// 窗口的背景图片（`ui.backgroundImage`）。
-        BackgroundImage => ("ui.backgroundImage", t!("settings-background-image"), (t!("settings-background-image-desc"))),
-        /// 背景图片的显示方式（`ui.backgroundFit`）。
-        BackgroundFit => ("ui.backgroundFit", t!("settings-background-fit"), (t!("settings-background-fit-desc"))),
-        /// 背景图片的不透明度（`ui.backgroundOpacity`）。
-        BackgroundOpacity => ("ui.backgroundOpacity", t!("settings-background-opacity"), (t!("settings-background-opacity-desc"))),
         /// 文件树把连续的单子目录合并显示为一行。
         CompactFolders => ("tree.compactFolders", t!("settings-compact-folders"), (t!("settings-compact-folders-desc"))),
         /// 文件树的排序方式（`tree.sortOrder`）。
@@ -369,8 +365,6 @@ define_settings! {
         GitAutoFetch => ("git.autoFetch", t!("settings-git-auto-fetch"), (t!("settings-git-auto-fetch-desc"))),
         /// 提交视图的更改列表按目录排成树；记在状态文件里，与「⋯」菜单中的是同一个开关。
         GitTree => (_, t!("settings-git-tree"), (t!("settings-git-tree-desc"))),
-        /// 提交视图显示暂存区（`git.stagingArea`）；关闭时用勾选决定提交的内容。
-        GitStagingArea => ("git.stagingArea", t!("settings-git-staging-area"), (t!("settings-git-staging-area-desc"))),
         /// 点击提交视图中的文件时在「未提交的更改」标签中查看（`git.combinedDiff`）；与差异标题栏
         /// 和「未提交的更改」工具栏上的按钮是同一个开关。
         GitCombinedDiff => ("git.combinedDiff", t!("settings-git-combined-diff"), (t!("settings-git-combined-diff-desc"))),
@@ -607,8 +601,6 @@ pub struct SettingsView<'a> {
     pub terminal: f32,
     /// 分类栏中「Git」一项的显示比例，同 [`Self::terminal`]。
     pub git: f32,
-    /// 分类栏中「远程」一项的显示比例，同 [`Self::terminal`]。
-    pub remote: f32,
     /// 分类栏中「语言服务器」一项的显示比例，同 [`Self::terminal`]。
     pub lsp: f32,
     /// 正在输入的设置项：输入格式化命令时换成更宽的输入框。
@@ -753,7 +745,6 @@ impl SettingsLayout {
             listed,
             terminal,
             git,
-            remote,
             lsp,
             editing,
             nav_scroll,
@@ -764,7 +755,7 @@ impl SettingsLayout {
         let card = settings_card(window, offset);
 
         let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w), card.h);
-        // 「语言服务器」「Git」「终端」「远程」四项的高度按显示比例收放，下方各项随之滑动。
+        // 「语言服务器」「Git」「终端」三项的高度按显示比例收放，下方各项随之滑动。
         let nav::NavParts {
             search,
             list: nav_body,
@@ -774,7 +765,6 @@ impl SettingsLayout {
         } = nav::NavParts::compute(nav, nav_scroll, |page| match page {
             SettingsPage::Terminal => terminal,
             SettingsPage::Git => git,
-            SettingsPage::Remote => remote,
             SettingsPage::LanguageServices => lsp,
             _ => 1.0,
         });
@@ -808,7 +798,7 @@ impl SettingsLayout {
             let modules = Modules {
                 git: git > 0.0,
                 terminal: terminal > 0.0,
-                remote: remote > 0.0,
+                remote: listed.remote,
                 lsp: lsp > 0.0,
             };
             search_sections(query, listed, modules)

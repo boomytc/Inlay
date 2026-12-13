@@ -19,7 +19,6 @@ impl App {
         let compact = config.compact_folders != Some(false);
         let sort_order = config.tree_sort_order.unwrap_or_default();
         let details = config.tree_show_details == Some(true);
-        let staging = config.git_staging_area == Some(true);
         let docked =
             config.git_log_placement.unwrap_or_default() == inlay_config::LogPlacement::Panel;
         let mut needs_rescan = false;
@@ -125,7 +124,6 @@ impl App {
                 split: preview::images::SplitPreview::default(),
                 markdown: preview::markdown::MarkdownPreview::default(),
                 pdf: preview::pdf::PdfPreview::default(),
-                media: preview::media::MediaPreview::default(),
                 latex: preview::latex::LatexBuilds::default(),
                 split_share: None,
             },
@@ -143,7 +141,6 @@ impl App {
                 caret_motion: None,
             },
             release_notes: Default::default(),
-            wallpaper: Default::default(),
             key_path: Default::default(),
             panels: crate::app::workspace::Panels {
                 tree: Default::default(),
@@ -224,12 +221,10 @@ impl App {
             setup: Default::default(),
             settings: SettingsState::default(),
             format: FormatState::new(formatter()),
-            http: Default::default(),
             hex_copy: Default::default(),
             git: {
                 let mut git = git::GitState::default();
                 git.commit.set_compact(compact);
-                git.commit.set_staging(staging);
                 git.panel.docked = docked;
                 git
             },
@@ -274,7 +269,7 @@ impl App {
         if needs_rescan {
             app.rescan_tree(|_| {});
         }
-        app.prepare_remote_servers(true);
+        crate::app::remote::programs::maintain();
         app
     }
 

@@ -25,7 +25,6 @@ pub(in crate::app) mod placement;
 mod shell_command;
 pub(super) mod startup;
 pub(super) mod title_bar;
-pub(super) mod wallpaper;
 pub(super) mod window;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod window_icon;

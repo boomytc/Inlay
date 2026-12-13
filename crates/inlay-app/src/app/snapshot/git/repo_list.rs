@@ -184,7 +184,10 @@ fn repository_switcher_appears_only_for_multiple_repos_when_single_view() {
     app.run_action(Action::ShowCommit);
     paint(&mut app);
 
-    // 默认开启「显示全部仓库」时隐藏仓库切换条，不再多占高度。
+    // 明确开启多仓后才合并展示。
+    assert!(!app.commit_shows_others());
+    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    paint(&mut app);
     assert!(app.commit_shows_others());
     assert!(app.commit_parts().location.is_none());
     assert!(

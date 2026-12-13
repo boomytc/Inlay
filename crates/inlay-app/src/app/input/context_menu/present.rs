@@ -254,12 +254,10 @@ impl App {
         match hit(&self.hits.commit, x, y)? {
             CommitTarget::CurrentRepository
             | CommitTarget::CurrentFold
-            | CommitTarget::CurrentBranch
-            | CommitTarget::CurrentCheck => self.git.root.clone(),
+            | CommitTarget::CurrentBranch => self.git.root.clone(),
             CommitTarget::OtherRepository(i)
             | CommitTarget::OtherFold(i)
-            | CommitTarget::OtherBranch(i)
-            | CommitTarget::OtherGroupCheck(i) => self.git.repositories.get(i).cloned(),
+            | CommitTarget::OtherBranch(i) => self.git.repositories.get(i).cloned(),
             _ => None,
         }
     }
@@ -275,11 +273,9 @@ impl App {
             return None;
         }
         let (index, path) = match hit(&self.hits.commit, x, y)? {
-            CommitTarget::File(i) | CommitTarget::Check(i) => {
-                (i, self.git.status.as_ref()?.entries.get(i)?.path.clone())
-            }
+            CommitTarget::File(i) => (i, self.git.status.as_ref()?.entries.get(i)?.path.clone()),
             // 目录：菜单作用于它下面的各个文件（都已在选区里时作用于整个选区）。
-            CommitTarget::Dir(row) | CommitTarget::DirCheck(row) => {
+            CommitTarget::Dir(row) => {
                 let files = self.commit_dir_files(row);
                 let first = files.first()?.clone();
                 if !files.iter().all(|f| self.commit_is_selected(f)) {
@@ -289,14 +285,14 @@ impl App {
                 return Some(first);
             }
             // 组标题的处理方式同目录：菜单作用于组内的各个文件，组收起时同样适用。
-            CommitTarget::Group(group) | CommitTarget::GroupCheck(group) => {
+            CommitTarget::Group(group) => {
                 let files: Vec<PathBuf> = self
                     .git
                     .status
                     .as_ref()?
                     .entries
                     .iter()
-                    .filter(|e| group.holds(e, self.git.commit.staging()))
+                    .filter(|e| group.holds(e))
                     .map(|e| e.path.clone())
                     .collect();
                 let first = files.first()?.clone();
@@ -480,8 +476,6 @@ impl App {
                 .map(|&mode| MenuEntry::Item(MenuCommand::ProxyMode(mode), true))
                 .collect(),
             MenuTarget::Zoom => zoom_menu(),
-            MenuTarget::BackgroundImage => background_menu(),
-            MenuTarget::BackgroundFit => background_fit_menu(),
             MenuTarget::TextWidth => text_width_menu(),
             MenuTarget::SplitPreviewPosition => (inlay_config::SplitPosition::ALL.into_iter())
                 .map(|position| MenuEntry::Item(MenuCommand::SplitPreviewPosition(position), true))
@@ -774,14 +768,6 @@ impl App {
             MenuTarget::TerminalTab(id) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
                 MenuEntry::Item(MenuCommand::SplitTerminal, self.terminal_splittable(*id)),
-                MenuEntry::Item(
-                    move_group_command(self.terminal_group_right()),
-                    self.terminal_movable_to_group(),
-                ),
-                MenuEntry::Item(
-                    MenuCommand::MoveTerminalToDock(!self.terminal_group_right()),
-                    true,
-                ),
                 MenuEntry::Item(MenuCommand::MoveTerminalToEditor, true),
                 MenuEntry::Separator,
                 MenuEntry::Item(MenuCommand::CloseTerminal, true),
@@ -799,12 +785,7 @@ impl App {
                     let b = tab.blocks.iter().find(|b| b.id == id)?;
                     Some((!b.text.is_empty(), self.terminal_can_rerun(id)))
                 });
-                let group = (
-                    self.terminal_group_right(),
-                    self.terminal_movable_to_group(),
-                );
-                let mut menu =
-                    terminal_menu(tab.selection_range().is_some(), running, block, group);
+                let mut menu = terminal_menu(tab.selection_range().is_some(), running, block);
                 if self.terminal.editor_at(self.terminal.group_at).is_some() {
                     menu.retain(|entry| {
                         !matches!(
@@ -822,21 +803,6 @@ impl App {
                         if let MenuEntry::Item(MenuCommand::MoveTerminalToEditor, _) = entry {
                             *entry = MenuEntry::Item(MenuCommand::MoveTerminalToPanel, true);
                         }
-                    }
-                } else {
-                    // 两侧面板都在用时只移动单个终端，不再提供整个面板换位置。
-                    if self.terminal.other_dock_in_use() {
-                        menu.retain(|entry| {
-                            !matches!(entry, MenuEntry::Item(MenuCommand::TerminalDock, _))
-                        });
-                    }
-                    if let Some(at) = menu.iter().position(|entry| {
-                        matches!(entry, MenuEntry::Item(MenuCommand::MoveTerminalToEditor, _))
-                    }) {
-                        menu.insert(
-                            at,
-                            MenuEntry::Item(MenuCommand::MoveTerminalToDock(!group.0), true),
-                        );
                     }
                 }
                 menu
@@ -1220,8 +1186,6 @@ impl App {
                 | MenuTarget::CursorStyle(_)
                 | MenuTarget::SmoothCaret
                 | MenuTarget::Zoom
-                | MenuTarget::BackgroundImage
-                | MenuTarget::BackgroundFit
                 | MenuTarget::TextWidth
                 | MenuTarget::SplitPreviewPosition
                 | MenuTarget::OutlinePosition
@@ -1252,8 +1216,6 @@ impl App {
             MenuTarget::CursorStyle(setting) => Some(setting),
             MenuTarget::SmoothCaret => Some(Setting::SmoothCaret),
             MenuTarget::Zoom => Some(Setting::Zoom),
-            MenuTarget::BackgroundImage => Some(Setting::BackgroundImage),
-            MenuTarget::BackgroundFit => Some(Setting::BackgroundFit),
             MenuTarget::TextWidth => Some(Setting::TextWidth),
             MenuTarget::SplitPreviewPosition => Some(Setting::SplitPreviewPosition),
             MenuTarget::OutlinePosition => Some(Setting::OutlinePosition),

@@ -755,7 +755,9 @@ impl App {
             self.restart_terminal_tab();
         }
         if self.terminal.split_into.is_none()
-            && (self.terminal_in_editor() || !self.focus.in_terminal())
+            && (self.terminal_in_editor()
+                || !self.focus.in_terminal()
+                || self.terminal.group_dock(self.terminal.group_at) != Dock::Primary)
         {
             let group = self.ensure_terminal_panel_group();
             self.blur_terminal_tab();

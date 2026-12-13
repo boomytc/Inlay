@@ -10,11 +10,9 @@ use super::spring::{Spring, SpringPreset};
 /// 由 [`Animator`] 集中托管的弹簧与时间曲线通道。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnimKey {
-    /// 首次设置开场动画。
-    SetupIntro,
-    /// 首次设置完成切到开始页动画。
+    /// 快速设置完成切到开始页动画。
     SetupOutro,
-    /// 首次设置两页之间切换动画。
+    /// 快速设置两页之间切换动画。
     SetupPage,
     /// 「关于」页应用图标入场动画。
     AboutLogo,

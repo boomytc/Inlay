@@ -29,7 +29,7 @@ fn other_entry(app: &App, repo: usize, path: &Path) -> usize {
     app.other_status(repo, find).flatten().unwrap()
 }
 
-/// 目录行的「回滚」回滚该目录下这一组的全部文件；未跟踪的文件在另一组，不受影响。
+/// 目录行的「回滚」回滚该目录下这一组的全部文件；包括同组未跟踪文件。
 #[test]
 fn a_folder_rolls_back_the_files_under_it() {
     let Some((mut app, root)) = git_app("git-folder-revert", false) else {
@@ -52,46 +52,11 @@ fn a_folder_rolls_back_the_files_under_it() {
             )
         })
         .unwrap();
+    app.trash = delete_for_test;
     app.press_commit(CommitTarget::DirRevert(row));
     app.poll_commit();
     app.git_refresh();
-    assert_eq!(
-        git_output(&root, &["status", "--porcelain"]),
-        "?? src/new.rs"
-    );
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// 放弃已勾选的更改：整个勾上的文件回滚，只勾上一处改动的文件只放弃这一处，没有勾上的文件不动。
-#[test]
-fn discarding_the_checked_changes_keeps_the_unchecked_ones() {
-    let dir = search_folder("git-discard-checked");
-    if !long_repo(&dir) {
-        return;
-    }
-    inlay_backend::fs::write(dir.join("src/config.rs"), "\n").unwrap();
-    let Some((mut app, root)) = open_git_app(&dir, false) else {
-        return;
-    };
-    let file = root.join("src/main.rs");
-    app.git_preview_changes(&file);
-    paint(&mut app);
-    // 勾掉第二处改动（删掉 `value_50`），只放弃第一处（`value_5` 的修改）。
-    app.press_diff(DiffTarget::Include(1));
-
-    choose_in_branch_menu(&mut app, MenuCommand::CommitDiscardChecked);
-    git_wait(&mut app, |app| !app.git.commit.busy);
-
-    assert_eq!(
-        git_output(&root, &["status", "--porcelain"]),
-        " M src/main.rs\n?? src/new.rs"
-    );
-    let disk = std::fs::read_to_string(&file).unwrap();
-    assert!(disk.contains("let value_5 = 5;\n") && !disk.contains("value_50"));
-    // 留下的只有勾掉的那处改动：文件不再勾上。
-    let status = app.git.status.clone().unwrap();
-    let entry = status.entries.iter().find(|e| e.path == file).unwrap();
-    assert_eq!(app.git.commit.file_state(entry), None);
+    assert_eq!(git_output(&root, &["status", "--porcelain"]), "");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -139,7 +104,7 @@ fn other_repository_rows_act_in_place() {
         opened,
         Some(inlay_editor::canonical_path(&b.join("src/new.rs")))
     );
-    app.press_commit(CommitTarget::OtherGroupRevert(1, OtherGroup::Untracked));
+    app.press_commit(CommitTarget::OtherGroupRevert(1, OtherGroup::Changes));
     app.poll_commit();
     assert_eq!(git_output(&b, &["status", "--porcelain"]), "");
     assert_eq!(app.git.root.as_ref(), Some(&a));

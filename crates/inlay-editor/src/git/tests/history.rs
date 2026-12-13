@@ -132,7 +132,7 @@ fn merge_conflicts_resolve_and_commit() {
 
     // 解决了的文件加入暂存区，提交以后合并完成。
     git.stage(&root, std::slice::from_ref(&m)).unwrap();
-    git.commit(&root, "merge other", false, false).unwrap();
+    git.commit(&root, "merge other", false).unwrap();
     let status = git.status(&root, &cancel).unwrap();
     assert_eq!(status.operation, None);
     assert!(status.entries.is_empty());
@@ -177,7 +177,7 @@ fn partial_commits_keep_other_staged_files_and_the_execute_bit() {
         sh(&["diff", "--cached", "--name-only"]),
         "run.sh\nstaged.txt"
     );
-    git.commit(&root, "part", false, false).unwrap();
+    git.commit(&root, "part", false).unwrap();
 
     assert_eq!(sh(&["diff", "--cached", "--name-only"]), "");
     assert!(sh(&["ls-tree", "HEAD", "run.sh"]).starts_with("100755 "));
@@ -214,7 +214,7 @@ fn partial_commits_failed_commits_and_missing_contents() {
     git.unstage(&root, std::slice::from_ref(&a)).unwrap();
     assert_eq!(git.index_content(&root, &a, &cancel), Ok(None));
     git.stage_content(&root, &a, b"1\n".to_vec()).unwrap();
-    git.commit(&root, "first", false, false).unwrap();
+    git.commit(&root, "first", false).unwrap();
     let head = git.head_content(&root, &a, &cancel).unwrap();
     assert_eq!(head.as_deref(), Some(&b"1\n"[..]));
     assert_eq!(std::fs::read_to_string(&a).unwrap(), "1\n2\n");
@@ -234,21 +234,21 @@ fn partial_commits_failed_commits_and_missing_contents() {
     git.trust(&root, risks.fingerprint);
     let b = root.join("b.txt");
     std::fs::write(&b, "new\n").unwrap();
-    // 钩子拒绝「提交全部」时，暂存区保持原状：改过的文件仍是未暂存。
+    // 钩子拒绝提交时，暂存区和工作区的修改都要保留。
+    git.stage(&root, std::slice::from_ref(&a)).unwrap();
     std::fs::write(&a, "1\n2\n3\n").unwrap();
-    let refused = git.commit(&root, "second", true, false);
+    let refused = git.commit(&root, "second", false);
     assert!(refused.unwrap_err().contains("不许提交"));
     let status = git.status(&root, &cancel).unwrap();
     let entry = status.entries.iter().find(|e| e.path == a).unwrap();
     assert_eq!(
         (entry.staged, entry.unstaged),
-        (None, Some(Change::Modified)),
+        (Some(Change::Modified), Some(Change::Modified)),
         "{entry:?}"
     );
     assert!(status.entries.iter().any(|e| e.path == b && e.untracked()));
     // 跳过钩子时可以提交；签署行附加在提交信息末尾。
     let options = CommitOptions {
-        all: true,
         sign_off: true,
         no_verify: true,
         ..CommitOptions::default()

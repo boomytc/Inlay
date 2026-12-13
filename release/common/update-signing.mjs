@@ -45,6 +45,6 @@ export function verifyFeed(feed, key) {
   const block = bytes.subarray(at).toString("utf8");
   const length = Number(/^length: (\d+)$/m.exec(block)?.[1]);
   const signature = /^edSignature: ([A-Za-z0-9+/=]+)$/m.exec(block)?.[1];
-  return at >= 0 && Number.isSafeInteger(length) && length >= 0 && length <= at && !!signature
+  return at >= 0 && Number.isSafeInteger(length) && length >= 0 && length === at && !!signature
     && verify(null, bytes.subarray(0, length), key, Buffer.from(signature, "base64"));
 }

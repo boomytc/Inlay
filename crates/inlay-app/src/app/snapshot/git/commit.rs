@@ -78,6 +78,7 @@ fn right_clicking_a_changed_file_offers_diff_open_and_rollback() {
         [
             MenuCommand::GitShowDiff,
             MenuCommand::GitOpenFile,
+            MenuCommand::CommitCheck(true),
             MenuCommand::GitRollbackFile,
             MenuCommand::GitStashFiles,
             MenuCommand::RevealInTree,
@@ -170,7 +171,7 @@ fn clicks_on_rows_drawn_before_a_refresh_are_ignored() {
     // 状态在绘制以后刷新过：按上一帧记下的行号点，不处理。
     git_in(&root, &["add", "src/new.rs"]);
     app.git_refresh();
-    app.press_commit(CommitTarget::Check(0));
+    app.press_commit(CommitTarget::StageFile(0, true));
     assert_eq!(
         app.git
             .commit

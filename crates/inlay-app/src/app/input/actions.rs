@@ -183,8 +183,6 @@ impl App {
             PreviousPane => self.cycle_pane(false),
             ToggleExpandedPane => self.toggle_expanded_pane(),
             SplitTerminal => self.split_terminal(),
-            MoveTerminalToGroup => self.move_terminal_to_new_group(),
-            MoveTerminalToOtherDock => self.move_terminal_to_other_dock(),
             MoveTerminalToEditor => self.move_terminal_to_editor(),
             MoveTerminalToPanel => self.move_terminal_to_panel(),
             NextTerminalPane => self.cycle_terminal_pane(true),
@@ -667,11 +665,6 @@ impl App {
             GitCompareWithBranch => self.git_compare_active_with_branch(),
             GitSelectionHistory => self.git_selection_history(),
             GitBlame => self.toggle_blame(),
-            GitRevertChange if self.combined_active() => {
-                if self.in_combined_current(App::revert_caret_hunk) != Some(true) {
-                    self.flash(inlay_i18n::t!("git-diff-none-at-caret"));
-                }
-            }
             GitRevertChange if self.editor.active().is_some_and(|d| d.diff.is_some()) => {
                 self.revert_diff_hunk_here();
             }
@@ -680,15 +673,12 @@ impl App {
             ShowOutline => self.show_outline(),
             ToggleTerminal => self.toggle_terminal(),
             ToggleTerminalPanel => self.click_terminal_button(),
-            ToggleOtherTerminalPanel => self.toggle_other_terminal_dock(),
             EnableTerminal => self.settings_toggle(crate::layout::Setting::TerminalModule),
             RunConfiguration => self.run_current_config(),
             RunCurrentFile => self.run_active_file(),
             SelectPythonInterpreter => self.open_python_picker(),
             StopConfiguration => self.stop_current_config(),
             EditRunConfigurations => self.edit_run_configs(),
-            SendHttpRequest => return self.send_http_request(None),
-            CancelHttpRequest => self.cancel_http_request(),
             ClearTerminal => self.clear_terminal(),
             TerminalCopy => self.terminal_copy(false),
             TerminalPaste => self.terminal_paste(),
@@ -805,6 +795,7 @@ impl App {
             Action::DiffCopyToLeft | Action::DiffCopyToRight if !self.file_pair_active() => {
                 return false;
             }
+            Action::GitRevertChange if self.combined_active() => return false,
             Action::GitCopyPendingChangesAsPrompt if self.git.root.is_none() => return false,
             Action::RunConfiguration if self.editor.root().is_none() => return false,
             Action::ToggleAlwaysOnTop => return self.can_toggle_always_on_top(),
@@ -822,16 +813,7 @@ impl App {
             Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
                 return self.editor.active().is_some_and(|doc| doc.can_preview());
             }
-            Action::ToggleOtherTerminalPanel
-                if !self
-                    .terminal
-                    .dock_has_tabs(crate::app::terminal::Dock::Other) =>
-            {
-                return false;
-            }
-            // 两侧面板都在用时，各终端分别移到另一侧，不再整体换位置。
-            Action::ToggleTerminalPosition if self.terminal.other_dock_in_use() => return false,
-            Action::MoveTerminalToEditor | Action::MoveTerminalToOtherDock
+            Action::MoveTerminalToEditor
                 if self.terminal.editor_at(self.terminal.group_at).is_some()
                     || self.terminal.tab().is_none() =>
             {
@@ -910,9 +892,6 @@ impl App {
             }
             action if action.markdown_only() && !self.markdown_keys() => return false,
             Action::EditRunConfigurations if self.editor.root().is_none() => return false,
-            // 只在 `.http` 请求文件中可用；其余文件中同一个键执行其他命令。
-            Action::SendHttpRequest if !self.active_is_http() => return false,
-            Action::CancelHttpRequest if !self.http_busy() => return false,
             // 窗格的命令只在有东西可拆、可换时可用，否则同一个键执行其他命令或交给终端。
             Action::SplitRight | Action::SplitDown if self.editor.active.is_none() => {
                 return false;

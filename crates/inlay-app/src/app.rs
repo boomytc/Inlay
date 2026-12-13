@@ -72,7 +72,6 @@ pub(crate) use lifecycle::notice::NoticeHit;
 pub use lifecycle::notice::{Notice, NoticeAction, NoticeKey, NoticeKind};
 pub use lifecycle::title_bar::WindowControl;
 pub(crate) use lifecycle::title_bar::resize_cursor;
-pub(crate) use lifecycle::wallpaper::Layer as WallpaperLayer;
 use lifecycle::window::frame_interval;
 pub(crate) use logo::paper_opacity;
 pub(crate) use scroll::ScrollTarget;
@@ -244,8 +243,6 @@ pub enum UserEvent {
     AttachFolder(PathBuf),
     /// 后台格式化已有结果。
     Formatted,
-    /// 后台发送的 `.http` 请求已有结果。
-    HttpDone,
     /// 提示框中回答了是否允许运行项目自带的格式化工具。
     ToolChoice(Box<ToolAnswer>),
     /// 确认框中同意运行参数所指的运行配置。
@@ -317,8 +314,6 @@ pub enum UserEvent {
     GitCommit,
     /// 确认框中已确认的回滚：要回滚的文件和回滚的目标。
     GitRollback(Vec<PathBuf>, crate::app::git::commit::RollbackTo),
-    /// 确认框中已确认的放弃勾上的更改：变更列表中的这些文件。
-    GitDiscardChecked(Vec<PathBuf>),
     /// 确认框中确认中止进行中的合并、变基等操作。
     GitAbort,
     /// 确认框里选了跳过：跳过变基、拣选等操作停着的这个提交。
@@ -337,7 +332,7 @@ pub enum UserEvent {
     GitOutput,
     /// 正在进行的克隆报告了新的进度。
     GitProgress,
-    /// 提示框中确认提交已勾选的文件并推送。
+    /// 提示框中确认提交已暂存的文件并推送。
     GitCommitAndPush,
     /// 「提交并同步」的提示框确认了。
     GitCommitAndSync,
@@ -654,16 +649,6 @@ pub(crate) enum Drag {
     Picture {
         at: (f32, f32),
     },
-    /// 拖动音视频进度条。
-    MediaSeek {
-        track: Rect,
-        embedded: bool,
-    },
-    /// 拖动音视频音量条。
-    MediaVolume {
-        track: Rect,
-        embedded: bool,
-    },
     /// 在终端中拖选文字。
     TerminalSelect,
     /// 终端中的程序启用了鼠标上报：按住参数所示的按键拖动，松开时上报。
@@ -711,10 +696,6 @@ pub(crate) enum Drag {
     },
     /// 拖动拆分的终端标签中的第 `index` 条分隔线（见 `App::drag_terminal_split`）。
     TerminalSplit {
-        index: usize,
-    },
-    /// 拖动终端分栏之间的第 `index` 条分隔线（见 `App::drag_terminal_group_split`）。
-    TerminalGroupSplit {
         index: usize,
     },
     /// 拖动日志标签中列表与详情之间的分隔线：按下时的横坐标、详情栏当时的宽度。
@@ -784,16 +765,6 @@ pub(crate) enum Drag {
     },
     /// 拖动图片差异叠图模式的不透明度滑块（`track` 为滑块轨道矩形）。
     DiffOpacity {
-        track: Rect,
-    },
-    /// 拖动音视频差异单侧进度条（`side` 为侧下标，`track` 为进度条轨道矩形）。
-    DiffMediaSeek {
-        side: usize,
-        track: Rect,
-    },
-    /// 拖动音视频差异单侧音量条（`side` 为侧下标，`track` 为音量条轨道矩形）。
-    DiffMediaVolume {
-        side: usize,
         track: Rect,
     },
     /// 向右滑出或回弹关闭右上角提示条。
@@ -947,8 +918,6 @@ pub struct App {
     pub(crate) motion: animation::Motions,
     /// 更新日志的状态：待显示的更新提示、所在的标签和要显示的版本范围。
     pub(crate) release_notes: release_notes::ReleaseNotes,
-    /// 窗口背景图的状态。
-    pub(crate) wallpaper: lifecycle::wallpaper::WallpaperState,
     /// 状态栏键路径的缓存与扫描记录。
     pub key_path: status::breadcrumb::KeyPath,
     /// 侧栏及其中的面板：文件树、搜索、大纲，以及文件树中的重命名和拖入。
@@ -991,7 +960,7 @@ pub struct App {
     pub(crate) pending_chord: Option<input::keyboard::PendingChord>,
     /// 单按修饰键的状态，用于连按两下修饰键的快捷键。
     pub(crate) taps: input::tap::Taps,
-    /// 「首次设置」中快捷键一页的状态。
+    /// 「快速设置」中快捷键一页的状态。
     pub(crate) setup: setup::SetupKeys,
 
     /// 设置浮层：当前页、分类和各输入框。
@@ -999,8 +968,6 @@ pub struct App {
 
     /// 保存时格式化和修复的状态。
     pub format: FormatState,
-    /// `.http` 请求文件中正在发送的请求和各文档的请求行。
-    pub(crate) http: editor::http::HttpState,
     /// 远端文件的十六进制视图在后台读取的要复制的字节。
     pub(crate) hex_copy: editor::hex::HexCopy,
     /// Git 模块：仓库状态、文件树装饰，以及提交、日志、追溯、分支、合并各视图的状态。

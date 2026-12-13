@@ -1,16 +1,13 @@
-//! 差异视图中的媒体（图片、SVG、音视频）数据模型与状态。
+//! 差异视图中的媒体（图片、SVG）数据模型与状态。
 //!
-//! 位图和音视频差异直接以可视化/播放模式展示（[`MediaDiff::visual`] 恒为 `true`）；
+//! 位图差异直接以可视化模式展示（[`MediaDiff::visual`] 恒为 `true`）；
 //! SVG 默认以文本源码差异展示（[`MediaDiff::visual`] 默认为 `false`），顶栏和合并差异段头
 //! 提供「视觉对比 / 源码差异」一键切换。
 
-use std::any::Any;
-use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use inlay_preview::image::{Picture, Pixels};
-use inlay_preview::media::{MediaInfo, MediaKind};
+use inlay_preview::image::Picture;
 
 use super::{LEFT, RIGHT};
 
@@ -36,8 +33,6 @@ pub enum MediaDiffKind {
     Image,
     /// SVG 矢量图：默认展示文本源码差异，可切换到视觉对比。
     Svg,
-    /// 音频或视频。
-    AudioVideo(MediaKind),
 }
 
 /// 媒体差异一侧的原始数据来源，供按需流式提取/下载或失败重试使用。
@@ -70,50 +65,6 @@ impl MediaSource {
             MediaSource::File(path) | MediaSource::GitBlob { path, .. } => path,
             MediaSource::LfsObject { logical_path, .. } => logical_path,
         }
-    }
-}
-
-/// 本地可直接交给媒体引擎打开的文件路径，附带可选的临时文件生命周期守卫。
-///
-/// 守卫通过 `Arc` 共享：播放会话克隆一份后，即使差异标签先关闭，临时文件也会在播放线程彻底
-/// 释放文件句柄后才自动删除（Windows 必需）。
-#[derive(Clone)]
-pub struct TempMedia {
-    path: PathBuf,
-    guard: Option<Arc<dyn Any + Send + Sync>>,
-}
-
-impl TempMedia {
-    /// 引用工作区中已存在的本机文件（不删除）。
-    pub fn local(path: PathBuf) -> Self {
-        Self { path, guard: None }
-    }
-
-    /// 持有提取/下载到本机临时目录的文件，随最后一个持有者释放而删除。
-    pub fn temporary(path: PathBuf, guard: Arc<dyn Any + Send + Sync>) -> Self {
-        Self {
-            path,
-            guard: Some(guard),
-        }
-    }
-
-    /// 返回本机磁盘路径。
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// 返回内部临时文件守卫的共享引用（供播放会话延长临时文件寿命）。
-    pub fn guard(&self) -> Option<Arc<dyn Any + Send + Sync>> {
-        self.guard.clone()
-    }
-}
-
-impl fmt::Debug for TempMedia {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TempMedia")
-            .field("path", &self.path)
-            .field("temporary", &self.guard.is_some())
-            .finish()
     }
 }
 
@@ -153,19 +104,6 @@ pub enum MediaSideState {
     },
     /// 图片或 SVG 已解码就绪。
     Image(Arc<Picture>),
-    /// 音视频已落盘就绪，可直接打开播放或截取首帧。
-    AudioVideo {
-        /// 本机文件路径及可选临时文件守卫。
-        media: TempMedia,
-        /// 文件大小（字节）。
-        size: u64,
-        /// 媒体种类（视频或音频）。
-        kind: MediaKind,
-        /// 格式标签（例如 `"MP4"`、`"MP3"`）。
-        format: &'static str,
-        /// 静态元数据与可选首帧像素（用于合并差异静态预览和元信息展示）。
-        thumb: Option<(MediaInfo, Option<Arc<Pixels>>)>,
-    },
     /// 读取、提取或解码失败。
     Failed {
         /// 给用户展示的失败原因。
@@ -185,9 +123,9 @@ impl MediaSideState {
     pub fn file_size(&self) -> Option<u64> {
         match self {
             MediaSideState::Absent | MediaSideState::Pending => None,
-            MediaSideState::NeedsFetch { size, .. }
-            | MediaSideState::LfsPointer { size, .. }
-            | MediaSideState::AudioVideo { size, .. } => Some(*size),
+            MediaSideState::NeedsFetch { size, .. } | MediaSideState::LfsPointer { size, .. } => {
+                Some(*size)
+            }
             MediaSideState::Fetching { total, .. } if *total > 0 => Some(*total),
             MediaSideState::Image(pic) => Some(pic.file_size),
             MediaSideState::Failed {
@@ -210,11 +148,11 @@ impl MediaSideState {
 /// 附加在 [`super::DiffView`] 上的媒体差异数据与视图控制状态。
 #[derive(Debug)]
 pub struct MediaDiff {
-    /// 媒体类别（位图 / SVG / 音视频）。
+    /// 媒体类别（位图 / SVG）。
     pub kind: MediaDiffKind,
     /// 两侧内容是否已知完全一致。
     pub identical: bool,
-    /// 是否以媒体视觉/播放器视图绘制正文（位图和音视频恒为 `true`，SVG 默认 `false`）。
+    /// 位图始终使用视觉模式，SVG 可切回源码。
     pub visual: bool,
     /// 左侧（改动前）和右侧（改动后）的状态。
     pub sides: [MediaSideState; 2],
@@ -224,8 +162,6 @@ pub struct MediaDiff {
     pub swipe: f32,
     /// 叠图模式下右侧新图的不透明度（0.0 到 1.0，默认 0.5）。
     pub overlay_opacity: f32,
-    /// 音视频对比是否开启同步播放（默认关闭，左右单活互斥）。
-    pub sync_playback: bool,
     /// SVG 视觉对比两侧已渲染对应的文本版本号，用于检测编辑后重新渲染。
     pub svg_revisions: [Option<u64>; 2],
     /// SVG 解析相对 `<image>` 路径时的基础目录。
@@ -247,25 +183,6 @@ impl MediaDiff {
             image_mode: ImageDiffMode::SideBySide,
             swipe: 0.5,
             overlay_opacity: 0.5,
-            sync_playback: false,
-            svg_revisions: [None, None],
-            svg_base: None,
-            signatures: [None, None],
-            content_hashes: [None, None],
-        }
-    }
-
-    /// 创建音视频差异。
-    pub fn audio_video(kind: MediaKind, sides: [MediaSideState; 2], identical: bool) -> Self {
-        Self {
-            kind: MediaDiffKind::AudioVideo(kind),
-            identical,
-            visual: true,
-            sides,
-            image_mode: ImageDiffMode::SideBySide,
-            swipe: 0.5,
-            overlay_opacity: 0.5,
-            sync_playback: false,
             svg_revisions: [None, None],
             svg_base: None,
             signatures: [None, None],
@@ -290,7 +207,6 @@ impl MediaDiff {
             image_mode: ImageDiffMode::SideBySide,
             swipe: 0.5,
             overlay_opacity: 0.5,
-            sync_playback: false,
             svg_revisions: [None, None],
             svg_base: base,
             signatures: [None, None],
@@ -302,11 +218,6 @@ impl MediaDiff {
     pub fn is_image_visual(&self) -> bool {
         matches!(self.kind, MediaDiffKind::Image)
             || (self.kind == MediaDiffKind::Svg && self.visual)
-    }
-
-    /// 是否为音视频差异。
-    pub fn is_audio_video(&self) -> bool {
-        matches!(self.kind, MediaDiffKind::AudioVideo(_))
     }
 
     /// 两侧是否都存在文件（非纯新增、非纯删除）。
@@ -328,7 +239,6 @@ impl MediaDiff {
         }
     }
 
-    /// 刷新差异时从旧视图继承交互状态（对比模式、卷帘位置、透明度、同步播放开关、SVG 视觉模式，
     /// 以及指纹未变一侧已经按需下载/解码好的结果）。
     pub fn inherit(&mut self, old: &MediaDiff) {
         if self.kind != old.kind {
@@ -337,7 +247,6 @@ impl MediaDiff {
         self.image_mode = old.image_mode;
         self.swipe = old.swipe;
         self.overlay_opacity = old.overlay_opacity;
-        self.sync_playback = old.sync_playback;
         if self.kind == MediaDiffKind::Svg {
             self.visual = old.visual;
         }
@@ -346,9 +255,7 @@ impl MediaDiff {
                 && self.signatures[side] == old.signatures[side]
                 && matches!(
                     old.sides[side],
-                    MediaSideState::Image(_)
-                        | MediaSideState::AudioVideo { .. }
-                        | MediaSideState::Fetching { .. }
+                    MediaSideState::Image(_) | MediaSideState::Fetching { .. }
                 )
             {
                 self.sides[side] = old.sides[side].clone();
@@ -388,8 +295,6 @@ impl MediaDiff {
                     260.0
                 }
             }
-            MediaDiffKind::AudioVideo(MediaKind::Video) => 256.0,
-            MediaDiffKind::AudioVideo(MediaKind::Audio) => 176.0,
         }
     }
 }

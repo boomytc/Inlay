@@ -29,20 +29,6 @@ fn panel() -> TerminalPanel {
 }
 
 #[test]
-fn a_new_group_goes_next_to_the_focused_one_and_all_share_equally() {
-    let mut t = panel();
-    t.insert_group(1, Dock::Primary);
-    assert_eq!(t.group_count(), 2);
-    assert_eq!(t.group_at, 0);
-    t.groups[0].share = 3.0;
-    // 在正在用的一栏前面加：正在用的一栏后移一位，份额重新平分。
-    t.insert_group(0, Dock::Primary);
-    assert_eq!(t.group_at, 1);
-    assert_eq!(t.dock_shares(Dock::Primary), [1.0, 1.0, 1.0]);
-    assert_eq!(ids(&t), [vec![], vec![1, 2], vec![]]);
-}
-
-#[test]
 fn swapping_groups_keeps_each_groups_tabs_and_active_tab() {
     let mut t = panel();
     t.active = 1;

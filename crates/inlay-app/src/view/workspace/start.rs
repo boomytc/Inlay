@@ -1,5 +1,5 @@
-//! 开始页：没有打开目录时，编辑区内显示的应用名称、开始操作和最近目录。首次设置尚未完成时
-//! 只显示「首次设置」：语言、外观、主题和可选模块，点击后立即生效，点击「完成」后换回开始操作
+//! 开始页：没有打开目录时，编辑区内显示的应用名称、开始操作和最近目录。选择快速设置时
+//! 只显示「快速设置」：语言、外观、主题和可选模块，点击后立即生效，点击「完成」后换回开始操作
 //! 和最近目录。
 
 use std::borrow::Cow;
@@ -11,7 +11,7 @@ use inlay_i18n::t;
 use super::*;
 use crate::app::{Recent, StartAction};
 
-/// 首次设置内容列的宽度（逻辑像素）。
+/// 快速设置内容列的宽度（逻辑像素）。
 const WIDTH: f32 = 420.0;
 /// 开始页内容列的宽度（逻辑像素）。
 const START_WIDTH: f32 = 520.0;
@@ -37,9 +37,9 @@ const RECENT_GAP: f32 = 28.0;
 const RECENT_HEAD_GAP: f32 = 4.0;
 /// 「最近」一行的高度（逻辑像素）。
 const RECENT_ROW: f32 = 30.0;
-/// 「首次设置」的行数：外观、主题、语言和四个模块。
+/// 「快速设置」的行数：外观、主题、语言和四个模块。
 const SETUP_ROWS: f32 = 7.0;
-/// 「首次设置」中一行的高度（逻辑像素）：比开始操作的行高，容纳分段控件。
+/// 「快速设置」中一行的高度（逻辑像素）：比开始操作的行高，容纳分段控件。
 const SETUP_ROW: f32 = 38.0;
 /// 分段控件的高度（逻辑像素），与设置中「模式」的分段控件相同。
 const SEGMENTS_H: f32 = 28.0;
@@ -49,13 +49,9 @@ const SEGMENT_PAD: f32 = 14.0;
 const DROPDOWN_H: f32 = 26.0;
 /// 「完成」按钮的高度（逻辑像素）。
 const SETUP_BUTTON_H: f32 = 28.0;
-/// 启动动画中窗口中央应用图标的边长（逻辑像素）。
-const SPLASH_LOGO: f32 = 96.0;
-/// 启动动画中内容淡入时自下而上移动的距离（逻辑像素）。
-const SETUP_RISE: f32 = 8.0;
 /// 最近列表最多显示的行数。
 const MAX_SHOWN: usize = 5;
-/// 结束首次设置的过渡中，开始页淡入时自下而上移动的距离（逻辑像素）。
+/// 结束快速设置的过渡中，开始页淡入时自下而上移动的距离（逻辑像素）。
 const OUTRO_RISE: f32 = 10.0;
 
 /// 返回开始页操作卡片列表，包括已开启的可选模块所提供的入口。
@@ -95,10 +91,10 @@ fn action_label(action: StartAction) -> &'static str {
 
 /// 绘制开始页，并登记各行的点击区域（`start_hits`）。
 ///
-/// 首次设置尚未完成时只显示「首次设置」；在它的两页之间切换，以及刚点击「完成」时，原来的一页
+/// 选择快速设置时只显示「快速设置」；在它的两页之间切换，以及刚点击「完成」时，原来的一页
 /// 淡出，新的一页随后自下而上淡入，过渡期间淡出的一页不响应点击。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
-    if app.state.setup_pending {
+    if app.setup_shown() {
         let keys = app.setup.shown;
         let Some(t) = app
             .motion
@@ -234,10 +230,31 @@ fn draw_start(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
         .start
         .push((settings_rect.intersect(editor), settings_action));
 
+    let quick = StartAction::QuickSetup;
+    let label = t!("workspace-quick-setup");
+    let width = frame.measure(Font::ui(app.fonts.ui_small), label) + 16.0;
+    let rect = Rect::new(settings_rect.x - 8.0 - width, settings_y, width, settings_h);
+    let version_limit = if rect.x >= title_end + 4.0 {
+        let hovered = app.pointer.hover == Hover::Start(quick);
+        draw_button(frame, p, rect, editor, hovered, false);
+        ui_text_small(
+            frame,
+            app,
+            rect.x + 8.0,
+            rect,
+            label,
+            if hovered { p.text } else { p.text_muted },
+            editor,
+        );
+        app.hits.start.push((rect.intersect(editor), quick));
+        rect.x
+    } else {
+        settings_rect.x
+    };
     let version_text = t!("workspace-start-version", version = inlay_version::VERSION);
     let version_w = frame.measure(Font::ui(app.fonts.ui_small), &version_text);
     let version_x = title_end + 10.0;
-    if version_x + version_w + 12.0 <= settings_rect.x {
+    if version_x + version_w + 12.0 <= version_limit {
         frame.text(
             Font::ui(app.fonts.ui_small),
             (version_x, title_baseline),
@@ -540,14 +557,7 @@ pub(super) fn recent_tooltip(app: &App) -> Option<(Rect, String)> {
     }
 }
 
-/// 返回启动动画进度为 `intro` 时第 `index` 项内容的不透明度和纵向位移（逻辑像素）：淡入途中
-/// 自下而上移到原位。没有在播放启动动画（`None`）时是最终的样子。
-fn staging(intro: Option<f32>, index: usize) -> (f32, f32) {
-    let alpha = intro.map_or(1.0, |t| crate::app::setup::content_opacity(t, index));
-    (alpha, (1.0 - alpha) * SETUP_RISE)
-}
-
-/// 绘制「首次设置」的第一页或快捷键一页（`keys`），整体下移 `rise`（逻辑像素）。
+/// 绘制「快速设置」的第一页或快捷键一页（`keys`），整体下移 `rise`（逻辑像素）。
 fn draw_setup_page(app: &mut App, frame: &mut Frame<'_>, keys: bool, rise: f32) {
     if keys {
         draw_setup_keys(app, frame, rise);
@@ -556,12 +566,10 @@ fn draw_setup_page(app: &mut App, frame: &mut Frame<'_>, keys: bool, rise: f32) 
     }
 }
 
-/// 绘制只有「首次设置」的开始页，整体下移 `rise`，并登记各控件的点击区域。
+/// 绘制只有「快速设置」的开始页，整体下移 `rise`，并登记各控件的点击区域。
 ///
 /// 自上而下是应用名称、一句说明、七行设置（外观、主题、语言和四个模块）和右对齐的「完成」按钮。
 /// 每行左边是图标和名称，右边是一个控件，各控件的右端对齐：外观是分段控件，
-/// 主题和语言是点击后弹出菜单的值，四个模块各是一个开关。启动动画期间应用图标在编辑区中央淡入、
-/// 停留、淡出，各项随后逐个淡入；内容开始淡入之前各控件不响应点击。
 fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     use crate::keymap::Module;
     use inlay_config::ThemeChoice;
@@ -577,51 +585,32 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     let w = WIDTH.min(clip.w - 48.0).max(0.0);
     let x = (clip.x + (clip.w - w) / 2.0).round();
     let top = (clip.y + ((clip.h - total) / 2.0 - 24.0).max(16.0) + rise).round();
-    let intro = app
-        .motion
-        .animator
-        .tween(crate::app::animation::AnimKey::SetupIntro)
-        .map(|clock| clock.linear());
-
-    if let Some(splash) = intro.and_then(crate::app::setup::splash) {
-        let logo = Rect::new(
-            clip.x + (clip.w - SPLASH_LOGO) / 2.0,
-            clip.y + (clip.h - SPLASH_LOGO) / 2.0 - 24.0 - splash.rise,
-            SPLASH_LOGO,
-            SPLASH_LOGO,
-        );
-        crate::view::draw_product_logo(app, frame, logo, clip, splash.build, splash.opacity);
-    }
-
     let mut y = top;
-    let (alpha, rise) = staging(intro, 0);
-    let title = Rect::new(x + 10.0, y + rise, w, 34.0);
-    frame.with_opacity(alpha, |frame| {
+    let title = Rect::new(x + 10.0, y, w, 34.0);
+    {
         let size = app.fonts.ui + 13.0;
         let name = crate::layout::PRODUCT_NAME;
         crate::view::label(frame, app, size, (title.x, title), name, p.text, clip);
-    });
-    let (alpha, rise) = staging(intro, 1);
-    let about = Rect::new(x + 10.0, y + 34.0 + rise, w, 20.0);
-    frame.with_opacity(alpha, |frame| {
+    }
+    let about = Rect::new(x + 10.0, y + 34.0, w, 20.0);
+    {
         let text = t!("workspace-start-setup-intro");
         ui_text_small(frame, app, about.x, about, text, p.text_dim, clip);
-    });
+    }
     y += title_h + GAP;
 
-    // 第 `index` 行（内容的第 `index + 2` 项）的区域、不透明度和图标的中心。
+    // 第 `index` 行的区域和图标的中心。
     let line = |app: &App, index: usize| {
-        let (alpha, rise) = staging(intro, index + 2);
-        let row = Rect::new(x, y + index as f32 * SETUP_ROW + rise, w, SETUP_ROW);
+        let row = Rect::new(x, y + index as f32 * SETUP_ROW, w, SETUP_ROW);
         let icon = (row.x + 18.0, icon_center_y(app, row, app.fonts.ui));
-        (row, alpha, icon)
+        (row, icon)
     };
     let named = |app: &App, frame: &mut Frame<'_>, row: Rect, name: &str| {
         ui_text(frame, app, row.x + 36.0, row, name, p.text, clip)
     };
 
-    let (row, alpha, icon) = line(app, 0);
-    frame.with_opacity(alpha, |frame| {
+    let (row, icon) = line(app, 0);
+    {
         named(app, frame, row, t!("settings-page-appearance"));
         icons::appearance(frame, icon, p.text_muted, clip);
         let choices = [
@@ -639,79 +628,57 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
             (label, choice == app.theme_choice, action)
         });
         draw_segments(app, frame, row, &options, slide);
-    });
+    }
 
-    let (row, alpha, icon) = line(app, 1);
-    frame.with_opacity(alpha, |frame| {
+    let (row, icon) = line(app, 1);
+    {
         let label_end = named(app, frame, row, t!("workspace-start-theme"));
         icons::sidebar(frame, icon, true, p.text_muted, clip);
         let themes = Arc::clone(&app.themes);
         let theme = themes.list(p.dark)[app.theme_slot(p.dark)].name();
         draw_dropdown(app, frame, row, label_end, theme, StartAction::Theme);
-    });
+    }
 
-    let (row, alpha, icon) = line(app, 2);
-    frame.with_opacity(alpha, |frame| {
+    let (row, icon) = line(app, 2);
+    {
         let label_end = named(app, frame, row, t!("settings-language"));
         icons::globe(frame, icon, 1.0, p.text_muted, clip);
         let language = crate::layout::locale_label(app.config.language.unwrap_or_default());
         draw_dropdown(app, frame, row, label_end, language, StartAction::Language);
-    });
+    }
 
-    let (row, alpha, icon) = line(app, 3);
-    frame.with_opacity(alpha, |frame| {
+    let (row, icon) = line(app, 3);
+    {
         named(app, frame, row, "Git");
         icons::git(frame, icon, 1.0, p.text_muted, clip);
         draw_switch(app, frame, row, app.git_enabled(), Module::Git);
-    });
+    }
 
-    let (row, alpha, icon) = line(app, 4);
-    frame.with_opacity(alpha, |frame| {
+    let (row, icon) = line(app, 4);
+    {
         named(app, frame, row, t!("settings-terminal-module"));
         icons::terminal(frame, icon, p.text_muted, clip);
         draw_switch(app, frame, row, app.terminal_enabled(), Module::Terminal);
-    });
+    }
 
-    let (row, alpha, icon) = line(app, 5);
-    frame.with_opacity(alpha, |frame| {
+    let (row, icon) = line(app, 5);
+    {
         named(app, frame, row, t!("workspace-start-module-remote"));
         icons::server(frame, icon, p.text_muted, clip);
         draw_switch(app, frame, row, app.remote_enabled(), Module::Remote);
-    });
+    }
 
-    let (row, alpha, icon) = line(app, 6);
-    frame.with_opacity(alpha, |frame| {
+    let (row, icon) = line(app, 6);
+    {
         named(app, frame, row, t!("settings-lsp-module"));
         icons::language_server(frame, icon, p.text_muted, clip);
         draw_switch(app, frame, row, app.lsp_enabled(), Module::Lsp);
-    });
-
-    let (alpha, rise) = staging(intro, 9);
-    let label = t!("workspace-start-setup-next");
-    let width = (frame.measure(Font::ui(app.fonts.ui), label) + 32.0).round();
-    let top = y + rows + GAP + rise;
-    let button = Rect::new(x + w - 6.0 - width, top, width, SETUP_BUTTON_H);
-    let action = StartAction::SetupNext;
-    let hovered = app.pointer.hover == Hover::Start(action);
-    frame.with_opacity(alpha, |frame| {
-        draw_action_button(
-            app,
-            frame,
-            button,
-            label,
-            ButtonRole::Primary,
-            true,
-            hovered,
-        );
-    });
-    app.hits.start.push((button, action));
-    // 内容开始淡入之前页面上只有图标：看不见的控件不响应点击。
-    if intro.is_some_and(|t| t < crate::app::setup::CONTENT_START) {
-        app.hits.start.clear();
     }
+
+    draw_setup_buttons(app, frame, x + w - 6.0, y + rows + GAP, false);
 }
 
-/// 绘制「首次设置」的快捷键一页：标题、一句说明、各键位方案、小标题下从本机找到的编辑器，以及
+/// 绘制「快速设置」的快捷键一页：标题、一句说明、各键位方案、小标题下从本机找到的编辑器，以及
 /// 右对齐的「返回」「完成」按钮，整体下移 `rise`。选中的一项右端有对勾，默认方案的名称后注明
 /// 「默认」。
 fn draw_setup_keys(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
@@ -774,18 +741,36 @@ fn draw_setup_keys(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     }
     let y = list;
 
-    let top = y + rows + GAP;
-    let mut right = x + w - 6.0;
+    draw_setup_buttons(app, frame, x + w - 6.0, y + rows + GAP, true);
+}
+
+fn draw_setup_buttons(app: &mut App, frame: &mut Frame<'_>, mut right: f32, top: f32, keys: bool) {
     for (label, role, action) in [
         (
-            t!("workspace-start-setup-done"),
+            if keys {
+                t!("workspace-start-setup-done")
+            } else {
+                t!("workspace-start-setup-next")
+            },
             ButtonRole::Primary,
-            StartAction::FinishSetup,
+            if keys {
+                StartAction::FinishSetup
+            } else {
+                StartAction::SetupNext
+            },
         ),
         (
-            t!("workspace-start-setup-back"),
+            if keys {
+                t!("workspace-start-setup-back")
+            } else {
+                t!("workspace-setup-skip")
+            },
             ButtonRole::Normal,
-            StartAction::SetupBack,
+            if keys {
+                StartAction::SetupBack
+            } else {
+                StartAction::FinishSetup
+            },
         ),
     ] {
         let width = (frame.measure(Font::ui(app.fonts.ui), label) + 32.0).round();
@@ -948,7 +933,8 @@ fn card_icon(
         }
         StartAction::CloneRepository => icons::git(frame, (cx, cy), 1.0, color, clip),
         StartAction::Remote => icons::server(frame, (cx, cy), color, clip),
-        StartAction::Settings
+        StartAction::QuickSetup
+        | StartAction::Settings
         | StartAction::Recent(_)
         | StartAction::Forget(_)
         | StartAction::RecentFile(_)

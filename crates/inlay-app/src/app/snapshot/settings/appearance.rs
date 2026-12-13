@@ -1,4 +1,4 @@
-//! 外观设置的测试：字体、主题、配色和背景图。
+//! 外观设置的测试：字体、主题、配色。
 
 use super::*;
 
@@ -109,7 +109,7 @@ fn custom_themes_apply_at_startup_and_wrap_in_settings() {
 
         app.close_settings();
         app.settings.motion = None;
-        app.state.setup_pending = true;
+        app.setup.open = true;
         paint(&mut app);
         let (control, _) = app
             .hits
@@ -447,56 +447,6 @@ fn only_a_theme_following_the_system_changes_with_it() {
     app.set_theme_choice(ThemeChoice::Light);
     app.system_theme_changed(Theme::Dark);
     assert!(!app.palette.dark);
-}
-
-/// 截取带背景图的界面：图片取环境变量 `INLAY_BACKGROUND`，每套主题各截主界面、文件面板、设置
-/// 和各显示方式。
-#[test]
-#[ignore = "截图，手动运行"]
-fn shoot_background_image() {
-    let Some(image) = std::env::var_os("INLAY_BACKGROUND") else {
-        return;
-    };
-    let dir = sample_folder("shoot-background");
-    let themes = [
-        (false, None, "light"),
-        (true, None, "dark"),
-        (false, Some("veil-snow"), "snow"),
-        (true, Some("veil-night"), "night"),
-    ];
-    for (dark, id, name) in themes {
-        for opacity in [30.0, 60.0, 100.0] {
-            let mut app = app_with(&dir.join("src/main.rs"), dark);
-            app.config.ui_background_image = Some(image.to_string_lossy().into_owned());
-            app.config.ui_background_opacity = Some(opacity);
-            if dark {
-                app.config.dark_theme = id.map(str::to_owned);
-            } else {
-                app.config.light_theme = id.map(str::to_owned);
-            }
-            let theme = if dark { Theme::Dark } else { Theme::Light };
-            app.set_theme(theme);
-            paint(&mut app);
-            app.wait_for_wallpaper();
-            shoot(&mut app, &format!("background-{name}-{opacity}"));
-            if opacity > 30.0 {
-                continue;
-            }
-            app.open_picker();
-            shoot(&mut app, &format!("background-{name}-picker"));
-            app.close_picker();
-            app.open_settings();
-            shoot(&mut app, &format!("background-{name}-settings"));
-            app.close_settings();
-            for (i, fit) in inlay_config::BackgroundFit::ALL.into_iter().enumerate() {
-                app.set_background_fit(fit);
-                paint(&mut app);
-                app.wait_for_wallpaper();
-                shoot(&mut app, &format!("background-{name}-fit-{i}"));
-            }
-        }
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// 新建主题时用于测试的配置目录：`config.json` 放在临时目录中，主题目录在它旁边。

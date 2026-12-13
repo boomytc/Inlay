@@ -17,18 +17,13 @@ pub(super) enum StageJob {
     Add(Vec<PathBuf>),
     /// 把这些文件移出暂存区。
     Remove(Vec<PathBuf>),
-    /// 暂存（`on` 为真）或取消暂存文件 `path` 的一段改动 `hunk`，或者其中的一行 `line`。
+    /// 只写入用户选择的结果。队列执行时检查参与计算的各份文本，绝不在新内容上重放旧行号。
     Part {
-        /// 文件的路径。
         path: PathBuf,
-        /// 差异 `kind` 中的一段改动。
-        hunk: LineHunk,
-        /// 只操作其中这一行；整段时为 `None`。
-        line: Option<StageLine>,
-        /// 暂存还是取消暂存。
-        on: bool,
-        /// `hunk` 所在的差异：分开显示时它是「暂存区 ↔ 工作区」或「上次提交 ↔ 暂存区」的一段。
-        kind: DiffKind,
+        head: Option<String>,
+        index: String,
+        work: Option<String>,
+        next: String,
     },
 }
 
@@ -71,7 +66,7 @@ impl App {
 
     /// 暂存（`on` 为真）或取消暂存文件 `entry` 的一段改动 `hunk`，或者其中的一行 `line`。
     ///
-    /// `texts` 是上次提交、暂存区、工作区三份文本，界面据此先行更新；后台按磁盘上的内容重新计算。
+    /// `texts` 是上次提交、暂存区、工作区三份文本，界面据此先行更新；后台核对原始内容。
     pub(in crate::app) fn stage_part(
         &mut self,
         entry: &Entry,
@@ -110,14 +105,14 @@ impl App {
         };
         self.git
             .commit
-            .set_index_text(entry.path.clone(), Some(next));
+            .set_index_text(entry.path.clone(), Some(next.clone()));
         let path = entry.path.clone();
         self.push_staging(StageJob::Part {
             path,
-            hunk,
-            line,
-            on,
-            kind: DiffKind::Whole,
+            head: Some(head.to_owned()),
+            index: index.to_owned(),
+            work: Some(work.to_owned()),
+            next,
         });
     }
 
@@ -155,7 +150,7 @@ impl App {
         } else {
             view.set_new_text(rope);
         }
-        self.stage_split_part(entry, [&old, &new], next, (hunk, line), kind);
+        self.stage_split_part(entry, [&old, &new], next, kind);
         self.clamp_scroll();
         self.request_redraw();
     }
@@ -163,13 +158,12 @@ impl App {
     /// 分开显示时暂存（`kind` 为「更改」）或取消暂存（「暂存的更改」）一段改动 `hunk` 或其中的
     /// 一行 `line`；`texts` 是差异左右两侧的文本，`next` 是之后暂存区的内容。
     ///
-    /// 列表中文件所在的组先按结果更新，暂存区在后台按磁盘上的内容重新计算后写入。
-    pub(in crate::app) fn stage_split_part(
+    /// 列表中文件所在的组先按结果更新，暂存区在后台核对原始内容后写入。
+    fn stage_split_part(
         &mut self,
         entry: &Entry,
         [old, new]: [&str; 2],
         next: String,
-        (hunk, line): (LineHunk, Option<StageLine>),
         kind: DiffKind,
     ) {
         let on = kind == DiffKind::Unstaged;
@@ -201,48 +195,28 @@ impl App {
         }
         self.git
             .commit
-            .set_index_text(entry.path.clone(), Some(next));
+            .set_index_text(entry.path.clone(), Some(next.clone()));
         let path = entry.path.clone();
         self.push_staging(StageJob::Part {
             path,
-            hunk,
-            line,
-            on,
-            kind,
+            head: (!on).then(|| old.to_owned()),
+            index: if on { old } else { new }.to_owned(),
+            work: on.then(|| new.to_owned()),
+            next,
         });
-    }
-
-    /// 打开或关闭暂存区视图：与设置中「Git」一页的「显示暂存区」是同一项（`git.stagingArea`）。
-    pub(in crate::app) fn toggle_staging_area(&mut self) {
-        self.settings_toggle(crate::layout::Setting::GitStagingArea);
-    }
-
-    /// 按设置使提交视图成为暂存区视图或勾选式。
-    ///
-    /// 两种方式的记录互不相通：切换后勾选回到默认，暂存区中已有的内容不变。
-    pub(in crate::app) fn apply_staging_view(&mut self) {
-        let on = self.config.git_staging_area == Some(true);
-        self.git.commit.set_staging(on);
-        self.sync_index_texts();
-        // 没有选过「显示全部仓库」时它随样式开关：换到列出其他仓库的样式后读它们的状态。
-        if self.commit_shows_others() {
-            self.git_read_summaries();
-        }
-        self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
-        self.request_redraw();
     }
 
     /// 暂存（`on` 为真）或取消暂存全部更改。
     ///
-    /// 暂存时，暂存区视图中为「更改」的全部文件，勾选式下不含未跟踪的文件。
     pub(in crate::app) fn stage_all(&mut self, on: bool) {
-        let staging = self.git.commit.staging();
         let entries = self.git.status.iter().flat_map(|s| &s.entries);
         let paths: Vec<PathBuf> = entries
-            .filter(|e| match (on, staging) {
-                (true, true) => CommitGroup::Changes.holds(e, true),
-                (true, false) => !e.untracked(),
-                (false, _) => e.staged.is_some(),
+            .filter(|e| {
+                if on {
+                    CommitGroup::Changes.holds(e)
+                } else {
+                    e.staged.is_some()
+                }
             })
             .map(|e| e.path.clone())
             .collect();
@@ -276,15 +250,13 @@ impl App {
             return Vec::new();
         };
         let mut items = Vec::new();
-        // 暂存与取消暂存只在暂存区视图中提供：勾选式下界面上没有暂存区。
-        let staging = self.git.commit.staging();
-        if staging && entry.unstaged.is_some() {
+        if entry.unstaged.is_some() {
             items.push(MenuEntry::Item(MenuCommand::CommitCheck(true), true));
         }
-        if staging && self.git.commit.checked(entry) {
+        if self.git.commit.checked(entry) {
             items.push(MenuEntry::Item(MenuCommand::CommitCheck(false), true));
         }
-        if !staging || entry.unstaged.is_some() {
+        if entry.unstaged.is_some() {
             items.push(MenuEntry::Item(MenuCommand::GitRollbackFile, true));
         }
         items
@@ -322,11 +294,19 @@ impl App {
                 StageJob::Remove(paths) => git.unstage(root, &paths),
                 StageJob::Part {
                     path,
-                    hunk,
-                    line,
-                    on,
-                    kind,
-                } => write_part(git, root, &path, (&hunk, line), (on, kind)),
+                    head,
+                    index,
+                    work,
+                    next,
+                } => write_part(
+                    git,
+                    root,
+                    &path,
+                    head.as_deref(),
+                    &index,
+                    work.as_deref(),
+                    next,
+                ),
             });
             let _ = sender.send(Outcome::Staged(result, root.to_path_buf()));
         });
@@ -364,7 +344,7 @@ impl App {
     ///
     /// 差异标签据此显示各段改动的暂存状态。暂存的操作尚未写完时不读取，写完后会再次调用。
     pub(in crate::app) fn sync_index_texts(&mut self) {
-        if self.git.commit.staging_active() || !self.git.commit.staging() {
+        if self.git.commit.staging_active() {
             return;
         }
         let staged = |path: &Path| {
@@ -445,43 +425,39 @@ pub(super) fn flip_staged(entry: &mut Entry, on: bool, touched: &mut Vec<PathBuf
     }
 }
 
-/// 按磁盘上的内容暂存或取消暂存文件 `path` 的一段改动（或其中一行），写入暂存区；`kind` 是这段
-/// 改动所在的差异，决定它相对哪两份内容。
-///
-/// 新文件的内容全部取消暂存后移出暂存区，恢复为未跟踪。
+/// 核对差异来源后写入暂存区。新文件全部取消暂存后恢复为未跟踪。
 fn write_part(
     git: &Git,
     root: &Path,
     path: &Path,
-    (hunk, line): (&LineHunk, Option<StageLine>),
-    (on, kind): (bool, DiffKind),
+    expected_head: Option<&str>,
+    expected_index: &str,
+    expected_work: Option<&str>,
+    next: String,
 ) -> Result<(), String> {
     let cancel = Cancel::default();
-    let name = inlay_editor::display_name(path).into_owned();
     let head = git.head_content(root, path, &cancel)?;
-    let index = git.index_content(root, path, &cancel)?;
-    let disk = inlay_backend::fs::read(path)
-        .map_err(|e| t!("git-read-file-failed", name = &name, error = e.to_string()))?;
-    let fresh = head.is_none();
-    let text = |bytes: Vec<u8>| {
-        String::from_utf8(bytes).map_err(|_| t!("git-stage-partial-not-utf8", name = &name))
-    };
-    let (head, disk) = (text(head.unwrap_or_default())?, text(disk)?);
-    let index = match index {
-        Some(bytes) => text(bytes)?,
-        None => String::new(),
-    };
-    let next = match (kind, on) {
-        (DiffKind::Whole, true) => stage(&head, &index, &disk, hunk, line),
-        (DiffKind::Whole, false) => unstage(&head, &index, &disk, hunk, line),
-        (DiffKind::Unstaged, _) => take_hunk(&index, &disk, hunk, line),
-        (DiffKind::Staged, _) => drop_hunk(&head, &index, hunk, line),
-    };
-    if fresh && next.is_empty() {
-        return git.unstage(root, &[path.to_path_buf()]);
+    if let Some(work) = expected_work {
+        let disk = inlay_backend::fs::read(path).map_err(|e| {
+            t!(
+                "git-read-file-failed",
+                name = inlay_editor::display_name(path).into_owned(),
+                error = e.to_string()
+            )
+        })?;
+        if disk != work.as_bytes() {
+            return Err(t!("git-diff-outdated").to_owned());
+        }
     }
-    if next == index {
-        return Ok(());
+    if expected_head.is_some_and(|text| head.as_deref().unwrap_or_default() != text.as_bytes()) {
+        return Err(t!("git-diff-outdated").to_owned());
+    }
+    let index = git.index_content(root, path, &cancel)?;
+    if index.as_deref().unwrap_or_default() != expected_index.as_bytes() {
+        return Err(t!("git-stage-outdated").to_owned());
+    }
+    if head.is_none() && next.is_empty() {
+        return git.unstage(root, &[path.to_path_buf()]);
     }
     git.stage_content(root, path, next.into_bytes())
 }

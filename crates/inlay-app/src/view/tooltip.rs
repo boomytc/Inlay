@@ -134,18 +134,6 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
             app.layout.run_file,
             crate::layout::with_key(t!("cmd-run-current-file"), Some(Action::RunCurrentFile)),
         ),
-        Hover::HttpRun(target) => {
-            let (x, y) = app.mouse_position();
-            let hit = app.http_run_at(x, y).filter(|hit| hit.target == target)?;
-            let label = if hit.running {
-                crate::layout::with_key(t!("editor-http-cancel"), Some(Action::CancelHttpRequest))
-            } else if app.http_busy() {
-                t!("editor-http-send-replacing-current").to_owned()
-            } else {
-                t!("cmd-send-http-request").to_owned()
-            };
-            (hit.rect, label)
-        }
         Hover::Preview(mode) => {
             use inlay_editor::PreviewMode::*;
             let [source, split, preview] = crate::layout::preview_segments(app.layout.preview);

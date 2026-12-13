@@ -2,7 +2,7 @@
 //! 置顶的提交区（多行提交信息、全宽「✓ 提交 | ⌄」拆分按钮及按需显示的辅助行）、
 //! 分组并按目录排成树的改动列表、提交历史、工作树、储藏，以及底部的上一次提交（未推送时可撤销）。
 //!
-//! 每个文件占一行：勾选框、文件图标、文件名（平铺时其后以淡色显示所在目录）、右端着色的
+//! 每个文件占一行：文件图标、文件名（平铺时其后以淡色显示所在目录）、右端着色的
 //! 状态字母及其左侧的文本增删行数（`+N −M`）；悬停时增删行数替换为操作按钮。分组标题行常态
 //! 下在文件数徽标左侧汇总该组的 `+A −D`，悬停时替换为整组操作按钮。
 //! 坐标均为逻辑像素。
@@ -492,17 +492,15 @@ fn draw_shift(
         ..old
     };
     let t = shift.spring.value().clamp(0.0, 1.0);
-    let split: HashSet<&Path> = if app.git.commit.staging() {
+    let split: HashSet<&Path> = {
         shift
             .status
             .entries
             .iter()
             .chain(&status.entries)
-            .filter(|e| CommitGroup::Staged.holds(e, true) && CommitGroup::Changes.holds(e, true))
+            .filter(|e| CommitGroup::Staged.holds(e) && CommitGroup::Changes.holds(e))
             .map(|e| e.path.as_path())
             .collect()
-    } else {
-        HashSet::new()
     };
     let after: HashMap<RowId<'_>, usize> = (0..rows.len())
         .map(|j| (row_id(status, &rows, j, &split), j))
@@ -601,7 +599,7 @@ fn row_id<'a>(
 
 /// 固定在顶部的组、目录：遮住下面滚过去的行，下沿一道细线。
 ///
-/// 点击时先滚到那一行再收起或展开，勾选框仍可点击；命中范围记在 `hits` 最前面，先于
+/// 点击时先滚到那一行再收起或展开；命中范围记在 `hits` 最前面，先于
 /// 下面的行判定。被下一个组、目录往上推的那一行只画在它自己那一格里，从上一层固定的行
 /// 下面滑走，不遮住上一层，否则滚动时上下两行会叠在一起。
 fn draw_sticky(
@@ -758,19 +756,17 @@ const STAT_INK: f32 = 0.6;
 
 /// 返回文件 `entry` 在当前视图模式与分组下应显示的文本增删行数。
 ///
-/// 暂存区视图下「暂存的更改」取暂存区相对 `HEAD`、「更改」取工作区相对暂存区；勾选式视图取
-/// 工作区相对 `HEAD` 的净变更。未跟踪文件的每一行都记为新增；冲突、二进制与无文本行变更返回
+/// 暂存区视图下「暂存的更改」取暂存区相对 `HEAD`、「更改」取工作区相对暂存区。
+/// 未跟踪文件的每一行都记为新增；冲突、二进制与无文本行变更返回
 /// `None`。
 pub(super) fn file_line_stats(
     status: &Status,
     entry: &Entry,
-    staging: bool,
     staged_group: bool,
 ) -> Option<(usize, usize)> {
-    match (staging, staged_group) {
-        (true, true) => status.line_counts.staged_of(entry),
-        (true, false) => status.line_counts.unstaged_of(entry),
-        (false, _) => status.line_counts.whole_of(entry),
+    match staged_group {
+        true => status.line_counts.staged_of(entry),
+        false => status.line_counts.unstaged_of(entry),
     }
 }
 
@@ -778,12 +774,11 @@ pub(super) fn file_line_stats(
 pub(super) fn group_line_stats<'a>(
     status: &Status,
     entries: impl IntoIterator<Item = &'a Entry>,
-    staging: bool,
     staged_group: bool,
 ) -> Option<(usize, usize)> {
     let (mut added, mut removed) = (0usize, 0usize);
     for entry in entries {
-        if let Some((a, r)) = file_line_stats(status, entry, staging, staged_group) {
+        if let Some((a, r)) = file_line_stats(status, entry, staged_group) {
             added += a;
             removed += r;
         }
@@ -861,11 +856,10 @@ impl LineStatLayout {
 /// 改动列表里一行的各列（逻辑像素）：箭头的中心离底色左边 `ARROW`，每深一层往右缩进
 /// `INDENT`（与文件视图的树共用 `theme::TREE_INDENT`，16），图标和名字之间隔 `LABEL_GAP`。
 ///
-/// 箭头和图标之间多一列勾选框：勾选框的中心在箭头右边 `CHECK`，图标从勾选框中心往右
+/// 图标从箭头中心往右
 /// `ICON` 开始。间距均取自调参。
 const ARROW: f32 = 10.0;
 const INDENT: f32 = crate::theme::TREE_INDENT;
-const CHECK: f32 = 16.0;
 const ICON: f32 = 12.0;
 const LABEL_GAP: f32 = 5.0;
 
@@ -1108,7 +1102,6 @@ fn commit_button_text(app: &App) -> String {
     };
     match app.commit_scope().filter(|_| !busy && done.is_none()) {
         Some(CommitScope::Staged(count)) => t!("git-commit-button-files", count = count),
-        Some(CommitScope::All(_)) => t!("git-commit-button-all").to_owned(),
         Some(CommitScope::Nothing) | None => text,
     }
 }
@@ -1152,14 +1145,6 @@ struct RowText {
     shade: Option<Color>,
 }
 
-/// 返回深 `depth` 层的文件行的勾选框在第几列缩进。
-///
-/// 按目录排成树时比所在目录深一层，平铺时不缩进。
-/// 返回箭头到勾选框中心的距离（逻辑像素）：暂存区视图中没有勾选框，为 0。
-fn check_gap(app: &App) -> f32 {
-    if app.git.commit.staging() { 0.0 } else { CHECK }
-}
-
 fn file_column(app: &App, depth: usize) -> usize {
     if app.git.commit.flat() { 0 } else { depth + 1 }
 }
@@ -1172,11 +1157,11 @@ fn row_text(
     (rows, row): (&CommitRows, usize),
 ) -> Option<RowText> {
     let p = &*app.palette;
-    // 箭头、勾选框、图标、图标那一列宽、间隔（见 `draw_row` 和 `ARROW` 那一组常量）。
+    // 箭头、图标、图标那一列宽、间隔（见 `draw_row` 和 `ARROW` 那一组常量）。
     let base = app.commit_base_level();
     let offset = |level: usize| {
         let indent = (level + base) as f32 * INDENT;
-        ARROW + indent + check_gap(app) + ICON + icons::FOLDER_WIDTH + LABEL_GAP
+        ARROW + indent + ICON + icons::FOLDER_WIDTH + LABEL_GAP
     };
     match rows.get(row)? {
         CommitRow::Group(_) => None,

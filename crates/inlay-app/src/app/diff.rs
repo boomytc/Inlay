@@ -245,22 +245,10 @@ pub enum DiffTarget {
     ImageSwipeHandle,
     /// 图片差异叠图模式的不透明度滑块轨道（可拖动）。
     ImageOverlaySlider,
-    /// 音视频差异顶栏的「同步播放」开关。
-    MediaSyncToggle,
     /// 触发指定侧媒体的流式提取或远端下载（参数为侧下标）。
     MediaFetch(usize),
     /// 取消正在进行的指定侧媒体提取或下载（参数为侧下标）。
     MediaCancelFetch(usize),
-    /// 取消正在进行的指定侧音视频 `FFmpeg` 转码（参数为侧下标）。
-    MediaCancelTranscode(usize),
-    /// 触发按需下载内置 `FFmpeg` 并在完成后自动重试播放。
-    MediaInstallFfmpeg,
-    /// 取消正在进行的内置 `FFmpeg` 下载。
-    MediaCancelInstallFfmpeg,
-    /// 重试打开播放失败的指定侧音视频（参数为侧下标）。
-    MediaRetryPlayer(usize),
-    /// 音视频差异单侧控制栏控件（参数为侧下标与具体控件）。
-    MediaControl(usize, crate::app::preview::media::MediaControl),
 }
 
 /// 差异中点击、拖选的单位：单击按字，双击按词，三击（或点击行号）按行。
@@ -465,14 +453,8 @@ impl App {
             DiffTarget::ImageMode(mode) => self.set_diff_image_mode(mode),
             DiffTarget::ImageZoomReset => self.reset_diff_image_view(),
             DiffTarget::ImageSwipeHandle | DiffTarget::ImageOverlaySlider => {}
-            DiffTarget::MediaSyncToggle => self.toggle_diff_media_sync(),
             DiffTarget::MediaFetch(side) => self.start_diff_media_fetch(side),
             DiffTarget::MediaCancelFetch(side) => self.cancel_diff_media_fetch(side),
-            DiffTarget::MediaCancelTranscode(side) => self.cancel_diff_media_transcode(side),
-            DiffTarget::MediaInstallFfmpeg => self.install_diff_media_ffmpeg(),
-            DiffTarget::MediaCancelInstallFfmpeg => self.cancel_diff_media_ffmpeg_install(),
-            DiffTarget::MediaRetryPlayer(side) => self.retry_diff_media_player(side),
-            DiffTarget::MediaControl(side, control) => self.press_diff_media_control(side, control),
         }
         self.request_redraw();
     }
@@ -490,19 +472,7 @@ impl App {
 
     /// 暂存或取消暂存第 `hunk` 处改动：已全部暂存时取消暂存，否则暂存其余的部分。
     fn toggle_diff_hunk(&mut self, hunk: usize) {
-        if self.git.commit.staging() {
-            return self.toggle_diff_part(hunk, None);
-        }
-        // 勾选式：记在界面中，提交时只提交勾上的改动。
-        let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
-            return;
-        };
-        let all = hunk_ids(view);
-        let Some(entry) = self.diff_entry(view).cloned() else {
-            return;
-        };
-        self.git.commit.toggle_hunk(&entry, hunk, &all);
-        self.request_redraw();
+        self.toggle_diff_part(hunk, None);
     }
 
     /// 暂存或取消暂存 `side` 侧第 `line` 行所在改动中的这一行。
@@ -520,18 +490,6 @@ impl App {
         let Some(hunk) = view.hunks.iter().position(|h| range(h).contains(&line)) else {
             return;
         };
-        if !self.git.commit.staging() {
-            let target = &view.hunks[hunk];
-            let (new_len, offset) = (target.new.len(), line - range(target).start);
-            let all = hunk_ids(view);
-            let Some(entry) = self.diff_entry(view).cloned() else {
-                return;
-            };
-            let state = &mut self.git.commit;
-            state.toggle_line(&entry, (hunk, new_len), (side, offset), &all);
-            self.request_redraw();
-            return;
-        }
         let line = if side == LEFT {
             StageLine::Old(line)
         } else {
@@ -1450,13 +1408,5 @@ pub struct DiffState {
     pub(crate) rediff: RediffState,
     /// 等右侧的远端文档读好后再替换的改动：差异标签、文件路径和改动的序号。
     pub(crate) revert_after_load: Option<(DocumentId, std::path::PathBuf, usize)>,
-    /// 媒体（图片 / SVG / 音视频）差异的运行期视口、缓存、提取任务和播放器状态。
     pub(crate) media: media::DiffMediaState,
-}
-
-/// 返回差异 `view` 中各处改动的键和在左侧的行区间，按块勾选时据此识别各处改动。
-fn hunk_ids(view: &DiffView) -> Vec<(u64, std::ops::Range<usize>)> {
-    (view.keys.iter().zip(&view.hunks))
-        .map(|(&key, hunk)| (key, hunk.old.clone()))
-        .collect()
 }

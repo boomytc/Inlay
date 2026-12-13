@@ -16,6 +16,8 @@ fn restored_terminals_replay_and_record_their_output() {
     let mut app = app_with(&dir.join("short.rs"), false);
     app.config.terminal_enabled = Some(true);
     app.store.state_path = Some(dir.join("state.json"));
+    assert!(!app.config.saves_terminal_output(&app.state));
+    app.config.terminal_restore_output = Some(true);
     let session = TerminalSession {
         tabs: vec![dir.clone(), dir.clone()],
         outputs: vec!["saved-1".into()],

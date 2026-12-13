@@ -204,10 +204,6 @@ pub struct Hits {
     pub(crate) pdf_thumbs: Vec<(Rect, f32)>,
     /// PDF 预览右下角工具栏上各按钮的位置。
     pub(crate) pdf_tools: Vec<(Rect, crate::app::preview::pdf::PdfTool)>,
-    /// 音视频播放控制栏和按钮的可点击区域。
-    pub(crate) media_controls: Vec<(Rect, crate::app::preview::media::MediaControlHit)>,
-    /// Markdown 预览中可点击激活的内嵌媒体卡片。
-    pub(crate) markdown_media: Vec<(Rect, crate::app::preview::media::MarkdownMediaHit)>,
     /// LaTeX 预览右上角编译状态的位置；没有错误时为空矩形。
     pub(crate) latex_status: Rect,
     /// 当前帧绘制出的「安装方法…」链接的位置，以及链接所属的设置项。
@@ -221,8 +217,6 @@ pub struct Hits {
     pub(crate) keys_parts: Vec<(Rect, crate::layout::SettingsPart)>,
     /// 标签页切换列表中各行的位置和行号（见 `SwitchList::rows`）。
     pub(crate) tab_switch: Vec<(Rect, usize)>,
-    /// `.http` 文件行号栏中发送请求的按钮，按文档记录位置和请求行。
-    pub(crate) http_runs: Vec<crate::app::editor::http::HttpRunHit>,
     /// 本帧实际显示的 LaTeX 诊断点，供悬停及点击使用。
     pub(crate) latex_problems: Vec<crate::app::preview::latex::LatexProblemHit>,
 }
@@ -293,14 +287,11 @@ impl Hits {
             selection_tools,
             pdf_thumbs,
             pdf_tools,
-            media_controls,
-            markdown_media,
             latex_status,
             install_links,
             reset_links,
             keys_parts,
             tab_switch,
-            http_runs,
             latex_problems,
         } = self;
         lsp_diagnostics.clear();
@@ -365,14 +356,11 @@ impl Hits {
         markdown_toc_blocks.clear();
         pdf_thumbs.clear();
         pdf_tools.clear();
-        media_controls.clear();
-        markdown_media.clear();
         *latex_status = Rect::default();
         install_links.clear();
         reset_links.clear();
         keys_parts.clear();
         tab_switch.clear();
-        http_runs.clear();
         latex_problems.clear();
     }
 }

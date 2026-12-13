@@ -160,7 +160,7 @@ pub fn server(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
 
 /// 绘制「语言服务器」图标，约 15×15：圆角芯片外框，中间一个圆角小方框，四边各伸出两根引脚。
 ///
-/// 用于设置的分类栏与首次设置页的语言服务器项。
+/// 用于设置的分类栏与快速设置页的语言服务器项。
 pub fn language_server(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(frame, Icon::Cpu, center, FRAME, RING_STROKE, color, clip);
 }

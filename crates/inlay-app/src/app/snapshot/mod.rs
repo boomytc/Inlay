@@ -256,7 +256,6 @@ fn offscreen(app: &App, size: (f32, f32), scale: f32) -> OffscreenRenderer {
     let mut renderer = if let Some(mut renderer) = cached {
         renderer.set_background(app.palette.frame_bg);
         renderer.set_zoom(1.0);
-        renderer.set_wallpaper(None);
         renderer.set_foreground(true);
         renderer.set_occluded(false);
         // 清除尚未消费的覆盖和底色声明，强制下一帧重绘整个画面。
@@ -488,36 +487,6 @@ fn shoot_icon_state_if_asked(app: &mut App, name: &str) {
     app.palette = palette;
     app.frame.renderer = Some(original);
     paint(app);
-}
-
-#[cfg(unix)]
-fn check_media_loop_button(app: &mut App, button: Rect, target: Hover, screenshot: &str) {
-    let assert_tip = |app: &App, expected: &str| {
-        let tip = app.overlays.tooltip.last.borrow();
-        assert_eq!(
-            tip.as_ref().map(|(_, label, _)| label.as_str()),
-            Some(expected)
-        );
-    };
-    let at = (button.x + button.w / 2.0, button.y + button.h / 2.0);
-    let background = (button.x + 4.0, at.1);
-    app.on_mouse_move(at.0, at.1);
-    app.overlays.tooltip.warm_active = true;
-    paint(app);
-    assert_eq!(app.pointer.hover, target);
-    assert_tip(app, "开启循环");
-    let off = pixel(app, background);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_up(MouseButton::Left);
-    shoot_if_asked(app, screenshot);
-    assert_eq!(app.pointer.hover, target);
-    assert_tip(app, "关闭循环");
-    assert_ne!(pixel(app, background), off, "开启后应显示选中底色");
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_up(MouseButton::Left);
-    paint(app);
-    assert_tip(app, "开启循环");
-    assert_eq!(pixel(app, background), off);
 }
 
 /// 创建全局搜索测试用的目录：在 [`sample_folder`] 的基础上，`src/main.rs`、`src/config.rs`、

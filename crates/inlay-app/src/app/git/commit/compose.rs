@@ -80,20 +80,13 @@ impl App {
         self.git.commit.busy = true;
         self.run_git_job(move |git, root| {
             let mut lines = Vec::new();
-            for scope in &scopes {
-                let repo = scope.repo.as_deref().unwrap_or(root);
-                if scope.staged || !scope.tracked.is_empty() {
-                    let added = (git.as_ref().ok())
-                        .and_then(|git| git.added_lines(repo, scope.staged, &scope.tracked).ok());
-                    lines.extend(added.unwrap_or_default());
-                }
-                lines.extend(
-                    scope
-                        .untracked
-                        .iter()
-                        .filter_map(|p| text_lines(p))
-                        .flatten(),
-                );
+            for repo in &scopes {
+                let repo = repo.as_deref().unwrap_or(root);
+                let added = git
+                    .as_ref()
+                    .ok()
+                    .and_then(|git| git.added_lines(repo, true, &[]).ok());
+                lines.extend(added.unwrap_or_default());
             }
             let count = lines.iter().filter(|line| has_todo(line)).count();
             let _ = sender.send(Outcome::TodoChecked(count, root.to_path_buf()));
@@ -258,108 +251,20 @@ pub(super) fn has_todo(line: &str) -> bool {
     })
 }
 
-/// 一个仓库中将要提交的范围：提交前检查新增的 TODO 按此范围读取改动。
-pub(super) struct PendingScope {
-    /// 仓库的根目录；`None` 是当前仓库。
-    pub(super) repo: Option<PathBuf>,
-    /// 提交暂存区相对 `HEAD` 的改动（暂存区视图）；否则提交 `tracked` 在工作区中的改动。
-    pub(super) staged: bool,
-    /// 勾选的已跟踪文件。
-    pub(super) tracked: Vec<PathBuf>,
-    /// 勾选的未跟踪文件：整个文件都是新增内容。
-    pub(super) untracked: Vec<PathBuf>,
-}
-
 impl App {
-    /// 返回将要提交的范围：当前仓库在前，其后是一并提交的其他仓库。尚未读取状态或没有要提交的
-    /// 内容时返回 `None`。
-    pub(super) fn commit_scopes(&self) -> Option<Vec<PendingScope>> {
+    /// 检查实际参与本次提交的仓库。当前仓库用 None 表示。
+    fn commit_scopes(&self) -> Option<Vec<Option<PathBuf>>> {
         let status = self.git.status.as_ref()?;
-        let staged = self.git.commit.staging();
-        let (mut tracked, mut untracked) = (Vec::new(), Vec::new());
-        if !staged {
-            for entry in self.git.commit.picked_entries(status) {
-                match entry.untracked() {
-                    true => untracked.push(entry.path.clone()),
-                    false => tracked.push(entry.path.clone()),
-                }
-            }
+        let mut repos = vec![None];
+        if !self.git.commit.amend && status.operation.is_none() {
+            repos.extend(
+                self.other_staged_roots()
+                    .into_iter()
+                    .map(|(root, _)| Some(root)),
+            );
         }
-        let current = PendingScope {
-            repo: None,
-            staged,
-            tracked,
-            untracked,
-        };
-        let mut scopes = vec![current];
-        scopes.extend(self.other_scopes());
-        let empty = |s: &PendingScope| !s.staged && s.tracked.is_empty() && s.untracked.is_empty();
-        (!scopes.iter().all(empty)).then_some(scopes)
+        Some(repos)
     }
-
-    /// 返回一并提交的其他仓库各自的范围：勾选式下为勾选的文件，暂存区视图中为暂存区的内容。修改
-    /// 上一次提交时，以及正在合并或变基的仓库，不一并提交。
-    fn other_scopes(&self) -> Vec<PendingScope> {
-        if !self.commit_shows_others() || self.git.commit.amend {
-            return Vec::new();
-        }
-        if self.git.commit.staging() {
-            let roots = self.other_staged_roots().into_iter();
-            return roots
-                .map(|(repo, _)| PendingScope {
-                    repo: Some(repo),
-                    staged: true,
-                    tracked: Vec::new(),
-                    untracked: Vec::new(),
-                })
-                .collect();
-        }
-        let root = self.git.root.as_deref();
-        let summaries = self.git.summaries.lock();
-        let summaries = summaries.unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut scopes = Vec::new();
-        for repo in (self.git.repositories.iter()).filter(|r| Some(r.as_path()) != root) {
-            let Some(status) = summaries.get(repo).filter(|s| s.operation.is_none()) else {
-                continue;
-            };
-            let picked = status
-                .entries
-                .iter()
-                .filter(|e| self.other_checked(&e.path));
-            let (untracked, tracked): (Vec<&Entry>, Vec<&Entry>) =
-                picked.partition(|e| e.untracked());
-            if tracked.is_empty() && untracked.is_empty() {
-                continue;
-            }
-            let paths = |list: Vec<&Entry>| list.into_iter().map(|e| e.path.clone()).collect();
-            scopes.push(PendingScope {
-                repo: Some(repo.clone()),
-                staged: false,
-                tracked: paths(tracked),
-                untracked: paths(untracked),
-            });
-        }
-        scopes
-    }
-}
-
-/// 未跟踪文件 `path` 的各行：大于 [`inlay_editor::LARGE_FILE`] 或是二进制的文件不读，与差异视图的
-/// 规则相同，勾上很大的数据文件时提交不会卡在检查上。
-fn text_lines(path: &Path) -> Option<Vec<String>> {
-    let size = inlay_backend::fs::metadata(path).ok()?.len;
-    if size > inlay_editor::LARGE_FILE {
-        return None;
-    }
-    let bytes = inlay_backend::fs::read(path).ok()?;
-    if inlay_editor::looks_binary(&bytes) {
-        return None;
-    }
-    Some(
-        String::from_utf8_lossy(&bytes)
-            .lines()
-            .map(str::to_owned)
-            .collect(),
-    )
 }
 
 #[cfg(test)]

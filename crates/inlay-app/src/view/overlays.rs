@@ -810,7 +810,10 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         draw_pick_row(app, frame, row, i, clip);
 
         let mut right = row.right() - 14.0;
-        if let Some(shortcut) = keymap::shortcut(action) {
+        let family = app.palette_family(i, action);
+        if family.is_none()
+            && let Some(shortcut) = keymap::shortcut(action)
+        {
             let kw = measure_kbd(frame, app.fonts.ui_small, &shortcut);
             draw_kbd(app, frame, right - kw, row, &shortcut, clip);
             right -= kw + 12.0;
@@ -823,18 +826,12 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         }
 
         // 查询命中的字用强调色标出来：中文名、英文名谁命中标谁。
-        let cancels_at_cursor =
-            action == keymap::Action::SendHttpRequest && app.http_send_at_caret_cancels();
-        let title = if cancels_at_cursor {
-            t!("editor-http-send-cancels-current")
-        } else {
-            action.title()
-        };
+        let title = family.unwrap_or_else(|| action.title());
         let marked = app.palette_matched(title);
         let at = (row.x + PICKER_TEXT_X, row);
         let x = marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
         let room = (right - x - 8.0).max(0.0);
-        if room > 20.0 && !cancels_at_cursor {
+        if family.is_none() && room > 20.0 {
             let detail = action.english();
             let text = ellipsize(frame, detail, app.fonts.ui_small, room);
             let marked = if text.len() == detail.len() {

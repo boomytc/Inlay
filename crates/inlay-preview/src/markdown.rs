@@ -187,7 +187,7 @@ pub enum Block {
         /// 展开时显示的内容。
         blocks: Vec<Block>,
     },
-    /// 内嵌的视频或音频播放器（`<video>`、`<audio>` 或 `![](demo.mp4)`）。
+    /// 内嵌的视频或音频链接（`<video>`、`<audio>` 或 `![](demo.mp4)`）。
     Media {
         /// 媒体地址、尺寸和播放属性。
         media: Media,

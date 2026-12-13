@@ -75,7 +75,7 @@
 ## 为什么选择 Inlay
 
 - **原生轻快，告别浏览器套壳**：从文本引擎（`ropey`）、词法高亮、TeX/Markdown 排版到自研绘制层（`cpui-render`）全链路以 Rust 构建，无 Electron 或 WebView 运行时负担；安装包约 20 MB，冷启动与大文件滚动始终顺滑。
-- **代码、写作与多格式阅读合一**：无需在 IDE、Markdown 写作工具与文档阅读器之间反复切换；同一工作区内同时承接代码编辑、公式图表排版、LaTeX 编译，以及 PDF、EPUB、DOCX、XLSX/CSV 与音视频原生阅览。
+- **代码、写作与多格式阅读合一**：无需在 IDE、Markdown 写作工具与文档阅读器之间反复切换；同一工作区内同时承接代码编辑、公式图表排版、LaTeX 编译，以及 PDF、EPUB、DOCX、XLSX/CSV 原生阅览。
 - **模块化自由裁减**：需要工程能力时全套件随时待命；只想专注写作或阅读时，可在设置中直接关闭 Git、终端、SSH 远程或语言服务，不背负多余的后台进程与视觉干扰。
 - **平滑迁移与柔和观感**：支持导入现有 VS Code 配色与快捷键方案，内置 16 套「宣纸 / 晴昼 / 夜航 / 远山」低疲劳浅深主题与中英双语界面，开箱即顺手。
 - **开源透明，签名验证分发**：基于 `GPL-3.0-or-later` 开源发布，所有桌面安装包与更新清单均经 Ed25519 密钥验签，不绑定云端账号。
@@ -92,7 +92,7 @@
     </td>
     <td width="50%" valign="top">
       <strong>Markdown 排版与多格式阅读</strong><br><br>
-      分栏实时预览 Markdown（含 TeX 数学公式、Mermaid 图表、<code>/</code> 斜杠命令与专注打字机模式）及 LaTeX 编译预览；内置原生标签页直接翻阅 PDF、EPUB、DOCX、XLSX/CSV、SVG、图片与音视频。
+      分栏实时预览 Markdown（含 TeX 数学公式、Mermaid 图表、<code>/</code> 斜杠命令与专注打字机模式）及 LaTeX 编译预览；内置原生标签页直接翻阅 PDF、EPUB、DOCX、XLSX/CSV、SVG、图片。
     </td>
   </tr>
   <tr>
@@ -115,7 +115,7 @@
 
 文本编辑区的「复制选区为提示词」只收录非空选区，按文档顺序附上相对路径和行号。包含 Markdown 标头在内最多 1 MiB，超限时保留原剪贴板。
 
-在命令面板执行「Git：复制待提交的更改为提示词」，或在提交视图打开「⋯ → 更改」。勾选模式只复制选中的文件、改动块和行，未保存的选中文件需先保存。暂存区模式只复制已暂存的更改。修改上次提交时只复制本次增量。复制不写入 Git 索引，也不更改提交草稿。
+在命令面板执行「Git：复制待提交的更改为提示词」，或在提交视图打开「⋯ → 更改」。提交和复制都以 Git 暂存区为准。点击文件旁的加号或勾选差异中的块、行即可暂存。空暂存区不会自动提交工作区修改。默认只处理当前仓库，开启「显示全部仓库」会一并处理其他可提交仓库的暂存内容。合并差异支持审阅与暂存，编辑时打开单个文件的差异。修改上次提交时只复制本次增量。复制不写入 Git 索引，也不更改提交草稿。
 
 输出为供阅读的 Markdown 差异，最多 64 个文件，每个文件最多 16 KiB，正文总计最多 64 KiB。超出时会标明省略，不能直接作为补丁应用。
 
@@ -166,7 +166,6 @@ openssl pkeyutl -verify -pubin -inkey release/common/update-public.pem -rawin -i
 
 > [!TIP]
 > - **macOS**：首次打开如遇访达提示，可在「系统设置 -> 隐私与安全性」中点击「仍要打开」。
-> - **Linux**：音视频预览依赖系统 GStreamer，必要时可在应用内按需下载内置 FFmpeg。
 
 ---
 
@@ -222,7 +221,7 @@ cargo xtask server
 | :--- | :--- |
 | `crates/inlay` / `crates/inlay-app` | 桌面入口、主界面编排、工作流、主题与自动更新 |
 | `crates/inlay-editor` / `crates/inlay-vim` | 文本引擎、编辑操作、多光标与 Vim 键位状态机 |
-| `crates/inlay-typeset` / `crates/inlay-preview` | Markdown / TeX 公式排版及 PDF / EPUB / Office / 音视频预览 |
+| `crates/inlay-typeset` / `crates/inlay-preview` | Markdown / TeX 公式排版及 PDF / EPUB / Office 预览 |
 | `crates/inlay-syntax` / `crates/inlay-lsp` / `crates/inlay-search` | 词法高亮、语言服务客户端与全局正则搜索 |
 | `crates/inlay-pty` / `crates/inlay-server` / `crates/inlay-watch` | 伪终端分块、SSH 远端服务与文件系统监听 |
 | `site/` & `release/` | 官网静态站点（`amazingboom.app`）、跨平台打包与 R2 分发脚本 |

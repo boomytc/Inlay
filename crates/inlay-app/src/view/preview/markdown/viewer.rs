@@ -153,7 +153,6 @@ fn lay_diagram(
 ) -> Option<(Vec<Item>, f32, f32)> {
     let p = &*app.palette;
     let images = HashMap::new();
-    let media_sizes = HashMap::new();
     let toggled = HashSet::new();
     let mut memo = Memo::default();
     let token = |kind| p.token(kind);
@@ -168,8 +167,6 @@ fn lay_diagram(
         dark: p.dark,
         images: &images,
         image_path: &|_| None,
-        media_sizes: &media_sizes,
-        media_path: &|_| None,
         wanted: Vec::new(),
         memo: &mut memo,
         toggled: &toggled,
@@ -193,7 +190,7 @@ fn lay_diagram(
 
 /// 以 `(left, top)`（窗口坐标）为图的左上角绘制各项，跳过与 `clip` 不相交的项。
 ///
-/// 与页面底色 `page` 同色的填充属于页面（连线文字的底色），背景图同样透出。
+/// 与页面底色 `page` 同色的填充属于页面（连线文字的底色）。
 fn draw_items(
     frame: &mut Frame<'_>,
     items: &[Item],

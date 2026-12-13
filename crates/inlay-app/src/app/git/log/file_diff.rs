@@ -162,11 +162,11 @@ pub(in crate::app) fn commit_diffs(
                 Some(from) => classify_pair(from, &f.path),
                 None => classify_path(&f.path),
             };
-            kind.filter(|k| matches!(k, MediaDiffKind::Image | MediaDiffKind::AudioVideo(_)))
+            kind.filter(|k| matches!(k, MediaDiffKind::Image))
         })
         .collect();
 
-    // 仅将文本与 SVG 文件交给批量 `contents_at`，位图和音视频走媒体探测路径，互不阻塞。
+    // 仅将文本与 SVG 文件交给批量 `contents_at`，位图走媒体探测路径，互不阻塞。
     let mut wanted: Vec<(&str, &Path)> = Vec::new();
     for ((from, to), kind) in paths.iter().zip(&media_kinds) {
         if kind.is_some() {
@@ -188,8 +188,8 @@ pub(in crate::app) fn commit_diffs(
     };
 
     for ((file, (from, _)), media_kind) in files.iter().zip(&paths).zip(&media_kinds) {
-        if let Some(kind) = *media_kind {
-            let view = prepare_commit_media(git, root, (old, new), file, kind, cancel);
+        if media_kind.is_some() {
+            let view = prepare_commit_media(git, root, (old, new), file, cancel);
             each(file, view);
             continue;
         }
@@ -300,10 +300,8 @@ pub(in crate::app) fn local_diff(
     rev: &str,
     path: &Path,
 ) -> Result<DiffView, String> {
-    if let Some(
-        media_kind @ (inlay_editor::diff_view::MediaDiffKind::Image
-        | inlay_editor::diff_view::MediaDiffKind::AudioVideo(_)),
-    ) = crate::app::diff::media::prepare::classify_path(path)
+    if let Some(inlay_editor::diff_view::MediaDiffKind::Image) =
+        crate::app::diff::media::prepare::classify_path(path)
     {
         return crate::app::diff::media::prepare::prepare_revision_worktree_media(
             git,
@@ -315,7 +313,6 @@ pub(in crate::app) fn local_diff(
             ),
             t!("git-diff-side-worktree").to_owned(),
             path,
-            media_kind,
         );
     }
     let name = inlay_editor::display_name(path).into_owned();

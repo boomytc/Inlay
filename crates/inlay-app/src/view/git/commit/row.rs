@@ -27,8 +27,6 @@ struct RowBox<'a> {
     cause: LabelCause,
     /// 键盘焦点是否在改动列表上。
     focused: bool,
-    /// 是否在暂存区视图中：此时没有勾选框，行尾是暂存、取消暂存的按钮。
-    staging: bool,
     /// 整个改动列表多缩进的层数（见 [`App::commit_base_level`]）。
     base: usize,
 }
@@ -38,37 +36,6 @@ impl RowBox<'_> {
     /// 仓库的标题下面，再多缩进 `base` 层。
     fn arrow_x(&self, level: usize) -> f32 {
         self.band.x + ARROW + (level + self.base) as f32 * INDENT
-    }
-
-    /// 返回第 `level` 层勾选框中心的横坐标：目录的箭头在勾选框左边。
-    fn check_x(&self, app: &App, level: usize) -> f32 {
-        self.arrow_x(level) + check_gap(app)
-    }
-
-    /// 在 `(x, cy)` 画勾选框；暂存区视图中不画。
-    fn checkbox(&self, app: &App, frame: &mut Frame<'_>, x: f32, cy: f32, state: Option<bool>) {
-        if self.staging {
-            return;
-        }
-        let p = &*app.palette;
-        let border = p.text_dim.alpha(0.55);
-        let list = self.cx.list;
-        icons::checkbox(
-            frame,
-            (x, cy),
-            state,
-            p.accent,
-            border,
-            p.text_on_accent,
-            list,
-        );
-    }
-
-    /// 记下勾选框的命中区域；暂存区视图中没有勾选框，不记录。
-    fn check_hit(&self, hits: &mut Vec<(Rect, CommitTarget)>, rect: Rect, target: CommitTarget) {
-        if !self.staging {
-            hits.push((rect.intersect(self.cx.list), target));
-        }
     }
 
     /// 铺行的底色。名字伸出侧栏或 `wide` 为真时铺到侧栏边缘、右边是直角，与伸出去的那一段
@@ -115,7 +82,6 @@ pub(super) fn draw_row(
             current: 0,
         },
         focused: app.focus == Focus::CommitList,
-        staging: app.git.commit.staging(),
         base: app.commit_base_level(),
     };
     let row = &cx.rows[i];
@@ -140,7 +106,7 @@ pub(super) fn draw_row(
     }
 }
 
-/// 画分组的标题行：箭头、勾选框、标题和文件数；悬停时文件数左边是按钮（见
+/// 画分组的标题行：箭头、标题和文件数；悬停时文件数左边是按钮（见
 /// [`group_row_actions`]）。
 fn draw_group_row(
     app: &App,
@@ -161,7 +127,6 @@ fn draw_group_row(
         app.pointer.hover,
         Hover::Commit(
             CommitTarget::Group(g)
-                | CommitTarget::GroupCheck(g)
                 | CommitTarget::GroupRevert(g)
                 | CommitTarget::GroupStage(g)
         ) if g == group
@@ -171,16 +136,11 @@ fn draw_group_row(
     }
     let open = !app.git.commit.group_collapsed(group);
     chevron(app, frame, (r.arrow_x(0), cy), (i, open), p.text_dim, list);
-    let group_check = r.check_x(app, 0);
+    let group_x = r.arrow_x(0);
     let members = rows.group(group);
-    let checks = app.git.commit.checks();
-    let state = rows.members_state(members, checks, || {
-        app.git.commit.members_state(status, members)
-    });
-    r.checkbox(app, frame, group_check, cy, state);
     // 组标题：小一号的次要色字，右端一个写文件数的小圆角徽标；常态下徽标左侧汇总该组的 `+A −D`。
     let title = group.title();
-    let title_x = group_check + ICON;
+    let title_x = group_x + ICON;
     label(
         frame,
         app,
@@ -193,12 +153,12 @@ fn draw_group_row(
     let count = members.len().to_string();
     let tail = count_tail(app, frame, &count);
     draw_count_pill(app, frame, band, &count, list);
-    if let Some(actions) = group_row_actions(group, r.staging).filter(|_| hovered) {
+    if let Some(actions) = group_row_actions(group).filter(|_| hovered) {
         let strip = actions_home(band, actions.len(), tail);
         draw_row_actions(app, frame, (strip, actions), list, hits);
     } else if group != CommitGroup::Conflicts {
         let entries = members.iter().filter_map(|&idx| status.entries.get(idx));
-        let stats = group_line_stats(status, entries, r.staging, group == CommitGroup::Staged);
+        let stats = group_line_stats(status, entries, group == CommitGroup::Staged);
         let title_w = frame.measure(Font::ui(app.fonts.ui_small), title);
         if let Some(stat) = LineStatLayout::place(
             app,
@@ -209,8 +169,6 @@ fn draw_group_row(
             stat.draw(app, frame, band, 1.0, list);
         }
     }
-    let check = Rect::new(group_check - 8.0, y + 4.0, 16.0, 16.0);
-    r.check_hit(hits, check, CommitTarget::GroupCheck(group));
     hits.push((band.intersect(list), CommitTarget::Group(group)));
 }
 
@@ -250,13 +208,12 @@ fn draw_dir_row(
             app.pointer.hover,
             Hover::Commit(
                 CommitTarget::Dir(r)
-                    | CommitTarget::DirCheck(r)
                     | CommitTarget::DirStage(r, _)
                     | CommitTarget::DirRevert(r)
                     | CommitTarget::Sticky(r, _)
             ) if r == i
         );
-    let targets = dir_row_actions(app, group, i);
+    let targets = dir_row_actions(group, i);
     let actions = targets
         .filter(|_| hovered && !wanted)
         .map(|t| actions_home(band, t.len(), 0.0));
@@ -269,7 +226,7 @@ fn draw_dir_row(
         && members
             .iter()
             .all(|&m| app.commit_dir_member_selected(rows, group, m, &status.entries[m]));
-    let icon_x = r.check_x(app, level) + ICON;
+    let icon_x = r.arrow_x(level) + ICON;
     let text_x = icon_x + icons::FOLDER_WIDTH + LABEL_GAP;
     let text_end = actions.map_or(text_clip.right(), |strip| {
         (strip.first.x - 4.0).min(text_clip.right())
@@ -303,12 +260,6 @@ fn draw_dir_row(
         p.text_dim,
         list,
     );
-    let dir_check = r.check_x(app, level);
-    let checks = app.git.commit.checks();
-    let state = rows.members_state(members, checks, || {
-        app.git.commit.members_state(status, members)
-    });
-    r.checkbox(app, frame, dir_check, cy, state);
     // 目录和文件的图标在同一列（宽 `FOLDER_WIDTH`）里居中，名字从同一处开始，
     // 两种行排得整齐。
     icons::folder(frame, (icon_x, (cy - 6.0).round()), open, p.folder, list);
@@ -337,8 +288,6 @@ fn draw_dir_row(
         hits.push((edge, CommitTarget::Dir(i)));
         hits.push((spill, CommitTarget::Dir(i)));
     }
-    let check = Rect::new(dir_check - 8.0, y + 4.0, 16.0, 16.0);
-    r.check_hit(hits, check, CommitTarget::DirCheck(i));
     hits.push((band.intersect(list), CommitTarget::Dir(i)));
 }
 
@@ -374,24 +323,21 @@ fn draw_file_row(
             app.pointer.hover,
             Hover::Commit(
                 CommitTarget::File(i)
-                    | CommitTarget::Check(i)
                     | CommitTarget::OpenFile(i)
                     | CommitTarget::RevertFile(i)
                     | CommitTarget::StageFile(i, _)
             ) if i == index
         );
     let group = r.cx.rows.group_of(i);
-    let targets = file_row_actions(app, group, index);
+    let targets = file_row_actions(group, index);
     let actions = (hovered && !wanted).then(|| actions_home(band, targets.len(), 0.0));
-    // 文件没有箭头：勾选框和同一层目录的勾选框对齐；平铺时没有层级，和组标题的勾选框
-    // 对齐。
-    let file_check = r.check_x(app, file_column(app, depth));
+    let file_x = r.arrow_x(file_column(app, depth));
     let name = entry
         .path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let icon_x = file_check + ICON;
+    let icon_x = file_x + ICON;
     let text_x = icon_x + icons::FOLDER_WIDTH + LABEL_GAP;
     let dir = (app.git.commit.flat())
         .then(|| entry.path.parent().and_then(|p| p.strip_prefix(root).ok()))
@@ -400,9 +346,9 @@ fn draw_file_row(
         .map(|p| p.to_string_lossy());
     // 名字用正文色（删除的文件用次要色），状态是右端一个上色的字母（M、U、D 等）；
     // 整行名字上色后颜色过多，不易分辨。
-    let change = match (r.staging, group) {
-        (true, Some(CommitGroup::Staged)) => entry.staged.unwrap_or_else(|| entry.shown()),
-        (true, Some(CommitGroup::Changes)) => entry.unstaged.unwrap_or_else(|| entry.shown()),
+    let change = match group {
+        Some(CommitGroup::Staged) => entry.staged.unwrap_or_else(|| entry.shown()),
+        Some(CommitGroup::Changes) => entry.unstaged.unwrap_or_else(|| entry.shown()),
         _ => entry.shown(),
     };
     let letter = change.letter().to_string();
@@ -410,8 +356,7 @@ fn draw_file_row(
     let letter_x = band.right() - END_CENTER - letter_w / 2.0;
     let stat = (actions.is_none() && !wanted)
         .then(|| {
-            let stats =
-                file_line_stats(status, entry, r.staging, group == Some(CommitGroup::Staged));
+            let stats = file_line_stats(status, entry, group == Some(CommitGroup::Staged));
             let min_room = frame
                 .measure(Font::ui(app.fonts.ui), &name)
                 .min(STAT_NAME_MIN);
@@ -448,7 +393,6 @@ fn draw_file_row(
             retracting && text_x + view.width > text_clip.right(),
         );
     }
-    r.checkbox(app, frame, file_check, cy, app.git.commit.file_state(entry));
     // 未跟踪的整个目录在 Git 的输出里只有一项，画目录图标。文件图标在图标那一列里居中。
     if entry.is_dir {
         icons::folder(frame, (icon_x, (cy - 6.0).round()), false, p.folder, list);
@@ -505,7 +449,5 @@ fn draw_file_row(
         hits.push((edge, CommitTarget::File(index)));
         hits.push((spill, CommitTarget::File(index)));
     }
-    let check = Rect::new(file_check - 8.0, y + 4.0, 16.0, 16.0);
-    r.check_hit(hits, check, CommitTarget::Check(index));
     hits.push((band.intersect(list), CommitTarget::File(index)));
 }

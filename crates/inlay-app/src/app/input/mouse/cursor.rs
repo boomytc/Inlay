@@ -169,12 +169,6 @@ impl App {
                 inlay_editor::panes::Axis::Row => CursorIcon::ColResize,
                 inlay_editor::panes::Axis::Column => CursorIcon::RowResize,
             }
-        } else if let Some(index) = self.active_terminal_group_split() {
-            if self.terminal_group_split_column(index) {
-                CursorIcon::RowResize
-            } else {
-                CursorIcon::ColResize
-            }
         } else if self.active_terminal_split().is_some() {
             if self.terminal_group_right() {
                 CursorIcon::RowResize
@@ -230,11 +224,6 @@ impl App {
                         | crate::app::DiffTarget::ImageOverlaySlider
                         | crate::app::DiffTarget::MediaFetch(_)
                         | crate::app::DiffTarget::MediaCancelFetch(_)
-                        | crate::app::DiffTarget::MediaCancelTranscode(_)
-                        | crate::app::DiffTarget::MediaInstallFfmpeg
-                        | crate::app::DiffTarget::MediaCancelInstallFfmpeg
-                        | crate::app::DiffTarget::MediaRetryPlayer(_)
-                        | crate::app::DiffTarget::MediaControl(..)
                 )
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownInsert(..)
@@ -242,8 +231,6 @@ impl App {
                     crate::app::preview::markdown::TocTarget::Heading(_)
                         | crate::app::preview::markdown::TocTarget::Pin
                 )
-                | Hover::MediaControl(_)
-                | Hover::MarkdownMedia(_)
         ) || self.terminal.link.is_some()
             || self.pointer.link.is_some()
             || matches!(target, Target::Panel(Hover::Panel(PanelButton::OpenFolder)))

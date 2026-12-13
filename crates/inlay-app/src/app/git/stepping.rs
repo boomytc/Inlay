@@ -28,6 +28,9 @@ impl App {
             let entries = &self.git.status.as_ref()?.entries;
             files = entries.iter().map(|e| e.path.clone()).collect();
         }
+        // 同一路径在已暂存和未暂存两组中均可能出现；按文件导航不能反复停在它自己。
+        let mut seen = std::collections::HashSet::new();
+        files.retain(|path| seen.insert(path.clone()));
         let at = files.iter().position(|p| p == current)?;
         let next = if forward { at + 1 } else { at.checked_sub(1)? };
         let path = files.get(next)?.clone();

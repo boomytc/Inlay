@@ -1,8 +1,6 @@
-//! 图片、SVG 与音视频差异的运行时状态：联动缩放/平移视口、按需流式提取/下载、
-//! SVG 后台光栅化，以及独立差异标签双播放器（默认单活互斥 + 可选同步播放）与合并差异内嵌单活播放。
+//! 图片、SVG 差异的运行时状态：联动缩放/平移视口、按需流式提取/下载、
 
 mod fetch;
-mod playback;
 pub(crate) mod prepare;
 mod viewport;
 
@@ -16,9 +14,7 @@ use inlay_editor::diff_view::{
     DiffView, ImageDiffMode, LEFT, MediaDiff, MediaDiffKind, MediaSideState, RIGHT,
 };
 
-pub(crate) use self::fetch::DiffFfmpegInstall;
-use self::fetch::{ActiveFetch, DiffFfmpegEvent, FetchEvent, SvgRendered};
-pub(crate) use self::playback::{CombinedMediaPlayer, StandaloneDiffPlayers};
+use self::fetch::{ActiveFetch, FetchEvent, SvgRendered};
 pub(crate) use self::viewport::{
     COMBINED_IMAGE_MARGIN, IMAGE_DIFF_MARGIN, ImageDiffRenderCache, ImageDiffViewport,
     OVERLAY_STRIP_H, canvas_metrics, standalone_image_stage,
@@ -43,12 +39,6 @@ pub(crate) struct DiffMediaState {
     pub(crate) last_canvas: Rect,
     /// 合并差异中各图片段本帧绘制的共同画布矩形，按 `Section::id` 区分，避免多段同时可见时互相覆盖。
     pub(crate) combined_canvases: HashMap<u32, Rect>,
-    pub(crate) players: StandaloneDiffPlayers,
-    pub(crate) combined_player: Option<CombinedMediaPlayer>,
-    pub(crate) ffmpeg_install: Option<DiffFfmpegInstall>,
-    ffmpeg_install_gen: u64,
-    ffmpeg_tx: mpsc::Sender<DiffFfmpegEvent>,
-    ffmpeg_rx: mpsc::Receiver<DiffFfmpegEvent>,
     fetch_tx: mpsc::Sender<FetchEvent>,
     fetch_rx: mpsc::Receiver<FetchEvent>,
     fetch_gen: u64,
@@ -62,19 +52,12 @@ impl Default for DiffMediaState {
     fn default() -> Self {
         let (fetch_tx, fetch_rx) = mpsc::channel();
         let (svg_tx, svg_rx) = mpsc::channel();
-        let (ffmpeg_tx, ffmpeg_rx) = mpsc::channel();
         Self {
             viewport: ImageDiffViewport::default(),
             cache: ImageDiffRenderCache::default(),
             last_panes: [Rect::default(), Rect::default()],
             last_canvas: Rect::default(),
             combined_canvases: HashMap::new(),
-            players: StandaloneDiffPlayers::default(),
-            combined_player: None,
-            ffmpeg_install: None,
-            ffmpeg_install_gen: 0,
-            ffmpeg_tx,
-            ffmpeg_rx,
             fetch_tx,
             fetch_rx,
             fetch_gen: 0,
@@ -88,11 +71,6 @@ impl Default for DiffMediaState {
 
 impl Drop for DiffMediaState {
     fn drop(&mut self) {
-        self.players.reset();
-        self.combined_player = None;
-        if let Some(install) = self.ffmpeg_install.take() {
-            install.cancel.store(true, Ordering::Relaxed);
-        }
         for (_, active) in self.fetches.drain() {
             active.cancel.store(true, Ordering::Relaxed);
         }
@@ -153,7 +131,6 @@ impl App {
         self.diff_view_at_mut(doc_id, section_id).map(&mut f)
     }
 
-    /// 推进媒体差异状态：切换标签时重置/释放视口与播放器，按需提交 SVG 光栅化，轮询提取/播放事件。
     pub(crate) fn advance_diff_media(&mut self) {
         self.poll_diff_media();
 
@@ -202,33 +179,8 @@ impl App {
         // 清理已关闭标签或刷新失效的提取任务。
         self.prune_orphan_fetches();
 
-        // 若切离合并差异标签，或该段已被移除/折叠/刷新为新内容，立即停止合并差异内嵌单活播放器。
-        if let Some(cp) = &self.diff.media.combined_player {
-            let keep = self.combined_active()
-                && self.editor.active().is_some_and(|d| d.id == cp.doc)
-                && self.combined_tab().is_some_and(|t| {
-                    t.sections.iter().any(|s| {
-                        s.id == cp.section_id
-                            && !s.folded
-                            && matches!(&s.body, Body::Ready(v) if v.media.as_ref().is_some_and(|m| {
-                                m.signatures[cp.side] == cp.signature
-                                    && matches!(
-                                        &m.sides[cp.side],
-                                        MediaSideState::AudioVideo { media, .. } if media.path() == cp.path.as_path()
-                                    )
-                            }))
-                    })
-                });
-            if !keep {
-                self.diff.media.combined_player = None;
-            }
-        }
-
         // 1. 更新图片差异联动视口的绑定键 `(DocumentId, file_path)`。
         self.sync_diff_image_viewport();
-
-        // 2. 推进独立音视频差异标签的双播放器会话。
-        self.advance_standalone_diff_players();
     }
 
     /// 切换 SVG 差异的「视觉对比 / 源码差异」模式（支持独立差异与合并差异）。
@@ -320,31 +272,6 @@ impl App {
     }
 }
 
-/// 格式化单侧音视频元数据摘要（例如 `"MP4 · 1920×1080 · 00:12 · 4.2 MB"` 或 `"WAV · 00:05 · 128 KB"`）。
-pub(crate) fn av_side_meta(
-    format: &'static str,
-    size: u64,
-    info: Option<inlay_preview::media::MediaInfo>,
-) -> String {
-    use crate::app::preview::media::format_duration;
-    use inlay_editor::size_text;
-    match info {
-        Some(i) if i.has_video && i.width > 0 && i.height > 0 => format!(
-            "{format} · {}×{} · {} · {}",
-            i.width,
-            i.height,
-            format_duration(i.duration_secs),
-            size_text(size)
-        ),
-        Some(i) if i.duration_secs > 0.0 => format!(
-            "{format} · {} · {}",
-            format_duration(i.duration_secs),
-            size_text(size)
-        ),
-        _ => format!("{format} · {}", size_text(size)),
-    }
-}
-
 /// 生成媒体差异侧的简洁元数据摘要（例如 `"PNG · 800×600 · 42 KB"` 或 `"MP4 · 1920×1080 · 00:12 · 4.2 MB"`）。
 pub(crate) fn media_side_meta(state: &MediaSideState) -> Option<String> {
     use inlay_editor::size_text;
@@ -356,12 +283,6 @@ pub(crate) fn media_side_meta(state: &MediaSideState) -> Option<String> {
             pic.height,
             size_text(pic.file_size)
         )),
-        MediaSideState::AudioVideo {
-            size,
-            format,
-            thumb,
-            ..
-        } => Some(av_side_meta(format, *size, thumb.as_ref().map(|(i, _)| *i))),
         MediaSideState::NeedsFetch { size, .. } | MediaSideState::LfsPointer { size, .. } => {
             Some(size_text(*size))
         }

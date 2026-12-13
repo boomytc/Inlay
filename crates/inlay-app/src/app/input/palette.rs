@@ -7,6 +7,12 @@
 use super::*;
 use crate::keymap::{self, Action};
 
+fn has_number(query: &str) -> bool {
+    query
+        .chars()
+        .any(|c| c.is_ascii_digit() || "一二三四五六七八九".contains(c))
+}
+
 /// 命令面板列出的命令列表。
 ///
 /// 内容是键位表中 `in_palette` 为真的动作，顺序与键位表一致；快捷键取自键位表。
@@ -337,7 +343,25 @@ impl App {
             .text()
             .trim_start_matches('>')
             .to_owned();
-        let mut hits = search_palette(&query);
+        // 进入编号列表后可用方向键选择，也可直接输入编号。
+        let expanded =
+            palette()
+                .iter()
+                .filter_map(|a| a.numbered())
+                .find_map(|(members, title)| {
+                    let number = query.trim().strip_prefix(title)?.trim();
+                    Some((members, number))
+                });
+        let mut hits = if let Some((members, number)) = expanded {
+            members
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| number.is_empty() || (i + 1).to_string() == number)
+                .filter_map(|(_, a)| palette().iter().position(|item| item == a))
+                .collect()
+        } else {
+            search_palette(&query)
+        };
         // 关着的模块的命令不列出来。
         hits.retain(|&i| self.action_available(palette()[i]));
         self.overlays.picker.recent = 0;
@@ -353,7 +377,33 @@ impl App {
             self.overlays.picker.recent = recent.len();
             hits.splice(0..0, recent);
         }
+        if expanded.is_none() && !has_number(&query) {
+            let recent = self.overlays.picker.recent;
+            let mut seen = Vec::new();
+            let mut pos = 0;
+            hits.retain(|&i| {
+                pos += 1;
+                if pos <= recent {
+                    return true;
+                }
+                let Some((members, _)) = palette()[i].numbered() else {
+                    return true;
+                };
+                if seen.contains(&members[0]) {
+                    return false;
+                }
+                seen.push(members[0]);
+                true
+            });
+        }
         self.overlays.picker.hits = hits;
+    }
+
+    pub(crate) fn palette_family(&self, row: usize, action: Action) -> Option<&'static str> {
+        let picker = &self.overlays.picker;
+        let (_, title) = action.numbered()?;
+        let query = picker.input.text().trim_start_matches('>').trim();
+        (row >= picker.recent && query != title && !has_number(query)).then_some(title)
     }
 
     /// 执行选中的命令：关闭面板，并将该命令记为最近执行（最多保留 5 条）。
@@ -367,6 +417,17 @@ impl App {
         else {
             return;
         };
+        if let Some(title) = self.palette_family(self.overlays.picker.selected, action) {
+            let picker = &mut self.overlays.picker;
+            let text = format!(">{title}");
+            picker.input.set_text(&text);
+            picker.input.set_caret(text.len(), false);
+            picker.selected = 0;
+            picker.scroll = 0.0;
+            self.picker_refresh();
+            self.request_redraw();
+            return;
+        }
         self.close_picker();
         self.history.commands.retain(|&a| a != action);
         self.history.commands.insert(0, action);

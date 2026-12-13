@@ -29,7 +29,7 @@ impl App {
     /// 保存终端最近输出的目录；设置中关闭了保存，或者没有状态文件（测量启动时间、测试）时为
     /// `None`。
     pub(super) fn terminal_outputs_dir(&self) -> Option<PathBuf> {
-        if self.config.terminal_restore_output == Some(false) {
+        if !self.config.saves_terminal_output(&self.state) {
             return None;
         }
         inlay_config::terminal_outputs_dir(self.store.state_path.as_deref()?)

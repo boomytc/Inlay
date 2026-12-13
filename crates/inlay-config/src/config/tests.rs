@@ -523,9 +523,6 @@ fn round_trips_through_json() {
         smooth_scrolling: Some(false),
         smooth_caret_movement: Some(SmoothCaret::Gliding),
         ui_font_weight: Some(500),
-        ui_background_image: Some("/图片/壁纸.jpg".to_string()),
-        ui_background_opacity: Some(20.0),
-        ui_background_fit: Some(BackgroundFit::Tile),
         tab_width: Some(8),
         auto_save: Some(AutoSave::AfterDelay),
         hot_exit: Some(false),
@@ -638,7 +635,6 @@ fn round_trips_through_json() {
         git_line_counts: Some(false),
         git_auto_fetch: Some(true),
         git_forges: BTreeMap::from([("git.corp.com".into(), "gitlab".into())]),
-        git_staging_area: Some(true),
         git_combined_diff: Some(true),
         repository_scan_depth: Some(4),
         git_worktree_root: Some("~/worktrees".to_string()),
@@ -1289,4 +1285,26 @@ fn breadcrumbs_defaults_to_none_and_rejects_invalid_type() {
     assert_eq!(invalid.breadcrumbs, None);
     assert_eq!(problems.len(), 1);
     assert!(problems[0].contains("editor.breadcrumbs"), "{problems:?}");
+}
+
+#[test]
+fn retired_preferences_and_commands_are_filtered_before_import() {
+    let mut root = Json::parse(r#"{"git":{"enabled":true,"stagingArea":false},"ui":{"backgroundImage":"path","backgroundFit":"fit","backgroundOpacity":50},"keyboard":{"shortcuts":{"sendHttpRequest":[],"cancelHttpRequest":[],"moveTerminalToGroup":[],"moveTerminalToOtherDock":[],"toggleOtherTerminalPanel":[]}}}"#).unwrap();
+    assert!(remove_retired(&mut root));
+    assert!(!remove_retired(&mut root));
+    assert_eq!(root.get("ui").unwrap().get("backgroundImage"), None);
+    assert_eq!(root.get("git").unwrap().get("stagingArea"), None);
+    assert_eq!(
+        root.get("git").unwrap().get("enabled"),
+        Some(&Json::Bool(true))
+    );
+    assert!(
+        root.get("keyboard")
+            .unwrap()
+            .get("shortcuts")
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .is_empty()
+    );
 }

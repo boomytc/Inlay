@@ -211,7 +211,7 @@ enum OpenedContent {
     Epub(Option<Stamp>),
     /// PDF：只有修改时间，读取和渲染另外做。
     Pdf(Option<Stamp>),
-    /// 音视频文件：只有修改时间和大小，在播放或用户要求下载时才读取。
+    /// 音视频文件：只有修改时间和大小，在用户要求下载时才读取。
     Media(Option<Stamp>, u64),
     /// 十六进制视图：打开的文件，字节按需读取。
     Hex(Box<crate::hex::HexView>),

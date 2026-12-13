@@ -33,6 +33,15 @@ fn remove_retired(root: &mut Json) -> bool {
     let mut changed = false;
     for path in [
         &["ai"][..],
+        &["ui", "backgroundImage"],
+        &["ui", "backgroundOpacity"],
+        &["ui", "backgroundFit"],
+        &["keyboard", "shortcuts", "sendHttpRequest"],
+        &["keyboard", "shortcuts", "cancelHttpRequest"],
+        &["keyboard", "shortcuts", "moveTerminalToGroup"],
+        &["keyboard", "shortcuts", "moveTerminalToOtherDock"],
+        &["keyboard", "shortcuts", "toggleOtherTerminalPanel"],
+        &["git", "stagingArea"],
         &["git", "generateCommitMessage"],
         &["keyboard", "shortcuts", "gitGenerateCommitMessage"],
     ] {
@@ -79,13 +88,6 @@ pub struct Config {
     /// 界面文字的字重，默认为 400（各字体自身的字重）；范围见 [`Config::FONT_WEIGHT_RANGE`]。
     /// 编辑区和终端的字重分别由 `editor.fontWeight`、`terminal.fontWeight` 设置。
     pub ui_font_weight: Option<u16>,
-    /// 窗口背景图片的路径；没写时没有背景图。
-    pub ui_background_image: Option<String>,
-    /// 背景图片在底色之上的不透明度（百分比），默认为 15；范围见
-    /// [`Config::BACKGROUND_OPACITY_RANGE`]。
-    pub ui_background_opacity: Option<f32>,
-    /// 背景图片的显示方式，默认为填充。
-    pub ui_background_fit: Option<BackgroundFit>,
     /// 是否用系统的标题栏（配置中的 `"titleBarStyle": "native"`）。
     ///
     /// 写成 `"custom"` 或没写时，窗口按钮在 inlay 的顶栏中绘制。只影响 macOS 以外的平台。
@@ -336,7 +338,7 @@ pub struct Config {
     pub terminal_shell_integration: Option<bool>,
     /// 关闭还有程序在运行的终端标签前是否先确认，默认为是。
     pub terminal_confirm_close: Option<bool>,
-    /// 重新打开目录时，终端是否先显示上次最近的输出，默认为是。输出保存在状态文件旁。
+    /// 重新打开目录时，终端是否先显示上次最近的输出。新用户默认关闭。输出保存在状态文件旁。
     pub terminal_restore_output: Option<bool>,
     /// 用户自己没设提示符时，终端里换成 inlay 的提示符（目录、Git 分支、上一条命令的成败），ls 带
     /// 颜色，zsh 的补全用菜单；默认为是。
@@ -396,9 +398,6 @@ pub struct Config {
     /// 自建平台的域名（小写）→ 平台（`github`、`gitlab`、`bitbucket`、`gitea`），决定提交、分支的
     /// 网页链接怎么写；没写的域名按名字判断。
     pub git_forges: BTreeMap<String, String>,
-    /// 提交视图是否使用暂存区视图（按暂存区分组，提交暂存区的内容），默认为否，用勾选决定提交的
-    /// 内容。
-    pub git_staging_area: Option<bool>,
     /// 点击提交视图中的文件时，是否在「未提交的更改」标签中连续显示所有更改并定位到该文件，默认
     /// 为否，打开这个文件的差异。
     pub git_combined_diff: Option<bool>,
@@ -867,30 +866,6 @@ impl SplitPosition {
     }
 }
 
-/// 背景图在窗口中的显示方式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum BackgroundFit {
-    /// 等比缩放并裁剪，铺满窗口。
-    #[default]
-    Fill,
-    /// 等比缩放到整张可见。
-    Fit,
-    /// 拉伸到窗口的大小。
-    Stretch,
-    /// 按原始大小平铺。
-    Tile,
-}
-
-impl BackgroundFit {
-    /// 全部选项，顺序与设置中菜单的顺序一致。
-    pub const ALL: [BackgroundFit; 4] = [
-        BackgroundFit::Fill,
-        BackgroundFit::Fit,
-        BackgroundFit::Stretch,
-        BackgroundFit::Tile,
-    ];
-}
-
 /// 配色方案的选择。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeChoice {
@@ -930,12 +905,6 @@ impl Config {
     ///
     /// 下限 1；上限取自调参，比常见的行宽约定（80、100、120 列）大一个数量级，用于排除写错的值。
     pub const RULER_RANGE: std::ops::RangeInclusive<usize> = 1..=1000;
-    /// 背景图片不透明度的合法范围（百分比）：0 时不显示图片，100 时图片完全遮住底色。
-    ///
-    /// 超出范围的值在读入时忽略并报告。
-    pub const BACKGROUND_OPACITY_RANGE: std::ops::RangeInclusive<f32> = 0.0..=100.0;
-    /// 背景图片不透明度的默认值（百分比）。
-    pub const BACKGROUND_OPACITY: f32 = 15.0;
     /// 制表符长度的合法范围（空格数）。
     ///
     /// 超出范围的值在读入时忽略并报告；上下限取自调参。
@@ -1280,6 +1249,14 @@ pub fn themes_dir() -> Option<PathBuf> {
 /// 返回项目配置文件的路径：`root`（打开的目录）下的 `.inlay/config.json`。
 pub fn project_config_path(root: &Path) -> PathBuf {
     root.join(".inlay").join("config.json")
+}
+
+impl Config {
+    /// 显式设置优先。旧工作区已有保存的终端输出时沿用原来的恢复行为。
+    pub fn saves_terminal_output(&self, state: &crate::State) -> bool {
+        self.terminal_restore_output
+            .unwrap_or_else(|| state.terminal_outputs().next().is_some())
+    }
 }
 
 #[cfg(test)]

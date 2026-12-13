@@ -520,10 +520,9 @@ impl App {
             self.terminal.groups = restored
                 .terminal_groups
                 .into_iter()
-                .map(|(share, editor)| {
-                    let mut group = crate::app::terminal::groups::TermGroup::empty(share);
-                    group.editor = editor;
-                    group
+                .map(|(_share, editor)| crate::app::terminal::groups::TermGroup {
+                    editor,
+                    ..Default::default()
                 })
                 .collect();
             self.terminal.group_at = 0;

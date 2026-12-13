@@ -34,7 +34,6 @@ impl Setting {
             | Setting::EditorFontWeight
             | Setting::UiSize
             | Setting::FontWeight
-            | Setting::BackgroundOpacity
             | Setting::TerminalSize
             | Setting::TerminalFontWeight
             | Setting::MarkdownSize
@@ -108,7 +107,6 @@ impl Setting {
             | Setting::GitLineCounts
             | Setting::GitAutoFetch
             | Setting::GitTree
-            | Setting::GitStagingArea
             | Setting::GitCombinedDiff
             | Setting::ExplorerMenu
             | Setting::FileAssociations
@@ -136,8 +134,6 @@ impl Setting {
             | Setting::FilesExclude => SettingControl::Command,
             Setting::SkipOnSave
             | Setting::Language
-            | Setting::BackgroundImage
-            | Setting::BackgroundFit
             | Setting::TextWidth
             | Setting::SplitPreviewPosition
             | Setting::OutlinePosition

@@ -57,8 +57,7 @@ fn section_of(app: &App, name: &str) -> usize {
         .unwrap()
 }
 
-/// 勾选式下按提交视图的顺序列出各段（已跟踪的更改在前，未跟踪的文件在后），每段比较上次提交
-/// 与工作区；F7 跨文件跳到下一处更改，F8 跳到下一个文件的段头，段头可以折叠。
+/// 合并差异按列表顺序显示，支持按块暂存和跨文件导航。
 #[test]
 fn all_changes_line_up_file_by_file() {
     let Some((mut app, _root)) = git_app("git-combined", true) else {
@@ -95,13 +94,10 @@ fn all_changes_line_up_file_by_file() {
     ] {
         assert!(hits.contains(&hit), "{hit:?} {hits:?}");
     }
-    // 正文里与差异标签相同：折起的未改动内容可以点开，有勾选框和「»」。
+    // 正文里与差异标签相同：折起的未改动内容可以点开，保留暂存操作，隐藏回滚箭头。
     let diff: Vec<DiffTarget> = section_hits(&app, 0).into_iter().map(|(_, t)| t).collect();
-    for want in [
-        DiffTarget::Fold(1),
-        DiffTarget::Include(0),
-        DiffTarget::Revert(0),
-    ] {
+    assert!(!diff.contains(&DiffTarget::Revert(0)));
+    for want in [DiffTarget::Fold(1), DiffTarget::Include(0)] {
         assert!(diff.contains(&want), "{want:?} {diff:?}");
     }
 
@@ -117,7 +113,8 @@ fn all_changes_line_up_file_by_file() {
         assert!(app.run_action(Action::NextDifference));
         seen.push(app.combined_focus().unwrap());
     }
-    let expected = [hunk(&app, 0, 0), hunk(&app, 0, 1), hunk(&app, 1, 0)];
+    // 新文件现在按文件名和其他更改一起排序，先跳到首个可见位置之后的改动。
+    let expected = [hunk(&app, 1, 0), hunk(&app, 2, 0), hunk(&app, 3, 0)];
     assert_eq!(seen, expected);
     // ⇧F7 回到上一处；一直往下停在最后一个文件的最后一处，之后不再动。
     assert!(app.run_action(Action::PreviousDifference));
@@ -184,37 +181,10 @@ fn diff_commands_act_on_the_combined_tab() {
     assert!(app.on_shortcut(f7));
     app.set_active_scroll(0.0);
     paint(&mut app);
-    assert!(app.run_action(Action::GitRevertChange));
-    let text = std::fs::read_to_string(root.join("src/main.rs")).unwrap();
-    assert!(text.contains("let value_50 = 50;\n"));
-    assert!(text.contains("let value_5 = 500;\n"));
-
-    // 点进右侧放下光标，在右侧的文档里选中第一处那一整行：终点在下一行行首，不算那一行。
-    app.set_active_scroll(0.0);
-    paint(&mut app);
-    let (area, _) = app.combined_section_area(main).unwrap();
-    let parts = crate::app::diff_parts(
-        area,
-        view(&app, main),
-        app.metrics.cell,
-        app.diff.split_share,
-    );
-    let pane = parts.panes[RIGHT].text;
-    let at = (pane.x + 8.0, pane.y + app.fonts.line_height / 2.0);
-    click(&mut app, at);
-    assert!(view(&app, main).editing);
-    let path = inlay_editor::canonical_path(&root.join("src/main.rs"));
-    let source = (app.editor.documents.iter_mut())
-        .find(|d| d.path.as_deref() == Some(path.as_path()))
-        .unwrap();
-    let (from, to) = (source.text().line_start(5), source.text().line_start(6));
-    source.selection = inlay_core::Selection::new(from, to);
-    assert!(app.run_action(Action::GitRevertChange));
-    let source = (app.editor.documents.iter())
-        .find(|d| d.path.as_deref() == Some(path.as_path()))
-        .unwrap();
-    let line = source.text_range(source.text().line_start(5), source.text().line_start(6));
-    assert_eq!(line.as_deref(), Some("let value_5 = 5;\n"));
+    let path = root.join("src/main.rs");
+    let before = std::fs::read(&path).unwrap();
+    assert!(!app.run_action(Action::GitRevertChange));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
 }
 
 /// 第 `i` 段的差异（借用 `app` 的另一份写法，方便在可变借用之后再取）。
@@ -317,7 +287,7 @@ fn shoot_combined() {
 /// 在某一段里与差异标签一样操作：点勾选框把这一处移出提交、文件成为部分提交；点进右侧的文字
 /// 放下光标，键入的文字写进这个文件。
 #[test]
-fn sections_stage_and_edit_like_the_diff_tab() {
+fn combined_sections_stage_but_never_edit_the_source() {
     let Some((mut app, root)) = git_app("git-combined-edit", true) else {
         return;
     };
@@ -337,7 +307,7 @@ fn sections_stage_and_edit_like_the_diff_tab() {
         .unwrap();
     assert_eq!(app.git.commit.file_state(entry), Some(false));
 
-    // 点在第一行的文字上，键入一个字：写进编辑器里的 `src/main.rs`。
+    // 点在第一行的文字上，键入一个字：源文档不能进入编辑状态。
     paint(&mut app);
     let (area, _) = app.combined_section_area(main).unwrap();
     let view = view(&app, main);
@@ -345,16 +315,15 @@ fn sections_stage_and_edit_like_the_diff_tab() {
     let text = parts.panes[RIGHT].text;
     let at = (text.x + 8.0, text.y + app.fonts.line_height / 2.0);
     click(&mut app, at);
-    assert!(view_of(&app, main).editing);
-    assert!(app.diff_edit_text("x"));
-    let path = inlay_editor::canonical_path(&root.join("src/main.rs"));
-    let doc = app
-        .editor
-        .documents
-        .iter()
-        .find(|d| d.path.as_deref() == Some(path.as_path()));
-    let first = doc.and_then(|d| d.text_range(0, 1));
-    assert_eq!(first.as_deref(), Some("x"), "没有写进文件");
+    assert!(!view_of(&app, main).editing);
+    assert!(app.diff_edit_text("x")); // 消费输入，不转发给源文件。
+    assert!(!app.editor.documents.iter().any(|d| d.is_dirty()));
+    assert!(
+        std::fs::read_to_string(root.join("src/main.rs"))
+            .unwrap()
+            .contains("let value_5 = 500;")
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// 回归：点在滚到下面的一段上，交给的是鼠标下的那一段，不是第一段；点击和绘制都不改变滚动

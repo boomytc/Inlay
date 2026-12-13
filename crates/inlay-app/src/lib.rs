@@ -189,7 +189,7 @@ pub fn run() {
         .and_then(inlay_config::terminal_outputs_dir)
     {
         let keep = (state.terminal_outputs())
-            .filter(|_| config.terminal_restore_output != Some(false))
+            .filter(|_| config.saves_terminal_output(&state))
             .map(str::to_owned)
             .collect();
         app::terminal::output::prune_in_background(dir, keep);
@@ -379,7 +379,7 @@ pub fn run() {
         {
             app.open_folder_now(file);
         }
-        // 测量时没有状态文件：不记录版本，开始页也不显示「首次设置」。
+        // 测量时没有状态文件：不记录版本，开始页也不显示「快速设置」。
         if app.store.state_path.is_some() {
             app.note_version();
         }

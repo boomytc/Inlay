@@ -1,21 +1,12 @@
-//! 终端分栏及其归属：停靠栏有各自的标签栏，编辑器栏对应一个编辑器标签。
-//!
-//! 面板在下方时停靠栏左右排，在右侧时上下排；编辑器栏由编辑器窗格确定位置。正在用的一栏的
+//! 终端共用一个停靠标签栏。编辑器中的终端独立占用编辑器标签，另一侧只供大纲和搜索使用。
+//! 当前标签栏的
 //! 标签放在 [`TerminalPanel`] 的 `tabs`、`active`、`strip` 中，其余各栏存在 `groups` 中。绘制或
 //! 处理其他栏时临时换入（[`App::with_terminal_group`]）；归属和可见性始终保留在原始栏槽位中。
 //! 栏内终端仍可拆分（[`super::split`]）。
 
 use super::strip::Strip;
 use super::*;
-use crate::app::Hover;
-use crate::app::workspace::panes::{DIVIDER, GRIP, drop_edge};
 
-/// 一栏最小的宽度（上下排时为高度，逻辑像素）：拖动分隔线时不再缩小。
-///
-/// 取自调参：放得下一个收窄的标签、「+」和几个按钮，或者标签栏加四五行。
-const GROUP_MIN: f32 = 160.0;
-
-/// 不在用的一栏。正在用的一栏在 `TerminalPanel::groups` 里只占位置、记份额。
 #[derive(Default)]
 pub(crate) struct TermGroup {
     /// 各标签。
@@ -24,8 +15,6 @@ pub(crate) struct TermGroup {
     pub active: usize,
     /// 这一栏标签栏的动画和拖动。
     pub strip: Strip,
-    /// 这一栏占面板的份额：各栏按份额的比例分面板，新的分栏让各栏平分。
-    pub share: f32,
     /// 这一栏所属的停靠面板。
     pub dock: Dock,
     /// 编辑器中的终端标签；为 `None` 时这一栏停靠在终端面板里。
@@ -34,63 +23,12 @@ pub(crate) struct TermGroup {
     pub shown: bool,
 }
 
-impl TermGroup {
-    /// 空的一栏，份额为 1。
-    fn new() -> TermGroup {
-        TermGroup::empty(1.0)
-    }
-
-    /// 空的一栏，份额为 `share`。
-    pub(crate) fn empty(share: f32) -> TermGroup {
-        TermGroup {
-            share,
-            ..TermGroup::default()
-        }
-    }
-}
-
-/// 拖动标签、移到新分栏时标签去哪里。
+/// 编辑器终端拖回面板时的插入位置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GroupDrop {
-    /// 放进第 `group` 栏的第 `at` 个位置（`None` 是最后）。
-    Into {
-        /// 第几栏。
-        group: usize,
-        /// 放在这一栏的第几个位置。
-        at: Option<usize>,
-    },
-    /// 在指定位置新加一栏并放入标签，第二个参数为新栏所属的停靠面板。
-    New(usize, Dock),
-}
-
-/// 按份额 `shares` 把面板 `card` 分给各栏；`column` 为真时上下排。每一栏都是完整的一块，
-/// 有自己的标签栏。
-pub(crate) fn group_cards(card: Rect, shares: &[f32], column: bool) -> Vec<Rect> {
-    let n = shares.len().max(1);
-    let (start, length) = match column {
-        false => (card.x, card.w),
-        true => (card.y, card.h),
-    };
-    let room = (length - DIVIDER * (n - 1) as f32).max(0.0);
-    let total: f32 = shares.iter().sum();
-    let mut at = start;
-    (0..n)
-        .map(|i| {
-            let size = if i + 1 == n {
-                (start + length - at).max(0.0)
-            } else if total > 0.0 {
-                (room * shares[i] / total).floor()
-            } else {
-                (room / n as f32).floor()
-            };
-            let rect = match column {
-                false => Rect::new(at, card.y, size, card.h),
-                true => Rect::new(card.x, at, card.w, size),
-            };
-            at += size + DIVIDER;
-            rect
-        })
-        .collect()
+pub(crate) struct GroupDrop {
+    pub group: usize,
+    /// 标签插入位置，None 表示末尾。
+    pub at: Option<usize>,
 }
 
 impl TerminalPanel {
@@ -158,18 +96,6 @@ impl TerminalPanel {
             || (dock == Dock::Primary && !self.run_queue.is_empty())
     }
 
-    /// 返回第 `at` 栏占所属面板的份额，省略分栏记录时为 1。
-    fn group_share(&self, at: usize) -> f32 {
-        self.groups.get(at).map_or(1.0, |group| group.share)
-    }
-
-    /// 停靠栏的份额，按指定面板上的排列顺序，不包含编辑器终端。
-    fn dock_shares(&self, dock: Dock) -> Vec<f32> {
-        self.dock_groups(dock)
-            .map(|at| self.group_share(at))
-            .collect()
-    }
-
     /// 第 `at` 栏的标签。
     pub(crate) fn group_tabs(&self, at: usize) -> &[TermTab] {
         match self.groups.get(at) {
@@ -229,14 +155,14 @@ impl TerminalPanel {
     /// 在第 `at` 个位置加一个空的栏，加了以后所属面板的各栏平分该面板。
     pub(crate) fn insert_group(&mut self, at: usize, dock: Dock) {
         if self.groups.is_empty() {
-            self.groups.push(TermGroup::new());
+            self.groups.push(TermGroup::default());
         }
         let at = at.min(self.groups.len());
         self.groups.insert(
             at,
             TermGroup {
                 dock,
-                ..TermGroup::new()
+                ..TermGroup::default()
             },
         );
         for group in &mut self.want_groups {
@@ -250,10 +176,6 @@ impl TerminalPanel {
         if at <= self.panel_at {
             self.panel_at += 1;
         }
-        self.groups
-            .iter_mut()
-            .filter(|group| group.editor.is_none() && group.dock == dock)
-            .for_each(|group| group.share = 1.0);
     }
 
     /// 去掉不在用的空栏；正在用的一栏空了、也没有等着建的标签时同样去掉，改用它前面一栏
@@ -416,11 +338,8 @@ impl App {
             if card.w <= 0.0 || card.h <= 0.0 {
                 continue;
             }
-            let groups = self.terminal.dock_groups(dock);
-            let shares = self.terminal.dock_shares(dock);
-            let column = self.dock_shown(dock).1;
-            for (at, rect) in groups.zip(group_cards(card, &shares, column)) {
-                cards[at] = rect;
+            if let Some(at) = self.terminal.last_dock_group(dock) {
+                cards[at] = card;
             }
         }
         cards
@@ -431,14 +350,7 @@ impl App {
         if let Some(document) = self.terminal.editor_document() {
             return self.editor_terminal_card(document);
         }
-        let t = &self.terminal;
-        let dock = t.group_dock(t.group_at);
-        let shares = t.dock_shares(dock);
-        let column = self.dock_shown(dock).1;
-        t.dock_groups(dock)
-            .zip(group_cards(card, &shares, column))
-            .find_map(|(at, rect)| (at == t.group_at).then_some(rect))
-            .unwrap_or(card)
+        card
     }
 
     /// 鼠标所在的可见终端栏：面板标签栏也算，编辑器终端只包含内容区。
@@ -582,9 +494,6 @@ impl App {
 
     /// 点在不在用的一栏上：先改用那一栏，再按平常处理这一下。
     pub(in crate::app) fn focus_terminal_group_at(&mut self, x: f32, y: f32) {
-        if self.terminal_group_split_at(x, y).is_some() {
-            return;
-        }
         if let Some(at) = self.terminal_group_at(x, y) {
             self.focus_terminal_group(at);
         }
@@ -604,162 +513,23 @@ impl App {
         }
     }
 
-    /// 正在看的标签能不能移到新的一栏：这一栏里不止它一个标签，否则移过去原来那一栏就空了。
-    pub(crate) fn terminal_movable_to_group(&self) -> bool {
-        !self.terminal_in_editor() && self.terminal.tabs.len() > 1 && !self.terminal.crashed
-    }
-
-    /// 把正在看的标签移到正在用的一栏后面新加的一栏（标签和终端里的右键菜单、命令面板）：面板
-    /// 在下方时加在右边，在右侧时加在下面。这一栏只有它一个标签时不动。
-    pub(in crate::app) fn move_terminal_to_new_group(&mut self) {
-        let Some(id) = self.terminal.tab().map(|tab| tab.id) else {
-            return;
-        };
-        if self.terminal_movable_to_group() {
-            let at = self.terminal.group_at + 1;
-            self.move_terminal_tab(
-                id,
-                GroupDrop::New(at, self.terminal.group_dock(self.terminal.group_at)),
-            );
-        }
-    }
-
-    /// 把当前停靠栏正在看的标签连同拆分出的终端移到另一侧面板。
-    pub(in crate::app) fn move_terminal_to_other_dock(&mut self) {
-        if self.terminal_in_editor() {
-            return;
-        }
-        let Some(id) = self.terminal.tab().map(|tab| tab.id) else {
-            return;
-        };
-        let dock = self.terminal.group_dock(self.terminal.group_at).opposite();
-        let drop = self.terminal.last_dock_group(dock).map_or_else(
-            || GroupDrop::New(self.terminal.group_count(), dock),
-            |group| GroupDrop::Into { group, at: None },
-        );
-        self.move_terminal_tab(id, drop);
-    }
-
-    /// 把编号为 `id` 的标签（连同拆分出的终端）挪到 `drop` 处，并改用那一栏。
-    ///
-    /// 原来那一栏空了时去掉。
-    pub(in crate::app) fn move_terminal_tab(&mut self, id: u16, drop: GroupDrop) {
-        let Some(mut from) = self.terminal.group_of(id) else {
-            return;
-        };
-        if let Some(document) = self.terminal.editor_at(from) {
-            self.move_editor_terminal_tab_to_panel(document, drop);
-            return;
-        }
-        let to = match drop {
-            GroupDrop::Into { group, .. } if group == from => return,
-            GroupDrop::Into { group, .. } if group >= self.terminal.group_count() => return,
-            GroupDrop::Into { group, .. } if self.terminal.editor_at(group).is_some() => return,
-            GroupDrop::Into { group, .. } => group,
-            GroupDrop::New(at, dock) => {
-                let at = at.min(self.terminal.group_count());
-                self.terminal.insert_group(at, dock);
-                if at <= from {
-                    from += 1;
-                }
-                at
-            }
-        };
-        self.finish_terminal_rename(true);
-        let tab = self.with_terminal_group(from, |app| {
-            let index = app.terminal.tabs.iter().position(|tab| tab.id == id)?;
-            app.blur_terminal_tab();
-            if app.terminal.tabs.len() > 1 {
-                app.animate_terminal_close(index);
-            }
-            let t = &mut app.terminal;
-            let tab = t.tabs.remove(index);
-            if t.active > index || t.active >= t.tabs.len() {
-                t.active = t.active.saturating_sub(1);
-            }
-            Some(tab)
-        });
-        let Some(tab) = tab else {
-            self.tidy_terminal_groups();
-            return;
-        };
-        let area = [crate::app::ScrollArea::Terminal];
-        if let Some(tab) = self.terminal.tab_mut() {
-            self.scroll.bars.exchange(&mut tab.scrollbars, &area);
-        }
-        let slot = match drop {
-            GroupDrop::Into { at, .. } => at,
-            GroupDrop::New(..) => None,
-        };
-        self.terminal.place_tab(to, tab, slot);
-        self.terminal.swap_group(to);
-        if let Some(tab) = self.terminal.tab_mut() {
-            self.scroll.bars.exchange(&mut tab.scrollbars, &area);
-        }
-        let dock = self.terminal.group_dock(to);
-        self.tidy_terminal_groups();
-        self.reveal_terminal_dock(dock);
-        self.set_dock_open(dock, true);
-        self.terminal_activated();
-        self.focus = Focus::Terminal;
-        self.relayout();
-        self.remember_session();
-        self.request_redraw();
-    }
-
-    /// 拖出标签栏的标签松开时放到哪里，以及标出的区域；放下后什么也不变时为 `None`。
-    ///
-    /// 落在别的栏的标签栏那一行：插在鼠标所在的位置，标出一道竖线。落在一栏中部：放进那一栏，
-    /// 标出整栏。离一栏的两端（面板在下方时是左右，在右侧时是上下）不足它的三分之一：在那一边
-    /// 拆出新的一栏，标出那一半；一栏里只有这一个标签时拖到它自己的边上不变。
-    pub(crate) fn terminal_tab_drop(&self) -> Option<(GroupDrop, Rect)> {
-        if !self.terminal_tab_dragged_out() {
+    /// 面板中的放置目标；来自编辑器时不受原栏中只有一个标签的限制。
+    pub(crate) fn terminal_panel_drop_at(&self, (x, y): (f32, f32)) -> Option<(GroupDrop, Rect)> {
+        let dock = self.terminal_dock_at(x, y)?;
+        if dock != Dock::Primary {
             return None;
         }
-        self.terminal_panel_drop_at(self.pointer.mouse, Some(self.terminal.group_at))
-    }
-
-    /// 面板中的放置目标；来自编辑器时不受原栏中只有一个标签的限制。
-    pub(crate) fn terminal_panel_drop_at(
-        &self,
-        (x, y): (f32, f32),
-        from: Option<usize>,
-    ) -> Option<(GroupDrop, Rect)> {
-        let dock = self.terminal_dock_at(x, y)?;
         if self.overlay_covers(x, y) || self.shown_aux_tab_in(dock).is_some() {
             return None;
         }
         let cards = self.terminal_group_cards();
         let group = cards.iter().position(|card| card.contains(x, y))?;
         let card = cards[group];
-        let focused = Some(group) == from;
         let top = card.y + header_height(card);
         if y < top {
-            return (!focused).then(|| self.terminal_tab_slot(group, card, x));
+            return Some(self.terminal_tab_slot(group, card, x));
         }
-        let column = self.dock_shown(dock).1;
-        // 沿排列方向离两端的距离，以及贴边拆分的一条的宽度（与编辑区的窗格相同）。
-        let (from_start, len) = match column {
-            false => (x - card.x, card.w),
-            true => (y - top, card.bottom() - top),
-        };
-        if from_start.min(len - from_start) >= drop_edge(len) {
-            return (!focused).then_some((GroupDrop::Into { group, at: None }, card));
-        }
-        let r = from_start / len.max(1.0);
-        if focused && self.terminal.group_tabs(group).len() < 2 {
-            return None;
-        }
-        let before = r < 0.5;
-        let half = |n: f32| (n / 2.0).round();
-        let area = match (column, before) {
-            (false, true) => Rect::new(card.x, card.y, half(card.w), card.h),
-            (false, false) => Rect::new(card.right() - half(card.w), card.y, half(card.w), card.h),
-            (true, true) => Rect::new(card.x, card.y, card.w, half(card.h)),
-            (true, false) => Rect::new(card.x, card.bottom() - half(card.h), card.w, half(card.h)),
-        };
-        let at = if before { group } else { group + 1 };
-        Some((GroupDrop::New(at, dock), area))
+        Some((GroupDrop { group, at: None }, card))
     }
 
     /// 拖到第 `group` 栏（在 `card`）的标签栏那一行横坐标 `x` 处：插在哪个位置，以及那里的竖线。
@@ -774,7 +544,7 @@ impl App {
             .filter_map(|(rect, hit)| matches!(hit, HeaderHit::Tab(_)).then_some(*rect))
             .collect();
         let (Some(first), Some(last)) = (tabs.first(), tabs.last()) else {
-            return (GroupDrop::Into { group, at: None }, card);
+            return (GroupDrop { group, at: None }, card);
         };
         let at = tabs.iter().filter(|r| r.x + r.w / 2.0 < x).count();
         let gap = super::strip::TAB_GAP;
@@ -783,7 +553,7 @@ impl App {
             .map_or(last.right() + gap / 2.0, |r| r.x - gap / 2.0);
         let line = Rect::new(line_x - 1.0, first.y, 2.0, first.h);
         (
-            GroupDrop::Into {
+            GroupDrop {
                 group,
                 at: Some(at),
             },
@@ -832,111 +602,6 @@ impl App {
             self.relayout();
             self.request_redraw();
         }
-    }
-
-    /// 相邻停靠栏的分隔线与两侧的栏，包含分隔线的排列方向。
-    fn terminal_group_splits(&self) -> Vec<(Rect, bool, usize, usize)> {
-        let cards = self.terminal_group_cards();
-        let mut splits = Vec::new();
-        for dock in Dock::ALL {
-            let card = self.terminal_dock_card(dock);
-            if card.w <= 0.0 || card.h <= 0.0 || self.shown_aux_tab_in(dock).is_some() {
-                continue;
-            }
-            let column = self.dock_shown(dock).1;
-            let mut groups = self.terminal.dock_groups(dock);
-            let Some(mut previous) = groups.next() else {
-                continue;
-            };
-            for at in groups {
-                let line = if column {
-                    Rect::new(card.x, cards[previous].bottom(), card.w, DIVIDER)
-                } else {
-                    Rect::new(cards[previous].right(), card.y, DIVIDER, card.h)
-                };
-                splits.push((line, column, previous, at));
-                previous = at;
-            }
-        }
-        splits
-    }
-
-    /// 各面板中相邻停靠栏之间的分隔线，不包含编辑器终端。
-    pub(crate) fn terminal_group_dividers(&self) -> Vec<Rect> {
-        self.terminal_group_splits()
-            .into_iter()
-            .map(|(line, ..)| line)
-            .collect()
-    }
-
-    /// 第 `index` 条分隔线两侧的栏是否上下排列。
-    pub(in crate::app) fn terminal_group_split_column(&self, index: usize) -> bool {
-        self.terminal_group_splits()
-            .get(index)
-            .is_some_and(|split| split.1)
-    }
-
-    /// 返回位于 `(x, y)` 的分栏分隔线序号。可拖动的范围是两侧各放宽 [`GRIP`]。
-    /// 未命中或被浮层遮住时返回 `None`。
-    pub(in crate::app) fn terminal_group_split_at(&self, x: f32, y: f32) -> Option<usize> {
-        if self.overlay_covers(x, y) {
-            return None;
-        }
-        self.terminal_group_splits()
-            .iter()
-            .position(|&(line, column, ..)| {
-                let grip = match column {
-                    false => Rect::new(line.x - GRIP, line.y, line.w + 2.0 * GRIP, line.h),
-                    true => Rect::new(line.x, line.y - GRIP, line.w, line.h + 2.0 * GRIP),
-                };
-                grip.contains(x, y)
-            })
-    }
-
-    /// 正被悬停或拖动的分栏分隔线（见 [`Self::terminal_group_split_at`]）。
-    pub(crate) fn active_terminal_group_split(&self) -> Option<usize> {
-        match (self.pointer.hover, &self.pointer.drag) {
-            (_, crate::app::Drag::TerminalGroupSplit { index }) => Some(*index),
-            (Hover::TerminalGroupSplit(index), _) => Some(index),
-            _ => None,
-        }
-    }
-
-    /// 把第 `index` 条分栏分隔线拖到 `(x, y)`：两侧的栏重新分配它们合起来的大小，各自不小于
-    /// [`GROUP_MIN`]，其余栏不变。
-    pub(in crate::app) fn drag_terminal_group_split(&mut self, index: usize, (x, y): (f32, f32)) {
-        let Some(&(_, column, first, second)) = self.terminal_group_splits().get(index) else {
-            return;
-        };
-        let cards = self.terminal_group_cards();
-        let (start, end, at) = if column {
-            (cards[first].y, cards[second].bottom(), y)
-        } else {
-            (cards[first].x, cards[second].right(), x)
-        };
-        let size = end - start - DIVIDER;
-        if size < GROUP_MIN * 2.0 {
-            return;
-        }
-        let fraction = (at - start).clamp(GROUP_MIN, size - GROUP_MIN) / size;
-        self.set_terminal_group_split(first, second, fraction);
-    }
-
-    /// 双击第 `index` 条分栏分隔线：两侧的栏平分它们合起来的大小。
-    pub(in crate::app) fn reset_terminal_group_split(&mut self, index: usize) {
-        if let Some(&(_, _, first, second)) = self.terminal_group_splits().get(index) {
-            self.set_terminal_group_split(first, second, 0.5);
-        }
-    }
-
-    /// 按指定比例重新分配两栏的份额，并重新排版。
-    fn set_terminal_group_split(&mut self, first: usize, second: usize, fraction: f32) {
-        let t = &mut self.terminal;
-        let total = t.groups[first].share + t.groups[second].share;
-        t.groups[first].share = total * fraction;
-        t.groups[second].share = total - t.groups[first].share;
-        self.relayout();
-        self.request_redraw();
     }
 }
 

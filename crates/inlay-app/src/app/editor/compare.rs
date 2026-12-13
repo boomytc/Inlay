@@ -82,7 +82,7 @@ pub(in crate::app) fn comparable(doc: &Document) -> bool {
         && !doc.terminal
 }
 
-/// 文档 `doc` 是否可用于「与当前/其他标签比较」：文本标签（含 SVG）、图片标签或音视频标签均可。
+/// 文档 `doc` 是否可用于「与当前/其他标签比较」：文本标签（含 SVG）、图片标签均可。
 pub(in crate::app) fn tab_comparable(doc: &Document) -> bool {
     if comparable(doc) {
         return true;
@@ -90,14 +90,12 @@ pub(in crate::app) fn tab_comparable(doc: &Document) -> bool {
     if doc.diff.is_some() || doc.log.is_some() || doc.reading.is_some() || doc.terminal {
         return false;
     }
-    doc.path.as_deref().is_some_and(|p| {
-        inlay_preview::image::is_image(p)
-            || inlay_preview::image::is_svg(p)
-            || inlay_preview::media::is_media(p)
-    })
+    doc.path
+        .as_deref()
+        .is_some_and(|p| inlay_preview::image::is_image(p) || inlay_preview::image::is_svg(p))
 }
 
-/// 两个标签是否可以两两比较：均为文本（含 SVG），或同为图片/SVG，或同为音视频。
+/// 两个标签是否可以两两比较：均为文本（含 SVG），或同为图片/SVG。
 pub(in crate::app) fn tabs_comparable(a: &Document, b: &Document) -> bool {
     if comparable(a) && comparable(b) {
         return true;
@@ -397,10 +395,8 @@ fn compare_branch(
     right_buffer: Option<(Rope, u64)>,
     language: &'static inlay_syntax::Language,
 ) -> Result<DiffView, String> {
-    if let Some(
-        media_kind @ (inlay_editor::diff_view::MediaDiffKind::Image
-        | inlay_editor::diff_view::MediaDiffKind::AudioVideo(_)),
-    ) = crate::app::diff::media::prepare::classify_path(path)
+    if let Some(inlay_editor::diff_view::MediaDiffKind::Image) =
+        crate::app::diff::media::prepare::classify_path(path)
     {
         let view = crate::app::diff::media::prepare::prepare_revision_worktree_media(
             git,
@@ -409,7 +405,6 @@ fn compare_branch(
             (label.to_owned(), label.to_owned()),
             right_title.to_owned(),
             path,
-            media_kind,
         )?;
         if view.old.missing {
             return Err(t!(

@@ -3,8 +3,8 @@
 //!
 //! 视图自上而下是标题行、多仓库按需切换条（仅多仓库且未展开全部仓库时）、说明条（合并、
 //! 变基暂停时才有）、提交区（提交信息 1 至 10 行、全宽「✓ 提交 | ⌄」拆分按钮及按需出现的辅助行）、
-//! 改动列表、提交历史、工作树、储藏，以及最底部的上一次提交（未推送时可撤销）。勾选式（默认）分
-//! 「冲突」「更改」「未跟踪的文件」三组，提交勾选的文件；暂存区视图分「冲突」「暂存的更改」「更改」
+//! 改动列表、提交历史、工作树、储藏，以及最底部的上一次提交（未推送时可撤销）。
+//! 改动列表分「冲突」「暂存的更改」「更改」
 //! 三组，提交暂存区的内容。冲突未解决时拒绝提交；选中文件时在预览标签中打开差异。
 //! 绘制在 `view/git/commit.rs`，点击区域见 `commit_hits`。
 
@@ -41,14 +41,12 @@ mod last;
 mod menu;
 mod others;
 mod parts;
-mod picks;
 pub(crate) use others::{OtherGroup, OtherRow};
 mod message;
 mod press;
 mod staging;
 mod state;
 
-use picks::Skip;
 use staging::StageJob;
 use state::*;
 pub(crate) use state::{CommitScope, stages_by_hunk};
@@ -152,14 +150,12 @@ pub(crate) enum CommitName {
 /// 改动列表里的一组。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CommitGroup {
-    /// 暂存区视图中为未暂存的更改（含未跟踪的文件），勾选式下为已跟踪文件的更改，默认勾选。
+    /// 未暂存的更改，含未跟踪文件。
     Changes,
     /// 合并、拣选、变基时有冲突的文件。
     ///
     /// 冲突须先于其他改动处理，因此单独成组并排在最上方，不与普通改动混排。
     Conflicts,
-    /// 未跟踪的文件，仅勾选式下有；默认不勾选，勾选后随提交加入仓库。
-    Untracked,
     /// 暂存区中有内容的文件；只在暂存区视图中有。只暂存了一部分的文件同时列在「更改」一组。
     Staged,
 }
@@ -170,10 +166,9 @@ impl CommitGroup {
         CommitGroup::Conflicts,
         CommitGroup::Staged,
         CommitGroup::Changes,
-        CommitGroup::Untracked,
     ];
     /// 组的个数。
-    pub const COUNT: usize = 4;
+    pub const COUNT: usize = 3;
 }
 
 impl CommitGroup {
@@ -182,7 +177,6 @@ impl CommitGroup {
         match self {
             CommitGroup::Changes => t!("git-commit-group-changes"),
             CommitGroup::Conflicts => t!("git-commit-group-conflicts"),
-            CommitGroup::Untracked => t!("git-commit-group-untracked"),
             CommitGroup::Staged => t!("git-commit-group-staged"),
         }
     }
@@ -191,17 +185,15 @@ impl CommitGroup {
         self as usize
     }
 
-    /// `entry` 是否属于这一组；`staging` 表示是否为暂存区视图。
+    /// `entry` 是否属于这一组。
     ///
     /// 暂存区视图中，部分暂存的文件同时属于「暂存的更改」和「更改」。
-    pub fn holds(self, entry: &Entry, staging: bool) -> bool {
+    pub fn holds(self, entry: &Entry) -> bool {
         let plain = !entry.conflicted();
         match self {
             CommitGroup::Conflicts => entry.conflicted(),
-            CommitGroup::Staged => staging && plain && entry.staged.is_some(),
-            CommitGroup::Changes if staging => plain && entry.unstaged.is_some(),
-            CommitGroup::Changes => plain && !entry.untracked(),
-            CommitGroup::Untracked => !staging && plain && entry.untracked(),
+            CommitGroup::Staged => plain && entry.staged.is_some(),
+            CommitGroup::Changes => plain && entry.unstaged.is_some(),
         }
     }
 }
@@ -262,14 +254,7 @@ pub(crate) struct CommitRows {
     groups: [Range<usize>; CommitGroup::COUNT],
     /// 列表里每个目录行的文件在 `members` 里的那一段：下标同上，键是相对仓库根目录的目录。
     dirs: [HashMap<PathBuf, Range<usize>>; CommitGroup::COUNT],
-    /// 组、目录行的勾选框（见 [`CommitRows::members_state`]）：（勾选的版本，按那一段在
-    /// `members` 里的位置记下的结果）。
-    states: RefCell<MemberStates>,
 }
-
-/// [`CommitRows::members_state`] 的缓存：勾选的版本，以及按那一段在 `members` 里的
-/// （起点，长度）记下的勾选状态。
-type MemberStates = (u64, HashMap<(usize, usize), Option<bool>>);
 
 impl CommitRows {
     /// 列表里的全部文件：（所在的组，`Status::entries` 的下标），按组的顺序、组内按列表中的
@@ -300,32 +285,6 @@ impl CommitRows {
         self.dirs[group.index()]
             .get(dir)
             .map_or(&[], |r| &self.members[r.clone()])
-    }
-
-    /// `members`（本表的 [`Self::group`]、[`Self::dir`] 给出的一段）的勾选状态，含义同
-    /// [`CommitState::members_state`]；`checks` 是勾选的版本（[`CommitState::checks`]）。
-    ///
-    /// 组、目录下面可能有上万个文件，每帧都要画它们的勾选框：按位置记下结果，勾选变了、或者
-    /// 重新排了各行（换成另一张表）时才重新算。
-    pub fn members_state(
-        &self,
-        members: &[usize],
-        checks: u64,
-        compute: impl FnOnce() -> Option<bool>,
-    ) -> Option<bool> {
-        if members.is_empty() {
-            return compute();
-        }
-        let offset = (members.as_ptr() as usize - self.members.as_ptr() as usize)
-            / std::mem::size_of::<usize>();
-        let mut states = self.states.borrow_mut();
-        if states.0 != checks {
-            *states = (checks, HashMap::new());
-        }
-        *states
-            .1
-            .entry((offset, members.len()))
-            .or_insert_with(compute)
     }
 
     /// 排组 `group` 的标题行。
@@ -489,10 +448,6 @@ pub enum CommitTarget {
     InitRepository,
     /// 打开的目录不是仓库时的「克隆仓库…」。
     CloneRepository,
-    /// 勾选式下另一个仓库标题行的勾选框：勾上或取消该仓库的全部文件。
-    OtherGroupCheck(usize),
-    /// 勾选式下另一个仓库中文件的勾选框（仓库的下标，文件的下标）。
-    OtherCheck(usize, usize),
     /// 暂存区视图中另一个仓库已暂存的文件（仓库的下标，文件的下标）：切换过去并选中该文件。
     OtherStagedFile(usize, usize),
     /// 暂存区视图中另一个仓库文件行行尾的「＋」（第三项为真）或「−」：暂存或取消暂存该文件。
@@ -502,8 +457,6 @@ pub enum CommitTarget {
     OtherGroup(usize, others::OtherGroup),
     /// 其他仓库更改树的目录行，在 `commit_other_rows` 中的下标。
     OtherDir(usize),
-    /// 勾选式下另一个仓库里一组标题的勾选框：勾上或取消这一组的全部文件。
-    OtherGroupFiles(usize, others::OtherGroup),
     /// 另一个仓库标题行左端的折叠箭头：折叠或展开这个仓库的一节。
     OtherFold(usize),
     /// 多仓库时当前仓库的标题行：点击不做任何操作。
@@ -514,14 +467,10 @@ pub enum CommitTarget {
     CurrentBranch,
     /// 多仓库时「没有更改的仓库」一组的标题行：展开或收起这一组。
     QuietRepositories,
-    /// 勾选式下当前仓库标题行的勾选框：勾上或取消当前仓库的全部文件。
-    CurrentCheck,
     /// 暂存区视图中另一个仓库分组行行尾的「＋」（第二项为真）或「−」：暂存或取消暂存整组。
     OtherGroupStage(usize, bool),
     /// 组标题行：收起或展开。
     Group(CommitGroup),
-    /// 组标题的勾选框：整组勾上或取消。
-    GroupCheck(CommitGroup),
     /// 组标题上的回滚按钮：回滚这一组的全部文件，暂存区视图中回滚到暂存区。
     GroupRevert(CommitGroup),
     /// 提交历史一组中的位置。
@@ -554,12 +503,6 @@ pub enum CommitTarget {
     ///
     /// 参数是它在绘制时的行号（[`App::commit_rows`] 的下标）。
     Dir(usize),
-    /// 目录的勾选框：目录下的文件全部勾上或取消。
-    ///
-    /// 参数同 [`CommitTarget::Dir`]。
-    DirCheck(usize),
-    /// 文件的勾选框，参数是 `Status::entries` 的下标。
-    Check(usize),
     /// 文件那一行：选中并预览差异；双击打开文件。
     File(usize),
     /// 悬停文件行时右端的「打开文件」按钮，参数同 [`CommitTarget::File`]。
@@ -693,7 +636,7 @@ enum Outcome {
     Undone(Result<(), String>, LastCommit, PathBuf),
     /// 回滚完成：回滚的文件数，或者失败的原因；在哪个仓库里回滚的；其中只放弃了勾上的改动的
     /// 文件，成功后取消勾选。
-    RolledBack(Result<usize, String>, PathBuf, Vec<PathBuf>),
+    RolledBack(Result<usize, String>, PathBuf),
     /// 取回了一条储藏或一个提交改动的文件：请求序号（`peek_request`）、提交号、名字。
     PeekFiles(u64, String, String, peek::PeekFiles),
     /// 写入暂存区的一步操作完成，或者失败的原因；在哪个仓库里进行的。
@@ -783,31 +726,14 @@ pub(crate) struct CommitState {
     draft: Option<String>,
     /// 各位置写了一半的提交信息：切换仓库、工作树时不丢。
     drafts: HashMap<PathBuf, String>,
-    /// 是否显示暂存区：为真时各项的状态取自暂存区，列表分出「暂存的更改」一组；为假（默认）
-    /// 时是勾选式，勾选记在下面几项中，提交时才写入暂存区。
-    staging: bool,
-    /// 勾选式下的勾选，提交时才写入暂存区。
-    picks: picks::Checks,
-    /// 勾选式下在其他仓库中勾上的文件：提交时连同当前仓库勾上的文件，各自提交到所在的仓库。
-    /// 其他仓库的文件默认都不勾。
-    other_checked: HashSet<PathBuf>,
-    /// 其他仓库中勾上的文件里取消勾选的各处改动（换仓库时由当前仓库带过来）：这些文件只提交
-    /// 其余的改动。
-    other_skipped: HashMap<PathBuf, Vec<Skip>>,
-    /// 其他仓库在换仓库那一刻的 `HEAD`：它们的 `HEAD` 变了以后，带过来的按处取消勾选的记录
-    /// 作废（与当前仓库的 [`CommitState::head_is`] 相同）。
-    other_heads: HashMap<PathBuf, Option<String>>,
     /// 「提交并同步」要先确认强制推送时，一并提交了、确认以后要推送的其他仓库。
     force_others: Vec<PathBuf>,
-    /// 这次提交一并写入的其他仓库的根目录：提交成功后据此清掉它们的勾选，「提交并推送」
+    /// 这次提交一并写入的其他仓库的根目录：「提交并推送」
     /// 「提交并同步」时一并推送。
     committed_with: Vec<PathBuf>,
-    /// 这次提交时其他仓库中勾上、暂存了而没有一并提交的文件数（修改上一次提交、该仓库有合并
+    /// 这次提交时其他仓库中暂存了而没有一并提交的文件数（修改上一次提交、该仓库有合并
     /// 或变基进行中）：提交成功后说明。
     others_left: usize,
-    /// 刚在多仓库的列表里换到当前仓库，它在其他仓库里的勾选还没有改记成当前仓库的勾选（见
-    /// [`App::carry_checks_in`]）。
-    pub(in crate::app::git) carry_in: bool,
     /// 多仓库时折叠着的其他仓库（组为 `None`）和其中折叠着的组，按仓库的根目录记。
     other_folds: HashSet<(PathBuf, Option<others::OtherGroup>)>,
     /// 其他仓库更改树中收起的目录：仓库、分组、相对目录。
@@ -816,8 +742,6 @@ pub(crate) struct CommitState {
     pub(crate) quiet_open: Option<bool>,
     /// 其他仓库各行的缓存（见 [`App::commit_other_rows`]）。
     other_rows: std::cell::RefCell<Option<(others::OtherRowsKey, Vec<others::OtherRow>)>>,
-    /// 上一次见到的 `HEAD`：变化（切换分支、在别处提交）时按处的勾选作废，记下的行号不再对应。
-    head: Option<String>,
     /// 等待写入暂存区的操作，按顺序逐个执行（见 [`App::pump_staging`]）。
     staging_queue: VecDeque<StageJob>,
     /// 是否有写入暂存区的操作正在后台执行。
@@ -882,7 +806,7 @@ pub(crate) struct CommitState {
     marked: HashMap<PathBuf, Option<CommitGroup>>,
     /// 选中的另一个仓库中的文件（仓库的根目录，文件）：预览该文件的差异，不切换当前仓库；与
     /// `selected` 只有一个有值。
-    pub(crate) other_selected: Option<(PathBuf, PathBuf)>,
+    pub(crate) other_selected: Option<(PathBuf, PathBuf, OtherGroup)>,
     /// 按 ⇧ 扩展选区的起点。
     anchor: Option<PathBuf>,
     /// 当前行的文件和组，列表重新排列时仍能找到同一行。
@@ -953,31 +877,6 @@ impl CommitState {
         self.push_after
     }
 
-    /// 是否显示暂存区（见 [`CommitState::staging`] 字段）。
-    pub(crate) fn staging(&self) -> bool {
-        self.staging
-    }
-
-    /// 切换到暂存区视图（`on` 为真）或勾选式；两种方式的记录互不相通，切换时勾选回到默认。
-    pub(crate) fn set_staging(&mut self, on: bool) {
-        if self.staging != on {
-            self.staging = on;
-            self.reset_checks();
-            self.index.clear();
-            self.layout += 1;
-        }
-    }
-
-    /// 清除勾选式下的全部勾选，回到默认（提交完成以后）。
-    pub(super) fn reset_checks(&mut self) {
-        self.picks.reset();
-    }
-
-    /// 勾选的版本：勾选每变一次加 1（见 [`picks::Checks::version`]）。
-    pub(crate) fn checks(&self) -> u64 {
-        self.picks.version()
-    }
-
     /// 清掉选中的文件和多选（换目录时）。
     pub(crate) fn clear_selection(&mut self) {
         self.selected = None;
@@ -1000,20 +899,13 @@ impl Default for CommitState {
             into: None,
             draft: None,
             drafts: HashMap::new(),
-            staging: false,
-            picks: picks::Checks::default(),
-            other_checked: HashSet::new(),
-            other_skipped: HashMap::new(),
-            other_heads: HashMap::new(),
             force_others: Vec::new(),
             committed_with: Vec::new(),
             others_left: 0,
-            carry_in: false,
             other_folds: HashSet::new(),
             other_collapsed_dirs: HashSet::new(),
             quiet_open: None,
             other_rows: Default::default(),
-            head: None,
             staging_queue: VecDeque::new(),
             staging_running: false,
             history_seeded: false,
@@ -1222,17 +1114,12 @@ impl App {
         if self.git.commit.amend || status.operation.is_some() {
             return None;
         }
-        if !self.git.commit.staging {
-            let count =
-                self.git.commit.picked_entries(status).count() + self.other_committed_count();
-            return (count > 0).then_some(CommitScope::Staged(count));
-        }
         // 其他仓库暂存的内容一并提交；此时当前仓库只提交已暂存的部分。
         let others = self.other_staged_count();
         match CommitScope::of(status) {
             CommitScope::Staged(count) => Some(CommitScope::Staged(count + others)),
             _ if others > 0 => Some(CommitScope::Staged(others)),
-            scope => Some(scope).filter(|scope| *scope != CommitScope::Nothing),
+            CommitScope::Nothing => None,
         }
     }
 

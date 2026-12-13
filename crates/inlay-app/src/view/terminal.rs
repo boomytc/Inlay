@@ -72,19 +72,10 @@ fn draw_aux_drop(app: &App, frame: &mut Frame<'_>) {
 /// 拖出标签栏的终端标签：标出松开后放进的栏、插入处的竖线或拆出的那一半（同编辑区拖动标签），
 /// 一张写着标签名的卡片跟着鼠标。
 fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
-    use crate::app::terminal::groups::GroupDrop;
     if !app.terminal_tab_dragged_out() {
         return;
     }
     let p = &*app.palette;
-    match app.terminal_tab_drop() {
-        Some((GroupDrop::Into { at: Some(_), .. }, line)) => frame.rect(line, p.accent),
-        Some((_, area)) => {
-            let area = area.inset(6.0, 6.0);
-            frame.rect_clipped(area, RADIUS_ISLAND - 4.0, p.drop_target, area);
-        }
-        None => {}
-    }
     if let Some((drop, area)) = app.terminal_editor_drop() {
         match drop {
             crate::app::workspace::panes::TabDrop::Into { at: Some(_), .. } => {
@@ -178,16 +169,6 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.outline_tab_shown() {
         workspace::outline::draw_outline(app, frame);
-    }
-    // 分栏之间的分隔线，悬停或拖动时加深。
-    let active = app.active_terminal_group_split();
-    for (i, line) in app.terminal_group_dividers().into_iter().enumerate() {
-        let color = if active == Some(i) {
-            p.accent
-        } else {
-            p.border
-        };
-        frame.rect(line, color);
     }
 }
 
@@ -717,9 +698,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let vertical = app.terminal_tab_list().is_some();
     let slot = BUTTON + TAB_GAP;
     let hide = Rect::new(end - BUTTONS_END - BUTTON, button_y, BUTTON, BUTTON);
-    // 两侧面板都在用时不显示换位置：各终端分别移到另一侧面板。辅助标签总能整体移过去。
-    let position = (aux || !app.terminal.other_dock_in_use())
-        .then(|| Rect::new(hide.x - slot, button_y, BUTTON, BUTTON));
+    let position = Some(Rect::new(hide.x - slot, button_y, BUTTON, BUTTON));
     let buttons_x = position.map_or(hide.x, |position| position.x);
     let reopen_shown = shown_aux == Some(crate::app::AuxTab::Result(None));
     let fold_shown =

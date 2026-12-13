@@ -75,7 +75,6 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
     app.preview.pdf.area = Rect::default();
     app.preview.pdf.page = None;
     app.preview.pdf.strip = Rect::default();
-    app.preview.media.area = Rect::default();
 
     let Some(index) = app.editor.active else {
         // 没有标签：释放缩放后的预览缓存，避免继续占用内存。
@@ -184,15 +183,6 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         }
         return None;
     }
-    // 音视频：独立播放器或远端下载占位。
-    if matches!(
-        app.editor.documents[index].unsupported,
-        Some(Unsupported::Media(_))
-    ) {
-        let area = app.layout.editor;
-        super::preview::media::draw(app, frame, area);
-        return None;
-    }
     let doc = &app.editor.documents[index];
     if let Some(view) = doc.table.as_deref().filter(|_| !doc.shows_text()) {
         let workbook = doc.unsupported.is_some();
@@ -266,6 +256,18 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
     if let Some(reason) = app.editor.documents[index].unsupported.clone() {
         use PlaceholderAction::*;
         let actions: &[(PlaceholderAction, &str)] = match reason {
+            Unsupported::Media(_)
+                if app.editor.documents[index]
+                    .path
+                    .as_deref()
+                    .is_some_and(inlay_backend::is_remote) =>
+            {
+                &[(Download, t!("menu-download"))]
+            }
+            Unsupported::Media(_) => &[
+                (OpenWithDefaultApp, t!("common-open-with-default-app")),
+                (Reveal, system::reveal_label()),
+            ],
             Unsupported::Binary(_) => &[
                 (ShowHex, t!("editor-show-hex")),
                 (OpenAsText, t!("editor-open-anyway")),
@@ -282,13 +284,22 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
             | Unsupported::Workbook
             | Unsupported::Docx
             | Unsupported::Epub
-            | Unsupported::Pdf
-            | Unsupported::Media(_) => &[
+            | Unsupported::Pdf => &[
                 (Retry, t!("editor-retry")),
                 (Reveal, system::reveal_label()),
             ],
         };
-        draw_placeholder(app, frame, reason.to_string(), actions);
+        let message = if let Unsupported::Media(size) = reason {
+            let format = app.editor.documents[index]
+                .path
+                .as_deref()
+                .and_then(inlay_preview::media::format_label)
+                .unwrap_or("");
+            format!("{reason} · {format} · {}", inlay_editor::size_text(size))
+        } else {
+            reason.to_string()
+        };
+        draw_placeholder(app, frame, message, actions);
         return None;
     }
 

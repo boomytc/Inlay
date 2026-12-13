@@ -41,3 +41,41 @@ test("Debian sidecar is required, verified, and staged before the AppImage feed"
   rmSync(signature);
   assert.throws(() => collectReleaseAssets({ platform, version, bundle, out: join(bundle, "other") }), /deb\.sig/);
 });
+
+test("public update checks reject stale feeds, partial GETs and corrupted downloads", async t => {
+  const { verifyPlatform } = await import("../infra/verify-publication.mjs");
+  const bundle = mkdtempSync(join(tmpdir(), "inlay-publish-"));
+  t.after(() => rmSync(bundle, { recursive: true }));
+  const platform = "windows-x64", version = "0.0.049-beta.1";
+  const base = "https://example.test/inlay/beta";
+  const key = signingKey({ INLAY_UPDATE_PRIVATE_KEY: randomBytes(32).toString("base64") });
+  const publicEd = verificationKey(publicKey(key));
+  const asset = releaseAssets(platform, version).find(a => a.update);
+  mkdirSync(join(bundle, asset.directory));
+  const bytes = randomBytes(127);
+  writeFileSync(join(bundle, asset.directory, asset.name), bytes);
+  const feed = signUpdates({ platform, version, bundle, key, base });
+  const check = (fault, expected = version) => verifyPlatform(platform, expected, {
+    base, key: publicEd, request: async (url, { headers }) => {
+      if (url.endsWith(".xml")) {
+        return new Response(fault === "feed" ? feed.replace("<!--", "extra<!--") : feed);
+      }
+      assert.equal(url, base + "/" + asset.name);
+      if (headers?.Range) {
+        assert.equal(headers.Range, "bytes=0-0");
+        return new Response(bytes.subarray(0, 1), {
+          status: fault === "range" ? 200 : 206, headers: { "Content-Range": "bytes 0-0/127" },
+        });
+      }
+      return new Response(fault === "payload" ? Buffer.alloc(127) : bytes, {
+        status: fault === "get" ? 206 : 200,
+      });
+    },
+  });
+  await check();
+  await assert.rejects(check("feed"), /feed signature/);
+  await assert.rejects(check("get"), /GET returned 206/);
+  await assert.rejects(check("range"), /Range returned 200/);
+  await assert.rejects(check("payload"), /invalid signature/);
+  await assert.rejects(check(null, "0.0.050"), /0.0.050/);
+});

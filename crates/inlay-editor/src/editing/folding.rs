@@ -732,7 +732,7 @@ pub(crate) struct Tracked<'a> {
     pub folds: &'a mut Folds,
     /// 需要随修改移动的书签。
     pub bookmarks: &'a mut Bookmarks,
-    /// 临时字符位置，例如正在发送的 HTTP 请求行。
+    /// 临时字符位置。
     pub anchors: &'a mut crate::document::TextAnchors,
     /// 需要随修改移动的显示整行的行。
     pub whole: &'a mut WholeLines,

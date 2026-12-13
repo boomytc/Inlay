@@ -32,7 +32,6 @@ fn each_group_shows_its_own_diff_and_moves_hunks_between_them() {
         return;
     }
     let mut app = app_with(&dir, false);
-    app.git.commit.set_staging(true);
     app.settings_toggle(Setting::GitModule);
     if git_unusable(&app) {
         return;

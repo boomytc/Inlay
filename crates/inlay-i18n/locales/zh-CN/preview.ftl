@@ -180,29 +180,5 @@ preview-tool-link = 链接
 
 ## 音视频预览
 
-preview-media-unsupported = 不支持的音视频格式或缺少系统解码器
-preview-media-gstreamer-missing = 当前系统未安装 GStreamer，无法播放音视频
-preview-media-open-failed = 无法打开音视频文件（{ $error }）
-preview-media-not-regular-file = 不是普通文件
-preview-media-remote-title = 远端音视频文件（{ $size }）
-preview-media-remote-detail = 为避免占用网络带宽，不会自动下载远端媒体文件
-preview-media-download = 下载并预览
-preview-media-downloading = 正在下载「{ $name }」…（{ $done } / { $total }）
-preview-media-cancel = 取消
-preview-media-remote-url-video = 网络视频 · 点击在浏览器中打开
-preview-media-remote-url-audio = 网络音频 · 点击在浏览器中打开
-preview-media-play = 播放
-preview-media-pause = 暂停
-preview-media-mute = 静音
-preview-media-unmute = 取消静音
-preview-media-loop-on = 开启循环
-preview-media-loop-off = 关闭循环
-preview-media-speed = 播放速度
-preview-media-status-video = { $format } · { $width } × { $height } · { $duration }
-preview-media-status-audio = { $format } · { $duration }
-preview-media-transcoding = 正在使用 FFmpeg 转码「{ $name }」…
-preview-media-install-ffmpeg = 下载内置 FFmpeg
-preview-media-installing-ffmpeg = 正在下载内置 FFmpeg…（{ $done }）
-preview-media-ffmpeg-unsupported-arch = 当前系统架构暂无可用的内置 FFmpeg 下载包
-preview-media-transcode-failed = FFmpeg 转码失败（{ $error }）
-preview-media-transcode-canceled = 已取消 FFmpeg 转码
+preview-media-remote-url-video = 视频 · 打开链接
+preview-media-remote-url-audio = 音频 · 打开链接

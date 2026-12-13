@@ -55,7 +55,6 @@ impl Screen<'_> {
             folded_hits,
             long_hits,
             inline_blame_hit,
-            http_hits,
             latex_hits,
             lsp_hits,
             inlay_hits,
@@ -167,7 +166,7 @@ impl Screen<'_> {
             prefix: std::cell::OnceCell::new(),
         };
 
-        self.draw_gutter(frame, &row, number, (lsp_actions, http_hits, latex_hits));
+        self.draw_gutter(frame, &row, number, (lsp_actions, latex_hits));
         self.draw_guides(
             frame,
             &row,
@@ -202,18 +201,14 @@ impl Screen<'_> {
         self.draw_carets(frame, &row, ime_cursor, caret);
     }
 
-    /// 在行号栏中绘制行 `row` 的行号、改动标记、作者、书签、快速修复灯泡、HTTP 请求按钮和折叠
+    /// 在行号栏中绘制行 `row` 的行号、改动标记、作者、书签、快速修复灯泡和折叠
     /// 箭头；`number` 是复用的行号文字缓冲。
     fn draw_gutter(
         &self,
         frame: &mut Frame<'_>,
         row: &Row<'_>,
         number: &mut String,
-        (lsp_actions, http_hits, latex_hits): (
-            &mut Option<Rect>,
-            &mut Vec<crate::app::editor::http::HttpRunHit>,
-            &mut LineHits,
-        ),
+        (lsp_actions, latex_hits): (&mut Option<Rect>, &mut LineHits),
     ) {
         let line_numbers = self.app.line_numbers_shown();
         if line_numbers {
@@ -227,7 +222,6 @@ impl Screen<'_> {
             }
             self.draw_bookmark(frame, row);
             self.draw_latex_problem(frame, row, latex_hits);
-            self.draw_http_run(frame, row, http_hits);
             self.draw_fold_arrow(frame, row);
         }
     }

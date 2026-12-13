@@ -110,7 +110,8 @@ impl App {
         if tab.inside.is_some() {
             return None;
         }
-        let Body::Ready(view) = std::mem::replace(&mut tab.sections[i].body, Body::Waiting) else {
+        let Body::Ready(mut view) = std::mem::replace(&mut tab.sections[i].body, Body::Waiting)
+        else {
             return None;
         };
         tab.inside = Some(i);
@@ -120,6 +121,8 @@ impl App {
             .unwrap_or_default();
         let hits = std::mem::replace(&mut self.hits.diff, section_hits);
         let doc = &mut self.editor.documents[index];
+        // 独立差异以 new.path 作为可写能力。审阅期间只暴露 repo_path，供暂存和导航使用。
+        let writable = view.new.path.take();
         doc.diff = Some(view);
         let mut scroll = pos;
         crate::app::scroll::swap_scroll_line(doc, &mut scroll);
@@ -135,7 +138,8 @@ impl App {
         let moved = scroll - pos;
         if let Some(tab) = self.git.combined.as_mut() {
             tab.inside = None;
-            if let Some(view) = self.editor.documents[index].diff.take() {
+            if let Some(mut view) = self.editor.documents[index].diff.take() {
+                view.new.path = writable;
                 tab.sections[i].body = Body::Ready(view);
             }
         }

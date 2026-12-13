@@ -83,12 +83,6 @@ impl App {
                     tooltip: None,
                 }
             }
-            // 暂存区视图中这两项是暂存、取消暂存；勾选式下是勾选、取消勾选。
-            MenuCommand::CommitCheck(on) if self.git.commit.staging() => MenuLabel::plain(if on {
-                t!("menu-git-stage")
-            } else {
-                t!("menu-git-unstage")
-            }),
             MenuCommand::TerminalDock => {
                 let title = if self.terminal_group_right() {
                     t!("terminal-dock-bottom")

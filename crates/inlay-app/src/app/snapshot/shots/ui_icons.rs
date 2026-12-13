@@ -3,7 +3,6 @@
 use cpui_render::Font;
 
 use super::*;
-use crate::app::preview::media::VolumeState;
 use crate::icons;
 
 type PaintIcon = fn(&mut Frame<'_>, (f32, f32), Color, Rect);
@@ -104,10 +103,8 @@ fn draw_icons(frame: &mut Frame<'_>, p: &crate::theme::Palette, clip: Rect) {
         (114.0, "Layout"),
         (158.0, "Editor & preview"),
         (202.0, "Find & replace"),
-        (246.0, "Media volume"),
         (290.0, "File tree · X / Y"),
         (433.0, "Running tasks"),
-        (477.0, "Media loop"),
         (521.0, "Diagnostics"),
         (565.0, "Same color"),
         (609.0, "Panel position"),
@@ -147,24 +144,6 @@ fn draw_icons(frame: &mut Frame<'_>, p: &crate::theme::Palette, clip: Rect) {
         frame.text(label, (x + 12.0, 163.0), name, p.text, clip);
     }
 
-    for (x, name, volume, muted) in [
-        (153.0, "Zero", 0.0, false),
-        (238.0, "Low", 0.005, false),
-        (323.0, "High", 0.5, false),
-        (408.0, "Muted", 0.5, true),
-    ] {
-        let color = if muted { p.accent } else { p.text_muted };
-        icons::volume(
-            frame,
-            (x, 246.0),
-            13.0,
-            VolumeState::new(volume, muted),
-            color,
-            clip,
-        );
-        frame.text(label, (x + 12.0, 251.0), name, p.text, clip);
-    }
-
     for (row, (dx, dy, phase)) in [
         (0.0, 0.0, "0 / 0"),
         (0.5, 0.0, "½ / 0"),
@@ -196,31 +175,11 @@ fn draw_icons(frame: &mut Frame<'_>, p: &crate::theme::Palette, clip: Rect) {
     }
 
     let running_y = 433.0;
-    icons::cancel_progress(frame, (153.0, running_y), Some(0.1), p.text, clip);
-    icons::cancel_progress(frame, (289.0, running_y), None, p.text, clip);
-    icons::spinner(frame, (438.0, running_y), 4.75, 0.1, p.text_muted, clip);
-    for (x, name) in [
-        (153.0, "Stop + progress"),
-        (289.0, "Stop · reduced motion"),
-        (438.0, "Progress only"),
-    ] {
-        frame.text(label, (x + 12.0, running_y + 5.0), name, p.text, clip);
-    }
+    icons::stop(frame, (153.0, running_y), p.text, clip);
 
-    let loop_y = 477.0;
-    frame.rect_clipped(
-        Rect::new(140.0, loop_y - 15.0, 402.0, 30.0),
-        0.0,
-        p.group_bg,
-        clip,
-    );
-    for (x, looping, name) in [
-        (155.0, false, "Off · Enable loop"),
-        (289.0, true, "On · Disable loop"),
-    ] {
-        let button = Rect::new(x - 13.0, loop_y - 13.0, 26.0, 26.0);
-        crate::view::draw_loop_button(frame, p, button, clip, looping, false);
-        frame.text(label, (x + 18.0, loop_y + 5.0), name, p.text, clip);
+    icons::spinner(frame, (438.0, running_y), 4.75, 0.1, p.text_muted, clip);
+    for (x, name) in [(153.0, "Stop"), (438.0, "Progress only")] {
+        frame.text(label, (x + 12.0, running_y + 5.0), name, p.text, clip);
     }
 
     use inlay_lsp::Severity;

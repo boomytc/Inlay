@@ -246,8 +246,6 @@ pub struct Shared {
     pub update: RefCell<Option<String>>,
     /// 应用内更新的状态。
     pub update_state: RefCell<UpdateState>,
-    /// 最近生成的窗口背景图层：各窗口共用同一张，没有窗口使用时释放。
-    pub wallpaper: RefCell<std::rc::Weak<crate::app::WallpaperLayer>>,
     /// 各窗口的系统窗口；窗口增减时刷新。查询光标下是哪个窗口时用。
     windows: RefCell<Vec<(WindowKey, Weak<Window>)>>,
     /// 进程是否以失败状态退出（见 [`Shared::fail_on_exit`]）。
@@ -1463,7 +1461,6 @@ impl ApplicationHandler<Envelope> for Inlay {
         inlay_config::state_writer::flush();
         self.remember_windows();
         inlay_backend::remote::stop_port_forwards();
-        crate::app::preview::media::ffmpeg::shutdown_all();
     }
 }
 

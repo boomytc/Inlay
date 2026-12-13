@@ -634,6 +634,8 @@ impl App {
 
     /// 在后台按配置的层数查找打开的目录下的仓库，结果由 [`App::git_take_scan`] 加入列表。
     pub(in crate::app) fn git_scan_repositories(&mut self) {
+        // 每一轮使用独立结果槽，上一轮的迟到结果不能覆盖同一目录的新扫描。
+        self.git.scanned = Arc::default();
         if let Some(cancel) = self.git.scan_running.take() {
             cancel.cancel();
         }
@@ -880,12 +882,10 @@ impl App {
             return;
         }
         // 未完成的提交信息按位置保存，切换回来时恢复。多仓库时列表里的各个仓库共用一条提交信息、
-        // 各文件的勾选也仍然留着：在列表里点另一个仓库只换当前仓库，不换要提交的内容。
+        // 切换当前仓库不改动各个仓库的暂存区。
         let carried = self
             .commit_shows_others()
             .then(|| self.git.commit.draft_text());
-        let carrying = carried.is_some() && self.git.root.is_some();
-        self.carry_checks_out();
         if let Some(old) = self.git.root.clone().filter(|_| carried.is_none()) {
             self.git.commit.keep_draft(old);
         }
@@ -924,7 +924,6 @@ impl App {
         self.git.root = root;
         self.restore_kept_refs();
         // 换到的仓库的状态读到以后（下面已知的，或稍后刷新读到的），把它的勾选带回来。
-        self.git.commit.carry_in = carrying;
         match carried {
             Some(text) => self.git.commit.message.set_text(&text),
             None => {
@@ -944,12 +943,10 @@ impl App {
         self.git.summaries_changed();
         if let (Some(status), Some(root)) = (known, self.git.root.as_deref()) {
             self.git.changes.head_is(status.oid.as_deref());
-            self.git.commit.head_is(status.oid.as_deref());
             self.git.decorations = status.decorations(root);
             self.git.ignored_paths = status.ignored.iter().cloned().collect();
             self.git.status = Some(status);
             self.git.generation += 1;
-            self.carry_checks_in();
         }
         self.retarget_logs();
         // 不再位于仓库中时提交视图不可用，切换回文件树；焦点位于提交视图时同样移出，
@@ -1175,7 +1172,6 @@ impl App {
         self.take_auto_fetch();
         // 其他仓库的状态由后台直接写入，读完时同样到达这里：列着其他仓库时重新绘制。
         if self.commit_shows_others() && self.commit_shown() {
-            self.prune_other_checked();
             self.request_redraw();
         }
         let mut changed = false;
@@ -1209,7 +1205,6 @@ impl App {
                     });
                     let moved = std::mem::take(&mut self.git.logs_outdated) || moved;
                     self.git.changes.head_is(status.oid.as_deref());
-                    self.git.commit.head_is(status.oid.as_deref());
                     self.git.decorations = status.decorations(&outcome.root);
                     self.git.ignored_paths = status.ignored.iter().cloned().collect();
                     // 有变化的文件数超过上限时，只在首次超过时提示，之后的刷新不再重复提示。
@@ -1224,7 +1219,6 @@ impl App {
                     let rows = self.commit_shown().then(|| self.commit_rows());
                     let old = self.git.status.replace(status);
                     self.git_count_lines();
-                    self.carry_checks_in();
                     self.begin_commit_shift(old, rows);
                     if let Some(refs) = outcome.refs {
                         let before = std::mem::replace(&mut self.git.branches, refs.branches);

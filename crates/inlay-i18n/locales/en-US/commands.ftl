@@ -47,8 +47,6 @@ cmd-next-pane = Next Split
 cmd-previous-pane = Previous Split
 cmd-toggle-expanded-pane = Toggle Expanded Split
 cmd-split-terminal = Split Terminal
-cmd-move-terminal-to-group = Terminal: Move to New Group
-cmd-move-terminal-to-other-dock = Terminal: Move to Other Panel
 cmd-move-terminal-to-editor = Terminal: Move to Editor Area
 cmd-new-editor-terminal = Terminal: New in Editor Area
 cmd-move-terminal-to-panel = Terminal: Move to Panel
@@ -302,15 +300,12 @@ cmd-show-commit = Git: Commit…
 cmd-git-revert-change = Git: Roll Back Change at Cursor
 cmd-toggle-terminal = Focus or Hide Terminal
 cmd-toggle-terminal-panel = Terminal: Show or Hide Panel
-cmd-toggle-other-terminal-panel = Terminal: Toggle Other Panel
 cmd-enable-terminal = Terminal: Enable Built-in Terminal
 cmd-run-configuration = Run Current Configuration
 cmd-run-current-file = Run Current File
 cmd-select-python-interpreter = Select Python Interpreter
 cmd-stop-configuration = Stop Current Configuration
 cmd-edit-run-configurations = Edit Run Configurations
-cmd-send-http-request = Send Request
-cmd-cancel-http-request = Cancel HTTP Request
 cmd-clear-terminal = Terminal: Clear
 cmd-terminal-copy = Terminal: Copy
 cmd-terminal-paste = Terminal: Paste
@@ -439,3 +434,11 @@ cmd-section-down = Markdown Move Section Down
 cmd-section-up = Markdown Move Section Up
 cmd-section-nav = Markdown Go to Heading
 cmd-check-links = Check Workspace Markdown Links
+
+cmd-family-tab = Go to Tab (1–9)…
+
+cmd-family-terminal = Focus Terminal Tab (1–9)…
+
+cmd-family-heading = Markdown Heading (1–6)…
+
+cmd-family-fold = Fold Level (1–7)…

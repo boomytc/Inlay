@@ -313,13 +313,13 @@ impl App {
         let index = self.editor.new_terminal(tab.label());
         let document = self.editor.documents[index].id;
         if self.terminal.groups.is_empty() {
-            self.terminal.groups.push(TermGroup::empty(1.0));
+            self.terminal.groups.push(TermGroup::default());
         }
         self.terminal.groups.push(TermGroup {
             tabs: vec![tab],
             editor: Some(document),
             shown: true,
-            ..TermGroup::empty(1.0)
+            ..TermGroup::default()
         });
         self.place_terminal_editor_document(document, drop);
         self.tidy_terminal_groups();
@@ -362,7 +362,7 @@ impl App {
     /// 将编辑器标签 `document` 的终端移回上一次使用的面板栏。
     pub(in crate::app) fn move_editor_terminal_to_panel(&mut self, document: DocumentId) {
         let group = self.ensure_terminal_panel_group();
-        self.move_editor_terminal_tab_to_panel(document, GroupDrop::Into { group, at: None });
+        self.move_editor_terminal_tab_to_panel(document, GroupDrop { group, at: None });
     }
 
     /// 将编辑器终端放进面板中的标签位置或新拆出的栏，移除标签但不关闭会话。
@@ -383,13 +383,10 @@ impl App {
         self.terminal.groups[from].editor = None;
         self.terminal.groups[from].shown = false;
         self.detach_terminal_editor_document(document);
-        let (to, slot) = match drop {
-            GroupDrop::Into { group, at } => (group, at),
-            GroupDrop::New(at, dock) => {
-                self.terminal.insert_group(at, dock);
-                (at.min(self.terminal.groups.len() - 1), None)
-            }
-        };
+        let GroupDrop {
+            group: to,
+            at: slot,
+        } = drop;
         self.terminal.place_tab(to, tab, slot);
         self.rotate_terminal_group(to);
         self.tidy_terminal_groups();
@@ -516,7 +513,7 @@ impl App {
         {
             return None;
         }
-        self.terminal_panel_drop_at(self.pointer.mouse, None)
+        self.terminal_panel_drop_at(self.pointer.mouse)
     }
 
     /// 拖动编辑器终端到窗口底边时临时展开面板，允许把最后一个终端直接拖回。

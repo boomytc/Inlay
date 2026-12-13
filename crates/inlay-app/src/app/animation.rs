@@ -536,7 +536,6 @@ impl App {
         {
             self.preview.markdown.motion = None;
         }
-        settle(&mut self.http.finished, |f| f.clock);
         self.status.motion.settle();
     }
 
@@ -662,7 +661,6 @@ impl App {
             || self.overlays.tooltip.leaving.is_some()
             || self.tooltip_fading_in()
             || (self.disk.loads.bar).is_some_and(|b| b.clock.is_some())
-            || self.http_animating()
             || (self.overlays.picker.open && self.picker_indexing())
             || ((self.git.branch.running.is_some() || self.git.branch.finished.is_some())
                 && (self.commit_shown() || self.status_bar_shown()))

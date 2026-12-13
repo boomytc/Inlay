@@ -1,10 +1,5 @@
 //! 提交前修复和格式化：开着时（提交按钮的菜单），提交前先用修复工具、再用格式化工具整理要提交的
-//! 文件，再提交。
-//!
-//! 只整理整个文件都提交的：勾选式下有取消勾选的改动、暂存视图中只暂存了一部分的文件照原样
-//! 提交，否则整理后的内容与选好的改动对不上。工具与手动格式化相同；还没有允许运行的项目工具
-//! 不在提交途中询问，跳过对应的文件。格式化在磁盘上进行：勾选式下打开着的文件先保存；暂存
-//! 视图提交的是暂存区，有未保存修改、或磁盘上与暂存区不同的文件不整理，暂存区只多出格式的变化。
+//! 文件，再提交。仅处理与暂存区完全一致的文件，跳过未保存、仅部分暂存和未授权的工具。
 
 use inlay_core::LineEnding;
 use inlay_editor::format::{Cancel as FormatCancel, Job, Survey, Task};
@@ -32,22 +27,14 @@ impl App {
         let Some(status) = self.git.status.as_ref() else {
             return false;
         };
-        let staging = self.git.commit.staging();
         let whole = |entry: &Entry| {
             let gone = [entry.staged, entry.unstaged].contains(&Some(Change::Deleted));
             !gone && !entry.is_dir && !entry.conflicted()
         };
-        let paths: Vec<PathBuf> = if staging {
+        let paths: Vec<PathBuf> = {
             let staged = status.entries.iter().filter(|e| e.staged.is_some());
             staged
                 .filter(|e| e.unstaged.is_none() && whole(e))
-                .map(|e| e.path.clone())
-                .collect()
-        } else {
-            let commit = &self.git.commit;
-            let picked = commit.picked_entries(status);
-            picked
-                .filter(|e| whole(e) && !commit.skips_hunks(e))
                 .map(|e| e.path.clone())
                 .collect()
         };
@@ -56,18 +43,13 @@ impl App {
         let mut targets: Vec<(PathBuf, PathBuf)> =
             paths.into_iter().map(|p| (p, root.clone())).collect();
         targets.extend(self.other_reformat_paths());
-        if staging {
+        {
             // 不保存也不整理有未保存修改的文件：保存后重新暂存会把没有暂存的修改带进提交。
             let dirty: Vec<&Path> = (self.editor.documents.iter())
                 .filter(|d| d.is_dirty())
                 .filter_map(|d| d.path.as_deref())
                 .collect();
             targets.retain(|(p, _)| !dirty.contains(&self.editor.document_path(p).as_path()));
-        } else {
-            let paths: Vec<PathBuf> = targets.iter().map(|(p, _)| p.clone()).collect();
-            if !self.save_dirty_documents(&paths) {
-                return false;
-            }
         }
         let project = self.project_format();
         // 每个文件依次修复、格式化，与保存时的先后相同。
@@ -91,14 +73,14 @@ impl App {
         let state = self.state.clone();
         self.git.commit.busy = true;
         self.run_git_job(move |git, root| {
-            let mut changed: Vec<(PathBuf, PathBuf)> = Vec::new();
+            let mut done = 0;
             let mut failed = 0;
             // 各文件共用一次查询：同一级目录中的同一个文件只检查一次。
             let mut survey = Survey::default();
             for (path, repo, tools) in tools {
                 // 状态可能已经过时：磁盘上的内容此刻与暂存区不同的文件照原样提交。
-                let matches = || (git.as_ref()).is_ok_and(|git| git.matches_index(&repo, &path));
-                if staging && !matches() {
+                let Ok(git) = &git else { continue };
+                if !git.matches_index(&repo, &path) {
                     continue;
                 }
                 let Ok(bytes) = inlay_backend::fs::read(&path) else {
@@ -136,28 +118,21 @@ impl App {
                 if broke || !touched {
                     continue;
                 }
-                match inlay_backend::fs::write(&path, rope.to_string()) {
-                    Ok(()) => changed.push((path, repo)),
-                    Err(_) => failed += 1,
+                // 工具运行期间用户可能继续编辑。只写回原文未变的文件，直接暂存本次结果，
+                // 避免等其他工具完成后再从工作区读取到无关改动。
+                let formatted = rope.to_string();
+                if !git.matches_index(&repo, &path)
+                    || !inlay_backend::fs::read(&path).is_ok_and(|bytes| bytes == text.as_bytes())
+                    || inlay_backend::fs::write(&path, formatted.as_bytes()).is_err()
+                    || git
+                        .stage_content(&repo, &path, formatted.into_bytes())
+                        .is_err()
+                {
+                    failed += 1;
+                } else {
+                    done += 1;
                 }
             }
-            // 暂存区视图提交的是暂存区：整理过的文件在各自的仓库里重新暂存。
-            if staging && let Ok(git) = git {
-                let mut repos: Vec<&PathBuf> = changed.iter().map(|(_, r)| r).collect();
-                repos.sort();
-                repos.dedup();
-                for repo in repos {
-                    let files: Vec<PathBuf> = (changed.iter())
-                        .filter(|(_, r)| r == repo)
-                        .map(|(p, _)| p.clone())
-                        .collect();
-                    // 没能重新暂存：整理过的内容留在工作区，提交的仍是原来暂存的。
-                    if git.stage(repo, &files).is_err() {
-                        failed += files.len();
-                    }
-                }
-            }
-            let done = changed.len().saturating_sub(failed);
             let outcome = Outcome::Reformatted(done, failed, tasks, root.to_path_buf());
             let _ = sender.send(outcome);
         });

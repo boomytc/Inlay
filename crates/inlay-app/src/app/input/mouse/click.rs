@@ -369,30 +369,6 @@ impl App {
             }
             Target::PdfThumb(to) => self.scroll_pdf_to(to),
             Target::PdfTool(tool) => self.press_pdf_tool(tool),
-            Target::MediaControl(hit) => {
-                if let Some(rect) = self
-                    .hits
-                    .media_controls
-                    .iter()
-                    .rev()
-                    .find(|(r, h)| *h == hit && r.contains(x, y))
-                    .map(|&(r, _)| r)
-                    && let Some(drag) = self.press_media_control(hit, rect, x)
-                {
-                    self.pointer.drag = drag;
-                }
-            }
-            Target::MarkdownMedia(index) => {
-                if let Some((_, hit)) = self.hits.markdown_media.get(index).cloned() {
-                    self.activate_embedded_media(
-                        hit.doc,
-                        hit.source,
-                        hit.path,
-                        hit.looping,
-                        hit.muted,
-                    );
-                }
-            }
             Target::LatexStatus => self.open_latex_problems(),
             Target::LatexProblem(line) => self.go_to_latex_problem_line(line),
             Target::LatexSource => {
@@ -480,32 +456,6 @@ impl App {
                     self.pointer.drag = Drag::DiffOpacity { track };
                 }
             }
-            Target::Diff(
-                target @ crate::app::DiffTarget::MediaControl(
-                    side,
-                    crate::app::preview::media::MediaControl::SeekTrack,
-                ),
-            ) => {
-                if let Some((track, _)) = self.hits.diff.iter().find(|(_, t)| *t == target).copied()
-                {
-                    let frac = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
-                    self.seek_diff_media_fraction(side, frac, false);
-                    self.pointer.drag = Drag::DiffMediaSeek { side, track };
-                }
-            }
-            Target::Diff(
-                target @ crate::app::DiffTarget::MediaControl(
-                    side,
-                    crate::app::preview::media::MediaControl::VolumeTrack,
-                ),
-            ) => {
-                if let Some((track, _)) = self.hits.diff.iter().find(|(_, t)| *t == target).copied()
-                {
-                    let vol = ((x - track.x) / track.w.max(1.0)).clamp(0.0, 1.0);
-                    self.set_diff_media_volume(side, vol);
-                    self.pointer.drag = Drag::DiffMediaVolume { side, track };
-                }
-            }
             Target::Diff(target) => self.press_diff(target),
             Target::Combined(target) => self.press_combined(target),
             Target::CombinedBody => {}
@@ -568,13 +518,6 @@ impl App {
             Target::Start(action) => self.run_start_action(action),
             Target::Sticky(row) => self.click_sticky(row, x),
             Target::Folded(line) => self.click_folded(line),
-            Target::HttpRun(target) => {
-                if self.editor.panes.focused == target.pane
-                    && self.editor.active().is_some_and(|doc| doc.id == target.doc)
-                {
-                    self.send_http_request(Some(target.line));
-                }
-            }
             Target::LongLine(line) => {
                 self.focus = Focus::Editor;
                 self.show_whole_line(line);
@@ -683,12 +626,6 @@ impl App {
                     HeaderHit::Panel => self.move_terminal_to_panel(),
                     HeaderHit::Run(_) | HeaderHit::Find(_) => {}
                 }
-            }
-            Target::TerminalGroupSplit(index) if self.click_count(x, y) >= 2 => {
-                self.reset_terminal_group_split(index);
-            }
-            Target::TerminalGroupSplit(index) => {
-                self.pointer.drag = Drag::TerminalGroupSplit { index };
             }
             Target::TerminalSplit(index) if self.click_count(x, y) >= 2 => {
                 self.reset_terminal_split(index);

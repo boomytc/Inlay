@@ -228,7 +228,7 @@ impl App {
             } else if let Some((mut drop, _)) = self.editor_terminal_panel_drop(&docs) {
                 for document in docs {
                     self.move_editor_terminal_tab_to_panel(document, drop);
-                    drop = crate::app::terminal::groups::GroupDrop::Into {
+                    drop = crate::app::terminal::groups::GroupDrop {
                         group: self.terminal.group_at,
                         at: None,
                     };

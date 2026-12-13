@@ -31,21 +31,23 @@ pub enum StartAction {
     MoreRecent,
     /// 从最近列表中移除一项（悬停时右端的 ✕），参数为列表下标（从 0 起）。
     Forget(usize),
-    /// 「首次设置」：弹出「语言」菜单。
+    /// 「快速设置」：弹出「语言」菜单。
     Language,
-    /// 「首次设置」：改用外观（跟随系统、浅色或深色）。
+    /// 从开始页进入快速设置。
+    QuickSetup,
+    /// 「快速设置」：改用外观（跟随系统、浅色或深色）。
     Appearance(inlay_config::ThemeChoice),
-    /// 「首次设置」：弹出当前外观的「主题」菜单。
+    /// 「快速设置」：弹出当前外观的「主题」菜单。
     Theme,
-    /// 「首次设置」：开启或关闭一个可选模块。
+    /// 「快速设置」：开启或关闭一个可选模块。
     Module(crate::keymap::Module),
-    /// 「首次设置」第一页底部的「继续」：进入快捷键一页。
+    /// 「快速设置」第一页底部的「继续」：进入快捷键一页。
     SetupNext,
-    /// 「首次设置」快捷键一页底部的「返回」。
+    /// 「快速设置」快捷键一页底部的「返回」。
     SetupBack,
-    /// 「首次设置」快捷键一页中的一项，参数见 `SetupKeys::choice`。
+    /// 「快速设置」快捷键一页中的一项，参数见 `SetupKeys::choice`。
     SetupKeymap(usize),
-    /// 「首次设置」快捷键一页底部的「完成」：结束首次设置。
+    /// 「快速设置」快捷键一页底部的「完成」：结束快速设置。
     FinishSetup,
     /// 欢迎页上的一项常用操作：执行该命令，同按它的快捷键。
     Command(crate::keymap::Action),
@@ -853,6 +855,7 @@ impl App {
     pub(in crate::app) fn run_start_action(&mut self, action: StartAction) {
         match action {
             StartAction::Settings => self.open_settings(),
+            StartAction::QuickSetup => self.open_quick_setup(),
             StartAction::NewFile => self.new_file(),
             StartAction::Open => self.pick(Pick::Open),
             StartAction::OpenFolder => self.pick(Pick::OpenFolder),

@@ -485,8 +485,6 @@ define_actions! {
     ToggleTerminal => (Group::View, t!("cmd-toggle-terminal"), "Toggle Terminal", Module::Terminal),
     /// 显示或隐藏终端面板，与焦点位置无关。
     ToggleTerminalPanel => (Group::View, t!("cmd-toggle-terminal-panel"), "Terminal: Toggle Panel", Module::Terminal),
-    /// 展开或收起另一侧的停靠面板。
-    ToggleOtherTerminalPanel => (Group::View, t!("cmd-toggle-other-terminal-panel"), "Terminal: Toggle Other Panel", Module::Terminal),
     /// 启用终端模块；模块关闭时列出，使内置终端可以从命令面板找到。
     EnableTerminal => (Group::View, t!("cmd-enable-terminal"), "Terminal: Enable Built-in Terminal"),
     /// 运行当前选中的配置；运行中时重新运行。
@@ -499,9 +497,6 @@ define_actions! {
     StopConfiguration => (Group::View, t!("cmd-stop-configuration"), "Stop Configuration", Module::Terminal),
     /// 打开运行配置文件。
     EditRunConfigurations => (Group::View, t!("cmd-edit-run-configurations"), "Edit Run Configurations", Module::Terminal),
-    /// 发送 `.http` 文件中光标所在的请求（见 `App::send_http_request`）。
-    SendHttpRequest => (Group::View, t!("cmd-send-http-request"), "Rest Client: Send Request"),
-    CancelHttpRequest => (Group::View, t!("cmd-cancel-http-request"), "Rest Client: Cancel HTTP Request"),
     ClearTerminal => (Group::View, t!("cmd-clear-terminal"), "Terminal: Clear", Module::Terminal),
     /// 复制终端的选区。
     TerminalCopy => (Group::View, t!("cmd-terminal-copy"), "Terminal: Copy", Module::Terminal),
@@ -514,10 +509,6 @@ define_actions! {
     NextTerminal => (Group::View, t!("cmd-next-terminal"), "Terminal: Next Tab", Module::Terminal),
     PreviousTerminal => (Group::View, t!("cmd-previous-terminal"), "Terminal: Previous Tab", Module::Terminal),
     SplitTerminal => (Group::View, t!("cmd-split-terminal"), "Terminal: Split", Module::Terminal),
-    /// 终端：把正在看的标签移到正在用的一栏后面新加的一栏（见 `App::move_terminal_to_new_group`）。
-    MoveTerminalToGroup => (Group::View, t!("cmd-move-terminal-to-group"), "Terminal: Move to New Group", Module::Terminal),
-    /// 将终端标签移到另一侧的停靠面板。
-    MoveTerminalToOtherDock => (Group::View, t!("cmd-move-terminal-to-other-dock"), "Terminal: Move to Other Panel", Module::Terminal),
     /// 把当前终端标签移到编辑区，保留运行中的程序。
     MoveTerminalToEditor => (Group::View, t!("cmd-move-terminal-to-editor"), "Terminal: Move to Editor Area", Module::Terminal),
     /// 把编辑区中的终端标签移回终端面板。
@@ -593,6 +584,65 @@ impl Action {
         Self::FocusTab8,
         Self::FocusTab9,
     ];
+
+    /// 编号命令在面板中的入口。执行、快捷键和最近记录仍使用单独的动作。
+    pub fn numbered(self) -> Option<(&'static [Self], &'static str)> {
+        match self {
+            Self::FocusTab1
+            | Self::FocusTab2
+            | Self::FocusTab3
+            | Self::FocusTab4
+            | Self::FocusTab5
+            | Self::FocusTab6
+            | Self::FocusTab7
+            | Self::FocusTab8
+            | Self::FocusTab9 => Some((&Self::TAB_FOCUS, t!("cmd-family-tab"))),
+            Self::FocusTerminal1
+            | Self::FocusTerminal2
+            | Self::FocusTerminal3
+            | Self::FocusTerminal4
+            | Self::FocusTerminal5
+            | Self::FocusTerminal6
+            | Self::FocusTerminal7
+            | Self::FocusTerminal8
+            | Self::FocusTerminal9 => Some((&Self::TERMINAL_FOCUS, t!("cmd-family-terminal"))),
+            Self::MarkdownHeading1
+            | Self::MarkdownHeading2
+            | Self::MarkdownHeading3
+            | Self::MarkdownHeading4
+            | Self::MarkdownHeading5
+            | Self::MarkdownHeading6 => Some((
+                &[
+                    Self::MarkdownHeading1,
+                    Self::MarkdownHeading2,
+                    Self::MarkdownHeading3,
+                    Self::MarkdownHeading4,
+                    Self::MarkdownHeading5,
+                    Self::MarkdownHeading6,
+                ],
+                t!("cmd-family-heading"),
+            )),
+            Self::FoldLevel1
+            | Self::FoldLevel2
+            | Self::FoldLevel3
+            | Self::FoldLevel4
+            | Self::FoldLevel5
+            | Self::FoldLevel6
+            | Self::FoldLevel7 => Some((
+                &[
+                    Self::FoldLevel1,
+                    Self::FoldLevel2,
+                    Self::FoldLevel3,
+                    Self::FoldLevel4,
+                    Self::FoldLevel5,
+                    Self::FoldLevel6,
+                    Self::FoldLevel7,
+                ],
+                t!("cmd-family-fold"),
+            )),
+            _ => None,
+        }
+    }
 
     /// 返回切换标签页命令的标签下标（从 0 起），其他命令返回 `None`。
     pub fn tab_index(self) -> Option<usize> {

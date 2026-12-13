@@ -390,7 +390,7 @@ git-commit-unresolved-conflicts = { $count ->
     [one] { $count } file still has unresolved conflicts. Resolve them first
    *[other] { $count } files still have unresolved conflicts. Resolve them first
 }
-git-commit-nothing-checked = Select the files to commit first
+git-commit-nothing-checked = Stage changes before committing
 git-commit-done = Committed { $oid }: { $subject }
 git-commit-failed = Couldn’t commit: { $error }
 git-commit-done-in = Committed { $oid } in “{ $name }”
@@ -494,10 +494,7 @@ git-commit-sync-confirm-button = Commit and Sync
 git-undo-commit-done = Undid commit { $oid }; its changes are staged
 git-undo-commit-done-in = Undid commit { $oid } in “{ $name }”
 git-undo-commit-failed = Couldn’t undo the commit: { $error }
-git-commit-partial-not-utf8 = “{ $name }” isn’t UTF-8 text, so its changes can’t be partially committed
-git-discard-partial-not-utf8 = “{ $name }” isn’t UTF-8 text, so its changes can’t be partially discarded
 git-rollback-nothing-unstaged = No unstaged changes to roll back
-git-stage-partial-not-utf8 = “{ $name }” isn’t UTF-8 text, so its changes can’t be partially staged
 git-stage-failed = Couldn’t update the staging area: { $error }
 git-stage-nothing = The current file has no unstaged changes
 git-skip-confirm = Skip this commit?
@@ -512,8 +509,6 @@ git-rollback-confirm-detail = Tracked files are restored to the last commit, and
 git-rollback-confirm-detail-remote = Tracked files are restored to the last commit, and untracked files are deleted and can’t be restored.
 git-rollback-confirm-detail-index = Unstaged changes in tracked files are discarded and staged changes are kept; untracked files are moved to the { common-trash }.
 git-rollback-confirm-detail-index-remote = Unstaged changes in tracked files are discarded and staged changes are kept; untracked files are deleted and can’t be restored.
-git-discard-checked-detail = Checked changes are discarded and unchecked changes are kept; untracked files are moved to the { common-trash }.
-git-discard-checked-detail-remote = Checked changes are discarded and unchecked changes are kept; untracked files are deleted and can’t be restored.
 git-rollback-confirm-button = Roll Back
 git-rollback-file-failed = Couldn’t roll back “{ $name }”: { $error }
 git-rollback-done = { $count ->
@@ -645,7 +640,6 @@ git-commit-button-files = { $count ->
     [one] Commit 1 File
    *[other] Commit { $count } Files
 }
-git-commit-button-all = Commit All
 git-commit-amend = Amend Last Commit
 git-commit-into-fixup = Fixup into { $commit }
 git-commit-into-squash = Squash into { $commit }
@@ -884,9 +878,7 @@ git-change-popup-more-lines = { $count ->
 git-commit-group-changes = Changes
 git-commit-group-staged = Staged Changes
 git-commit-group-conflicts = Conflicts
-git-commit-group-untracked = Untracked Files
 git-commit-revert-group = Roll Back All Unstaged Changes
-git-commit-revert-all = Roll Back All Changes
 git-commit-revert-folder = Roll Back Changes in This Folder
 git-commit-stage-group = Stage All Changes
 git-commit-unstage-group = Unstage All Changes
@@ -978,7 +970,7 @@ git-combined-next = Next Change
 git-combined-collapse-files = Collapse All Files
 git-combined-expand-files = Expand All Files
 
-## Image and audio/video diffs
+## Image and SVG diffs
 git-diff-media-visual = Visual Diff
 git-diff-media-source = Source Diff
 git-diff-image-side-by-side = Side by Side
@@ -986,8 +978,6 @@ git-diff-image-swipe = Swipe
 git-diff-image-overlay = Overlay
 git-diff-image-opacity = Opacity
 git-diff-image-zoom-reset = Reset Zoom
-git-diff-media-sync = Sync Playback
-git-diff-media-sync-tip = Sync play, pause, and seek (right side audible by default)
 git-diff-media-extract = Extract and Preview
 git-diff-media-download = Download and Preview
 git-diff-media-extracting = Extracting… ({ $done } / { $total })
@@ -998,9 +988,11 @@ git-diff-media-lfs-title = Unfetched Git LFS object ({ $size })
 git-diff-media-lfs-detail = Run git lfs pull in this repository to fetch the media content
 git-diff-media-cancel = Cancel
 git-diff-media-loading = Loading media…
-git-prompt-empty = Select or stage changes to copy first
+git-prompt-empty = Stage changes before copying
 git-prompt-busy = The repository is busy or has an unresolved operation
-git-prompt-dirty = Save edits in the selected files before copying changes
 git-prompt-stale = Could not confirm pending changes. Refresh and try again.
 git-prompt-short = Copied a truncated summary for review only
 git-prompt-limit = The changes exceed the copy limit. The clipboard is unchanged.
+
+git-diff-outdated = The diff changed. Refresh and select the changes again.
+git-stage-outdated = The index changed elsewhere. Refresh and select the changes again.

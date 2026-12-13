@@ -2,17 +2,6 @@
 
 use super::*;
 
-/// 返回「背景显示方式」中选项 `choice` 的名字。
-pub fn background_fit_label(choice: inlay_config::BackgroundFit) -> &'static str {
-    use inlay_config::BackgroundFit::{Fill, Fit, Stretch, Tile};
-    match choice {
-        Fill => t!("settings-background-fit-fill"),
-        Fit => t!("settings-background-fit-fit"),
-        Stretch => t!("settings-background-fit-stretch"),
-        Tile => t!("settings-background-fit-tile"),
-    }
-}
-
 /// 返回「Markdown 预览正文宽度」中选项 `choice` 的名字。
 pub fn text_width_label(choice: inlay_config::TextWidth) -> &'static str {
     use inlay_config::TextWidth::{Full, Standard, Wide};

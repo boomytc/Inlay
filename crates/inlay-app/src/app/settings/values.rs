@@ -89,20 +89,6 @@ impl App {
         } else if setting == Setting::TextWidth {
             let choice = self.config.markdown_text_width.unwrap_or_default();
             (crate::layout::text_width_label(choice).to_owned(), false)
-        } else if setting == Setting::BackgroundFit {
-            let choice = self.config.ui_background_fit.unwrap_or_default();
-            (
-                crate::layout::background_fit_label(choice).to_owned(),
-                false,
-            )
-        } else if setting == Setting::BackgroundImage {
-            let name = (self.config.ui_background_image.as_deref())
-                .map(|path| inlay_editor::display_name(std::path::Path::new(path)).into_owned());
-            let none = name.is_none();
-            (
-                name.unwrap_or_else(|| t!("settings-background-none").to_owned()),
-                none,
-            )
         } else if setting == Setting::TerminalPosition {
             let text = if self.terminal_right() {
                 t!("settings-terminal-position-right")

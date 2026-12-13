@@ -1,4 +1,4 @@
-//! 勾选和折叠的状态，以及按目录分层排好的改动列表。
+//! 暂存和折叠的状态，以及按目录分层排好的改动列表。
 
 use inlay_core::diff::Pick;
 use inlay_editor::diff_view::DiffView;
@@ -13,30 +13,11 @@ impl CommitState {
     /// 检查项与 [`App::git_commit`] 相同。提交按钮据此置灰，悬停提示显示原因。冲突标记按状态中读取
     /// 的结果判断：编辑器中刚移除、尚未保存时按钮仍置灰，按下后先保存再重新检查。
     ///
-    /// `others` 是其他仓库里随之提交的文件数：勾选式下勾上的（见 [`App::other_checked_count`]），
-    /// 暂存区视图中暂存的（见 [`App::other_staged_count`]）；不为 0 时当前仓库没有内容也可以提交。
     pub fn blocker(&self, status: &Status, others: usize) -> Option<String> {
         if self.busy {
             return None;
         }
         let rebasing = status.operation == Some(Operation::Rebase);
-        // 勾选式：至少勾上一个文件，勾上的冲突文件不能仍有冲突标记。
-        if !self.staging {
-            let mut checked = self.picked_entries(status).peekable();
-            if checked.peek().is_none() && others == 0 && !self.amend && !rebasing {
-                return Some(t!("git-commit-nothing-checked").to_owned());
-            }
-            let unresolved = checked
-                .filter(|e| status.unresolved.contains(&e.path))
-                .count();
-            if unresolved > 0 {
-                return Some(t!("git-commit-blocker-conflicts", count = unresolved));
-            }
-            if self.message.text().trim().is_empty() && !rebasing {
-                return Some(t!("git-commit-message-required").to_owned());
-            }
-            return None;
-        }
         let unresolved = (status.entries.iter())
             .filter(|e| e.conflicted() && status.unresolved.contains(&e.path))
             .count();
@@ -81,26 +62,14 @@ impl CommitState {
         }
     }
 
-    /// 文件 `entry` 是否进入提交：勾选式下是它是否勾上，暂存区视图中是暂存区里是否有它的内容
-    /// （全部或一部分改动已暂存）。
     pub fn checked(&self, entry: &Entry) -> bool {
-        if self.staging {
-            entry.staged.is_some() && !entry.conflicted()
-        } else {
-            self.picked(entry)
-        }
+        others::commits_staged(entry)
     }
 
     /// 文件进入提交的程度：`Some(true)` 全部改动，`Some(false)` 只有一部分，`None` 不进入提交。
-    ///
-    /// 勾选式下取自界面中的勾选，与暂存区无关；暂存区视图中取自暂存区，在终端里暂存的文件同样
-    /// 算在内。
+    #[cfg(test)]
     pub fn file_state(&self, entry: &Entry) -> Option<bool> {
-        if self.staging {
-            self.checked(entry).then_some(entry.unstaged.is_none())
-        } else {
-            self.pick_state(entry)
-        }
+        self.checked(entry).then_some(entry.unstaged.is_none())
     }
 
     /// 返回文件 `entry` 在差异 `view`（比较的两份内容为 `kind`）中各段改动的暂存状态，下标同
@@ -113,15 +82,9 @@ impl CommitState {
         let count = view.hunks.len();
         match kind {
             DiffKind::Whole => {}
-            _ if !self.staging || !stages_by_hunk(entry) => return Vec::new(),
+            _ if !stages_by_hunk(entry) => return Vec::new(),
             DiffKind::Unstaged => return vec![Pick::Skip; count],
             DiffKind::Staged => return vec![Pick::Apply; count],
-        }
-        if !self.staging {
-            let all: HunkIds = (view.keys.iter().zip(&view.hunks))
-                .map(|(&key, hunk)| (key, hunk.old.clone()))
-                .collect();
-            return self.pick_inclusions(entry, &all);
         }
         if !stages_by_hunk(entry) {
             return Vec::new();
@@ -164,7 +127,6 @@ impl CommitState {
     /// 界面改动了暂存区：此前发出的读取结果不再采用，勾选框的缓存作废。
     pub(in crate::app) fn index_changed(&mut self) {
         self.index_version += 1;
-        self.picks.touch();
     }
 
     /// 刚读到的状态是否已经过时：暂存的操作尚未写完，或者这次读取开始于某次暂存的操作之前。
@@ -304,38 +266,6 @@ impl CommitState {
         self.layout += 1;
     }
 
-    /// 一些文件的勾选状态：`None` 一个都没勾，`Some(true)` 全勾上，`Some(false)` 勾了一部分。
-    fn tri_state<'a>(&self, entries: impl IntoIterator<Item = &'a Entry>) -> Option<bool> {
-        let (mut on, mut off) = (false, false);
-        for entry in entries {
-            match self.file_state(entry) {
-                Some(true) => on = true,
-                Some(false) => return Some(false),
-                None => off = true,
-            }
-            if on && off {
-                return Some(false);
-            }
-        }
-        on.then_some(true)
-    }
-
-    /// 一组的勾选状态，含义同 [`CommitState::members_state`]。
-    pub fn group_state(&self, status: &Status, group: CommitGroup) -> Option<bool> {
-        self.tri_state(
-            status
-                .entries
-                .iter()
-                .filter(|e| group.holds(e, self.staging)),
-        )
-    }
-
-    /// `members`（`Status::entries` 的下标，见 [`CommitRows::group`]、[`CommitRows::dir`]）的
-    /// 勾选状态：`None` 一个都没勾，`Some(true)` 全勾上，`Some(false)` 勾了一部分。
-    pub fn members_state(&self, status: &Status, members: &[usize]) -> Option<bool> {
-        self.tri_state(members.iter().filter_map(|&i| status.entries.get(i)))
-    }
-
     /// 排列表：每组一行标题，没收起的组下面按目录排成树（或者平铺）。
     ///
     /// 空的组不显示。`root` 是仓库的根目录，文件的路径按它算相对路径。
@@ -346,7 +276,7 @@ impl CommitState {
                 .entries
                 .iter()
                 .enumerate()
-                .filter(|(_, e)| group.holds(e, self.staging))
+                .filter(|(_, e)| group.holds(e))
                 .map(|(i, e)| (i, e.path.strip_prefix(root).unwrap_or(&e.path)))
                 .collect();
             if files.is_empty() {
@@ -439,8 +369,6 @@ type HunkIds = Vec<(u64, Range<usize>)>;
 pub(crate) enum CommitScope {
     /// 暂存区中 `n` 个文件的内容。
     Staged(usize),
-    /// 没有暂存任何内容：全部已跟踪文件的改动，共 `n` 个文件。
-    All(usize),
     /// 没有可以提交的内容。
     Nothing,
 }
@@ -450,11 +378,10 @@ impl CommitScope {
     pub(crate) fn of(status: &Status) -> CommitScope {
         let plain = || status.entries.iter().filter(|e| !e.conflicted());
         let staged = plain().filter(|e| e.staged.is_some()).count();
-        let tracked = plain().filter(|e| !e.untracked()).count();
-        match (staged, tracked) {
-            (0, 0) => CommitScope::Nothing,
-            (0, tracked) => CommitScope::All(tracked),
-            (staged, _) => CommitScope::Staged(staged),
+        if staged == 0 {
+            CommitScope::Nothing
+        } else {
+            CommitScope::Staged(staged)
         }
     }
 }

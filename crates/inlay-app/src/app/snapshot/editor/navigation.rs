@@ -360,12 +360,12 @@ fn command_palette_runs_commands_and_remembers_them() {
     // Markdown 的写作命令只在编辑 Markdown 时列出，预览显示方式只在能预览的文件中列出。
     let installable = |a: &&crate::keymap::Action| {
         use crate::keymap::Action::{
-            CancelHttpRequest, CopySelectionAsPrompt, DiffCopyToLeft, DiffCopyToRight,
-            InstallShellCommand, LatexFocusMode, MoveToSplitDown, MoveToSplitRight, NextPane,
-            PreviousPane, SendHttpRequest, ShowPreviewOnly, ShowPreviewSource, ShowPreviewSplit,
-            ToggleAlwaysOnTop, ToggleExpandedPane, UninstallShellCommand, Unsplit,
+            CopySelectionAsPrompt, DiffCopyToLeft, DiffCopyToRight, InstallShellCommand,
+            LatexFocusMode, MoveToSplitDown, MoveToSplitRight, NextPane, PreviousPane,
+            ShowPreviewOnly, ShowPreviewSource, ShowPreviewSplit, ToggleAlwaysOnTop,
+            ToggleExpandedPane, UninstallShellCommand, Unsplit,
         };
-        // 窗格、HTTP 请求、LaTeX 专注模式和复制改动的命令按当前标签和界面状态显示；测试中没有
+        // 窗格、LaTeX 专注模式和复制改动的命令按当前标签和界面状态显示；测试中没有
         // 系统窗口，不能置顶。
         !a.markdown_only()
             && !matches!(
@@ -378,8 +378,6 @@ fn command_palette_runs_commands_and_remembers_them() {
                     | ToggleExpandedPane
                     | MoveToSplitRight
                     | MoveToSplitDown
-                    | SendHttpRequest
-                    | CancelHttpRequest
                     | LatexFocusMode
                     | ShowPreviewSource
                     | ShowPreviewSplit
@@ -393,6 +391,7 @@ fn command_palette_runs_commands_and_remembers_them() {
     let always = (palette().iter())
         .filter(|a| a.module().is_none())
         .filter(installable)
+        .filter(|a| a.numbered().is_none_or(|(members, _)| members[0] == **a))
         .count();
     assert_eq!(app.overlays.picker.hits.len(), always);
 
@@ -897,4 +896,40 @@ fn go_to_line_previews_selects_ranges_and_restores_on_cancel() {
         assert_eq!(lines(&app), expected, "{input}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn numbered_palette_entries_expand_and_direct_queries_still_work() {
+    use crate::keymap::Action;
+    let mut app = blank_app(false);
+    app.open_palette();
+    let actions = |app: &App| {
+        app.overlays
+            .picker
+            .hits
+            .iter()
+            .map(|&i| palette()[i])
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        actions(&app)
+            .iter()
+            .filter(|a| a.tab_index().is_some())
+            .count(),
+        1
+    );
+    app.overlays.picker.selected = actions(&app)
+        .iter()
+        .position(|a| *a == Action::FocusTab1)
+        .unwrap();
+    app.palette_accept();
+    assert_eq!(actions(&app), Action::TAB_FOCUS);
+    app.edit_field(|f| f.insert("5"));
+    assert_eq!(actions(&app), [Action::FocusTab5]);
+    app.overlays
+        .picker
+        .input
+        .set_text(">Open Editor at Index 7");
+    app.picker_refresh();
+    assert_eq!(actions(&app)[0], Action::FocusTab7);
 }

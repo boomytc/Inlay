@@ -819,7 +819,6 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
     let b = dir.join("b.png");
     let svg_file = dir.join("icon.svg");
     let logo_png = dir.join("logo.png");
-    let wav = dir.join("tone.wav");
 
     std::fs::write(&a, make_png(30, 30, [255, 0, 0, 255])).unwrap();
     std::fs::write(&b, make_png(40, 40, [0, 255, 0, 255])).unwrap();
@@ -829,7 +828,6 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
     )
     .unwrap();
     std::fs::write(&logo_png, make_png(24, 24, [10, 20, 200, 255])).unwrap();
-    std::fs::write(&wav, make_wav(1.5)).unwrap();
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "-m", "base"]);
 
@@ -869,7 +867,6 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"48\" height=\"48\"><circle cx=\"24\" cy=\"24\" r=\"20\" fill=\"blue\"/></svg>\n",
     )
     .unwrap();
-    std::fs::write(&wav, make_wav(2.0)).unwrap();
 
     let mut app = app_with(&dir, false);
     app.settings_toggle(Setting::GitModule);
@@ -980,59 +977,6 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
     });
     assert!(!bg_has_zoom_reset);
     assert!((app.diff.media.viewport.zoom - fg_zoom).abs() < 0.001);
-
-    // 5. 同步播放开启时必须同步倍速（rate）与循环（looping）到两侧。
-    app.fetch_changes(&wav, DiffOpenTarget::Open);
-    assert!(wait_until(Duration::from_secs(3), || {
-        app.poll_git_content();
-        app.editor
-            .active()
-            .and_then(|d| d.diff.as_deref())
-            .is_some_and(|v| v.file_path() == Some(wav.as_path()))
-    }));
-    app.advance_diff_media();
-    assert!(wait_until(Duration::from_secs(3), || {
-        app.poll_diff_media();
-        app.diff.media.players.sides[LEFT]
-            .as_ref()
-            .is_some_and(|p| p.is_ready())
-            && app.diff.media.players.sides[RIGHT]
-                .as_ref()
-                .is_some_and(|p| p.is_ready())
-    }));
-    app.press_diff(DiffTarget::MediaControl(RIGHT, MediaControl::Speed));
-    app.press_diff(DiffTarget::MediaControl(RIGHT, MediaControl::Loop));
-    let right_rate = app.diff.media.players.sides[RIGHT]
-        .as_ref()
-        .unwrap()
-        .session
-        .rate;
-    let right_loop = app.diff.media.players.sides[RIGHT]
-        .as_ref()
-        .unwrap()
-        .session
-        .looping;
-    assert!(right_rate > 1.0);
-    assert!(right_loop);
-    app.press_diff(DiffTarget::MediaSyncToggle);
-    assert!(
-        (app.diff.media.players.sides[LEFT]
-            .as_ref()
-            .unwrap()
-            .session
-            .rate
-            - right_rate)
-            .abs()
-            < 0.01
-    );
-    assert_eq!(
-        app.diff.media.players.sides[LEFT]
-            .as_ref()
-            .unwrap()
-            .session
-            .looping,
-        right_loop
-    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

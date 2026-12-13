@@ -411,11 +411,7 @@ impl App {
     /// 终端的大小是否正随拖动分隔条或侧栏、面板的动画持续变化。
     fn terminal_layout_moving(&self) -> bool {
         self.text_width_changing()
-            || matches!(
-                self.pointer.drag,
-                crate::app::Drag::TerminalSplit { .. }
-                    | crate::app::Drag::TerminalGroupSplit { .. }
-            )
+            || matches!(self.pointer.drag, crate::app::Drag::TerminalSplit { .. })
     }
 
     /// 按正在用的一栏的大小记下各标签显示几行，并把新尺寸告诉正在看的标签；返回下一次要补发

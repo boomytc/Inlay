@@ -1,7 +1,6 @@
 //! 合并差异标签：「未提交的更改」或一个提交（见 `commit`）的全部更改按文件依次排成一段段。
 //! 每段是段头（路径、状态、增删行数）和该文件的差异，比较的内容与单独打开时相同（[`DiffKind`]），
-//! 暂存区视图中同一文件在「暂存的更改」「更改」各成一段；功能同差异标签：编辑、暂存、「»」、
-//! 查找、换行、逐行追溯、单栏与并排。
+//! 部分暂存的文件分成两段。合并差异中可以查找、选择和暂存，编辑与回滚使用单文件差异。
 //!
 //! 各段在后台比较，可见的先比较；未提交的更改随 Git 状态和编辑器中的修改重新比较，正在看的
 //! 位置不动。绘制和鼠标操作把一段的差异临时换进标签（[`App::with_combined_section`]）。
@@ -119,7 +118,7 @@ fn file_stamp(path: &Path) -> Option<FileStamp> {
 
 impl Section {
     /// 段头以下的显示行数：折叠、不显示内容时为 0，还没比较完时留一行写「正在比较」；
-    /// 图片/音视频段按固定限高折算为显示行数。
+    /// 图片段按固定限高折算为显示行数。
     pub(crate) fn body_rows(&self, line_height: f32) -> f64 {
         match &self.body {
             _ if self.folded => 0.0,
@@ -266,20 +265,21 @@ pub(crate) struct CombinedParts {
 }
 
 /// 文件在组 `group` 里比较哪两份内容，同单独打开它的差异（见 `App::commit_diff_kind`）。
-fn group_kind(entry: &Entry, group: CommitGroup, staging: bool) -> DiffKind {
+fn group_kind(entry: &Entry, group: CommitGroup) -> DiffKind {
     match group {
-        _ if entry.conflicted() || !staging => DiffKind::Whole,
+        // 暂存区等于 HEAD 时直接复用未改变的文件和媒体。发生部分暂存后重新按两侧比较。
+        _ if entry.conflicted() || entry.staged.is_none() => DiffKind::Whole,
         CommitGroup::Staged => DiffKind::Staged,
         CommitGroup::Changes => DiffKind::Unstaged,
-        CommitGroup::Conflicts | CommitGroup::Untracked => DiffKind::Whole,
+        CommitGroup::Conflicts => DiffKind::Whole,
     }
 }
 
 /// 文件在组 `group` 里显示的状态，同提交视图中这一行的字母。
-fn group_change(entry: &Entry, group: CommitGroup, staging: bool) -> Change {
-    match (staging, group) {
-        (true, CommitGroup::Staged) => entry.staged.unwrap_or_else(|| entry.shown()),
-        (true, CommitGroup::Changes) => entry.unstaged.unwrap_or_else(|| entry.shown()),
+fn group_change(entry: &Entry, group: CommitGroup) -> Change {
+    match group {
+        CommitGroup::Staged => entry.staged.unwrap_or_else(|| entry.shown()),
+        CommitGroup::Changes => entry.unstaged.unwrap_or_else(|| entry.shown()),
         _ => entry.shown(),
     }
 }
@@ -556,17 +556,12 @@ impl App {
         let Some(status) = self.git.status.as_ref() else {
             return Vec::new();
         };
-        let staging = self.git.commit.staging();
         let rows = self.commit_rows();
         rows.files()
             .filter_map(|(group, index)| {
                 let entry = status.entries.get(index)?;
-                let kind = group_kind(entry, group, staging);
-                Some((
-                    entry.path.clone(),
-                    kind,
-                    group_change(entry, group, staging),
-                ))
+                let kind = group_kind(entry, group);
+                Some((entry.path.clone(), kind, group_change(entry, group)))
             })
             .collect()
     }
@@ -1290,7 +1285,7 @@ impl App {
 
 /// 排好一段的差异：按设置单栏（`unified`）或并排，并排时两侧按改动对齐（见
 /// `DiffView::aligned`），按设置折叠（`collapse`）未更改的内容。其余与单独打开这个文件的差异
-/// 相同：右侧可以编辑，可以按块、按行暂存。
+/// 共用排版；合并视图仅审阅和暂存，编辑需打开独立差异。
 fn arrange(view: &mut DiffView, unified: bool, collapse: bool) {
     view.aligned = true;
     view.set_unified(unified);

@@ -178,6 +178,8 @@ fn branch_menu_creates_switches_pushes_and_deletes() {
     std::fs::write(root.join("src/main.rs"), "fn main() { pushed() }\n").unwrap();
     app.git_refresh();
     app.run_action(Action::ShowCommit);
+    app.stage_paths(&[root.join("src/main.rs")], true);
+    app.poll_commit();
     app.edit_field(|f| f.insert("提交并推送"));
     app.run_commit_button_command(crate::app::input::context_menu::MenuCommand::CommitPush);
     press_alert(&mut app, 0);

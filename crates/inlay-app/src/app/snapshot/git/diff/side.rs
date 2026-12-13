@@ -8,7 +8,6 @@ fn show_changes_opens_a_side_by_side_diff_and_walks_it() {
     if !long_repo(&dir) {
         return;
     }
-    git_in(&dir, &["add", "src/new.rs"]);
     let mut app = app_with(&dir.join("src/main.rs"), false);
     // 模块关闭时该命令不可用。
     assert!(!app.run_action(Action::GitShowChanges));

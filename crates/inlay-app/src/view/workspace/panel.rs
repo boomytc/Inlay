@@ -888,15 +888,6 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::keymap::Action;
     use crate::layout::with_key;
     match app.pointer.hover {
-        Hover::Status(item @ crate::app::StatusItem::HttpCancel) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            app.http_busy().then(|| {
-                (
-                    rect,
-                    with_key(t!("editor-http-cancel"), Some(Action::CancelHttpRequest)),
-                )
-            })
-        }
         Hover::TerminalHeader(hit) => terminal_tips::header_tip(app, hit),
         Hover::Status(item @ crate::app::StatusItem::Notices) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
@@ -919,7 +910,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             let dock = crate::app::terminal::Dock::Other;
             let label = aux_panel_label(app, dock, app.terminal.other.open);
-            let action = Some(Action::ToggleOtherTerminalPanel);
+            let action = None;
             Some((rect, with_key(label, action)))
         }
         Hover::Status(item @ crate::app::StatusItem::GitSync) => {
@@ -1066,13 +1057,8 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 CommitTarget::DirRevert(_) | CommitTarget::OtherDirRevert(_) => {
                     t!("git-commit-revert-folder")
                 }
-                CommitTarget::GroupRevert(_) | CommitTarget::OtherGroupRevert(..)
-                    if app.git.commit.staging() =>
-                {
-                    t!("git-commit-revert-group")
-                }
                 CommitTarget::GroupRevert(_) | CommitTarget::OtherGroupRevert(..) => {
-                    t!("git-commit-revert-all")
+                    t!("git-commit-revert-group")
                 }
                 _ => t!("workspace-tip-revert-change"),
             };
@@ -1182,21 +1168,6 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::InlineBlame(line) => app.inline_blame_tip(line),
         Hover::LatexStatus => Some((app.hits.latex_status, app.latex_status_tip()?)),
         Hover::LatexProblem(line) => app.latex_problem_tip(line),
-        Hover::MediaControl(hit) => {
-            let (rect, _) = app
-                .hits
-                .media_controls
-                .iter()
-                .rev()
-                .find(|(_, h)| *h == hit)
-                .copied()?;
-            let session = if hit.embedded {
-                app.preview.media.embedded.as_ref().map(|e| &e.session)
-            } else {
-                Some(&app.preview.media.session)
-            };
-            Some((rect, hit.control.tooltip(session)?.to_owned()))
-        }
         Hover::Change(target) => {
             use crate::app::ChangeTarget;
             let rect = app.hits.changes.iter().find(|(_, t)| *t == target)?.0;
@@ -1302,27 +1273,6 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     t!("git-diff-image-overlay").to_owned()
                 }
                 DiffTarget::ImageZoomReset => t!("git-diff-image-zoom-reset").to_owned(),
-                DiffTarget::MediaSyncToggle => t!("git-diff-media-sync-tip").to_owned(),
-                DiffTarget::MediaControl(side, control) => {
-                    let session = if app.combined_active() {
-                        let hovered = app.combined_tab().and_then(|tab| {
-                            tab.hovered.and_then(|i| tab.sections.get(i)).map(|s| s.id)
-                        });
-                        app.diff
-                            .media
-                            .combined_player
-                            .as_ref()
-                            .filter(|player| {
-                                Some(player.section_id) == hovered && player.side == side
-                            })
-                            .map(|player| &player.session)
-                    } else {
-                        app.diff.media.players.sides[side]
-                            .as_ref()
-                            .map(|player| &player.session)
-                    };
-                    control.tooltip(session)?.to_owned()
-                }
                 _ if app.editor.active()?.diff.as_deref()?.collapses() => {
                     t!("workspace-tip-expand-unchanged").to_owned()
                 }

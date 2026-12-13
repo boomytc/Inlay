@@ -51,7 +51,7 @@ pub use editing::{paste, scopes};
 pub use inlay_search::{DEFAULT_EXCLUDE, rules_for, set_exclude};
 pub use navigation::bookmarks::{BookmarkMap, Bookmarks};
 pub use navigation::{bookmarks, definition, goto, keypath, links, symbols, usages};
-pub use tools::{format, host, http, latex, remote_env, shell, wsl};
+pub use tools::{format, host, latex, remote_env, shell, wsl};
 pub use workspace::copying::Copying;
 pub use workspace::picker::{FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RESULTS};
 pub use workspace::project_search::{

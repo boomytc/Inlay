@@ -1,5 +1,4 @@
-//! 一行在行号栏里的部分：行号、Git 改动标记、逐行追溯、书签和诊断标记、`.http` 文件发送请求的
-//! 按钮和折叠箭头。
+//! 一行在行号栏里的部分：行号、Git 改动标记、逐行追溯、书签和诊断标记和折叠箭头。
 
 use inlay_i18n::t;
 use inlay_lsp::Severity;
@@ -122,7 +121,7 @@ impl Screen<'_> {
 
     /// 显示可执行操作，并返回灯泡的命中框。该行有诊断时沿用最高严重级别的颜色。
     pub(super) fn draw_quick_fix(&self, frame: &mut Frame<'_>, row: &Row<'_>) -> Rect {
-        let button = self.gutter_cell(row, self.gutter_marks.quick_fix_x, GUTTER_PADDING);
+        let button = self.gutter_cell(row, 0.0, GUTTER_PADDING);
         let line = row.line..row.line + 1;
         let worst = (self.doc.lsp_diagnostics(line))
             .map(|(_, diagnostic)| diagnostic.effective_severity())
@@ -170,68 +169,6 @@ impl Screen<'_> {
             if rect.w > 0.0 && rect.h > 0.0 {
                 hits.push((rect, row.line));
             }
-        }
-    }
-
-    /// `.http` 文件中请求行的发送按钮，位置记入 `hits`。
-    ///
-    /// 发送中显示停止方块，点击即取消。刚结束的请求显示结果，随后淡回发送按钮。
-    pub(super) fn draw_http_run(
-        &self,
-        frame: &mut Frame<'_>,
-        row: &Row<'_>,
-        hits: &mut Vec<crate::app::editor::http::HttpRunHit>,
-    ) {
-        use crate::app::editor::http::{HttpRunHit, HttpRunTarget, RunMark};
-
-        let Some(requests) = &self.http_requests else {
-            return;
-        };
-        if requests.binary_search(&row.line).is_err() {
-            return;
-        }
-        let (app, p, gutter) = (self.app, &*self.app.palette, self.gutter);
-        let button = self.gutter_cell(row, 0.0, GUTTER_PADDING);
-        let visible = button.intersect(gutter);
-        let target = HttpRunTarget {
-            pane: app.editor.panes.focused,
-            doc: self.doc.id,
-            line: row.line,
-        };
-        let (x, y) = app.mouse_position();
-        if app.pointer.hover == Hover::HttpRun(target) && visible.contains(x, y) {
-            frame.rect_clipped(button.inset(1.0, 1.0), RADIUS_ROW, p.hover, gutter);
-        }
-        let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
-        let mark = (self.http_mark)
-            .filter(|&(line, _)| line == row.line)
-            .map(|(_, mark)| mark);
-        match mark {
-            Some(RunMark::Running) => icons::cancel_progress(
-                frame,
-                center,
-                app.animations_on().then(icons::spin_turn),
-                p.git_added,
-                gutter,
-            ),
-            Some(RunMark::Done { ok, shown }) => {
-                frame.with_opacity(1.0 - shown, |frame| {
-                    icons::play_solid(frame, center, p.git_added, gutter);
-                });
-                frame.with_opacity(shown, |frame| match ok {
-                    true => icons::check(frame, center, 8.0, p.git_added, gutter),
-                    false => icons::close(frame, center, 7.0, p.error, gutter),
-                });
-            }
-            None => icons::play_solid(frame, center, p.git_added, gutter),
-        }
-        if visible.w > 0.0 && visible.h > 0.0 {
-            hits.push(HttpRunHit {
-                target,
-                revision: self.doc.revision,
-                rect: visible,
-                running: mark == Some(RunMark::Running),
-            });
         }
     }
 

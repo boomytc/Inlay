@@ -52,7 +52,7 @@ fn long_commit_messages_scroll_with_the_wheel() {
 /// 在终端里只暂存了一部分的文件与其他文件的处理相同：勾选框为全选，提交的是工作区里的内容，
 /// 与暂存区无关。
 #[test]
-fn files_staged_in_the_terminal_commit_what_is_in_the_working_tree() {
+fn commit_uses_external_index_and_leaves_the_worktree_alone() {
     let Some((mut app, root)) = git_app("git-commit-partly-staged", false) else {
         return;
     };
@@ -66,9 +66,9 @@ fn files_staged_in_the_terminal_commit_what_is_in_the_working_tree() {
     let status = app.git.status.clone().unwrap();
     let entry = status.entries.iter().find(|e| e.path == main).unwrap();
     assert!(entry.staged.is_some() && entry.unstaged.is_some());
-    assert_eq!(app.git.commit.file_state(entry), Some(true));
+    assert_eq!(app.git.commit.file_state(entry), Some(false));
 
-    app.git.commit.message.set_text("提交工作区里的内容");
+    app.git.commit.message.set_text("仅提交已暂存内容");
     app.git_commit();
     let head = Command::new("git")
         .arg("-C")
@@ -76,12 +76,18 @@ fn files_staged_in_the_terminal_commit_what_is_in_the_working_tree() {
         .args(["show", "HEAD:src/main.rs"])
         .output()
         .unwrap();
+    assert_eq!(String::from_utf8_lossy(&head.stdout), "staged\n");
+    let status = app.git.status.clone().unwrap();
+    assert!(
+        status
+            .entries
+            .iter()
+            .any(|e| e.path == main && e.staged.is_none() && e.unstaged.is_some())
+    );
     assert_eq!(
-        String::from_utf8_lossy(&head.stdout),
+        std::fs::read_to_string(main).unwrap(),
         "staged\nnot staged\n"
     );
-    let status = app.git.status.clone().unwrap();
-    assert!(status.entries.iter().all(|e| e.path != main));
     let _ = std::fs::remove_dir_all(&root);
 }
 

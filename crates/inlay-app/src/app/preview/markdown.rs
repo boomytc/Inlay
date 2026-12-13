@@ -1410,3 +1410,11 @@ fn text_row(doc: &inlay_editor::Document, line: f32) -> f64 {
 
 #[cfg(test)]
 mod tests;
+
+impl App {
+    pub(in crate::app) fn set_text_width(&mut self, width: inlay_config::TextWidth) {
+        self.config.markdown_text_width = Some(width);
+        self.save_config();
+        self.request_redraw();
+    }
+}

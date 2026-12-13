@@ -65,16 +65,15 @@ pub(super) fn count_tail(app: &App, frame: &mut Frame<'_>, count: &str) -> f32 {
 ///
 /// 冲突的文件只有「打开」：一键回滚会丢掉解决到一半的内容，需要时从右键菜单回滚。已暂存的文件
 /// 不回滚，取消暂存后再回滚。
-pub(super) fn file_row_actions(app: &App, group: Option<CommitGroup>, index: usize) -> RowActions {
+pub(super) fn file_row_actions(group: Option<CommitGroup>, index: usize) -> RowActions {
     let (open, revert) = (
         CommitTarget::OpenFile(index),
         CommitTarget::RevertFile(index),
     );
-    let targets: &[CommitTarget] = match (app.git.commit.staging(), group) {
-        (_, Some(CommitGroup::Conflicts)) => &[open],
-        (true, Some(CommitGroup::Staged)) => &[open, CommitTarget::StageFile(index, false)],
-        (true, _) => &[revert, open, CommitTarget::StageFile(index, true)],
-        (false, _) => &[revert, open],
+    let targets: &[CommitTarget] = match group {
+        Some(CommitGroup::Conflicts) => &[open],
+        Some(CommitGroup::Staged) => &[open, CommitTarget::StageFile(index, false)],
+        _ => &[revert, open, CommitTarget::StageFile(index, true)],
     };
     RowActions::of(targets).unwrap_or(RowActions {
         targets: [open; 3],
@@ -83,44 +82,39 @@ pub(super) fn file_row_actions(app: &App, group: Option<CommitGroup>, index: usi
 }
 
 /// 当前仓库目录行的按钮：`row` 是目录行的下标；冲突的一组没有按钮。
-pub(super) fn dir_row_actions(app: &App, group: CommitGroup, row: usize) -> Option<RowActions> {
+pub(super) fn dir_row_actions(group: CommitGroup, row: usize) -> Option<RowActions> {
     let revert = CommitTarget::DirRevert(row);
-    match (app.git.commit.staging(), group) {
-        (_, CommitGroup::Conflicts) => None,
-        (true, CommitGroup::Staged) => RowActions::of(&[CommitTarget::DirStage(row, false)]),
-        (true, _) => RowActions::of(&[revert, CommitTarget::DirStage(row, true)]),
-        (false, _) => RowActions::of(&[revert]),
+    match group {
+        CommitGroup::Conflicts => None,
+        CommitGroup::Staged => RowActions::of(&[CommitTarget::DirStage(row, false)]),
+        _ => RowActions::of(&[revert, CommitTarget::DirStage(row, true)]),
     }
 }
 
 /// 当前仓库组标题的按钮；冲突的一组没有按钮。
-pub(super) fn group_row_actions(group: CommitGroup, staging: bool) -> Option<RowActions> {
+pub(super) fn group_row_actions(group: CommitGroup) -> Option<RowActions> {
     let (revert, stage) = (
         CommitTarget::GroupRevert(group),
         CommitTarget::GroupStage(group),
     );
-    match (staging, group) {
-        (_, CommitGroup::Conflicts) => None,
-        (true, CommitGroup::Staged) => RowActions::of(&[stage]),
-        (true, _) => RowActions::of(&[revert, stage]),
-        (false, _) => RowActions::of(&[revert]),
+    match group {
+        CommitGroup::Conflicts => None,
+        CommitGroup::Staged => RowActions::of(&[stage]),
+        _ => RowActions::of(&[revert, stage]),
     }
 }
 
-/// 另一个仓库中文件行的按钮，规则同 [`file_row_actions`]：`side` 是暂存区视图中这一行所在的
-/// 部分（`Some(true)` 为已暂存），勾选式下为 `None`；`conflicted` 为文件是否有冲突。
 pub(super) fn other_file_actions(
     (repo, entry): (usize, usize),
-    side: Option<bool>,
+    side: OtherGroup,
     conflicted: bool,
 ) -> RowActions {
     let open = CommitTarget::OtherOpen(repo, entry);
     let revert = CommitTarget::OtherRevert(repo, entry);
     let targets: &[CommitTarget] = match side {
         _ if conflicted => &[open],
-        Some(true) => &[open, CommitTarget::OtherStage(repo, entry, false)],
-        Some(false) => &[revert, open, CommitTarget::OtherStage(repo, entry, true)],
-        None => &[revert, open],
+        OtherGroup::Staged => &[open, CommitTarget::OtherStage(repo, entry, false)],
+        OtherGroup::Changes => &[revert, open, CommitTarget::OtherStage(repo, entry, true)],
     };
     RowActions::of(targets).unwrap_or(RowActions {
         targets: [open; 3],
@@ -129,12 +123,11 @@ pub(super) fn other_file_actions(
 }
 
 /// 另一个仓库里一组的标题行的按钮，规则同 [`group_row_actions`]。
-pub(super) fn other_group_actions(repo: usize, group: OtherGroup, staging: bool) -> RowActions {
+pub(super) fn other_group_actions(repo: usize, group: OtherGroup) -> RowActions {
     let revert = CommitTarget::OtherGroupRevert(repo, group);
-    let targets: &[CommitTarget] = match (staging, group) {
-        (true, OtherGroup::Staged) => &[CommitTarget::OtherGroupStage(repo, false)],
-        (true, _) => &[revert, CommitTarget::OtherGroupStage(repo, true)],
-        (false, _) => &[revert],
+    let targets: &[CommitTarget] = match group {
+        OtherGroup::Staged => &[CommitTarget::OtherGroupStage(repo, false)],
+        _ => &[revert, CommitTarget::OtherGroupStage(repo, true)],
     };
     RowActions::of(targets).unwrap_or(RowActions {
         targets: [revert; 3],
@@ -144,12 +137,11 @@ pub(super) fn other_group_actions(repo: usize, group: OtherGroup, staging: bool)
 
 /// 另一个仓库树形显示时目录行的按钮，规则同 [`dir_row_actions`]：`row` 是目录行在
 /// `App::commit_other_rows` 中的下标，`staged` 为暂存区视图中目录是否在「暂存的更改」一组。
-pub(super) fn other_dir_actions(row: usize, staged: Option<bool>) -> RowActions {
+pub(super) fn other_dir_actions(row: usize, staged: OtherGroup) -> RowActions {
     let revert = CommitTarget::OtherDirRevert(row);
     let targets: &[CommitTarget] = match staged {
-        Some(true) => &[CommitTarget::OtherDirStage(row, false)],
-        Some(false) => &[revert, CommitTarget::OtherDirStage(row, true)],
-        None => &[revert],
+        OtherGroup::Staged => &[CommitTarget::OtherDirStage(row, false)],
+        OtherGroup::Changes => &[revert, CommitTarget::OtherDirStage(row, true)],
     };
     RowActions::of(targets).unwrap_or(RowActions {
         targets: [revert; 3],

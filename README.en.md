@@ -92,7 +92,7 @@ Designed for daily programming, technical writing, multi-format document reading
     </td>
     <td width="50%" valign="top">
       <strong>Live Markdown &amp; Multi-Format Reading</strong><br><br>
-      Split real-time Markdown preview with TeX math formulas, Mermaid diagrams, slash (<code>/</code>) commands, typewriter focus mode, and LaTeX compilation. Opens PDF, EPUB, DOCX, XLSX/CSV, SVG, images, and audio/video directly in native tabs.
+      Split real-time Markdown preview with TeX math formulas, Mermaid diagrams, slash (<code>/</code>) commands, typewriter focus mode, and LaTeX compilation. Opens PDF, EPUB, DOCX, XLSX/CSV, SVG, and images in native tabs. Media files open in external applications.
     </td>
   </tr>
   <tr>
@@ -115,7 +115,7 @@ Select files or folders in the file tree and choose **Copy as Prompt** to put Ma
 
 **Copy Selection as Prompt** copies nonempty text selections in document order with relative paths and line numbers. The 1 MiB limit includes Markdown headers. Larger selections leave the clipboard unchanged.
 
-Choose **Git: Copy Pending Changes as Prompt** from the command palette or open **⋯ → Changes** in the commit view. In checkbox mode, only selected files, hunks and lines are copied. Save any pending edits to those files first. Staging mode copies only the index. When amending, only the new delta is included. Copying leaves the index and commit draft untouched.
+Choose **Git: Copy Pending Changes as Prompt** from the command palette or open **⋯ → Changes** in the commit view. Both commits and copies use the Git index. Stage files, hunks or lines explicitly. An empty index never causes unstaged changes to be committed. By default only the current repository is included. Show All Repositories includes staged changes in other eligible repositories. Use the combined diff to review and stage changes, and open an individual diff to edit. When amending, only the new delta is included. Copying leaves the index and commit draft untouched.
 
 The Markdown diff is for review only. It covers up to 64 files, 16 KiB per file and 64 KiB of patch text in total. Omissions are marked. Do not apply this summary as a patch.
 
@@ -166,7 +166,6 @@ openssl pkeyutl -verify -pubin -inkey release/common/update-public.pem -rawin -i
 
 > [!TIP]
 > - **macOS**: If Gatekeeper prompts on first launch, allow opening from **System Settings -> Privacy & Security**.
-> - **Linux**: Media playback uses system GStreamer, with optional on-demand FFmpeg download inside the app.
 
 ---
 

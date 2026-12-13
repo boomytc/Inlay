@@ -173,7 +173,7 @@ pub struct Themes {
 }
 
 impl Themes {
-    /// 构建内置主题列表。每组先列出 Inlay 系列，最后列出为背景图设计的「幕」系列。
+    /// 构建内置主题列表。每组先列出 Inlay 系列，最后列出「幕」系列。
     pub fn built_in() -> Self {
         let mut themes = Self {
             light: Vec::new(),

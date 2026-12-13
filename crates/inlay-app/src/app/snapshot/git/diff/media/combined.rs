@@ -1,164 +1,6 @@
-//! 合并差异视图中内嵌图片、SVG 与音视频的端到端测试。
+//! 合并差异视图中内嵌图片和 SVG的端到端测试。
 
 use super::*;
-use crate::app::input::keyboard::EditorKey;
-
-#[test]
-fn combined_diff_inline_media_scroll_single_active_and_auto_pause() {
-    let dir = sample_folder("media-diff-combined");
-    init_repo(&dir);
-    let img = dir.join("01_pic.png");
-    let audio = dir.join("02_clip.wav");
-    let big_txt = dir.join("03_long.txt");
-
-    std::fs::write(&img, make_png(60, 40, [200, 50, 50, 255])).unwrap();
-    std::fs::write(&audio, make_wav(1.5)).unwrap();
-    let long_a: String = (0..120).map(|i| format!("old line {i}\n")).collect();
-    std::fs::write(&big_txt, &long_a).unwrap();
-    git(&dir, &["add", "."]);
-    git(&dir, &["commit", "-m", "base"]);
-
-    std::fs::write(&img, make_png(80, 40, [50, 80, 220, 255])).unwrap();
-    std::fs::write(&audio, make_wav(2.2)).unwrap();
-    let long_b: String = (0..120).map(|i| format!("new line {i}\n")).collect();
-    std::fs::write(&big_txt, &long_b).unwrap();
-
-    let mut app = app_with(&dir, false);
-    app.settings_toggle(Setting::GitModule);
-    assert!(wait_until(Duration::from_secs(3), || {
-        app.poll_git();
-        app.git.status.is_some()
-    }));
-    app.open_combined(None);
-    assert!(wait_until(Duration::from_secs(4), || {
-        app.poll_combined();
-        app.combined_tab().is_some_and(|t| {
-            t.sections.len() == 3 && t.sections.iter().all(|s| matches!(s.body, Body::Ready(_)))
-        })
-    }));
-    paint(&mut app);
-
-    // 1. 滚轮停在合并差异的内嵌图片段上时，目标必须是 Editor（滚动列表），不劫持垂直滚动！
-    let body = app.combined_parts().body;
-    let target = app.scroll_target_at(body.x + 120.0, body.y + 120.0);
-    assert!(matches!(target, ScrollTarget::Editor(_)), "{target:?}");
-    assert!(!app.diff_image_at(body.x + 120.0, body.y + 120.0));
-
-    // 2. 合并差异内嵌音视频默认不启动播放器线程。
-    assert!(app.diff.media.combined_player.is_none());
-    let audio_idx = app
-        .combined_tab()
-        .unwrap()
-        .sections
-        .iter()
-        .position(|s| s.path.ends_with("02_clip.wav"))
-        .unwrap();
-    app.with_combined_section(audio_idx, |app| {
-        app.press_diff(DiffTarget::MediaControl(RIGHT, MediaControl::TogglePlay));
-    });
-    assert!(app.diff.media.combined_player.is_some());
-    assert!(wait_until(Duration::from_secs(3), || {
-        app.poll_diff_media();
-        app.diff
-            .media
-            .combined_player
-            .as_ref()
-            .is_some_and(|cp| !cp.loading && cp.session.snapshot.playing)
-    }));
-    paint(&mut app);
-    let loop_target = DiffTarget::MediaControl(RIGHT, MediaControl::Loop);
-    let loop_button = |app: &App| {
-        app.combined_tab()
-            .unwrap()
-            .section_hits
-            .iter()
-            .find(|(i, _)| *i == audio_idx)
-            .and_then(|(_, hits)| hits.iter().find(|(_, hit)| *hit == loop_target))
-            .map(|(rect, _)| *rect)
-            .unwrap()
-    };
-    let rect = loop_button(&app);
-    check_media_loop_button(
-        &mut app,
-        rect,
-        Hover::Diff(loop_target),
-        "loop-combined-diff",
-    );
-
-    app.frame.renderer = Some(offscreen(&app, (900.0, SIZE.1), SCALE));
-    app.relayout();
-    paint(&mut app);
-    let rect = loop_button(&app);
-    app.focus = Focus::Tree;
-    click(&mut app, (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
-    assert_eq!(app.focus, Focus::Editor);
-    let looping = |app: &App| {
-        app.diff
-            .media
-            .combined_player
-            .as_ref()
-            .unwrap()
-            .session
-            .looping
-    };
-    assert_eq!(app.combined_tab().unwrap().current, Some(audio_idx));
-    assert!(looping(&app));
-    app.overlays.tooltip.warm_active = true;
-    shoot_icon_state_if_asked(&mut app, "combined-audio-diff-narrow-loop");
-    let loop_key = EditorKey {
-        key: &Key::Character("l".into()),
-        text: Some("l"),
-        repeat: false,
-    };
-    app.on_key_editor(&loop_key, false);
-    assert!(!looping(&app));
-    app.on_key_editor(&loop_key, false);
-    assert!(looping(&app));
-
-    // 3. 将该音视频段滚出视口后重绘，内嵌单活播放器自动暂停！
-    let combined_doc = app.combined_tab().unwrap().doc;
-    let idx = app
-        .editor
-        .documents
-        .iter()
-        .position(|d| d.id == combined_doc)
-        .unwrap();
-    app.editor.documents[idx].scroll_line = 200.0;
-    paint(&mut app);
-    assert!(
-        !app.diff
-            .media
-            .combined_player
-            .as_ref()
-            .unwrap()
-            .session
-            .snapshot
-            .playing
-    );
-    app.on_key_editor(&loop_key, false);
-    assert!(looping(&app), "快捷键不能切换已滚出视口的播放器");
-
-    // 4. 从段头一键打开独立图片差异标签。
-    let img_idx = app
-        .combined_tab()
-        .unwrap()
-        .sections
-        .iter()
-        .position(|s| s.path.ends_with("01_pic.png"))
-        .unwrap();
-    app.press_combined(CombinedHit::OpenDiff(img_idx));
-    assert!(wait_until(Duration::from_secs(3), || {
-        app.poll_git_content();
-        !app.combined_active()
-            && app
-                .editor
-                .active()
-                .and_then(|d| d.diff.as_deref())
-                .is_some_and(|v| v.shows_visual_media())
-    }));
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
 
 #[test]
 fn combined_diff_mouse_drags_svg_toggle_and_cancel_fetch_work() {
@@ -168,14 +10,12 @@ fn combined_diff_mouse_drags_svg_toggle_and_cancel_fetch_work() {
     init_repo(&dir);
     let img = dir.join("01_banner.png");
     let svg_file = dir.join("02_icon.svg");
-    let wav = dir.join("03_sound.wav");
     std::fs::write(&img, make_png(40, 20, [200, 40, 40, 255])).unwrap();
     std::fs::write(
         &svg_file,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"32\" height=\"32\"><rect width=\"32\" height=\"32\" fill=\"red\"/></svg>\n",
     )
     .unwrap();
-    std::fs::write(&wav, make_wav(1.5)).unwrap();
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "-m", "init"]);
 
@@ -185,7 +25,6 @@ fn combined_diff_mouse_drags_svg_toggle_and_cancel_fetch_work() {
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"48\" height=\"32\"><circle cx=\"24\" cy=\"16\" r=\"14\" fill=\"blue\"/></svg>\n",
     )
     .unwrap();
-    std::fs::write(&wav, make_wav(2.0)).unwrap();
 
     let mut app = app_with(&dir, false);
     app.settings_toggle(Setting::GitModule);
@@ -197,7 +36,7 @@ fn combined_diff_mouse_drags_svg_toggle_and_cancel_fetch_work() {
     assert!(wait_until(Duration::from_secs(4), || {
         app.poll_combined();
         app.combined_tab().is_some_and(|t| {
-            t.sections.len() == 3 && t.sections.iter().all(|s| matches!(s.body, Body::Ready(_)))
+            t.sections.len() == 2 && t.sections.iter().all(|s| matches!(s.body, Body::Ready(_)))
         })
     }));
     paint(&mut app);
@@ -261,37 +100,6 @@ fn combined_diff_mouse_drags_svg_toggle_and_cancel_fetch_work() {
             _ => false,
         }
     }));
-
-    // 3. 合并差异音视频段在加载中就被滚出视口时，打开完成后必须保持暂停而非后台出声。
-    let wav_idx = app
-        .combined_tab()
-        .unwrap()
-        .sections
-        .iter()
-        .position(|s| s.path.ends_with("03_sound.wav"))
-        .unwrap();
-    app.with_combined_section(wav_idx, |app| {
-        app.press_diff(DiffTarget::MediaControl(RIGHT, MediaControl::TogglePlay));
-    });
-    app.settle_combined_media_visibility(false);
-    assert!(wait_until(Duration::from_secs(3), || {
-        app.poll_images();
-        app.diff
-            .media
-            .combined_player
-            .as_ref()
-            .is_some_and(|cp| !cp.loading)
-    }));
-    assert!(
-        !app.diff
-            .media
-            .combined_player
-            .as_ref()
-            .unwrap()
-            .session
-            .snapshot
-            .playing
-    );
 
     // 4. 文本文件与 SVG 比较不应误挂载 SVG 视觉对比，两份 SVG 才挂载。
     let txt = dir.join("note.txt");
@@ -493,7 +301,6 @@ fn combined_svg_visual_scroll_hunks_sticky_header_and_background_svg_work() {
     let dir = sample_folder("media-diff-combined-svg-sticky");
     init_repo(&dir);
     let svg_file = dir.join("01_long.svg");
-    let wav_file = dir.join("02_audio.wav");
     let txt_file = dir.join("03_tail.txt");
 
     let mut old_svg =
@@ -514,7 +321,6 @@ fn combined_svg_visual_scroll_hunks_sticky_header_and_background_svg_work() {
     new_svg.push_str("</svg>\n");
 
     std::fs::write(&svg_file, &old_svg).unwrap();
-    std::fs::write(&wav_file, make_wav(2.0)).unwrap();
     let tail_old: String = (0..60).map(|i| format!("line {i}\n")).collect();
     let tail_new: String = (0..60).map(|i| format!("changed {i}\n")).collect();
     std::fs::write(&txt_file, &tail_old).unwrap();
@@ -522,7 +328,6 @@ fn combined_svg_visual_scroll_hunks_sticky_header_and_background_svg_work() {
     git(&dir, &["commit", "-m", "base"]);
 
     std::fs::write(&svg_file, &new_svg).unwrap();
-    std::fs::write(&wav_file, make_wav(2.5)).unwrap();
     std::fs::write(&txt_file, &tail_new).unwrap();
 
     let mut app = app_with(&dir, false);
@@ -535,7 +340,7 @@ fn combined_svg_visual_scroll_hunks_sticky_header_and_background_svg_work() {
     assert!(wait_until(Duration::from_secs(4), || {
         app.poll_combined();
         app.combined_tab().is_some_and(|t| {
-            t.sections.len() == 3 && t.sections.iter().all(|s| matches!(s.body, Body::Ready(_)))
+            t.sections.len() == 2 && t.sections.iter().all(|s| matches!(s.body, Body::Ready(_)))
         })
     }));
     paint(&mut app);
@@ -546,13 +351,6 @@ fn combined_svg_visual_scroll_hunks_sticky_header_and_background_svg_work() {
         .sections
         .iter()
         .position(|s| s.path.ends_with("01_long.svg"))
-        .unwrap();
-    let wav_idx = app
-        .combined_tab()
-        .unwrap()
-        .sections
-        .iter()
-        .position(|s| s.path.ends_with("02_audio.wav"))
         .unwrap();
 
     // 1. 滚到长 SVG 段中间后从吸顶段头切换至视觉对比：必须回滚到段头而非落到视口外。
@@ -573,66 +371,6 @@ fn combined_svg_visual_scroll_hunks_sticky_header_and_background_svg_work() {
         Some(svg_idx),
         "step_combined_change should skip visual SVG section"
     );
-
-    // 3. 激活合并音视频段后，将其滚到仅剩 <= 32px（被吸顶段头遮挡）时必须自动暂停。
-    app.with_combined_section(wav_idx, |app| {
-        app.press_diff(DiffTarget::MediaControl(RIGHT, MediaControl::TogglePlay));
-    });
-    assert!(wait_until(Duration::from_secs(3), || {
-        app.poll_diff_media();
-        app.diff
-            .media
-            .combined_player
-            .as_ref()
-            .is_some_and(|cp| !cp.loading)
-    }));
-    let starts = app.combined_starts();
-    let lh = f64::from(app.fonts.line_height);
-    // 让音视频段底边仅高于 body.y 约 12px（小于 32px 吸顶段头高度）。
-    let almost_covered = (starts[wav_idx + 1] - 12.0 / lh).max(0.0);
-    app.set_combined_scroll(almost_covered);
-    paint(&mut app);
-    assert!(
-        !app.diff
-            .media
-            .combined_player
-            .as_ref()
-            .unwrap()
-            .session
-            .snapshot
-            .playing,
-        "combined AV covered by sticky header must auto-pause"
-    );
-
-    // 3b. 合并差异内嵌音视频失败后点击 Retry（经过 with_combined_section 临时换入）：必须重新启动播放而非销毁播放器。
-    if let Some(cp) = &mut app.diff.media.combined_player {
-        cp.loading = false;
-        cp.transcoding = false;
-        cp.failed = Some("transient decode error".to_owned());
-        cp.offer_ffmpeg = false;
-    }
-    let wav_head = app.combined_heads()[wav_idx];
-    app.set_combined_scroll(wav_head);
-    paint(&mut app);
-    app.with_combined_section(wav_idx, |app| {
-        app.press_diff(DiffTarget::MediaRetryPlayer(RIGHT));
-    });
-    assert!(
-        app.diff
-            .media
-            .combined_player
-            .as_ref()
-            .is_some_and(|cp| cp.failed.is_none()),
-        "retrying combined AV player inside with_combined_section must not drop combined_player"
-    );
-    assert!(wait_until(Duration::from_secs(3), || {
-        app.poll_diff_media();
-        app.diff
-            .media
-            .combined_player
-            .as_ref()
-            .is_some_and(|cp| !cp.loading && cp.failed.is_none())
-    }));
 
     // 4. 分屏后台窗格中的 SVG 视觉差异仍能通过 advance_diff_media 触发后台光栅化。
     app.fetch_changes(&svg_file, DiffOpenTarget::Open);
@@ -694,7 +432,9 @@ fn combined_diff_refreshes_after_lfs_pull_and_uses_media_identical_label() {
     assert!(wait_until(Duration::from_secs(4), || {
         app.poll_combined();
         app.combined_tab().is_some_and(|t| {
-            t.sections.len() == 2 && t.sections.iter().all(|s| !matches!(s.body, Body::Waiting))
+            t.sections.iter().any(|s| s.path.ends_with("hero.png"))
+                && t.sections.iter().any(|s| s.path.ends_with("same.png"))
+                && t.sections.iter().all(|s| !matches!(s.body, Body::Waiting))
         })
     }));
 
@@ -778,13 +518,11 @@ fn combined_diff_recovers_from_failed_media_reuses_unchanged_side_and_skips_malf
     let dir = sample_folder("media-diff-combined-failed-reuse");
     init_repo(&dir);
     let pic = dir.join("broken.png");
-    let sound = dir.join("clip.wav");
     let svg = dir.join("bad.svg");
 
     let head_png = make_png(20, 20, [30, 120, 210, 255]);
     let fixed_png = make_png(36, 20, [210, 80, 40, 255]);
     std::fs::write(&pic, &head_png).unwrap();
-    std::fs::write(&sound, make_wav(0.4)).unwrap();
     std::fs::write(
         &svg,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\"><rect width=\"24\" height=\"24\" fill=\"#2a6\"/></svg>\n",
@@ -795,7 +533,6 @@ fn combined_diff_recovers_from_failed_media_reuses_unchanged_side_and_skips_malf
 
     // 写入与修复后等长的损坏 PNG 字节、修改后的 WAV 与语法错误的 SVG。
     std::fs::write(&pic, vec![b'X'; fixed_png.len()]).unwrap();
-    std::fs::write(&sound, make_wav(0.6)).unwrap();
     std::fs::write(&svg, "<svg><broken").unwrap();
 
     let mut app = app_with(&dir, false);
@@ -808,7 +545,7 @@ fn combined_diff_recovers_from_failed_media_reuses_unchanged_side_and_skips_malf
     assert!(wait_until(Duration::from_secs(4), || {
         app.poll_combined();
         app.combined_tab().is_some_and(|t| {
-            t.sections.len() == 3 && t.sections.iter().all(|s| !matches!(s.body, Body::Waiting))
+            t.sections.len() == 2 && t.sections.iter().all(|s| !matches!(s.body, Body::Waiting))
         })
     }));
 
@@ -831,8 +568,7 @@ fn combined_diff_recovers_from_failed_media_reuses_unchanged_side_and_skips_malf
         )
     }));
 
-    // 记录刷新前 `broken.png` 的左侧 `Arc<Picture>` 和 `clip.wav` 的左侧 `TempMedia` 路径。
-    let (pic_left_before, wav_left_path_before) = {
+    let pic_left_before = {
         let tab = app.combined_tab().unwrap();
         let pic_sec = tab
             .sections
@@ -848,38 +584,17 @@ fn combined_diff_recovers_from_failed_media_reuses_unchanged_side_and_skips_malf
             pic_media.sides[RIGHT],
             MediaSideState::Failed { .. }
         ));
-        let left_arc = Arc::clone(pic_media.sides[LEFT].picture().unwrap());
-
-        let wav_sec = tab
-            .sections
-            .iter()
-            .find(|s| s.path.ends_with("clip.wav"))
-            .unwrap();
-        let Body::Ready(wav_view) = &wav_sec.body else {
-            panic!("expected clip.wav Ready");
-        };
-        let MediaSideState::AudioVideo { media, .. } =
-            &wav_view.media.as_ref().unwrap().sides[LEFT]
-        else {
-            panic!("expected clip.wav LEFT AudioVideo");
-        };
-        (left_arc, media.path().to_path_buf())
+        Arc::clone(pic_media.sides[LEFT].picture().unwrap())
     };
 
-    // 修复 `broken.png`（同时保持文件长度相同）并更新 `clip.wav` 工作区，触发合并差异刷新。
-    let wav_v3 = make_wav(0.8);
-    let wav_v3_len = wav_v3.len() as u64;
     std::thread::sleep(Duration::from_millis(20));
     std::fs::write(&pic, &fixed_png).unwrap();
-    std::fs::write(&sound, &wav_v3).unwrap();
     app.refresh_combined();
 
-    // `broken.png` 应从 `Failed` 恢复为 `Image`，且 `clip.wav` 刷新到新版本。
     assert!(wait_until(Duration::from_secs(4), || {
         app.poll_combined();
         app.combined_tab().is_some_and(|t| {
-            let pic_ok = t
-                .sections
+            t.sections
                 .iter()
                 .find(|s| s.path.ends_with("broken.png"))
                 .is_some_and(|s| match &s.body {
@@ -888,19 +603,7 @@ fn combined_diff_recovers_from_failed_media_reuses_unchanged_side_and_skips_malf
                         .as_ref()
                         .is_some_and(|m| m.both_pictures().is_some()),
                     _ => false,
-                });
-            let wav_ok = t
-                .sections
-                .iter()
-                .find(|s| s.path.ends_with("clip.wav"))
-                .is_some_and(|s| match &s.body {
-                    Body::Ready(v) => v
-                        .media
-                        .as_ref()
-                        .is_some_and(|m| m.sides[RIGHT].file_size() == Some(wav_v3_len)),
-                    _ => false,
-                });
-            pic_ok && wav_ok
+                })
         })
     }));
 
@@ -919,25 +622,6 @@ fn combined_diff_recovers_from_failed_media_reuses_unchanged_side_and_skips_malf
         "unchanged LEFT picture must be reused via ReuseMedia::from_media"
     );
     assert_eq!((new_pic.width, new_pic.height), (36, 20));
-
-    let wav_sec = tab
-        .sections
-        .iter()
-        .find(|s| s.path.ends_with("clip.wav"))
-        .unwrap();
-    let Body::Ready(wav_view) = &wav_sec.body else {
-        panic!("expected clip.wav Ready after refresh");
-    };
-    let MediaSideState::AudioVideo { media, .. } = &wav_view.media.as_ref().unwrap().sides[LEFT]
-    else {
-        panic!("expected clip.wav LEFT AudioVideo");
-    };
-    assert_eq!(
-        media.path(),
-        wav_left_path_before.as_path(),
-        "unchanged LEFT AV TempMedia must be reused instead of re-extracted"
-    );
-
     // 给语法错误的 SVG 写入哨兵标题：若 `refresh_combined` 误判其需要重比，`poll_combined` 会覆盖标题。
     if let Some(tab) = app.git.combined.as_mut()
         && let Body::Ready(svg_view) = &mut tab.sections[svg_idx].body

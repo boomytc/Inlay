@@ -52,7 +52,6 @@ fn only_the_staged_hunks_are_committed() {
         return;
     }
     let mut app = app_with(&dir, false);
-    app.git.commit.set_staging(true);
     app.settings_toggle(Setting::GitModule);
     if git_unusable(&app) {
         return;
@@ -120,7 +119,6 @@ fn the_staging_view_groups_staged_changes_and_has_plus_and_minus() {
     }
     git_in(&dir, &["add", "src/new.rs"]);
     let mut app = app_with(&dir, false);
-    app.git.commit.set_staging(true);
     app.settings_toggle(Setting::GitModule);
     if git_unusable(&app) {
         return;
@@ -136,9 +134,6 @@ fn the_staging_view_groups_staged_changes_and_has_plus_and_minus() {
         app.commit_rows()[..],
         [staged.clone(), file(1), changes.clone(), file(0)]
     );
-    let boxes =
-        |t: &CommitTarget| matches!(t, CommitTarget::Check(_) | CommitTarget::GroupCheck(_));
-    assert!(!app.hits.commit.iter().any(|(_, t)| boxes(t)));
 
     // 鼠标移到「更改」中的文件上，行尾出现加号；点它即暂存，文件移到「已暂存的更改」。
     let hit = |app: &App, t: CommitTarget| {
@@ -179,7 +174,7 @@ fn the_staging_view_groups_staged_changes_and_has_plus_and_minus() {
             .iter()
             .any(|e| e.path == new && e.untracked())
     );
-    assert_eq!(app.commit_scope(), Some(CommitScope::All(1)));
+    assert_eq!(app.commit_scope(), None);
     assert_eq!(app.commit_rows()[..], [changes.clone(), file(0), file(1)]);
 
     // 键盘：选中文件后按空格暂存。只提交暂存区里的内容，未跟踪的文件仍未跟踪。
@@ -201,20 +196,13 @@ fn untracked_files_stay_out_of_the_commit_until_staged() {
     let Some((mut app, root)) = git_app("git-commit-untracked-staging", false) else {
         return;
     };
-    app.git.commit.set_staging(true);
     app.run_action(Action::ShowCommit);
     paint(&mut app);
     let (main, new) = (root.join("src/main.rs"), root.join("src/new.rs"));
-    let status = app.git.status.clone().unwrap();
 
-    // 未跟踪的文件列在「更改」中；没有暂存任何内容时「提交全部」仍不含未跟踪的文件。
-    assert_eq!(file_state(&app, &new), None);
-    assert_eq!(
-        app.git.commit.group_state(&status, CommitGroup::Changes),
-        None
-    );
+    // 未跟踪的文件列在「更改」中；暂存区为空时不能提交。
     assert_eq!(app.commit_files(), [main.clone(), new.clone()]);
-    assert_eq!(app.commit_scope(), Some(CommitScope::All(1)));
+    assert_eq!(app.commit_scope(), None);
 
     // 收起和展开「更改」不改变暂存状态；收起时不在这组的文件之间切换。
     app.press_commit(CommitTarget::Group(CommitGroup::Changes));
@@ -232,8 +220,14 @@ fn untracked_files_stay_out_of_the_commit_until_staged() {
     app.stage_paths(std::slice::from_ref(&new), false);
     assert_eq!(file_state(&app, &new), None);
 
-    // 没有暂存时提交只包含已跟踪的改动，未跟踪的文件仍未跟踪。
+    // 空索引不能隐式提交已跟踪文件。
+    let before = head_main(&root);
     app.git.commit.message.set_text("只提交改动");
+    app.git_commit();
+    assert_eq!(head_main(&root), before);
+    assert_eq!(app.git.status.as_ref().unwrap().entries.len(), 2);
+    app.stage_paths(&[main], true);
+    app.poll_commit();
     app.git_commit();
     let status = app.git.status.clone().unwrap();
     assert_eq!(status.entries.len(), 1);
@@ -258,7 +252,6 @@ fn only_the_staged_lines_are_committed() {
         return;
     }
     let mut app = app_with(&dir, false);
-    app.git.commit.set_staging(true);
     app.settings_toggle(Setting::GitModule);
     if git_unusable(&app) {
         return;
@@ -339,7 +332,6 @@ fn a_file_edited_after_staging_is_partly_staged() {
     let Some((mut app, root)) = git_app("git-stage-then-edit", true) else {
         return;
     };
-    app.git.commit.set_staging(true);
     let file = root.join("src/main.rs");
     app.run_action(Action::ShowCommit);
     app.stage_paths(std::slice::from_ref(&file), true);
@@ -379,7 +371,6 @@ fn identical_changes_are_staged_one_by_one() {
         return;
     }
     let mut app = app_with(&dir, false);
-    app.git.commit.set_staging(true);
     app.settings_toggle(Setting::GitModule);
     if git_unusable(&app) {
         return;
@@ -428,7 +419,7 @@ fn identical_changes_are_staged_one_by_one() {
 }
 
 /// 文件树和标签的右键菜单对有更改的文件提供暂存、取消暂存与回滚；没有更改的文件没有这几项。
-/// 暂存区视图中回滚只放弃未暂存的更改，与提交视图相同；勾选式下回滚到上次提交。
+/// 暂存区视图中回滚只放弃未暂存的更改，与提交视图相同。
 ///
 /// 回归：暂存区视图中从文件树、标签回滚，已暂存的更改也被放弃。
 #[test]
@@ -438,7 +429,6 @@ fn the_tree_and_tab_menus_stage_and_roll_back_a_changed_file() {
     let Some((mut app, root)) = git_app("git-tree-menu-stage", false) else {
         return;
     };
-    app.git.commit.set_staging(true);
     let file = root.join("Cargo.toml");
     let before = std::fs::read_to_string(&file).unwrap();
     let staged = format!("{before}# staged\n");
@@ -490,18 +480,6 @@ fn the_tree_and_tab_menus_stage_and_roll_back_a_changed_file() {
     app.run_menu_command(GitRollbackFile);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), staged);
     assert_eq!(index(&root), staged);
-
-    // 勾选式下回滚到上次提交，暂存区一起恢复；之后该文件没有更改，菜单里也没有这几项。
-    app.git.commit.set_staging(false);
-    std::fs::write(&file, format!("{staged}# unstaged\n")).unwrap();
-    app.git_refresh();
-    let _ = commands(&mut app, MenuTarget::Tree(Some(file.clone())));
-    app.run_menu_command(GitRollbackFile);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
-    assert_eq!(index(&root), before);
-    let listed = commands(&mut app, MenuTarget::Tree(Some(file)));
-    assert!(listed.ends_with(&[FileHistory]), "{listed:?}");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// 在终端里只暂存了一部分的文件，勾选框为「部分」；提交的是暂存区里的内容，其余的改动留在
@@ -511,7 +489,6 @@ fn files_staged_in_the_terminal_show_as_checked_and_commit_the_index() {
     let Some((mut app, root)) = git_app("git-commit-partly-staged-staging", false) else {
         return;
     };
-    app.git.commit.set_staging(true);
     let main = root.join("src/main.rs");
     std::fs::write(&main, "staged\n").unwrap();
     git_in(&root, &["add", "src/main.rs"]);
@@ -539,7 +516,7 @@ fn files_staged_in_the_terminal_show_as_checked_and_commit_the_index() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// 「暂存全部更改」在暂存区视图中包含未跟踪的文件，勾选式下不包含。
+/// 「暂存全部更改」包含未跟踪的文件。
 #[test]
 fn stage_all_matches_the_changes_group() {
     let Some((mut app, root)) = git_app("git-stage-all-untracked", false) else {
@@ -548,10 +525,9 @@ fn stage_all_matches_the_changes_group() {
     let new = root.join("src/new.rs");
     app.run_action(Action::GitStageAll);
     assert!(staged_diff(&root).contains("src/main.rs"));
-    assert!(!staged_diff(&root).contains("src/new.rs"));
+    assert!(staged_diff(&root).contains("src/new.rs"));
     app.run_action(Action::GitUnstageAll);
 
-    app.git.commit.set_staging(true);
     app.run_action(Action::GitStageAll);
     assert_eq!(file_state(&app, &new), Some(true));
     let status = app.git.status.as_ref().unwrap();
@@ -568,7 +544,6 @@ fn folders_stage_and_unstage_everything_under_them() {
         return;
     }
     let mut app = app_with(&dir, false);
-    app.git.commit.set_staging(true);
     app.git.commit.set_flat(false);
     app.settings_toggle(Setting::GitModule);
     if git_unusable(&app) {
@@ -629,7 +604,6 @@ fn rolling_back_changes_keeps_what_is_staged() {
     let Some((mut app, root)) = git_app("git-staging-group-rollback", false) else {
         return;
     };
-    app.settings_toggle(Setting::GitStagingArea);
     app.trash = |path| std::fs::remove_file(path);
     let main = root.join("src/main.rs");
     let added = root.join("src/added.rs");
@@ -682,3 +656,53 @@ fn rolling_back_changes_keeps_what_is_staged() {
 }
 
 mod split;
+
+#[test]
+fn external_stage_after_diff_open_cannot_be_overwritten_by_a_stale_hunk() {
+    let Some((mut app, root)) = git_app("git-stage-external-race", true) else {
+        return;
+    };
+    let path = root.join("src/main.rs");
+    app.git_preview_changes(&path);
+    paint(&mut app);
+    let work = std::fs::read(&path).unwrap();
+    std::fs::write(&path, "external edit\n").unwrap();
+    git_in(&root, &["add", "src/main.rs"]);
+    std::fs::write(&path, &work).unwrap();
+    let before = staged_diff(&root);
+    app.press_diff(DiffTarget::Include(0));
+    app.poll_commit();
+    assert_eq!(staged_diff(&root), before);
+    assert_eq!(std::fs::read(&path).unwrap(), work);
+    assert!(
+        app.notices
+            .text()
+            .is_some_and(|m| m.contains("暂存区已在其他位置更改"))
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn external_worktree_edit_after_diff_open_cannot_be_staged_by_a_stale_hunk() {
+    let Some((mut app, root)) = git_app("git-stage-worktree-race", true) else {
+        return;
+    };
+    let path = root.join("src/main.rs");
+    app.git_preview_changes(&path);
+    paint(&mut app);
+    let before = staged_diff(&root);
+    let changed = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("500;", "999;");
+    std::fs::write(&path, &changed).unwrap();
+    app.press_diff(DiffTarget::Include(0));
+    app.poll_commit();
+    assert_eq!(staged_diff(&root), before);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
+    assert!(
+        app.notices
+            .text()
+            .is_some_and(|m| m.contains("请刷新后重新选择"))
+    );
+    let _ = std::fs::remove_dir_all(root);
+}

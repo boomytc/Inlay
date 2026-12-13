@@ -936,7 +936,6 @@ pub(super) const VSCODE: &[PresetRow] = &[
     // Windows、Linux 上的全屏；macOS 上的 ⌃⌘F 见 `COMMON`。
     row(ToggleFullScreen, Global, &[], &["f11"]),
     row(RunConfiguration, Global, &["ctrl+f5"], &["ctrl+f5"]),
-    row(SendHttpRequest, Editor, &["alt+cmd+r"], &["ctrl+alt+r"]),
     // macOS 上与系统文本框相同的 `⌃` 字母键。
     row(CursorLineStart, Editor, &["ctrl+a", "ctrl+shift+a"], &[]),
     row(CursorLineEnd, Editor, &["ctrl+e", "ctrl+shift+e"], &[]),

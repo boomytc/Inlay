@@ -253,6 +253,8 @@ fn fixup_folds_the_changes_into_the_commit() {
     commit_menu(&mut app, &b);
     app.run_menu_command(MenuCommand::LogFixup);
     paint(&mut app);
+    app.stage_all(true);
+    app.poll_commit();
     app.git_commit();
     app.poll_commit();
     app.poll_branch_ops();
@@ -285,6 +287,8 @@ fn squash_into_keeps_both_messages() {
     paint(&mut app);
     assert_eq!(app.git.commit.message.text(), "squash! c\n\n");
     app.git.commit.message.insert("补充说明");
+    app.stage_all(true);
+    app.poll_commit();
     app.git_commit();
     app.poll_commit();
     app.poll_branch_ops();

@@ -552,8 +552,6 @@ impl App {
             | Setting::TerminalCursorStyle
             | Setting::SmoothCaret
             | Setting::Zoom
-            | Setting::BackgroundImage
-            | Setting::BackgroundFit
             | Setting::TextWidth
             | Setting::SplitPreviewPosition
             | Setting::OutlinePosition
@@ -586,8 +584,6 @@ impl App {
                     }
                     Setting::SmoothCaret => MenuTarget::SmoothCaret,
                     Setting::Zoom => MenuTarget::Zoom,
-                    Setting::BackgroundImage => MenuTarget::BackgroundImage,
-                    Setting::BackgroundFit => MenuTarget::BackgroundFit,
                     Setting::TextWidth => MenuTarget::TextWidth,
                     Setting::SplitPreviewPosition => MenuTarget::SplitPreviewPosition,
                     Setting::OutlinePosition => MenuTarget::OutlinePosition,

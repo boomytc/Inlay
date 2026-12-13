@@ -16,3 +16,25 @@ fn home_spellings_include_the_real_path_of_a_linked_home() {
     assert!(home_spellings(None).is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn previous_probe_cannot_consume_a_new_request_for_the_same_document() {
+    let mut editor = inlay_editor::Editor::default();
+    let path = PathBuf::from("/p/main.rs");
+    let at = editor.open_pending(&path);
+    let id = editor.documents[at].id;
+    let mut app = App::for_test(editor, inlay_config::Config::default());
+    app.lsp.pending.insert(id, (path.clone(), "rust", 2));
+    app.lsp_probed(Probe {
+        request: 1,
+        id,
+        path,
+        language: "rust",
+        folder: None,
+        configured: None,
+        start: true,
+        servers: vec![],
+    });
+    assert_eq!(app.lsp.pending.get(&id).unwrap().2, 2);
+    assert!(!app.lsp.probes.contains_key(&id));
+}

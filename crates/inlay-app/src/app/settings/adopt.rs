@@ -8,6 +8,7 @@ impl App {
     /// `config` 由另一个窗口写入，或者是本窗口写回时文件中带有手动修改的项。更新的内容包括字体和
     /// 字号、Tab 宽度、主题和各开关，效果与在本窗口的设置页中修改相同，只是不再写文件。
     pub(crate) fn adopt_config(&mut self, config: Config) {
+        let modules = self.settings_modules();
         let old = std::mem::replace(&mut self.config, config);
         let new = &self.config;
         if old.keymap != new.keymap || old.shortcuts != new.shortcuts {
@@ -49,13 +50,11 @@ impl App {
         let exclude = old.files_exclude != new.files_exclude;
         let diff_layout = old.diff_inline != new.diff_inline;
         let diff_collapse = old.diff_collapse_unchanged != new.diff_collapse_unchanged;
-        let staging_view = old.git_staging_area != new.git_staging_area;
         let combined_view = old.git_combined_diff != new.git_combined_diff;
         let language = old.language != new.language;
         // 窗口字体同步。
         let glyph_language =
             language && crate::set_locale(new.language.unwrap_or_default().resolve());
-        let git = old.git_enabled != new.git_enabled;
         let git_program = old.git_path != new.git_path;
         let scan_depth = old.repository_scan_depth != new.repository_scan_depth;
         let trust_all = old.git_trust_all_repositories != new.git_trust_all_repositories;
@@ -64,13 +63,8 @@ impl App {
         let forget_passwords = old.remote_remember_passwords == Some(true)
             && new.remote_remember_passwords != Some(true);
         let title_bar = old.ui_native_title_bar != new.ui_native_title_bar;
-        let stop_terminal =
-            old.terminal_enabled != new.terminal_enabled && new.terminal_enabled == Some(false);
-        let stop_outputs = old.terminal_restore_output != new.terminal_restore_output
-            && new.terminal_restore_output == Some(false);
-        let stop_remote =
-            old.remote_enabled != new.remote_enabled && new.remote_enabled != Some(true);
-        let lsp_module = old.lsp_enabled != new.lsp_enabled;
+        let stop_outputs =
+            old.saves_terminal_output(&self.state) && !new.saves_terminal_output(&self.state);
         let inlays = old.lsp_inlay_hints != new.lsp_inlay_hints;
         let lsp_servers = old.lsp_servers != new.lsp_servers;
         let extension_languages = old.extension_languages != new.extension_languages;
@@ -131,9 +125,6 @@ impl App {
         if diff_layout {
             self.apply_diff_layout();
         }
-        if staging_view {
-            self.apply_staging_view();
-        }
         if combined_view {
             self.apply_combined_view();
         }
@@ -148,14 +139,15 @@ impl App {
         if images {
             self.preview.markdown.forget_images();
         }
-        if git {
-            self.git_folder_changed();
-        } else if git_program {
-            self.git_program_changed();
-        } else if scan_depth {
-            self.git_scan_repositories();
-        } else if trust_all {
-            self.git_trust_all_changed();
+        self.apply_module_changes(modules);
+        if modules.git == self.git_enabled() && self.git_enabled() {
+            if git_program {
+                self.git_program_changed();
+            } else if scan_depth {
+                self.git_scan_repositories();
+            } else if trust_all {
+                self.git_trust_all_changed();
+            }
         }
         if forget_credentials {
             crate::app::git::question::forget_credentials();
@@ -163,17 +155,8 @@ impl App {
         if forget_passwords {
             crate::app::remote::passwords::forget_all();
         }
-        if stop_terminal {
-            self.stop_terminal();
-        }
         if stop_outputs {
             self.stop_terminal_outputs();
-        }
-        if stop_remote {
-            self.stop_remote();
-        }
-        if lsp_module {
-            self.lsp_module_changed();
         }
         if inlays {
             self.lsp_inlays_changed();
@@ -189,7 +172,9 @@ impl App {
         if self.settings.open && !SettingsPage::listed(self.settings_modules()).any(|p| p == page) {
             self.settings_show_page(SettingsPage::Modules);
         }
-        self.reload_run_configs();
+        if modules.terminal == self.terminal_enabled() {
+            self.reload_run_configs();
+        }
         if title_bar {
             self.sync_title_bar();
         }

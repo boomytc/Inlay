@@ -6,7 +6,6 @@ use crate::app::git::PushPreview;
 use inlay_editor::git::Synced;
 use inlay_i18n::t;
 
-use super::picks::discarded_content;
 use super::*;
 use crate::app::NoticeKind;
 use crate::app::git::branch::{Then, keep_changes, split_upstream};
@@ -461,7 +460,7 @@ impl App {
             .find(|b| b.current)
             .map(|b| b.name.clone());
         let count = self.commit_scope().map(|scope| match scope {
-            CommitScope::Staged(count) | CommitScope::All(count) => count,
+            CommitScope::Staged(count) => count,
             CommitScope::Nothing => 0,
         });
         let detail = match (count, branch, sync) {
@@ -514,7 +513,7 @@ impl App {
         });
     }
 
-    /// 提交暂存区的内容；没有暂存任何内容时提交全部已跟踪文件的改动。
+    /// 提交暂存区的内容，空暂存区不自动加入工作区修改。
     ///
     /// 没写提交信息、没有可以提交的内容时在状态栏说明，不提交。冲突已解决（不再有冲突标记）的
     /// 文件随提交加入暂存区。
@@ -550,9 +549,6 @@ impl App {
         if self.reformat_first() || self.check_todo_first() {
             return;
         }
-        if !self.git.commit.staging() {
-            return self.git_commit_picked();
-        }
         let message = self.git.commit.message.text().trim().to_owned();
         let Some(status) = self.git.status.as_ref() else {
             return;
@@ -573,24 +569,17 @@ impl App {
         } else {
             self.other_staged_roots()
         };
-        let all = matches!(scope, CommitScope::All(_)) && !held && others.is_empty();
         let paths_of = |keep: &dyn Fn(&Entry) -> bool| -> Vec<PathBuf> {
             let kept = status.entries.iter().filter(|e| keep(e));
             kept.map(|e| e.path.clone()).collect()
         };
         let conflicted = paths_of(&Entry::conflicted);
-        let own = held || all || !conflicted.is_empty() || matches!(scope, CommitScope::Staged(_));
+        let own = held || !conflicted.is_empty() || matches!(scope, CommitScope::Staged(_));
         if !own && others.is_empty() {
             self.flash(t!("git-commit-nothing-checked"));
             return;
         }
-        // 提交全部时按磁盘上的内容提交：这些文件在编辑器里未保存的修改先保存。冲突的文件同样
-        // 先保存，下面检查的是磁盘上的内容。
-        let mut saved = conflicted.clone();
-        if all {
-            saved.extend(paths_of(&|e| !e.untracked() && !e.conflicted()));
-        }
-        if !self.save_dirty_documents(&saved) {
+        if !self.save_dirty_documents(&conflicted) {
             return;
         }
         // 仍有冲突标记的文件不能提交，否则 `git add` 将其视为已解决，标记和两侧内容会一并进入
@@ -613,7 +602,6 @@ impl App {
             return;
         }
         let options = inlay_editor::git::CommitOptions {
-            all,
             amend,
             sign_off: self.commit_signs_off(),
             no_verify: self.git.commit.no_verify,
@@ -635,7 +623,6 @@ impl App {
                 }
                 for (other, sign_off) in &others {
                     let options = inlay_editor::git::CommitOptions {
-                        all: false,
                         amend: false,
                         sign_off: *sign_off,
                         ..options
@@ -718,11 +705,10 @@ impl App {
         let Some(status) = self.git.status.as_ref() else {
             return;
         };
-        let staging = self.git.commit.staging();
         let paths: Vec<PathBuf> = status
             .entries
             .iter()
-            .filter(|e| group.holds(e, staging))
+            .filter(|e| group.holds(e))
             .map(|e| e.path.clone())
             .collect();
         if !paths.is_empty() {
@@ -747,12 +733,8 @@ impl App {
     /// 确认后回滚 `paths`：都在第一项所在的仓库中，可以不是当前仓库。
     ///
     /// 暂存区视图中回滚到暂存区，略过没有未暂存更改的文件；只选了冲突的文件时回滚到 `HEAD`，冲突的
-    /// 文件在暂存区中没有可还原的版本。勾选式下回滚到 `HEAD`。
+    /// 文件在暂存区中没有可还原的版本。
     pub(in crate::app) fn confirm_commit_rollback(&mut self, paths: Vec<PathBuf>) {
-        if !self.git.commit.staging() {
-            self.confirm_rollback(paths);
-            return;
-        }
         let Some((root, _)) = paths.first().and_then(|path| self.repo_of(path)) else {
             return;
         };
@@ -805,68 +787,13 @@ impl App {
         self.git_rollback(paths, to);
     }
 
-    /// 确认后放弃变更列表中当前仓库勾上的更改：只勾上一部分改动的文件只放弃勾上的改动。
-    pub(super) fn confirm_discard_checked(&mut self) {
-        let paths: Vec<PathBuf> = (self.checked_rollback_entries())
-            .map(|entry| entry.path.clone())
-            .collect();
-        if paths.is_empty() {
-            return;
-        }
-        if self.window.handle.is_some() {
-            let message = rollback_message(&paths);
-            let detail = match paths.iter().any(|path| inlay_backend::is_remote(path)) {
-                false => t!("git-discard-checked-detail"),
-                true => t!("git-discard-checked-detail-remote"),
-            };
-            let button = t!("git-rollback-confirm-button");
-            self.show_confirm(&message, detail, button, move |ok| {
-                ok.then(|| UserEvent::GitDiscardChecked(paths.clone()))
-            });
-            return;
-        }
-        // 没有窗口（测试中）时直接放弃。
-        self.git_discard_checked(paths);
-    }
-
-    /// 放弃 `paths` 中仍然勾上的更改：整个勾上的文件回滚到 `HEAD`，只勾上一部分改动的文件只
-    /// 放弃勾上的改动（见 [`discarded_content`]）。
-    pub(in crate::app) fn git_discard_checked(&mut self, paths: Vec<PathBuf>) {
-        if self.git.commit.staging() {
-            return;
-        }
-        let (mut whole, mut partial) = (Vec::new(), Vec::new());
-        for entry in self.checked_rollback_entries() {
-            if !paths.contains(&entry.path) {
-                continue;
-            }
-            match self.git.commit.picks.skips(&entry.path) {
-                [] => whole.push(entry.path.clone()),
-                skipped => partial.push((entry.path.clone(), skipped.to_vec())),
-            }
-        }
-        self.rollback_files(whole, partial, RollbackTo::Head);
-    }
-
     /// 把 `paths` 回滚到 `to`，未跟踪的文件移到废纸篓。各项都在第一项所在的仓库中，可以不是
     /// 当前仓库。
     ///
     /// 回滚到 `HEAD` 时，新加入版本管理的文件从暂存区移除并移到废纸篓。已打开的文档由目录监视
     /// 重新读取。
     pub(in crate::app) fn git_rollback(&mut self, paths: Vec<PathBuf>, to: RollbackTo) {
-        self.rollback_files(paths, Vec::new(), to);
-    }
-
-    /// 同 [`App::git_rollback`]，另外把 `partial` 中的文件改为放弃勾上的改动之后的内容（见
-    /// [`discarded_content`]）；`partial` 与 `paths` 在同一个仓库中。这些文件留下的都是勾掉的
-    /// 改动，成功后取消勾选。
-    fn rollback_files(
-        &mut self,
-        paths: Vec<PathBuf>,
-        partial: Vec<(PathBuf, Vec<Skip>)>,
-        to: RollbackTo,
-    ) {
-        let first = paths.first().or(partial.first().map(|(path, _)| path));
+        let first = paths.first();
         let Some((root, _)) = first.and_then(|path| self.repo_of(path)) else {
             return;
         };
@@ -891,7 +818,7 @@ impl App {
             return;
         };
         let current = self.git.root.as_deref() == Some(root.as_path());
-        let count = paths.len() + partial.len();
+        let count = paths.len();
         // 本机的文件在界面线程上移到废纸篓（和文件树的删除同一个入口）；远端主机上的文件在后台
         // 直接删除，删完后再刷新一次状态。git 在后台。
         if let Some(first) = trash.first().cloned() {
@@ -923,7 +850,7 @@ impl App {
                 }
             });
         }
-        if restore.is_empty() && added.is_empty() && partial.is_empty() {
+        if restore.is_empty() && added.is_empty() {
             self.flash(t!("git-rollback-done", count = count));
             match current {
                 true => self.git_refresh(),
@@ -933,27 +860,15 @@ impl App {
         }
         let sender = self.git.commit.results.0.clone();
         self.git.commit.busy |= current;
-        let unchecked: Vec<PathBuf> = partial.iter().map(|(path, _)| path.clone()).collect();
         self.spawn_git(UserEvent::GitCommit, move |tool| {
             let result = tool.as_ref().map_err(unusable).and_then(|git| {
                 match to {
                     RollbackTo::Head => git.rollback(&root, &restore, &added)?,
                     RollbackTo::Index => git.discard_unstaged(&root, &restore)?,
                 }
-                for (path, skipped) in &partial {
-                    let content = discarded_content(git, &root, path, skipped)?;
-                    // 留下的改动只在这个文件里：写入中途失败时不能只剩部分内容。
-                    let options = inlay_backend::fs::SaveOptions {
-                        in_memory: true,
-                        ..Default::default()
-                    };
-                    let write = |out: &mut dyn std::io::Write| out.write_all(&content);
-                    inlay_backend::fs::save(path, &options, write)
-                        .map_err(|e| format!("{}: {e}", inlay_editor::display_name(path)))?;
-                }
                 Ok(count)
             });
-            let _ = sender.send(Outcome::RolledBack(result, root, unchecked));
+            let _ = sender.send(Outcome::RolledBack(result, root));
         });
     }
 
@@ -999,7 +914,6 @@ impl App {
                             let others = self.git.commit.committed_with.clone();
                             let left = std::mem::take(&mut self.git.commit.others_left);
                             if !others.is_empty() {
-                                self.clear_committed_checks();
                                 self.git_read_summaries();
                             }
                             // 提交期间用户又改了信息，就留着改过的，不清空。
@@ -1023,7 +937,6 @@ impl App {
                                 }
                             }
                             // 勾上的都提交了；取消勾选的各处改动还在工作区里，下次重新勾选。
-                            self.git.commit.reset_checks();
                             self.git.commit.amend = false;
                             self.finish_commit_into(&message);
                             self.git.commit.no_verify = false;
@@ -1100,7 +1013,7 @@ impl App {
                         self.git_refresh();
                     }
                 }
-                Outcome::RolledBack(result, root, unchecked) => {
+                Outcome::RolledBack(result, root) => {
                     if self.git.root.as_deref() != Some(root.as_path()) {
                         // 另一个仓库：重读该仓库的状态，打开着的文档由目录监视重新读取。
                         self.git_read_summaries();
@@ -1119,9 +1032,6 @@ impl App {
                     self.git.commit.busy = false;
                     match result {
                         Ok(count) => {
-                            for path in &unchecked {
-                                self.git.commit.picks.set(path, false);
-                            }
                             self.flash(t!("git-rollback-done", count = count));
                         }
                         Err(e) => {
@@ -1145,10 +1055,6 @@ impl App {
         self.git.commit.peek_request = old.peek_request;
         self.git.commit.flat = old.flat;
         self.git.commit.sort = old.sort;
-        self.git.commit.staging = old.staging;
-        self.git.commit.other_checked = old.other_checked;
-        self.git.commit.other_skipped = old.other_skipped;
-        self.git.commit.other_heads = old.other_heads;
         self.git.commit.other_folds = old.other_folds;
         // 写入其他仓库暂存区的操作按仓库的路径进行，与当前是哪个仓库无关：换仓库时继续做完，
         // 界面上已经按做完的结果显示了。

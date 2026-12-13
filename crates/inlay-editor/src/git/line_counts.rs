@@ -28,9 +28,6 @@ pub struct LineCounts {
     pub staged: HashMap<PathBuf, (usize, usize)>,
     /// 未暂存的变更行数：工作区相对暂存区；未跟踪文件的每一行都记为新增。
     pub unstaged: HashMap<PathBuf, (usize, usize)>,
-    /// 部分暂存文件相对 `HEAD`（尚无提交时相对空树）的净变更行数；仅暂存或仅未暂存的
-    /// 文件在勾选式视图下直接取 `staged` 或 `unstaged`。
-    pub combined: HashMap<PathBuf, (usize, usize)>,
 }
 
 impl LineCounts {
@@ -49,19 +46,6 @@ impl LineCounts {
             return None;
         }
         self.unstaged.get(&entry.path).copied()
-    }
-
-    /// 返回文件 `entry` 相对 `HEAD` 的净变更行数（勾选式视图）；冲突或无文本行变更时为 `None`。
-    pub fn whole_of(&self, entry: &Entry) -> Option<(usize, usize)> {
-        if entry.conflicted() {
-            return None;
-        }
-        match (entry.staged.is_some(), entry.unstaged.is_some()) {
-            (true, true) => self.combined.get(&entry.path).copied(),
-            (true, false) => self.staged.get(&entry.path).copied(),
-            (false, true) => self.unstaged.get(&entry.path).copied(),
-            (false, false) => None,
-        }
     }
 }
 
@@ -87,7 +71,6 @@ impl Git {
     ) -> LineCounts {
         let mut staged_paths = Vec::new();
         let mut unstaged_paths = Vec::new();
-        let mut partial = Vec::new();
         let mut tracked: Vec<_> = (status.entries.iter())
             .filter(|e| !e.conflicted() && !e.untracked())
             .collect();
@@ -98,13 +81,10 @@ impl Git {
             // 改名的两个路径都要列出，`git` 才能把两者配成一对。
             let paths = std::iter::once(&entry.path).chain(&entry.from);
             if entry.staged.is_some() {
-                staged_paths.extend(paths.clone().cloned());
+                staged_paths.extend(paths.cloned());
             }
             if entry.unstaged.is_some() {
                 unstaged_paths.push(entry.path.clone());
-            }
-            if entry.staged.is_some() && entry.unstaged.is_some() {
-                partial.extend(paths.cloned());
             }
         }
         let mut untracked: Vec<_> = (status.entries.iter())
@@ -114,8 +94,7 @@ impl Git {
         if untracked.len() > LINE_COUNT_FILES {
             untracked.clear();
         }
-        let head = status.oid.is_some();
-        let (staged, mut unstaged, mut combined, added) = std::thread::scope(|scope| {
+        let (staged, mut unstaged, added) = std::thread::scope(|scope| {
             let staged = (!staged_paths.is_empty()).then(|| {
                 let paths = &staged_paths;
                 scope.spawn(move || self.numstat(root, &["--cached", "-M"], paths, cancel))
@@ -124,10 +103,6 @@ impl Git {
                 let paths = &unstaged_paths;
                 scope.spawn(move || self.numstat(root, &[], paths, cancel))
             });
-            let combined = (!partial.is_empty()).then(|| {
-                let paths = &partial;
-                scope.spawn(move || self.numstat_against_head(root, head, paths, cancel))
-            });
             let added = (!untracked.is_empty()).then(|| {
                 let paths = &untracked;
                 scope.spawn(move || self.untracked_line_counts(root, paths, cache, cancel))
@@ -135,26 +110,10 @@ impl Git {
             let take = |h: Option<
                 std::thread::ScopedJoinHandle<'_, HashMap<PathBuf, (usize, usize)>>,
             >| { h.and_then(|h| h.join().ok()).unwrap_or_default() };
-            (take(staged), take(unstaged), take(combined), take(added))
+            (take(staged), take(unstaged), take(added))
         });
         unstaged.extend(added);
-        // 暂存区改名并在工作区删除（RD）时，`git diff HEAD` 报旧路径的删除行数；映射到条目路径。
-        for entry in &status.entries {
-            if entry.staged == Some(Change::Renamed)
-                && entry.unstaged == Some(Change::Deleted)
-                && !combined.contains_key(&entry.path)
-                && let Some(from) = &entry.from
-                && !status.entries.iter().any(|e| &e.path == from)
-                && let Some(&counts) = combined.get(from)
-            {
-                combined.insert(entry.path.clone(), counts);
-            }
-        }
-        LineCounts {
-            staged,
-            unstaged,
-            combined,
-        }
+        LineCounts { staged, unstaged }
     }
 
     /// 统计未跟踪文件 `paths` 的行数（`git grep -c`，分批），每一行都记为新增。
@@ -272,23 +231,6 @@ impl Git {
             }
         }
         stats
-    }
-
-    /// 读取 `paths` 相对 `HEAD`（尚无提交时相对空树）的文本增删行数。
-    fn numstat_against_head(
-        &self,
-        root: &Path,
-        has_head: bool,
-        paths: &[PathBuf],
-        cancel: &Cancel,
-    ) -> HashMap<PathBuf, (usize, usize)> {
-        if has_head {
-            return self.numstat(root, &["-M", "HEAD"], paths, cancel);
-        }
-        let Ok(empty) = self.empty_tree(root, cancel) else {
-            return HashMap::new();
-        };
-        self.numstat(root, &["-M", empty.as_str()], paths, cancel)
     }
 
     /// 用仓库的对象格式计算空树编号，不写对象库。

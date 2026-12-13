@@ -440,40 +440,6 @@ const UI: &[Field] = &[
         write: |config| config.ui_zoom.map(|zoom| number(f32::from(zoom))),
     },
     weight_field!(ui_font_weight),
-    string_field!("backgroundImage", ui_background_image),
-    Field {
-        key: "backgroundOpacity",
-        read: |config, value, name, problems| {
-            let label = t!("config-label-background-opacity");
-            let range = Config::BACKGROUND_OPACITY_RANGE;
-            config.ui_background_opacity = read_number(value, name, range, label, problems);
-        },
-        write: |config| config.ui_background_opacity.map(number),
-    },
-    Field {
-        key: "backgroundFit",
-        read: |config, value, name, problems| {
-            config.ui_background_fit = match value.as_str() {
-                Some("fill") => Some(BackgroundFit::Fill),
-                Some("fit") => Some(BackgroundFit::Fit),
-                Some("stretch") => Some(BackgroundFit::Stretch),
-                Some("tile") => Some(BackgroundFit::Tile),
-                _ => {
-                    problems.push(t!("config-background-fit-invalid", name = name));
-                    None
-                }
-            };
-        },
-        write: |config| {
-            let value = match config.ui_background_fit? {
-                BackgroundFit::Fill => "fill",
-                BackgroundFit::Fit => "fit",
-                BackgroundFit::Stretch => "stretch",
-                BackgroundFit::Tile => "tile",
-            };
-            Some(Json::String(value.into()))
-        },
-    },
     Field {
         // `titleBarStyle` 在配置中是字符串，读入后只保留是否用系统的标题栏。
         key: "titleBarStyle",
@@ -926,7 +892,6 @@ const GIT: &[Field] = &[
             })
         },
     },
-    bool_field!("stagingArea", git_staging_area),
     bool_field!("combinedDiff", git_combined_diff),
     Field {
         key: "repositoryScanDepth",

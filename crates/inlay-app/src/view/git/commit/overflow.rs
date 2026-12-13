@@ -23,14 +23,12 @@ pub(in crate::view) fn commit_overflow(app: &App, frame: &mut Frame<'_>) -> Opti
         }
         Hover::Commit(
             CommitTarget::Dir(r)
-            | CommitTarget::DirCheck(r)
             | CommitTarget::Sticky(r, _)
             | CommitTarget::DirStage(r, _)
             | CommitTarget::DirRevert(r),
         ) => r,
         Hover::Commit(
             CommitTarget::File(f)
-            | CommitTarget::Check(f)
             | CommitTarget::OpenFile(f)
             | CommitTarget::RevertFile(f)
             | CommitTarget::StageFile(f, _),
@@ -53,7 +51,7 @@ pub(in crate::view) fn commit_overflow(app: &App, frame: &mut Frame<'_>) -> Opti
         return None;
     }
     let band = Rect::new(list.x + 8.0, y, list.w - 16.0, COMMIT_ROW);
-    let text_end = match row_actions(app, &rows, row) {
+    let text_end = match row_actions(&rows, row) {
         Some(targets) => {
             let home = actions_home(band, targets.len(), 0.0);
             // 按钮原位按鼠标坐标判断：命中区域是上一帧的，鼠标可能刚从名字移过来。
@@ -87,10 +85,10 @@ pub(in crate::view) fn commit_overflow(app: &App, frame: &mut Frame<'_>) -> Opti
 }
 
 /// 返回改动列表第 `row` 行（`rows` 的下标）行尾的按钮；组标题和没有按钮的行返回 `None`。
-pub(super) fn row_actions(app: &App, rows: &CommitRows, row: usize) -> Option<RowActions> {
+pub(super) fn row_actions(rows: &CommitRows, row: usize) -> Option<RowActions> {
     match rows.get(row)? {
-        CommitRow::File { index, .. } => Some(file_row_actions(app, rows.group_of(row), *index)),
-        CommitRow::Dir { group, .. } => dir_row_actions(app, *group, row),
+        CommitRow::File { index, .. } => Some(file_row_actions(rows.group_of(row), *index)),
+        CommitRow::Dir { group, .. } => dir_row_actions(*group, row),
         CommitRow::Group(_) => None,
     }
 }

@@ -63,8 +63,6 @@ fn command_and_shift_clicks_select_several_changes_for_one_check_and_rollback() 
             .commit
             .checked(status.entries.iter().find(|e| e.path == path).unwrap())
     };
-    assert!(checked(&app, &files[2]) && checked(&app, &files[3]));
-    app.commit_list_key(&Key::Named(NamedKey::Space));
     assert!(!checked(&app, &files[2]) && !checked(&app, &files[3]));
     app.commit_list_key(&Key::Named(NamedKey::Space));
     assert!(checked(&app, &files[2]) && checked(&app, &files[3]));
@@ -78,14 +76,18 @@ fn command_and_shift_clicks_select_several_changes_for_one_check_and_rollback() 
         .iter()
         .position(|e| e.path == files[2])
         .unwrap();
-    let row = app
-        .hits
-        .commit
-        .iter()
-        .find(|(_, t)| *t == CommitTarget::File(index))
-        .unwrap()
-        .0;
-    right_click(&mut app, (row.x + 120.0, row.y + row.h / 2.0));
+    let menu = |app: &mut App| {
+        paint(app);
+        let row = app
+            .hits
+            .commit
+            .iter()
+            .find(|(_, t)| *t == CommitTarget::File(index))
+            .unwrap()
+            .0;
+        right_click(app, (row.x + 120.0, row.y + row.h / 2.0));
+    };
+    menu(&mut app);
     assert_eq!(app.commit_selection(), files[2..]);
     let commands: Vec<MenuCommand> = menu_commands(&app).into_iter().map(|(c, _)| c).collect();
     assert_eq!(
@@ -107,10 +109,10 @@ fn command_and_shift_clicks_select_several_changes_for_one_check_and_rollback() 
     app.run_menu_command(MenuCommand::CommitCheck(true));
     assert!(checked(&app, &files[2]) && checked(&app, &files[3]));
     assert_eq!(others(&app), before);
-    right_click(&mut app, (row.x + 120.0, row.y + row.h / 2.0));
+    menu(&mut app);
     app.run_menu_command(MenuCommand::CommitCheck(false));
     assert!(!checked(&app, &files[2]) && !checked(&app, &files[3]));
-    right_click(&mut app, (row.x + 120.0, row.y + row.h / 2.0));
+    menu(&mut app);
     app.run_menu_command(MenuCommand::CopyRelativePath);
     let relative: Vec<String> = files[2..]
         .iter()
@@ -126,7 +128,7 @@ fn command_and_shift_clicks_select_several_changes_for_one_check_and_rollback() 
         Some(relative.join("\n").as_str())
     );
     // 文件名同样一行一个。
-    right_click(&mut app, (row.x + 120.0, row.y + row.h / 2.0));
+    menu(&mut app);
     app.run_menu_command(MenuCommand::CopyFileName);
     let names: Vec<String> = files[2..]
         .iter()
@@ -144,7 +146,7 @@ fn command_and_shift_clicks_select_several_changes_for_one_check_and_rollback() 
         .collect();
     let rolled_back =
         |path: &Path, before: &Option<String>| std::fs::read_to_string(path).ok() != *before;
-    right_click(&mut app, (row.x + 120.0, row.y + row.h / 2.0));
+    menu(&mut app);
     app.run_menu_command(MenuCommand::GitRollbackFile);
     for _ in 0..200 {
         app.poll_commit();
@@ -227,7 +229,6 @@ fn arrow_keys_fold_the_selected_changes_folders_and_backspace_reverts_it() {
     if !make_repo(&dir) {
         return;
     }
-    git_in(&dir, &["add", "src/new.rs"]);
     let mut app = app_with(&dir, false);
     // 默认显示为列表；本测试检查按目录排列的树形视图。
     app.git.commit.set_flat(false);
@@ -240,7 +241,7 @@ fn arrow_keys_fold_the_selected_changes_folders_and_backspace_reverts_it() {
     paint(&mut app);
     let root = app.git.root.clone().unwrap();
     let (main, new) = (root.join("src/main.rs"), root.join("src/new.rs"));
-    // 「更改」组里的 `src` 目录下是改过的 `src/main.rs` 和已暂存的新文件 `src/new.rs`。
+    // 「更改」组里的 `src` 目录下是改过的 `src/main.rs` 和未暂存的新文件 `src/new.rs`。
     let shown = |app: &App| app.commit_files();
     assert_eq!(shown(&app), [main.clone(), new.clone()]);
 
@@ -318,7 +319,11 @@ fn file_shortcuts_follow_the_changes_list_selection() {
     app.git.root = Some(current.clone());
     app.git.status = Some(status(&current));
     app.state.commit_all_repositories = Some(true);
-    app.git.commit.other_selected = Some((other.clone(), other.join("first.rs")));
+    app.git.commit.other_selected = Some((
+        other.clone(),
+        other.join("first.rs"),
+        crate::app::OtherGroup::Changes,
+    ));
     app.focus = Focus::CommitList;
     let mut custom = keymap::Custom::default();
     custom.set(

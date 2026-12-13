@@ -70,7 +70,6 @@ fn line_counts_cover_staged_unstaged_partial_and_unborn() {
     let e = status.entries.iter().find(|e| e.path == unborn).unwrap();
     assert_eq!(counts.staged_of(e), Some((2, 0)));
     assert_eq!(counts.unstaged_of(e), Some((1, 0)));
-    assert_eq!(counts.whole_of(e), Some((3, 0)));
 
     // 建立基线提交。
     let modified = root.join("mod.txt");
@@ -119,20 +118,16 @@ fn line_counts_cover_staged_unstaged_partial_and_unborn() {
     );
     let find = |p: &Path| status.entries.iter().find(|e| e.path == p).unwrap();
     assert_eq!(counts.unstaged_of(find(&modified)), Some((2, 1)));
-    assert_eq!(counts.whole_of(find(&modified)), Some((2, 1)));
     assert_eq!(counts.staged_of(find(&partial)), Some((1, 0)));
     assert_eq!(counts.unstaged_of(find(&partial)), Some((2, 0)));
-    assert_eq!(counts.whole_of(find(&partial)), Some((3, 0)));
     assert_eq!(counts.staged_of(find(&reverted)), Some((1, 0)));
     assert_eq!(counts.unstaged_of(find(&reverted)), Some((0, 1)));
-    assert_eq!(counts.whole_of(find(&reverted)), None);
-    assert_eq!(counts.whole_of(find(&binary)), None);
-    assert_eq!(counts.whole_of(find(&big)), None);
+    assert_eq!(counts.unstaged_of(find(&binary)), None);
+    assert_eq!(counts.unstaged_of(find(&big)), None);
     assert_eq!(counts.unstaged_of(find(&untracked)), Some((3, 0)));
-    assert_eq!(counts.whole_of(find(&untracked)), Some((3, 0)));
     assert_eq!(counts.staged_of(find(&untracked)), None);
     for name in ["empty.txt", "new.bin", "new.dat", "new-big.txt"] {
-        assert_eq!(counts.whole_of(find(&root.join(name))), None, "{name}");
+        assert_eq!(counts.unstaged_of(find(&root.join(name))), None, "{name}");
     }
     // 统计未跟踪文件不改动暂存区。
     let after = git.status(&root, &Cancel::default()).unwrap();

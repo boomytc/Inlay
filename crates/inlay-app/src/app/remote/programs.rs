@@ -27,9 +27,6 @@ const SERVER_PREFIX: &str = "inlay-server-";
 /// 下载一个服务进程最多等待的时间（秒）：程序有 1 到 3 MB。
 const DOWNLOAD_TIMEOUT: u64 = 300;
 
-/// 预先下载的系统：远端主机最常见的是它，第一次连接这类主机不必等待下载。
-const PREFETCH: &str = "Linux-x86_64";
-
 /// 清单中的一个服务进程。
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Listed {
@@ -192,22 +189,6 @@ fn fetch(listed: &Listed) -> Result<Vec<u8>, String> {
     Ok(content)
 }
 
-/// 在后台整理本机缓存的服务进程：删除其他版本的（见 [`prune`]）；`prefetch` 时（SSH 远程模块
-/// 打开着）预先取得 [`PREFETCH`] 的程序。没有清单的构建什么也不做。
-pub(crate) fn maintain(prefetch: bool) {
-    let listed = parse_manifest(MANIFEST.unwrap_or_default());
-    let Some(root) = cache_root().filter(|_| !listed.is_empty()) else {
-        return;
-    };
-    std::thread::spawn(move || {
-        prune(&root, &listed);
-        if let Some(common) = listed.iter().find(|l| prefetch && l.system == PREFETCH) {
-            // 下载失败不提示：连接时还会再取。
-            let _ = fetch(common);
-        }
-    });
-}
-
 /// 读出 `path` 处的程序；不存在或不是 `listed` 时返回 `None`。
 #[allow(
     clippy::disallowed_methods,
@@ -307,6 +288,17 @@ fn prune(root: &Path, listed: &[Listed]) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
+}
+
+/// 每次运行只清理一次旧缓存。下载仅由连接时的程序请求触发。
+pub(crate) fn maintain() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let listed = parse_manifest(MANIFEST.unwrap_or_default());
+        if let Some(root) = cache_root().filter(|_| !listed.is_empty()) {
+            std::thread::spawn(move || prune(&root, &listed));
+        }
+    });
 }
 
 #[cfg(test)]

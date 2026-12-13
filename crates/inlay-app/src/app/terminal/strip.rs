@@ -395,7 +395,7 @@ impl App {
         }
         drag.moving = true;
         let drag = *drag;
-        // 拖出了标签栏：标签回到原位，不再换位，卡片跟着鼠标（见 `App::terminal_tab_drop`）。
+        // 拖出了标签栏：标签回到原位，不再换位，卡片跟着鼠标。
         if out {
             self.request_redraw();
             return true;
@@ -437,11 +437,9 @@ impl App {
         true
     }
 
-    /// 松开：拖着的标签从松开处滑回它的位置；拖出了标签栏时按松开处放进别的栏或拆出新的一栏
-    /// （见 [`App::terminal_tab_drop`]）。
+    /// 松开：拖着的标签从松开处滑回它的位置；拖到编辑区时移入目标窗格
     pub(crate) fn release_terminal_tab(&mut self) {
         let outside = self.terminal_tab_dragged_out();
-        let drop = self.terminal_tab_drop();
         let editor = self.terminal_editor_drop();
         let Some(drag) = self.terminal.strip.drag.take() else {
             return;
@@ -452,8 +450,6 @@ impl App {
         if outside {
             if let Some((drop, _)) = editor {
                 self.move_terminal_tab_to_editor(drag.id, drop);
-            } else if let Some((drop, _)) = drop {
-                self.move_terminal_tab(drag.id, drop);
             }
             self.request_redraw();
             return;

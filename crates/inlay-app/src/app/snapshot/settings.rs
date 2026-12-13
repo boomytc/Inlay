@@ -1,5 +1,5 @@
 //! 设置浮层的测试：模态行为、键盘遍历、快捷键打开、分类列表的滚动、窗口位置的记录，以及开始页的
-//! 首次设置。
+//! 快速设置。
 
 // 格式化设置页的测试用 sh 脚本冒充格式化工具。
 mod appearance;
@@ -445,11 +445,8 @@ fn turning_off_window_restore_forgets_the_saved_frame() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 首次设置尚未完成时开始页只有「首次设置」：外观、主题和模块的修改立即生效并写入配置，语言
-/// 和主题从菜单中选。点击「继续」或按回车进入快捷键一页，选好方案后点击「完成」或按回车换回
-/// 开始操作，状态中记下已经完成。
 #[test]
-fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
+fn quick_setup_is_optional_skippable_and_reentrant() {
     use crate::app::StartAction;
     use crate::app::input::context_menu::MenuTarget;
     use crate::keymap::Module;
@@ -458,8 +455,6 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
     paint(&mut app);
     assert!(has(&app, StartAction::Settings) && !has(&app, StartAction::SetupNext));
 
-    app.state.setup_pending = true;
-    paint(&mut app);
     let pick = |app: &mut App, wanted: StartAction| {
         let (rect, _) = *(app.hits.start.iter())
             .find(|(_, action)| *action == wanted)
@@ -467,8 +462,13 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
         click(app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
         paint(app);
     };
-    // 语言、外观三段、主题、四个模块的开关和「继续」，没有开始操作。
-    assert_eq!(app.hits.start.len(), 1 + 3 + 1 + 4 + 1);
+    pick(&mut app, StartAction::QuickSetup);
+    pick(&mut app, StartAction::FinishSetup);
+    assert!(has(&app, StartAction::Settings));
+    pick(&mut app, StartAction::QuickSetup);
+    shoot_if_asked(&mut app, "quick-setup");
+    // 语言、外观三段、主题、四个模块的开关和两个操作按钮。
+    assert_eq!(app.hits.start.len(), 1 + 3 + 1 + 4 + 2);
     assert!(!has(&app, StartAction::Settings));
     // 各控件的右端对齐在同一条线上。
     let right = |app: &App, wanted: StartAction| {
@@ -551,7 +551,7 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
     pick(&mut app, StartAction::SetupNext);
     assert_eq!(app.setup.choice, 1);
     pick(&mut app, StartAction::FinishSetup);
-    assert!(!app.state.setup_pending);
+    assert!(!app.setup.open);
     assert_eq!(app.config.keymap.as_deref(), Some("vscode"));
     assert_eq!(
         crate::keymap::current_preset(),
@@ -560,26 +560,15 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
     assert!(has(&app, StartAction::Settings) && !has(&app, StartAction::FinishSetup));
     assert!(!has(&app, StartAction::Appearance(ThemeChoice::Auto)));
 
-    // 回车等同于「继续」「完成」；启动动画期间各项尚未显示，回车不结束首次设置，点击也不响应。
-    use crate::app::animation::Clock;
     use winit::keyboard::{Key, NamedKey};
-    let (enter, total) = (Key::Named(NamedKey::Enter), crate::app::setup::INTRO);
-    app.state.setup_pending = true;
-    app.motion.animator.start_tween(
-        crate::app::animation::AnimKey::SetupIntro,
-        Some(Clock::stopped(total, total.mul_f32(0.3))),
-    );
-    paint(&mut app);
-    assert!(app.hits.start.is_empty());
-    assert!(!app.setup_key(&enter) && app.state.setup_pending);
-    app.motion
-        .animator
-        .stop_tween(crate::app::animation::AnimKey::SetupIntro);
-    app.setup.shown = false;
+    let enter = Key::Named(NamedKey::Enter);
+    pick(&mut app, StartAction::QuickSetup);
+    assert_eq!(app.setup.choice, 1);
     paint(&mut app);
     assert!(has(&app, StartAction::SetupNext));
-    assert!(!app.setup_key(&Key::Named(NamedKey::Escape)) && app.state.setup_pending);
-    assert!(app.setup_key(&enter) && app.setup.shown && app.state.setup_pending);
+    assert!(app.setup_key(&Key::Named(NamedKey::Escape)) && !app.setup.open);
+    app.open_quick_setup();
+    assert!(app.setup_key(&enter) && app.setup.shown && app.setup.open);
     // 快捷键一页：上下键换选中的一项，`Esc` 回到上一页。
     let named = |key| Key::Named(key);
     app.setup_choose(0);
@@ -587,11 +576,11 @@ fn the_start_page_shows_only_first_time_setup_until_it_is_finished() {
     assert!(app.setup_key(&named(NamedKey::ArrowUp)) && app.setup.choice == 0);
     assert!(app.setup_key(&named(NamedKey::Escape)) && !app.setup.shown);
     assert!(app.setup_key(&enter) && app.setup.shown);
-    assert!(app.setup_key(&enter) && !app.state.setup_pending);
+    assert!(app.setup_key(&enter) && !app.setup.open);
     assert!(!app.setup_key(&enter));
 
-    // 有打开的标签时开始页不显示：不算正在显示首次设置。
-    app.state.setup_pending = true;
+    // 有打开的标签时开始页不显示：不算正在显示快速设置。
+    app.setup.open = true;
     assert!(app.setup_shown());
     app.editor.new_untitled();
     assert!(!app.setup_shown());
