@@ -1,3 +1,10 @@
+## 0.0.050 · 2026-12-13
+
+### Improvements
+
+- Inlay now checks for updates every 6 hours on macOS, Windows and Linux and retries after 30 minutes if a check fails. Restarting the app keeps the previous check time to avoid unnecessary requests.
+- Available updates still appear in the status bar. You can continue from the same prompt after restarting without waiting for another automatic check. Manual checks in Settings → About remain available even when automatic checks are off.
+
 ## 0.0.049 · 2026-12-13
 
 ### Improvements

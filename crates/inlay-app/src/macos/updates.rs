@@ -1,9 +1,8 @@
 //! 应用内更新：运行时加载应用包里的 Sparkle，检查更新交给它，由它显示更新窗口、下载和替换应用。
 //!
 //! 主程序不链接 Sparkle：从 `Contents/Frameworks/Sparkle.framework` 加载；没有框架（例如
-//! `cargo run`）、`Info.plist` 里没有更新通道（`InlayUpdateFeeds`）时不启用。检查由应用自己安排
-//! （启动后 [`FIRST_CHECK`] 秒、之后每 [`CHECK_INTERVAL`] 秒）；后台检查找到新版本时不显示窗口，
-//! 由 `found` 在状态栏上提示。
+//! `cargo run`）、`Info.plist` 里没有更新通道（`InlayUpdateFeeds`）时不启用。检查由应用统一安排，
+//! 后台检查找到新版本时不显示窗口，由 `found` 在状态栏上提示。
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
@@ -16,12 +15,6 @@ use objc2::{class, msg_send, sel};
 use super::files::{ns_string, rust_string};
 use crate::inlay::UpdateState;
 
-/// 启动后第一次检查前等待的时间（秒）：留出打开窗口、恢复标签的时间。
-const FIRST_CHECK: f64 = 5.0;
-/// 两次检查之间的间隔（秒）：一天。
-///
-/// 由计时器按该间隔重复触发（`NSTimer` 的 `scheduledTimerWithTimeInterval:`）。
-const CHECK_INTERVAL: f64 = 86_400.0;
 /// 请求一个通道的 appcast 的等待上限（秒）；超时的通道按没有回应处理。
 const FEED_TIMEOUT: f64 = 15.0;
 
@@ -47,8 +40,6 @@ struct Hooks {
     found: Box<dyn Fn(Option<String>)>,
     /// 更新的状态变了（开始检查、检查的结果）。
     state: Box<dyn Fn(UpdateState)>,
-    /// 到了定时检查的时候：由应用按设置决定要不要调用 [`check`]。
-    tick: Box<dyn Fn()>,
 }
 
 thread_local! {
@@ -56,38 +47,26 @@ thread_local! {
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
 }
 
-/// 启用应用内更新，返回是否启用了；已经启用过时什么也不做，返回 `true`。
-///
-/// 只能在主线程、事件循环开始以后调用。
+/// 首次启用时返回更新通道，供应用安排检查。只能在主线程、事件循环开始以后调用。
 pub fn start(
     found: impl Fn(Option<String>) + 'static,
     state: impl Fn(UpdateState) + 'static,
-    tick: impl Fn() + 'static,
-) -> bool {
+) -> Option<Vec<String>> {
     if available() {
-        return true;
+        return None;
     }
-    let Some(feeds) = feeds().filter(|f| !f.is_empty()) else {
-        return false;
-    };
+    let feeds = feeds().filter(|f| !f.is_empty())?;
     if !load_framework() {
-        return false;
+        return None;
     }
-    let Some(class) = delegate_class() else {
-        return false;
-    };
-    let Some(controller_class) = AnyClass::get(c"SPUStandardUpdaterController") else {
-        return false;
-    };
+    let class = delegate_class()?;
+    let controller_class = AnyClass::get(c"SPUStandardUpdaterController")?;
     // SAFETY: 都是公开 API，在主线程调用。`new` 返回 +1 的委托，交给 `Retained`；控制器
     // `alloc` + `initWithStartingUpdater:…` 返回 +1 的对象，同样交给 `Retained`。控制器只弱引用
-    // 委托，委托由 `Updater` 持有到进程结束。`performSelector:…afterDelay:` 和
-    // `scheduledTimerWithTimeInterval:…` 由运行循环持有委托，计时器重复触发、不需要另外保存。
+    // 委托，委托由 `Updater` 持有到进程结束。
     let (controller, delegate) = unsafe {
         let delegate: *mut AnyObject = msg_send![class, new];
-        let Some(delegate) = Retained::from_raw(delegate) else {
-            return false;
-        };
+        let delegate = Retained::from_raw(delegate)?;
         let controller: *mut AnyObject = msg_send![controller_class, alloc];
         let controller: *mut AnyObject = msg_send![
             controller,
@@ -95,42 +74,23 @@ pub fn start(
             updaterDelegate: &*delegate,
             userDriverDelegate: &*delegate
         ];
-        let Some(controller) = Retained::from_raw(controller) else {
-            return false;
-        };
-        let nil: *mut AnyObject = std::ptr::null_mut();
-        let () = msg_send![
-            &*delegate,
-            performSelector: sel!(inlayTick:),
-            withObject: nil,
-            afterDelay: FIRST_CHECK
-        ];
-        let _: *mut AnyObject = msg_send![
-            class!(NSTimer),
-            scheduledTimerWithTimeInterval: CHECK_INTERVAL,
-            target: &*delegate,
-            selector: sel!(inlayTick:),
-            userInfo: nil,
-            repeats: Bool::YES
-        ];
+        let controller = Retained::from_raw(controller)?;
         (controller, delegate)
     };
     add_menu_item(&delegate);
     HOOKS.set(Some(Hooks {
         found: Box::new(found),
         state: Box::new(state),
-        tick: Box::new(tick),
     }));
     UPDATER.set(Some(Updater {
         controller,
         delegate,
-        feeds,
+        feeds: feeds.clone(),
         feed: None,
         racing: false,
         user: false,
     }));
-    report(UpdateState::Idle);
-    true
+    Some(feeds)
 }
 
 /// 应用内更新是否启用了（菜单里的「检查更新」据此显示）。
@@ -273,11 +233,11 @@ unsafe fn is_appcast(data: *mut AnyObject, response: *mut AnyObject) -> bool {
             return false;
         };
         let len: usize = msg_send![data, length];
-        let bytes: *const u8 = msg_send![data, bytes];
+        let bytes: *const std::ffi::c_void = msg_send![data, bytes];
         if bytes.is_null() {
             return false;
         }
-        let bytes = std::slice::from_raw_parts(bytes, len);
+        let bytes = std::slice::from_raw_parts(bytes.cast::<u8>(), len);
         bytes.windows(4).any(|w| w == b"<rss")
     }
 }
@@ -340,7 +300,7 @@ fn load_framework() -> bool {
 }
 
 /// 委托类 `InlayUpdateDelegate`：给 Sparkle 选通道、接管后台检查找到新版本时的提示，以及
-/// 本模块自己的定时检查（`inlayTick:`）和比通道的结果（`inlayRaced:`）。
+/// 比通道的结果（`inlayRaced:`）。
 ///
 /// Sparkle 的协议在框架加载以后才有，因此加载以后再注册；注册失败时返回 `None`。
 fn delegate_class() -> Option<&'static AnyClass> {
@@ -388,7 +348,6 @@ fn delegate_class() -> Option<&'static AnyClass> {
         builder.add_method(sel!(updater:didFindValidUpdate:), found_update as Two);
         builder.add_method(sel!(updaterDidNotFindUpdate:), no_update as One);
         builder.add_method(sel!(updater:didAbortWithError:), aborted as Two);
-        builder.add_method(sel!(inlayTick:), tick as One);
         builder.add_method(sel!(inlayCheck:), check_from_menu as One);
         builder.add_method(sel!(inlayRaced:), raced as One);
     }
@@ -475,6 +434,7 @@ extern "C-unwind" fn found_update(
 
 /// 已是最新版本。
 extern "C-unwind" fn no_update(_this: *mut AnyObject, _cmd: Sel, _updater: *mut AnyObject) {
+    notify(None);
     report(UpdateState::Latest);
 }
 
@@ -545,15 +505,6 @@ fn add_menu_item(delegate: &AnyObject) {
     }
 }
 
-/// 到了定时检查的时候。
-extern "C-unwind" fn tick(_this: *mut AnyObject, _cmd: Sel, _timer: *mut AnyObject) {
-    HOOKS.with_borrow(|hooks| {
-        if let Some(hooks) = hooks {
-            (hooks.tick)();
-        }
-    });
-}
-
 /// 比通道的结果送回主线程：记下胜出的通道，再交给 Sparkle 检查。
 ///
 /// 都失败时后台检查就此作罢；用户要求的仍交给 Sparkle，由它告诉用户检查失败。
@@ -607,4 +558,19 @@ fn notify(version: Option<String>) {
             (hooks.found)(version);
         }
     });
+}
+
+#[test]
+fn appcast_probe_reads_native_data() {
+    // SAFETY: NSData 复制传入的字节，is_appcast 在对象仍有效时读取；没有 HTTP 响应。
+    unsafe {
+        for (body, expected) in [("<rss></rss>", true), ("<html>", false), ("", false)] {
+            let data: *mut AnyObject = msg_send![
+                class!(NSData),
+                dataWithBytes: body.as_ptr().cast::<std::ffi::c_void>(),
+                length: body.len()
+            ];
+            assert_eq!(is_appcast(data, std::ptr::null_mut()), expected);
+        }
+    }
 }

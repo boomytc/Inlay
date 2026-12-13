@@ -176,7 +176,12 @@ impl App {
                 }
                 Some(Delivery::Pacman) => self.flash(t!("workspace-status-update-pacman")),
                 Some(Delivery::Scoop) => self.flash(t!("workspace-status-update-scoop")),
-                _ => crate::updates::install(),
+                Some(Delivery::Install) => {
+                    if let Some(version) = self.link.shared.update.borrow().as_deref() {
+                        crate::updates::install(version);
+                    }
+                }
+                None => {}
             },
         }
     }

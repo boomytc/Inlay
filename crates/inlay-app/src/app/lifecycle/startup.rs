@@ -280,38 +280,18 @@ impl App {
     /// 运行的程序）时，`⌘Q` 的拦截回调返回 `true`，允许退出；否则返回 `false` 取消本次退出，并
     /// 发送 `QuitRequested`，由事件循环询问。
     pub(super) fn install_system_hooks(&mut self) {
-        // 其他平台：以 AppImage 运行或由安装包安装时由应用自行更新（`updates.rs`），
-        // 结果同样交给应用层。
-        #[cfg(not(target_os = "macos"))]
-        if let Some(proxy) = self
-            .link
-            .proxy
-            .as_ref()
-            .map(crate::inlay::WindowProxy::active)
-        {
-            let (found, state, tick) = (proxy.clone(), proxy.clone(), proxy);
-            crate::updates::start(
-                move |version| {
-                    let _ = found.send_event(UserEvent::UpdateFound(version));
-                },
-                move |update| {
-                    let _ = state.send_event(UserEvent::UpdateState(update));
-                },
-                move || {
-                    let _ = tick.send_event(UserEvent::UpdateTick);
-                },
-            );
-        }
         // 系统中的最近目录（程序坞菜单、任务栏跳转列表）独立保存：启动时按当前的最近列表核对
         // 一次，之后随列表变化重写。
         self.sync_system_recents();
-        #[cfg(target_os = "macos")]
-        // 以下回调属于整个应用（菜单栏、程序坞、`⌘Q`），交由当前窗口处理。
-        if let Some(proxy) = self
+        let Some(proxy) = self
             .link
             .proxy
             .as_ref()
             .map(crate::inlay::WindowProxy::active)
+        else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
         {
             let settings = proxy.clone();
             crate::macos::add_settings_menu(move || {
@@ -355,31 +335,33 @@ impl App {
                 let _ = reopen.send_event(UserEvent::Reopen);
             });
 
-            // 应用内更新：后台检查的结果和定时检查都交给应用层（`Inlay`），各窗口一起提示。
-            let found = proxy.clone();
-            let state = proxy.clone();
-            let tick = proxy.clone();
-            crate::macos::start_updates(
-                move |version| {
-                    let _ = found.send_event(UserEvent::UpdateFound(version));
-                },
-                move |update| {
-                    let _ = state.send_event(UserEvent::UpdateState(update));
-                },
-                move || {
-                    let _ = tick.send_event(UserEvent::UpdateTick);
-                },
-            );
-
             let ask = Arc::clone(&self.ask_on_quit);
+            let quit = proxy.clone();
             crate::macos::intercept_quit(move || {
                 if !ask.load(Ordering::Relaxed) {
                     return true;
                 }
 
-                let _ = proxy.send_event(UserEvent::QuitRequested);
+                let _ = quit.send_event(UserEvent::QuitRequested);
                 false
             });
+        }
+        // 在其他菜单之后注册「检查更新」，使它紧跟「关于」。多窗口不会重置计时。
+        #[cfg(target_os = "macos")]
+        use crate::macos::start_updates;
+        #[cfg(not(target_os = "macos"))]
+        use crate::updates::start as start_updates;
+        let found = proxy.clone();
+        let state = proxy.clone();
+        if let Some(feeds) = start_updates(
+            move |version| {
+                let _ = found.send_event(UserEvent::UpdateFound(version));
+            },
+            move |update| {
+                let _ = state.send_event(UserEvent::UpdateState(update));
+            },
+        ) {
+            let _ = proxy.send_event(UserEvent::UpdatesEnabled(feeds));
         }
     }
 }

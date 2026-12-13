@@ -467,3 +467,24 @@ fn demo_feed() {
         encode_base64(key.verifying_key().as_bytes())
     );
 }
+
+#[test]
+fn only_the_selected_verified_version_may_proceed_to_install() {
+    let mut work = Work::default();
+    assert!(work.begin());
+    assert!(!work.begin());
+    // 重启后只有提示，没有安装依据。
+    assert!(work.selected(Some("1.2.3")).is_none());
+    work.item = Some(Item {
+        version: "1.2.4".into(),
+        url: "https://example.org/update".into(),
+        length: 12,
+        signature: [0; 64],
+    });
+    assert!(work.selected(None).is_none());
+    assert!(work.selected(Some("1.2.3")).is_none());
+    assert_eq!(work.selected(Some("1.2.4")), work.item);
+    work.busy = false;
+    work.ready = Some("ready".into());
+    assert!(!work.begin());
+}

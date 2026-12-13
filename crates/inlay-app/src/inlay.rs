@@ -6,6 +6,7 @@
 //! 本层统一办理跨窗口的事情：新建窗口、切到前台（[`Request`]）、同步设置、去掉关掉的窗口。
 
 mod theme_watch;
+mod update_check;
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -438,6 +439,8 @@ pub struct Inlay {
     launches: Option<(Listener, AppLock)>,
     /// 文件树中拖动的各项此刻经过的其他窗口（见 [`Request::DragOver`]）；没有时为 `None`。
     dragged_over: Option<WindowKey>,
+    /// 更新器首次启用后，所有窗口共用的检查计划。
+    update_check: Option<update_check::Schedule>,
 }
 
 impl Inlay {
@@ -462,6 +465,7 @@ impl Inlay {
             quitting: None,
             launches: None,
             dragged_over: None,
+            update_check: None,
         }
     }
 
@@ -1330,10 +1334,11 @@ impl Inlay {
         }
     }
 
-    /// 各窗口下一次要醒来的时刻里最早的一个。
+    /// 同时考虑各窗口下一次需要刷新和应用检查更新的时刻。
     fn next_wake(&mut self) -> Option<Instant> {
+        let update = self.update_wake();
         let wakes = self.windows.iter_mut().filter_map(|slot| slot.app.tick());
-        wakes.min()
+        wakes.chain(update).min()
     }
 }
 
@@ -1356,18 +1361,12 @@ impl ApplicationHandler<Envelope> for Inlay {
                     app.raise();
                 }
             }
-            UserEvent::UpdateFound(version) => {
-                *self.shared.update.borrow_mut() = version;
-                for slot in &mut self.windows {
-                    slot.app.request_redraw();
-                }
+            UserEvent::UpdatesEnabled(feeds) => {
+                self.update_check = Some(update_check::Schedule::new(&feeds));
+                self.update_status(UpdateState::Idle);
             }
-            UserEvent::UpdateState(state) => {
-                *self.shared.update_state.borrow_mut() = state;
-                for slot in &mut self.windows {
-                    slot.app.request_redraw();
-                }
-            }
+            UserEvent::UpdateFound(version) => self.show_update(version),
+            UserEvent::UpdateState(state) => self.update_status(state),
             UserEvent::SystemThemeChanged(theme) => {
                 for slot in &mut self.windows {
                     slot.app.system_theme_changed(theme);
@@ -1383,21 +1382,6 @@ impl ApplicationHandler<Envelope> for Inlay {
             UserEvent::RemoteShells => {
                 for slot in &mut self.windows {
                     slot.app.user_event(event_loop, UserEvent::RemoteShells);
-                }
-            }
-            // 设置是各窗口同步的，看哪个窗口都一样。
-            UserEvent::UpdateTick => {
-                let on = self
-                    .windows
-                    .first()
-                    .is_some_and(|slot| slot.app.config.update_auto_check != Some(false));
-                #[cfg(target_os = "macos")]
-                if on {
-                    crate::macos::check_for_updates(false);
-                }
-                #[cfg(not(target_os = "macos"))]
-                if on {
-                    crate::updates::check();
                 }
             }
             event => {

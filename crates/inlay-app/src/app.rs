@@ -205,9 +205,8 @@ pub enum UserEvent {
     /// 后台检查更新发现了新版本（参数为版本号），或状态栏上的更新提示需要收起（`None`）。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     UpdateFound(Option<String>),
-    /// 定时检查更新的时刻已到；设置中开启自动检查时执行检查。
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    UpdateTick,
+    /// 首次启用更新器，按本机更新通道恢复检查记录。
+    UpdatesEnabled(Vec<String>),
     /// 应用内更新的状态发生变化。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     UpdateState(crate::inlay::UpdateState),

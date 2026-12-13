@@ -655,7 +655,7 @@ impl App {
             UserEvent::Opened(_)
             | UserEvent::NewWindow
             | UserEvent::UpdateFound(_)
-            | UserEvent::UpdateTick
+            | UserEvent::UpdatesEnabled(_)
             | UserEvent::UpdateState(_)
             | UserEvent::SystemThemeChanged(_)
             | UserEvent::ThemesLoaded(..) => {}

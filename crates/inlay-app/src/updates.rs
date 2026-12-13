@@ -3,7 +3,7 @@
 //! 同样检查，找到新版本时只提醒，由下载页或包管理器取得（[`Delivery`]）。
 //!
 //! 更新通道和 EdDSA 公钥在构建时由 `INLAY_UPDATE_CHANNELS`、`INLAY_UPDATE_PUBLIC_KEY` 给出，两者
-//! 都有才启用；应用在启动后 [`FIRST_CHECK`]、之后每隔 [`CHECK_INTERVAL`] 检查一次。用户选择
+//! 都有才启用；检查由应用统一安排。用户选择
 //! 状态栏的提示后才下载（[`install`]），核对长度和签名后提示重新启动（[`restart`]）。
 
 use std::io;
@@ -24,18 +24,6 @@ use appimage as platform;
 use installer as platform;
 pub use platform::FEED_FILE;
 
-/// 启动后第一次检查前的等待时间。
-///
-/// 该时长覆盖打开窗口与恢复标签的耗时，避免检查与启动阶段争用网络和线程。
-const FIRST_CHECK: Duration = Duration::from_secs(5);
-/// 两次检查之间的间隔：86 400 秒，即 24 小时。
-///
-/// 该值决定了更新提示的最长延迟；按天更新即可满足发布节奏。
-const CHECK_INTERVAL: Duration = Duration::from_secs(86_400);
-/// 等待下一次检查期间查看系统时间的间隔（10 分钟）。
-///
-/// 该值决定电脑从睡眠中恢复后最迟多久补上到期的检查；每次只读一次时钟。
-const CHECK_POLL: Duration = Duration::from_secs(600);
 /// 请求一个通道的 appcast 的等待上限（秒）。
 ///
 /// 超过该时长仍未返回时，该通道按没有回应处理。
@@ -121,23 +109,15 @@ static WORK: Mutex<Work> = Mutex::new(Work {
 /// 进程退出后是否启动新版本：由 [`restart`] 置位，由 [`cancel_restart`] 清除。
 static RELAUNCH: AtomicBool = AtomicBool::new(false);
 
-/// 返回是否启用了更新检查。
-///
-/// 构建时同时给出了更新通道和公钥时启用；当前安装不由应用自己更新时只提醒（[`Delivery`]）。
-///
-/// `tick` 在启动后 [`FIRST_CHECK`]、之后每隔 [`CHECK_INTERVAL`] 在后台线程上调用。
-/// 是否调用 [`check`] 由应用按设置决定。
+/// 构建时给出更新通道和公钥才启用。首次启用时返回通道，供应用安排检查。
 pub fn start(
     found: impl Fn(Option<String>) + Send + Sync + 'static,
     state: impl Fn(UpdateState) + Send + Sync + 'static,
-    tick: impl Fn() + Send + 'static,
-) -> bool {
+) -> Option<Vec<String>> {
     let feeds = feeds(option_env!("INLAY_UPDATE_CHANNELS").unwrap_or_default());
-    let Some(key) = option_env!("INLAY_UPDATE_PUBLIC_KEY").and_then(public_key) else {
-        return false;
-    };
+    let key = public_key(option_env!("INLAY_UPDATE_PUBLIC_KEY")?)?;
     if feeds.is_empty() {
-        return false;
+        return None;
     }
     let target = platform::locate();
     let delivery = match &target {
@@ -153,32 +133,14 @@ pub fn start(
         state: Box::new(state),
     };
     let updater = Updater {
-        feeds,
+        feeds: feeds.clone(),
         key,
         target,
         delivery,
         hooks,
     };
-    if UPDATER.set(updater).is_err() {
-        return true;
-    }
-    report(UpdateState::Idle);
-    std::thread::spawn(move || {
-        std::thread::sleep(FIRST_CHECK);
-        loop {
-            tick();
-            // 按系统时间计：线程的休眠不计入电脑睡眠的时间，每天合盖的电脑上休眠 24 小时实际
-            // 历时数天。
-            let checked = std::time::SystemTime::now();
-            while checked
-                .elapsed()
-                .is_ok_and(|passed| passed < CHECK_INTERVAL)
-            {
-                std::thread::sleep(CHECK_POLL);
-            }
-        }
-    });
-    true
+    UPDATER.set(updater).ok()?;
+    Some(feeds)
 }
 
 /// 找到新版本以后怎样取得它；没有启用更新检查时返回 `None`。
@@ -214,27 +176,52 @@ fn from_scoop(exe: &Path) -> bool {
 
 /// 在后台检查更新。
 pub fn check() {
-    let Some(updater) = UPDATER.get() else {
-        return;
-    };
-    // 已有核对过的更新在等重新启动：不再检查，否则状态退回「发现新版本」，提示随之消失。
-    if work(|w| w.ready.is_some()) || !begin() {
+    request(None);
+}
+
+/// 只安装用户点击的版本。重启后只有版本提示，需要重新取得并核对签名清单。
+pub fn install(version: &str) {
+    request(Some(version));
+}
+
+impl Work {
+    /// 检查、下载互斥，等待重启时保留已核对的更新。
+    fn begin(&mut self) -> bool {
+        self.ready.is_none() && !std::mem::replace(&mut self.busy, true)
+    }
+
+    fn selected(&self, version: Option<&str>) -> Option<Item> {
+        self.item
+            .as_ref()
+            .filter(|item| Some(item.version.as_str()) == version)
+            .cloned()
+    }
+}
+
+fn request(version: Option<&str>) {
+    let Some(updater) = UPDATER.get() else { return };
+    if !work(Work::begin) {
         return;
     }
+    if let Some(item) = work(|w| w.selected(version)) {
+        return download_verified(updater, item);
+    }
+    let requested = version.map(str::to_owned);
     report(UpdateState::Checking);
     std::thread::spawn(move || {
-        // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有更新的版本。
-        let newer = race(&updater.feeds, &updater.key).map(|xml| {
+        let result = race(&updater.feeds, &updater.key).map(|xml| {
             newest(&xml, std::env::consts::ARCH)
                 .filter(|item| newer(&item.version, inlay_version::VERSION))
         });
-        work(|w| {
-            w.busy = false;
-            if let Ok(found) = &newer {
+        let install = work(|w| {
+            if let Ok(found) = &result {
                 w.item.clone_from(found);
+                w.selected(requested.as_deref())
+            } else {
+                None
             }
         });
-        match newer {
+        match result {
             Err(failure) => report(UpdateState::Failed(Some(failure))),
             Ok(None) => {
                 (updater.hooks.found)(None);
@@ -245,27 +232,20 @@ pub fn check() {
                 report(UpdateState::Found(item.version));
             }
         }
+        if let Some(item) = install {
+            download_verified(updater, item);
+        } else {
+            work(|w| w.busy = false);
+        }
     });
 }
 
-/// 在后台下载上次检查找到的更新包，核对后准备安装。
-///
-/// 成功后状态为 [`UpdateState::Ready`]。没有找到过更新包、已有检查或下载在进行、当前安装不由
-/// 应用自己更新时不执行任何操作。
-pub fn install() {
-    let Some(updater) = UPDATER.get() else {
-        return;
-    };
+/// 检查后直接进入下载时保持 busy，中间不允许另一次请求更换更新包。
+fn download_verified(updater: &'static Updater, item: Item) {
     let Some(target) = &updater.target else {
+        work(|w| w.busy = false);
         return;
     };
-    let Some(item) = work(|w| w.item.clone()) else {
-        return;
-    };
-    // 已经准备好的更新不重新下载：退出时运行的是那份核对过的文件。
-    if work(|w| w.ready.is_some()) || !begin() {
-        return;
-    }
     report(UpdateState::Downloading(item.version.clone(), 0));
     std::thread::spawn(move || {
         // 百分比变了才通知应用，每次通知都会重画各个窗口。
@@ -323,11 +303,6 @@ fn report(state: UpdateState) {
 /// 持有 [`WORK`] 锁执行 `f`；锁中毒时取回内部数据继续执行。
 fn work<T>(f: impl FnOnce(&mut Work) -> T) -> T {
     f(&mut WORK.lock().unwrap_or_else(PoisonError::into_inner))
-}
-
-/// 标记开始一项任务，返回是否成功开始；已有任务在进行时返回 `false`。
-fn begin() -> bool {
-    work(|w| !std::mem::replace(&mut w.busy, true))
 }
 
 /// 由以空格分隔的 `名字=地址` 通道列表得出各通道 appcast 的完整地址。
