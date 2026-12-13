@@ -75,11 +75,11 @@ export default {
       });
     }
 
-    // R2 can report a full span as a range. Only change Inlay's Sparkle downloads.
-    const fullInlayMacUpdate = !request.headers.has("range") &&
-      /^inlay\/(?:stable|beta)\/(?:appcast-macos-(?:arm64|x86_64)\.xml|Inlay-\d[\dA-Za-z.+-]*-macos-(?:arm64|x64)\.dmg)$/.test(key);
+    // R2 can report a full span as a range. Keep other products' routing unchanged.
+    const fullInlayRelease = !request.headers.has("range") &&
+      (key.startsWith("inlay/stable/") || key.startsWith("inlay/beta/"));
     const options = { onlyIf: request.headers };
-    if (!fullInlayMacUpdate) options.range = request.headers;
+    if (!fullInlayRelease) options.range = request.headers;
     const object = await env.RELEASES.get(key, options);
     if (!object) {
       return new Response("Not Found", {
@@ -102,7 +102,7 @@ export default {
       return new Response(null, { status: 304, headers });
     }
 
-    if (!fullInlayMacUpdate && object.range) {
+    if (!fullInlayRelease && object.range) {
       const start = object.range.offset ?? 0;
       const end = start + (object.range.length ?? object.size) - 1;
       headers.set("content-range", `bytes ${start}-${end}/${object.size}`);

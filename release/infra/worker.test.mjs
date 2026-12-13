@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { releaseAssets } from "../common/collect-assets.mjs";
+import { releaseAssets, releasePlatforms } from "../common/collect-assets.mjs";
 import worker from "./worker.js";
 
 const origin = "https://example.com";
-const assets = ["macos-arm64", "macos-x64"].flatMap(platform =>
+const assets = releasePlatforms.flatMap(platform =>
   releaseAssets(platform, "0.0.047").map(asset => asset.name));
 
 // R2 can report the entire span in object.range even on a complete read.
@@ -31,7 +31,7 @@ async function read(path, { method = "GET", headers, prefix, missing = false } =
   return { response, lookup, request };
 }
 
-test("full Inlay Sparkle downloads are 200 for both architectures and channels", async () => {
+test("full Inlay downloads are 200 for every release asset and channel", async () => {
   for (const channel of ["stable", "beta"]) for (const file of assets) {
     for (const method of ["GET", "HEAD"]) {
       const key = `inlay/${channel}/${file}`;
@@ -71,15 +71,15 @@ test("use the resolved bucket key and preserve conditional requests", async () =
   assert.equal((await read(path, { prefix: "inlay", missing: true })).response.status, 404);
 });
 
-test("other products, channels and non-macOS objects retain the existing R2 contract", async () => {
+test("other products and paths outside Inlay release channels retain their R2 contract", async () => {
   const unrelated = assets.flatMap(file => [
     ["another/stable/" + file], ["inlay-pro/stable/" + file], ["releases/stable/" + file, "another"],
-    ["inlay/archive/" + file], ["inlay/stable/" + file + ".sig"],
+    ["inlay/archive/" + file], ["inlay/stable-preview/" + file], ["inlay/beta2/" + file],
+    ["inlay/stable/" + file, "another"],
   ]);
-  unrelated.push(["inlay/stable/appcast-linux.xml"], ["inlay/stable/appcast-windows.xml"]);
   for (const [path, prefix] of unrelated) {
     const { response, request, lookup } = await read(path, { prefix });
-    assert.equal(lookup.key, prefix ? path.replace("releases/", prefix + "/") : path);
+    assert.equal(lookup.key, prefix ? prefix + "/" + path.replace(/^releases\//, "") : path);
     assert.deepEqual(lookup.options, { onlyIf: request.headers, range: request.headers });
     assert.equal(response.status, 206);
     assert.equal(response.headers.get("content-range"), "bytes 0-3/4");
