@@ -44,8 +44,8 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Check update and Debian signatures
-        run: node --test release/common/sign-updates.test.mjs
+      - name: Check release router and update signatures
+        run: node --test release/common/sign-updates.test.mjs release/infra/worker.test.mjs
 
       - name: Check formatting
         run: cargo fmt --all --check
