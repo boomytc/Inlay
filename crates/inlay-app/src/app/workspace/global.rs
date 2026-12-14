@@ -468,6 +468,7 @@ impl App {
         if view == SidebarView::Commit {
             self.git_read_summaries();
             self.git_count_lines();
+            self.snap_history_visibility();
         }
 
         self.request_redraw();

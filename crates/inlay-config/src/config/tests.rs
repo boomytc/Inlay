@@ -631,7 +631,7 @@ fn round_trips_through_json() {
         system_proxy: Some(false),
         network_proxy: Some("socks5h://proxy.example:1080".to_owned()),
         git_inline_blame: Some(false),
-        git_commit_history: Some(true),
+        git_commit_history: Some(CommitHistory::Always),
         git_line_counts: Some(false),
         git_auto_fetch: Some(true),
         git_forges: BTreeMap::from([("git.corp.com".into(), "gitlab".into())]),
@@ -1110,6 +1110,55 @@ fn log_placement_reads_panel_or_editor_and_rejects_others() {
     }
     let (config, problems) = Config::parse(r#"{ "git": { "logPlacement": "tab" } }"#);
     assert_eq!(config.git_log_placement, None);
+    assert_eq!(problems.len(), 1);
+}
+
+#[test]
+fn commit_history_reads_modes_and_legacy_booleans_and_rejects_others() {
+    assert_eq!(Config::default().git_commit_history, None);
+    assert!(!Config::default().is_set("git.commitHistory"));
+    for (json, expected, canonical) in [
+        (
+            r#"{ "git": { "commitHistory": "auto" } }"#,
+            CommitHistory::Auto,
+            r#""auto""#,
+        ),
+        (
+            r#"{ "git": { "commitHistory": "always" } }"#,
+            CommitHistory::Always,
+            r#""always""#,
+        ),
+        (
+            r#"{ "git": { "commitHistory": "off" } }"#,
+            CommitHistory::Off,
+            r#""off""#,
+        ),
+        (
+            r#"{ "git": { "commitHistory": true } }"#,
+            CommitHistory::Auto,
+            r#""auto""#,
+        ),
+        (
+            r#"{ "git": { "commitHistory": false } }"#,
+            CommitHistory::Off,
+            r#""off""#,
+        ),
+    ] {
+        let (mut config, problems) = Config::parse(json);
+        assert_eq!(config.git_commit_history, Some(expected));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(config.is_set("git.commitHistory"));
+        let serialized = config.to_json();
+        assert!(serialized.contains(canonical), "{json} -> {serialized}");
+        let (roundtrip, roundtrip_problems) = Config::parse(&serialized);
+        assert!(roundtrip_problems.is_empty(), "{roundtrip_problems:?}");
+        assert_eq!(roundtrip, config);
+        config.unset("git.commitHistory");
+        assert_eq!(config.git_commit_history, None);
+        assert!(!config.is_set("git.commitHistory"));
+    }
+    let (config, problems) = Config::parse(r#"{ "git": { "commitHistory": "fold" } }"#);
+    assert_eq!(config.git_commit_history, None);
     assert_eq!(problems.len(), 1);
 }
 

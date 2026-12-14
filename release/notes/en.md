@@ -1,3 +1,10 @@
+## 0.0.051 · 2026-12-14
+
+### Improvements
+
+- Commit History in Git settings now supports Automatic, Always Show and Off (while remaining compatible with previous boolean values). In Automatic mode, the sidebar commit history smoothly hides whenever a repository Git log is visible, stays visible for single-file history, and preserves your manual collapse state when the log closes.
+- Simplified the sidebar commit history header by hiding tool buttons while collapsed and removing the duplicate refresh button already available in the Commit view toolbar.
+
 ## 0.0.050 · 2026-12-13
 
 ### Improvements

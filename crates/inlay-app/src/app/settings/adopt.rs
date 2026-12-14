@@ -131,6 +131,9 @@ impl App {
         if old.git_log_placement != self.config.git_log_placement {
             self.apply_log_placement(false);
         }
+        if old.git_commit_history != self.config.git_commit_history {
+            self.sync_history_visibility();
+        }
         if old.system_proxy != self.config.system_proxy
             || old.network_proxy != self.config.network_proxy
         {

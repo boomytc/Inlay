@@ -387,6 +387,13 @@ impl App {
                     self.set_log_placement(choice);
                 }
             }
+            MenuTarget::CommitHistory => {
+                if let MenuCommand::CommitHistory(i) = command
+                    && let Some(&choice) = inlay_config::CommitHistory::ALL.get(i)
+                {
+                    self.set_commit_history(choice);
+                }
+            }
             MenuTarget::PullMode => {
                 if let MenuCommand::PullMode(i) = command
                     && let Some(&choice) = inlay_config::PullMode::ALL.get(i)

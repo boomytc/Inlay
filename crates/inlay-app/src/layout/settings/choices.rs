@@ -130,6 +130,16 @@ pub fn log_placement_label(choice: inlay_config::LogPlacement) -> &'static str {
     }
 }
 
+/// 返回提交历史显示方式 `choice` 在设置中显示的名称。
+pub fn commit_history_label(choice: inlay_config::CommitHistory) -> &'static str {
+    use inlay_config::CommitHistory::{Always, Auto, Off};
+    match choice {
+        Auto => t!("settings-git-commit-history-auto"),
+        Always => t!("settings-git-commit-history-always"),
+        Off => t!("settings-git-commit-history-off"),
+    }
+}
+
 /// 返回拉取方式 `choice` 在设置中显示的名称。
 pub fn pull_mode_label(choice: inlay_config::PullMode) -> &'static str {
     use inlay_config::PullMode::{Config, Merge, Rebase};

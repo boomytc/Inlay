@@ -337,6 +337,8 @@ pub enum MenuCommand {
     PullMode(usize),
     /// 设置页「日志位置」菜单中的第几项（`inlay_config::LogPlacement::ALL` 的下标）。
     LogPlacement(usize),
+    /// 设置页「提交历史」菜单中的第几项（`inlay_config::CommitHistory::ALL` 的下标）。
+    CommitHistory(usize),
     /// 设置中「拖入目录」菜单的一项，参数为
     /// [`FolderDrop::ALL`](inlay_config::FolderDrop::ALL) 中的序号（从 0 起）。
     DropFolder(usize),
@@ -977,6 +979,9 @@ impl MenuCommand {
             MenuCommand::LogPlacement(i) => inlay_config::LogPlacement::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::log_placement_label(choice)),
+            MenuCommand::CommitHistory(i) => inlay_config::CommitHistory::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::commit_history_label(choice)),
             MenuCommand::SearchStyle(i) => inlay_config::SearchStyle::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::search_style_label(choice)),
@@ -1267,6 +1272,8 @@ pub enum MenuTarget {
     PullMode,
     /// 设置页的「日志位置」。
     LogPlacement,
+    /// 设置页的「提交历史」。
+    CommitHistory,
     /// 设置的编辑器页中的「拖入目录」。
     DropFolder,
     /// 设置的文件页中的文件树「排序方式」。

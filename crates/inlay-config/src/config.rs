@@ -388,8 +388,8 @@ pub struct Config {
     pub network_proxy: Option<String>,
     /// 是否在光标所在行的末尾淡淡地显示最后修改这一行的作者、时间和提交说明，默认为否。
     pub git_inline_blame: Option<bool>,
-    /// 是否在提交视图的更改下方列出最近的提交和提交图，默认为是。
-    pub git_commit_history: Option<bool>,
+    /// 提交视图中更改下方提交历史的显示方式，默认自动（打开仓库日志时隐藏）。
+    pub git_commit_history: Option<CommitHistory>,
     /// 是否在提交视图中显示各文件和各组的增删行数，默认为是。
     pub git_line_counts: Option<bool>,
     /// 是否定时在后台获取远程仓库的更新，默认为否：获取会连接远程，需要认证的远程可能每次都
@@ -651,6 +651,23 @@ impl PullMode {
             Self::Rebase => Some(true),
         }
     }
+}
+
+/// 提交视图的更改下方何时显示提交历史。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CommitHistory {
+    /// 未显示仓库日志时显示，打开仓库日志时自动隐藏。
+    #[default]
+    Auto,
+    /// 始终显示在提交视图中，不随日志打开而隐藏。
+    Always,
+    /// 不显示提交历史。
+    Off,
+}
+
+impl CommitHistory {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Always, Self::Off];
 }
 
 /// 日志和文件历史显示在哪里。

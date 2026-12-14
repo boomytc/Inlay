@@ -258,7 +258,6 @@ impl Hover {
                                 | HistoryTarget::Fetch
                                 | HistoryTarget::Pull
                                 | HistoryTarget::Push
-                                | HistoryTarget::Refresh
                                 | HistoryTarget::Commit(_),
                         )
                         | CommitTarget::StashDropAll

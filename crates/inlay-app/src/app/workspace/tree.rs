@@ -180,6 +180,9 @@ impl App {
             animate,
         );
         self.relayout();
+        if visible && self.panels.sidebar.view == crate::layout::SidebarView::Commit {
+            self.snap_history_visibility();
+        }
         self.request_redraw();
     }
 

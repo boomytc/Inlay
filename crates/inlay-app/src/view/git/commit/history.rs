@@ -41,9 +41,10 @@ const SCOPE_TEXT_PAD: f32 = 5.0;
 /// 提交历史标题行内工具按钮之间的水平间距（逻辑像素）。
 const HISTORY_TOOL_GAP: f32 = 2.0;
 
-/// 绘制提交历史一组：上沿一条分隔线，标题是箭头和「提交历史」，右端常驻分支范围筛选、
-/// 定位 HEAD、获取、拉取、推送和刷新按钮；展开时每个提交一行，正在查看的提交铺选中的底色，
-/// 还有更早的提交时最后一行在日志中查看。行多于显示的行数时在组内滚动，上下两端有内容未显示时渐隐。
+/// 绘制提交历史一组：上沿一条分隔线，标题是箭头和「提交历史」，展开时右端显示分支范围筛选、
+/// 定位 HEAD、获取、拉取和推送按钮，收起时仅保留标题；展开时每个提交一行，正在查看的提交铺选中的
+/// 底色，还有更早的提交时最后一行在日志中查看。行多于显示的行数时在组内滚动，上下两端有内容未显示时
+/// 渐隐。
 pub(super) fn draw_history(
     app: &App,
     frame: &mut Frame<'_>,
@@ -53,9 +54,10 @@ pub(super) fn draw_history(
     let (Some(area), Some(recent)) = (parts.history, app.git.commit.history.recent.as_ref()) else {
         return;
     };
+    let hidden = app.history_hidden();
     let p = &*app.palette;
     let clip = app.layout.sidebar.intersect(area);
-    let active = app.history_dividing() || app.pointer.hover == Hover::HistoryDivider;
+    let active = !hidden && (app.history_dividing() || app.pointer.hover == Hover::HistoryDivider);
     let (line, color) = if active {
         (Rect::new(area.x, area.y, area.w, 2.0), p.accent)
     } else {
@@ -67,7 +69,7 @@ pub(super) fn draw_history(
 
     let head = band(area.y + crate::app::DRAWER_TOP);
     let title_target = CommitTarget::History(HistoryTarget::Title);
-    if app.pointer.hover == Hover::Commit(title_target) {
+    if !hidden && app.pointer.hover == Hover::Commit(title_target) {
         frame.rect_clipped(shade(head), RADIUS_ROW, p.hover, clip);
     }
     let cy = head.y + head.h / 2.0;
@@ -84,15 +86,24 @@ pub(super) fn draw_history(
         p.text_muted,
         clip,
     );
-    draw_history_tools(app, frame, head, title_end + 6.0, clip, hits);
-    hits.push((head, title_target));
+    let mut still = Vec::new();
+    let open = app.git.commit.history.drawer.open;
+    if open {
+        let tool_hits = if hidden { &mut still } else { &mut *hits };
+        draw_history_tools(app, frame, head, title_end + 6.0, clip, tool_hits);
+    }
+    if !hidden {
+        let hit = head.intersect(clip);
+        if hit.w > 0.0 && hit.h > 0.0 {
+            hits.push((hit, title_target));
+        }
+    }
     let moving = app.git.commit.history.drawer.motion.is_some();
-    if !app.git.commit.history.drawer.open && !moving {
+    if !open && !moving {
         return;
     }
-    // 展开、收起的途中各行还没停稳，不响应点击。
-    let mut still = Vec::new();
-    let hits = if moving { &mut still } else { hits };
+    // 展开、收起或因日志隐藏的过渡途中各行还没停稳，不响应点击。
+    let hits = if moving || hidden { &mut still } else { hits };
     let Some(rows) = app.history_rows_area() else {
         return;
     };
@@ -137,7 +148,9 @@ pub(super) fn draw_history(
                     (style, fill),
                     rows_clip,
                 );
-                hits.push((grab, target));
+                if grab.w > 0.0 && grab.h > 0.0 {
+                    hits.push((grab, target));
+                }
             }
             HistoryLine::More => {
                 let target = CommitTarget::History(HistoryTarget::More);
@@ -146,7 +159,9 @@ pub(super) fn draw_history(
                 }
                 let text = t!("git-history-more");
                 ui_text_small(frame, app, text_x(1), row, text, p.text_muted, rows_clip);
-                hits.push((grab, target));
+                if grab.w > 0.0 && grab.h > 0.0 {
+                    hits.push((grab, target));
+                }
             }
             HistoryLine::Empty => {
                 let text = t!("git-history-empty");
@@ -185,7 +200,7 @@ fn history_op_running(app: &App, target: HistoryTarget) -> bool {
     }
 }
 
-/// 绘制提交历史标题行右端的常驻工具栏：`[⑂ 范围] [◎ 定位 HEAD] [Fetch] [Pull] [Push] [刷新]`。
+/// 绘制提交历史标题行右端的工具栏：`[⑂ 范围] [◎ 定位 HEAD] [Fetch] [Pull] [Push]`（展开时显示）。
 ///
 /// 侧栏较窄时优先收起筛选文字仅留图标，再按优先级依次隐藏次要按钮，避免与左侧标题重叠。
 fn draw_history_tools(
@@ -204,13 +219,12 @@ fn draw_history_tools(
         return;
     }
 
-    // 侧栏窄时按优先级逐级降级：先压缩筛选文字，再收起为纯图标，最后依次隐藏刷新、定位 HEAD、获取、推送、拉取。
-    const ALL_ICONS: [HistoryTarget; 5] = [
+    // 侧栏窄时按优先级逐级降级：先压缩筛选文字，再收起为纯图标，最后依次隐藏定位 HEAD、获取、推送、拉取。
+    const ALL_ICONS: [HistoryTarget; 4] = [
         HistoryTarget::LocateHead,
         HistoryTarget::Fetch,
         HistoryTarget::Pull,
         HistoryTarget::Push,
-        HistoryTarget::Refresh,
     ];
     let step = ACTION + HISTORY_TOOL_GAP;
     let all_icons_w =
@@ -236,9 +250,8 @@ fn draw_history_tools(
     } else if scope_room >= ACTION {
         (false, Cow::Borrowed(""), ACTION, ALL_ICONS.to_vec())
     } else {
-        // 降级顺序保留核心项：优先保留 Pull、Push、Fetch、LocateHead、Refresh。
+        // 降级顺序保留核心项：优先保留 Pull、Push、Fetch、LocateHead。
         let drop_order = [
-            HistoryTarget::Refresh,
             HistoryTarget::LocateHead,
             HistoryTarget::Fetch,
             HistoryTarget::Push,
@@ -268,16 +281,12 @@ fn draw_history_tools(
         cursor = rect.x - HISTORY_TOOL_GAP;
         let hit = rect.intersect(clip);
         let commit_target = CommitTarget::History(target);
-        let spinning = match target {
-            HistoryTarget::Refresh => app.commit_refreshing(),
-            _ => history_op_running(app, target),
-        };
+        let spinning = history_op_running(app, target);
         let enabled = match target {
             HistoryTarget::LocateHead => app.history_head_index().is_some(),
             HistoryTarget::Fetch => app.picker_action_enabled(PickerPart::Fetch),
             HistoryTarget::Pull => app.picker_action_enabled(PickerPart::Pull),
             HistoryTarget::Push => app.picker_action_enabled(PickerPart::Push),
-            HistoryTarget::Refresh => true,
             _ => false,
         };
         let accent = match target {
@@ -313,10 +322,6 @@ fn draw_history_tools(
                 icons::spinner(frame, c, 5.0, icons::spin_turn(), color, clip);
             }
             HistoryTarget::Push => icons::git_push(frame, c, color, clip),
-            HistoryTarget::Refresh if spinning => {
-                icons::refresh_turned(frame, c, icons::spin_turn(), color, clip);
-            }
-            HistoryTarget::Refresh => icons::refresh(frame, c, color, clip),
             _ => {}
         }
         // 不可用时也记下命中区，以便悬停提示写明原因，点击由 press_history 忽略。

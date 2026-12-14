@@ -868,6 +868,7 @@ impl App {
         }
         // 提交视图中提交历史一组的各行。
         if self.commit_shown()
+            && !self.history_hidden()
             && let Some(rows) = self.history_rows_area()
             && rows.contains(x, y)
             && x >= rows.right() - SCROLLBAR_HIT

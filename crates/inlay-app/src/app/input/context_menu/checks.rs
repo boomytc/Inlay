@@ -214,6 +214,10 @@ impl App {
                 let current = self.config.git_log_placement.unwrap_or_default();
                 inlay_config::LogPlacement::ALL.get(i) == Some(&current)
             }
+            MenuCommand::CommitHistory(i) => {
+                let current = self.config.git_commit_history.unwrap_or_default();
+                inlay_config::CommitHistory::ALL.get(i) == Some(&current)
+            }
             MenuCommand::SearchStyle(i) => {
                 inlay_config::SearchStyle::ALL.get(i) == Some(&self.search_style())
             }

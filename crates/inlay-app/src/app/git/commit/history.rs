@@ -47,8 +47,6 @@ pub enum HistoryTarget {
     Pull,
     /// 标题栏的「推送 / 发布」。
     Push,
-    /// 标题栏的「刷新」。
-    Refresh,
     /// 第几个提交（`Recent::commits` 的下标）：查看该提交的全部更改，双击在日志中选中该提交。
     Commit(usize),
     /// 最后一行「在日志中查看更早的提交」。
@@ -137,12 +135,13 @@ pub(crate) struct History {
     refs: u64,
     /// 展开状态和高度的过渡，默认展开。
     pub(crate) drawer: Drawer,
+    /// 当前的高度过渡是否来自手动折叠/展开（[`App::toggle_history`]）；
+    /// 因日志压制隐藏、恢复或内容高度变化触发的 [`Drawer::track`] 不旋转标题箭头。
+    toggling: bool,
     /// 用户拖动调整后的各行区域高度（逻辑像素，不含标题与上下留白）；`None` 表示使用默认高度。
     pub(crate) height: Option<f32>,
     /// 组内滚动的距离（逻辑像素）。
     pub(crate) scroll: f32,
-    /// 这一组是因为显示了 Git 面板才收起的：面板隐藏时重新展开；期间手动展开、收起后清除。
-    folded_for_panel: bool,
     /// `recent` 的版本，每换一次加 1。
     version: u64,
     /// 绘制时记下的 `version`：之后 `recent` 换过，记下的下标就对不上了，点击不处理。
@@ -162,9 +161,9 @@ impl Default for History {
             scope: RecentScope::Auto,
             refs: 0,
             drawer: Drawer::new(true),
+            toggling: false,
             height: None,
             scroll: 0.0,
-            folded_for_panel: false,
             version: 0,
             drawn: 0,
             cards: HashMap::new(),
@@ -174,8 +173,8 @@ impl Default for History {
 }
 
 impl History {
-    /// 换了仓库时的新状态：保留展开状态、高度、全局范围模式和是否因 Git 面板而收起，具体分支
-    /// 筛选回退为 `fallback`，提交按新仓库重新读取。
+    /// 换了仓库时的新状态：保留展开状态、高度和全局范围模式，具体分支筛选回退为 `fallback`，提交按
+    /// 新仓库重新读取。
     /// 此前仓库仍在进行的读取结束时按依据不符丢弃（见 [`App::history_arrived`]）。
     pub(super) fn switched(&self, fallback: RecentScope) -> History {
         let scope = if self.scope.persist_key().is_some() {
@@ -190,7 +189,6 @@ impl History {
                 ..self.drawer
             },
             height: self.height,
-            folded_for_panel: self.folded_for_panel,
             ..History::default()
         }
     }
@@ -266,14 +264,161 @@ impl App {
         true
     }
 
+    /// 当前是否正在显示仓库的 Git 日志（而非单文件历史）。
+    ///
+    /// 面板模式下要求 Git 面板打开、窗口高度排得下（含打开动画首帧）且当前选中的标签为仓库日志；
+    /// 编辑区模式下检查所有可见窗格的当前标签，任一窗格显示着仓库日志即返回 `true`。
+    pub(crate) fn repo_log_visible(&self) -> bool {
+        let is_repo_log = |doc: &inlay_editor::Document| {
+            doc.log
+                .as_deref()
+                .is_some_and(|view| view.query.path.is_none())
+        };
+        if self.git.panel.docked {
+            let panel = &self.git.panel;
+            let visible = self.git_panel_shown()
+                || (panel.open && !panel.docs.is_empty() && self.git_panel_fits());
+            return visible && self.log_doc().is_some_and(is_repo_log);
+        }
+        if self.editor.active().is_some_and(is_repo_log) {
+            return true;
+        }
+        self.editor
+            .panes
+            .others
+            .iter()
+            .filter_map(|pane| pane.active.and_then(|id| self.editor.document(id)))
+            .any(is_repo_log)
+    }
+
+    /// 设置中是否关闭了提交视图中的提交历史。
+    fn history_off(&self) -> bool {
+        self.config.git_commit_history == Some(inlay_config::CommitHistory::Off)
+    }
+
+    /// 提交视图中的提交历史当前是否被仓库 Git 日志压制（自动模式下日志可见时动态隐藏）。
+    pub(crate) fn history_suppressed(&self) -> bool {
+        self.config.git_commit_history.unwrap_or_default() == inlay_config::CommitHistory::Auto
+            && self.repo_log_visible()
+    }
+
+    /// 提交视图中的提交历史当前是否处于隐藏状态（设置关闭或被仓库 Git 日志压制）。
+    pub(crate) fn history_hidden(&self) -> bool {
+        self.history_off() || self.history_suppressed()
+    }
+
+    /// 提交历史关闭或被日志压制而隐藏时，收起附属浮层、悬停态、拖动状态并清理残留命中区。
+    fn dismiss_history_overlays(&mut self) {
+        use crate::app::{Drag, Scrollbar};
+
+        if self.picker_filters_history() {
+            self.close_picker();
+        }
+        let mut cursor_dirty = false;
+        if self.history_dividing()
+            || matches!(
+                self.pointer.drag,
+                Drag::Scrollbar {
+                    bar: Scrollbar::CommitHistory,
+                    ..
+                }
+            )
+        {
+            self.pointer.drag = Drag::None;
+            cursor_dirty = true;
+        }
+        if matches!(
+            self.pointer.hover,
+            Hover::Commit(CommitTarget::History(_))
+                | Hover::HistoryDivider
+                | Hover::Scrollbar(Scrollbar::CommitHistory)
+        ) {
+            if self.pointer.hover == Hover::HistoryDivider {
+                cursor_dirty = true;
+            }
+            self.set_hover(Hover::None);
+        }
+        self.hits
+            .commit
+            .retain(|(_, target)| !matches!(target, CommitTarget::History(_)));
+        if cursor_dirty {
+            self.update_cursor_icon();
+        }
+    }
+
+    /// 关闭提交历史（`CommitHistory::Off`）时立刻清理缓存数据、终止高度过渡并收起附属浮层，
+    /// 避免改动列表下方留下空白占位缓慢收缩。
+    fn clear_disabled_history(&mut self) {
+        let history = &mut self.git.commit.history;
+        let had = history.recent.is_some() || (!history.running && history.asked.is_some());
+        if !history.running {
+            history.asked = None;
+        }
+        history.recent = None;
+        history.cards.clear();
+        history.card_slide = None;
+        if had {
+            history.version += 1;
+        }
+        history.drawer.settled = 0.0;
+        history.drawer.motion = None;
+        history.toggling = false;
+        self.dismiss_history_overlays();
+    }
+
+    /// 当提交视图当前不可见时，直接同步提交历史的终点高度而不播过渡动画，避免之后切回提交视图时
+    /// 闪出再滑走；若当前已关闭或被日志压制，一并清理状态并收起附属浮层与悬停状态。
+    pub(in crate::app) fn sync_history_visibility(&mut self) {
+        if self.history_off() {
+            self.clear_disabled_history();
+            return;
+        }
+        if self.history_suppressed() {
+            self.dismiss_history_overlays();
+        }
+        if !self.commit_shown() {
+            self.snap_history_visibility();
+        }
+    }
+
+    /// 按当前可见性直接对齐提交历史高度（不播过渡动画），用于切入提交视图或侧栏隐藏期间的同步。
+    pub(in crate::app) fn snap_history_visibility(&mut self) {
+        if self.history_off() {
+            self.clear_disabled_history();
+            return;
+        }
+        if self.history_suppressed() {
+            self.dismiss_history_overlays();
+        }
+        let settled = self.history_settled_height();
+        let history = &mut self.git.commit.history;
+        history.drawer.settled = settled;
+        history.drawer.motion = None;
+        history.toggling = false;
+    }
+
     /// 每帧绘制提交视图之前调用：依据变化时在后台重新读取，终点高度变化时开始过渡，滚动位置
     /// 限制在范围内。
     pub(crate) fn track_history(&mut self) {
+        if self.history_off() {
+            self.clear_disabled_history();
+            let scroll = self.git.commit.history.scroll;
+            self.set_pane_scroll(ScrollTarget::CommitHistory, scroll);
+            return;
+        }
         self.load_history();
-        self.track_history_card();
+        if self.history_suppressed() {
+            self.dismiss_history_overlays();
+        } else {
+            self.track_history_card();
+        }
         let settled = self.history_settled_height();
         let animate = self.section_animate();
-        self.git.commit.history.drawer.track(settled, animate);
+        let history = &mut self.git.commit.history;
+        if (settled - history.drawer.settled).abs() >= 0.5 || history.drawer.motion.is_none() {
+            history.toggling = false;
+        }
+        history.drawer.track(settled, animate);
         let scroll = self.git.commit.history.scroll;
         self.set_pane_scroll(ScrollTarget::CommitHistory, scroll);
     }
@@ -281,7 +426,7 @@ impl App {
     /// 当前的读取依据；设置中关闭了提交历史、没有仓库、尚未读到状态或还没有提交时为 `None`。
     /// 每帧调用，只借用不复制。
     fn history_basis(&self) -> Option<Basis<'_>> {
-        if self.config.git_commit_history == Some(false) {
+        if self.history_off() {
             return None;
         }
         let root = self.git.root.as_deref()?;
@@ -337,6 +482,7 @@ impl App {
     pub(super) fn history_arrived(&mut self, outcome: HistoryOutcome) {
         match outcome {
             HistoryOutcome::Loaded(key, recent) => {
+                let off = self.history_off();
                 let history = &mut self.git.commit.history;
                 // 不是正在进行的那次读取（换仓库前发出的）：丢弃，不影响此后发出的读取。读取
                 // 失败（例如超时）时保留上一次的结果，直到依据再次变化。
@@ -344,6 +490,10 @@ impl App {
                     return;
                 }
                 history.running = false;
+                if off {
+                    history.asked = None;
+                    return;
+                }
                 match recent {
                     Ok(recent) => {
                         // 只留仍在列出的提交的详情卡片。
@@ -424,7 +574,7 @@ impl App {
 
     /// 返回提交历史一组不在过渡中时的高度（逻辑像素）。
     fn history_settled_height(&self) -> f32 {
-        if self.git.commit.history.recent.is_none() {
+        if self.history_hidden() || self.git.commit.history.recent.is_none() {
             return 0.0;
         }
         if self.git.commit.history.drawer.open {
@@ -435,9 +585,15 @@ impl App {
     }
 
     /// 返回提交历史一组标题上箭头的角度比例，见 [`Drawer::chevron`]。
+    ///
+    /// 仅在手动折叠/展开过渡中旋转箭头；因日志压制隐藏、恢复或中途反向时保持当前 `drawer.open`
+    /// 朝向，避免错误旋转或单帧瞬跳。
     pub(crate) fn history_chevron(&self) -> f32 {
-        let span = self.history_open_height();
         let history = &self.git.commit.history;
+        if !history.toggling || history.drawer.motion.is_none() || self.history_hidden() {
+            return f32::from(u8::from(history.drawer.open));
+        }
+        let span = self.history_open_height();
         history.drawer.chevron(self.history_settled_height(), span)
     }
 
@@ -465,7 +621,7 @@ impl App {
 
     /// 拖动调整提交历史高度的一条：上沿分隔线上下各 3 逻辑像素；未显示、收起或内容区放不下时为空。
     pub(crate) fn history_divider(&self) -> Rect {
-        if !self.commit_shown() || !self.git.commit.history.drawer.open {
+        if !self.commit_shown() || self.history_hidden() || !self.git.commit.history.drawer.open {
             return Rect::default();
         }
         let Some(area) = self.commit_parts().history else {
@@ -494,6 +650,7 @@ impl App {
         let wanted = (size - (y - start)).max(min);
         self.git.commit.history.height = Some(wanted);
         self.git.commit.history.drawer.motion = None;
+        self.git.commit.history.toggling = false;
         if let Some(rows) = self.history_rows_area() {
             self.git.commit.history.height = Some(rows.h.max(min));
         }
@@ -556,7 +713,6 @@ impl App {
         self.git.commit.history.scope = scope;
         self.git.commit.history.scroll = 0.0;
         if !self.git.commit.history.drawer.open {
-            self.git.commit.history.folded_for_panel = false;
             self.toggle_history();
         }
         self.load_history();
@@ -582,7 +738,6 @@ impl App {
             return;
         };
         if !self.git.commit.history.drawer.open {
-            self.git.commit.history.folded_for_panel = false;
             self.toggle_history();
         }
         let target = (index as f32 * COMMIT_ROW).min(self.history_max_scroll());
@@ -595,24 +750,6 @@ impl App {
         let height = self.git.commit.history.height.map(f32::round);
         if self.state.commit_history_height != height {
             self.update_state(move |state| state.commit_history_height = height);
-        }
-    }
-
-    /// Git 面板显示（`open`）或隐藏了：显示时展开着的提交历史收起（完整的日志已在眼前），隐藏
-    /// 时把因此收起的重新展开。手动展开、收起过的不再自动恢复。
-    pub(in crate::app) fn fold_history_for_panel(&mut self, open: bool) {
-        let history = &self.git.commit.history;
-        if history.recent.is_none() {
-            return;
-        }
-        if open && history.drawer.open {
-            self.toggle_history();
-            self.git.commit.history.folded_for_panel = true;
-        } else if !open && history.folded_for_panel {
-            if !history.drawer.open {
-                self.toggle_history();
-            }
-            self.git.commit.history.folded_for_panel = false;
         }
     }
 
@@ -631,16 +768,20 @@ impl App {
             .history
             .drawer
             .toggle(from, settled, animate);
+        self.git.commit.history.toggling = self.git.commit.history.drawer.motion.is_some();
+        if !self.git.commit.history.drawer.open && self.picker_filters_history() {
+            self.close_picker();
+        }
         self.git.commit.scroll = self.git.commit.scroll.min(self.commit_max_scroll());
     }
 
     /// 处理提交历史一组中的点击。
     pub(super) fn press_history(&mut self, target: HistoryTarget) {
+        if self.history_hidden() {
+            return;
+        }
         match target {
-            HistoryTarget::Title => {
-                self.git.commit.history.folded_for_panel = false;
-                self.toggle_history();
-            }
+            HistoryTarget::Title => self.toggle_history(),
             HistoryTarget::Scope => {
                 if self.picker_filters_history() {
                     self.close_picker();
@@ -664,11 +805,6 @@ impl App {
                 if self.picker_action_enabled(crate::app::PickerPart::Push) {
                     self.run_branch_command(MenuCommand::GitPush);
                 }
-            }
-            HistoryTarget::Refresh => {
-                self.git.commit.refreshed = Some(Instant::now());
-                self.git.commit.history.outdate();
-                self.git_refresh();
             }
             HistoryTarget::Commit(i) => {
                 let Some((commit, _)) = self.git.commit.history.commit(i) else {
@@ -698,7 +834,11 @@ impl App {
     /// 右键点在提交历史的一个提交上：返回它的提交号。
     pub(in crate::app) fn history_context_target(&self, x: f32, y: f32) -> Option<String> {
         let current = self.git.commit.hits_generation == self.git.generation;
-        if !self.commit_shown() || !current || !self.git.commit.history.hits_current() {
+        if !self.commit_shown()
+            || self.history_hidden()
+            || !current
+            || !self.git.commit.history.hits_current()
+        {
             return None;
         }
         let CommitTarget::History(HistoryTarget::Commit(i)) =
@@ -773,5 +913,149 @@ mod tests {
             Err("unknown revision".into()),
         ));
         assert_eq!(app.git.commit.history.scope, RecentScope::Local);
+    }
+
+    #[test]
+    fn history_chevron_rotates_only_during_manual_toggle() {
+        use crate::app::animation::{Spring, SpringPreset};
+
+        let mut app = App::for_test(Default::default(), Default::default());
+        app.git.commit.history.recent = Some(Recent {
+            commits: vec![
+                Commit {
+                    oid: "1111111".into(),
+                    parents: Vec::new(),
+                    author: "dev".into(),
+                    email: "dev@example.com".into(),
+                    time: 0,
+                    local: "2026-01-01 00:00".into(),
+                    refs: Vec::new(),
+                    subject: "first".into(),
+                };
+                5
+            ],
+            sides: vec![Side::Both; 5],
+            graph: Vec::new(),
+            more: false,
+        });
+        let open_h = app.history_settled_height();
+        let mid_h = DRAWER_CLOSED + app.history_open_height() * 0.5;
+
+        // 因日志压制隐藏或恢复途中（toggling == false）：箭头始终保持 drawer.open 朝向，不旋转也不瞬跳。
+        app.git.commit.history.drawer.open = true;
+        app.git.commit.history.toggling = false;
+        app.git.commit.history.drawer.settled = open_h;
+        app.git.commit.history.drawer.motion =
+            Some(Spring::new(10.0, open_h, 0.0, SpringPreset::Layout));
+        assert_eq!(app.history_chevron(), 1.0);
+        app.git.commit.history.drawer.motion =
+            Some(Spring::new(mid_h, open_h, 0.0, SpringPreset::Layout));
+        assert_eq!(app.history_chevron(), 1.0);
+
+        // 折叠态恢复或隐藏途中同样保持 0.0。
+        app.git.commit.history.drawer.open = false;
+        app.git.commit.history.drawer.settled = DRAWER_CLOSED;
+        app.git.commit.history.drawer.motion =
+            Some(Spring::new(10.0, DRAWER_CLOSED, 0.0, SpringPreset::Layout));
+        assert_eq!(app.history_chevron(), 0.0);
+
+        // 仅手动折叠/展开（toggling == true）时按当前高度插值旋转箭头。
+        app.git.commit.history.drawer.open = true;
+        app.git.commit.history.toggling = true;
+        app.git.commit.history.drawer.settled = open_h;
+        app.git.commit.history.drawer.motion =
+            Some(Spring::new(mid_h, open_h, 0.0, SpringPreset::Layout));
+        let angle = app.history_chevron();
+        assert!(angle > 0.1 && angle < 0.9, "unexpected angle {angle}");
+    }
+
+    #[test]
+    fn toggling_off_during_inflight_load_preserves_single_flight_and_cleans_up() {
+        let sample_recent = || Recent {
+            commits: vec![Commit {
+                oid: "deadbeef".into(),
+                parents: Vec::new(),
+                author: "dev".into(),
+                email: "dev@example.com".into(),
+                time: 0,
+                local: "2026-01-01 00:00".into(),
+                refs: Vec::new(),
+                subject: "initial".into(),
+            }],
+            sides: vec![Side::Both],
+            graph: Vec::new(),
+            more: false,
+        };
+        let key = HistoryKey {
+            root: PathBuf::from("/tmp/repo"),
+            head: "deadbeef".into(),
+            upstream: None,
+            scope: RecentScope::Ref {
+                rev: "refs/heads/feature".into(),
+                label: "feature".into(),
+            },
+            refs: 0,
+        };
+
+        // 1. 后台任务在途时切到 Off：保留 running/asked 维持单飞，重复 track 不反复递增 version；
+        //    任务返回时仍为 Off：清空 asked/running 且不写回 recent、不改写 scope。
+        let mut app = App::for_test(Default::default(), Default::default());
+        app.git.root = Some(PathBuf::from("/tmp/repo"));
+        app.git.status = Some(inlay_editor::git::Status {
+            oid: Some("deadbeef".into()),
+            ..Default::default()
+        });
+        app.git.commit.history.scope = key.scope.clone();
+        app.git.commit.history.asked = Some(key.clone());
+        app.git.commit.history.running = true;
+        app.git.commit.history.recent = Some(sample_recent());
+
+        app.config.git_commit_history = Some(inlay_config::CommitHistory::Off);
+        app.sync_history_visibility();
+        assert!(app.git.commit.history.recent.is_none());
+        assert!(app.git.commit.history.running);
+        assert_eq!(app.git.commit.history.asked.as_ref(), Some(&key));
+        let version_after_off = app.git.commit.history.version;
+        app.track_history();
+        assert_eq!(app.git.commit.history.version, version_after_off);
+
+        app.history_arrived(HistoryOutcome::Loaded(
+            Box::new(key.clone()),
+            Ok(sample_recent()),
+        ));
+        assert!(!app.git.commit.history.running);
+        assert!(app.git.commit.history.asked.is_none());
+        assert!(app.git.commit.history.recent.is_none());
+        assert_eq!(app.git.commit.history.scope, key.scope);
+
+        // 2. 在途时切到 Off 再切回 Auto：返回前 load_history 不重入并发起第二任务；
+        //    原任务返回后恢复 recent 且 running == false。
+        let auto_key = HistoryKey {
+            scope: RecentScope::Auto,
+            ..key
+        };
+        app.git.commit.history.scope = RecentScope::Auto;
+        app.git.commit.history.asked = Some(auto_key.clone());
+        app.git.commit.history.running = true;
+        app.git.commit.history.recent = Some(sample_recent());
+        let refs_before = app.git.commit.history.refs;
+
+        app.config.git_commit_history = Some(inlay_config::CommitHistory::Off);
+        app.sync_history_visibility();
+        assert!(app.git.commit.history.running);
+        assert_eq!(app.git.commit.history.refs, refs_before);
+
+        app.config.git_commit_history = Some(inlay_config::CommitHistory::Auto);
+        app.sync_history_visibility();
+        app.load_history();
+        assert!(app.git.commit.history.running);
+        assert_eq!(app.git.commit.history.asked.as_ref(), Some(&auto_key));
+
+        app.history_arrived(HistoryOutcome::Loaded(
+            Box::new(auto_key),
+            Ok(sample_recent()),
+        ));
+        assert!(!app.git.commit.history.running);
+        assert!(app.git.commit.history.recent.is_some());
     }
 }

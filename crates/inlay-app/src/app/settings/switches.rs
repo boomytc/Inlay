@@ -74,7 +74,6 @@ impl App {
                 self.config.git_trust_all_repositories == Some(true)
             }
             Setting::GitInlineBlame => self.config.git_inline_blame == Some(true),
-            Setting::GitCommitHistory => self.config.git_commit_history != Some(false),
             Setting::GitLineCounts => self.config.git_line_counts != Some(false),
             Setting::GitAutoFetch => self.config.git_auto_fetch == Some(true),
             Setting::GitTree => !self.git.commit.flat(),
@@ -214,7 +213,6 @@ impl App {
             Setting::GitTree => {}
             Setting::GitCombinedDiff => self.config.git_combined_diff = Some(on),
             Setting::GitInlineBlame => self.config.git_inline_blame = Some(on),
-            Setting::GitCommitHistory => self.config.git_commit_history = Some(on),
             Setting::GitLineCounts => self.config.git_line_counts = Some(on),
             Setting::GitAutoFetch => self.config.git_auto_fetch = Some(on),
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),

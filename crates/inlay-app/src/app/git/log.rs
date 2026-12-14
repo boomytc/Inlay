@@ -632,6 +632,7 @@ impl App {
         self.focus = self.log_focus();
         self.relayout();
         self.leave_unshown_panel();
+        self.sync_history_visibility();
         self.request_redraw();
     }
 
@@ -685,6 +686,7 @@ impl App {
             }
         }
         self.relayout();
+        self.sync_history_visibility();
         self.request_redraw();
     }
 

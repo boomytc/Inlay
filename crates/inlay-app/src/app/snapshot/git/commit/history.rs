@@ -92,7 +92,7 @@ fn history_lists_the_branch_and_its_upstream_below_the_changes() {
     let Some((mut app, root)) = commit_history_app("git-commit-history", false) else {
         return;
     };
-    app.config.git_commit_history = Some(true);
+    app.config.git_commit_history = Some(inlay_config::CommitHistory::Auto);
     std::fs::write(root.join("notes.txt"), "draft\n").unwrap();
     app.git_refresh();
     app.run_action(Action::ShowCommit);
@@ -178,7 +178,10 @@ fn history_lists_the_branch_and_its_upstream_below_the_changes() {
     app.press_commit(target);
     let view = app.editor.active().unwrap().log.as_deref().unwrap();
     assert_eq!(view.selected_oid(), Some(oid.as_str()));
+    // 自动模式下日志标签打开时会隐藏提交历史，关闭该日志标签以继续测试提交历史卡片和工具栏。
+    app.run_action(Action::CloseTab);
     app.run_action(Action::ShowCommit);
+    app.settle_animations();
     paint(&mut app);
 
     // 悬停提交：在后台读取完整的说明和改动的统计，按提交号记下，显示为详情卡片。
@@ -198,15 +201,16 @@ fn history_lists_the_branch_and_its_upstream_below_the_changes() {
     paint(&mut app);
     assert_eq!(app.history_card(i), Some(&CardState::Failed));
 
-    // 提交历史标题行常驻筛选、定位 HEAD、获取、拉取、推送与刷新按钮；完整日志仍可从顶部按钮打开。
-    for tool in [
+    // 提交历史标题行展开时显示筛选、定位 HEAD、获取、拉取与推送按钮（不含重复的刷新）；
+    // 完整日志仍可从顶部按钮打开，且自动模式下打开仓库日志时自动隐藏提交历史。
+    let tools = [
         HistoryTarget::Scope,
         HistoryTarget::LocateHead,
         HistoryTarget::Fetch,
         HistoryTarget::Pull,
         HistoryTarget::Push,
-        HistoryTarget::Refresh,
-    ] {
+    ];
+    for tool in tools {
         let hit = CommitTarget::History(tool);
         assert!(
             (app.hits.commit.iter()).any(|(_, t)| *t == hit),
@@ -216,15 +220,30 @@ fn history_lists_the_branch_and_its_upstream_below_the_changes() {
     app.press_commit(CommitTarget::Log);
     assert!(app.editor.active().unwrap().log.is_some());
     app.run_action(Action::ShowCommit);
+    app.settle_animations();
     paint(&mut app);
+    assert!(app.commit_parts().history.is_none());
 
-    // 收起整组：只剩标题一行。
+    // 关闭日志标签后，提交历史自动恢复。
+    app.run_action(Action::CloseTab);
+    app.settle_animations();
+    paint(&mut app);
+    assert!(app.commit_parts().history.is_some());
+
+    // 手动收起整组：只剩标题一行，标题行右侧的工具按钮同步隐藏。
     app.press_commit(CommitTarget::History(HistoryTarget::Title));
     app.settle_animations();
     paint(&mut app);
     let closed = app.commit_parts().history.unwrap();
     assert_eq!(closed.h, crate::app::git::commit::DRAWER_CLOSED);
     assert!(!(app.hits.commit.iter()).any(|(_, t)| *t == target));
+    for tool in tools {
+        let hit = CommitTarget::History(tool);
+        assert!(
+            !(app.hits.commit.iter()).any(|(_, t)| *t == hit),
+            "collapsed history should hide toolbar button {tool:?}"
+        );
+    }
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -237,7 +256,7 @@ fn history_commits_offer_the_commit_menu() {
     let Some((mut app, root)) = commit_history_app("git-commit-history-menu", false) else {
         return;
     };
-    app.config.git_commit_history = Some(true);
+    app.config.git_commit_history = Some(inlay_config::CommitHistory::Auto);
     git_in(
         &root,
         &[
@@ -305,7 +324,7 @@ fn history_follows_new_commits_and_hides_without_any() {
     let Some((mut app, root)) = git_app("git-commit-history-follow", false) else {
         return;
     };
-    app.config.git_commit_history = Some(true);
+    app.config.git_commit_history = Some(inlay_config::CommitHistory::Auto);
     app.git_refresh();
     app.run_action(Action::ShowCommit);
     paint(&mut app);
@@ -366,7 +385,7 @@ fn history_divider_resizes_persists_and_resets_height() {
     let Some((mut app, root)) = commit_history_app("git-commit-history-resize", false) else {
         return;
     };
-    app.config.git_commit_history = Some(true);
+    app.config.git_commit_history = Some(inlay_config::CommitHistory::Auto);
     std::fs::write(root.join("notes.txt"), "draft\n").unwrap();
     app.git_refresh();
     app.run_action(Action::ShowCommit);
@@ -481,7 +500,7 @@ fn short_history_drag_does_not_jump_upward() {
     let Some((mut app, root)) = git_app("git-commit-history-short", false) else {
         return;
     };
-    app.config.git_commit_history = Some(true);
+    app.config.git_commit_history = Some(inlay_config::CommitHistory::Auto);
     app.git_refresh();
     app.run_action(Action::ShowCommit);
     paint(&mut app);
@@ -522,7 +541,7 @@ fn history_scope_filter_persists_and_locate_head_scrolls_to_head() {
     let Some((mut app, root)) = commit_history_app("git-commit-history-scope", false) else {
         return;
     };
-    app.config.git_commit_history = Some(true);
+    app.config.git_commit_history = Some(inlay_config::CommitHistory::Auto);
     // 另建一个分支提交，与 main 区分。
     git_in(&root, &["switch", "-q", "-c", "feature"]);
     git_in(
@@ -616,7 +635,7 @@ fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
     let Some((mut app, root)) = git_app("git-commit-history-edge", false) else {
         return;
     };
-    app.config.git_commit_history = Some(true);
+    app.config.git_commit_history = Some(inlay_config::CommitHistory::Auto);
     // 准备超过一屏数量的本地分支并写入最近分支，确认历史筛选浮层不重复列出「最近」分组。
     for n in 1..=18 {
         git_in(&root, &["branch", "-q", &format!("topic-{n:02}")]);
@@ -780,7 +799,7 @@ fn history_scope_disambiguates_refs_reopens_nested_groups_and_survives_narrow_wi
     let Some((mut app, root)) = commit_history_app("git-commit-history-disambiguate", false) else {
         return;
     };
-    app.config.git_commit_history = Some(true);
+    app.config.git_commit_history = Some(inlay_config::CommitHistory::Auto);
     // 创建与已有标签 `v0.1` 同名的本地分支并多提交一次，以及嵌套目录下的本地分支 `feature/auth`。
     git_in(&root, &["switch", "-q", "-c", "v0.1"]);
     git_in(
@@ -920,7 +939,6 @@ fn history_scope_disambiguates_refs_reopens_nested_groups_and_survives_narrow_wi
             HistoryTarget::Fetch,
             HistoryTarget::Pull,
             HistoryTarget::Push,
-            HistoryTarget::Refresh,
         ] {
             if let Some((rect, _)) = app
                 .hits
@@ -947,6 +965,433 @@ fn history_scope_disambiguates_refs_reopens_nested_groups_and_survives_narrow_wi
             .any(|(_, item)| *item == crate::app::StatusItem::GitSync)
     );
     app.git.branch.running = None;
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 提交历史与仓库 Git 日志的动态隐藏联动：
+/// 1. 先开底部 Git 日志再切到提交视图时不会错误展开（修复旧的时序漏洞）；
+/// 2. 面板中切到单文件历史时不隐藏，切回仓库日志时再次隐藏；
+/// 3. 隐藏时自动关闭筛选浮层，且退出日志后保留用户原有的手动折叠状态；
+/// 4. 编辑区模式下激活仓库日志标签时隐藏，切到普通文件标签时恢复；
+/// 5. 设置为 `Always` 时与日志同屏显示且不自动折叠，设置为 `Off` 时彻底隐藏。
+#[test]
+fn history_dynamically_hides_with_repo_log_and_respects_setting() {
+    use inlay_config::{CommitHistory, LogPlacement};
+
+    let Some((mut app, root)) = commit_history_app("git-commit-history-log-sync", false) else {
+        return;
+    };
+    app.config.git_log_placement = Some(LogPlacement::Panel);
+    app.git.panel.docked = true;
+    app.config.git_commit_history = Some(CommitHistory::Auto);
+    app.git_refresh();
+
+    // 1. 先打开底部仓库 Git 日志，再切到提交视图（此前 recent 尚未加载）：提交历史应保持隐藏。
+    app.git_show_log();
+    assert!(app.git.panel.open);
+    app.run_action(Action::ShowCommit);
+    app.settle_animations();
+    paint(&mut app);
+    paint(&mut app);
+    assert!(app.history_suppressed());
+    assert!(app.commit_parts().history.is_none());
+
+    // 2. 在底部面板中打开单文件历史：单文件历史不替代仓库提交历史，侧栏提交历史应恢复显示。
+    let readme = root.join("README.md");
+    app.git_file_history(&readme);
+    app.settle_animations();
+    paint(&mut app);
+    assert!(!app.history_suppressed());
+    assert!(app.commit_parts().history.is_some());
+
+    // 切回底部面板里的仓库 Git 日志标签：提交历史再次隐藏。
+    app.select_panel_log(0);
+    app.settle_animations();
+    paint(&mut app);
+    assert!(app.history_suppressed());
+    assert!(app.commit_parts().history.is_none());
+
+    // 3. 隐藏面板后提交历史恢复；打开筛选浮层后再次打开面板，浮层应自动关闭。
+    app.hide_git_panel();
+    app.settle_animations();
+    paint(&mut app);
+    assert!(app.commit_parts().history.is_some());
+    app.press_commit(CommitTarget::History(HistoryTarget::Scope));
+    assert!(app.picker_filters_history());
+    app.toggle_git_panel();
+    app.settle_animations();
+    paint(&mut app);
+    assert!(!app.picker_filters_history());
+    assert!(app.commit_parts().history.is_none());
+
+    // 退出面板后手动折叠提交历史，再开关面板，应保持用户的手动折叠状态（不被强行展开）。
+    app.hide_git_panel();
+    app.settle_animations();
+    paint(&mut app);
+    app.press_commit(CommitTarget::History(HistoryTarget::Title));
+    app.settle_animations();
+    paint(&mut app);
+    assert!(!app.git.commit.history.drawer.open);
+    app.toggle_git_panel();
+    app.settle_animations();
+    paint(&mut app);
+    assert!(app.commit_parts().history.is_none());
+    app.hide_git_panel();
+    app.settle_animations();
+    paint(&mut app);
+    assert!(!app.git.commit.history.drawer.open);
+    let closed = app.commit_parts().history.unwrap();
+    assert_eq!(closed.h, crate::app::git::commit::DRAWER_CLOSED);
+
+    // 重新展开提交历史以继续验证编辑区模式与设置项。
+    app.press_commit(CommitTarget::History(HistoryTarget::Title));
+    app.settle_animations();
+    paint(&mut app);
+    assert!(app.git.commit.history.drawer.open);
+
+    // 4. 编辑区模式：激活仓库日志标签时隐藏，切到普通文件标签时恢复。
+    app.set_log_placement(LogPlacement::Editor);
+    app.git_show_log();
+    app.settle_animations();
+    paint(&mut app);
+    assert!(app.history_suppressed());
+    assert!(app.commit_parts().history.is_none());
+
+    app.open_path(&readme);
+    app.settle_animations();
+    paint(&mut app);
+    assert!(!app.history_suppressed());
+    assert!(app.commit_parts().history.is_some());
+
+    // 切回仓库日志标签：再次隐藏。
+    app.git_show_log();
+    app.settle_animations();
+    paint(&mut app);
+    assert!(app.history_suppressed());
+    assert!(app.commit_parts().history.is_none());
+
+    // 5. 设置切换：Always 时与仓库日志同屏显示且保持展开；Off 时即使关掉日志也不显示。
+    app.set_commit_history(CommitHistory::Always);
+    app.settle_animations();
+    paint(&mut app);
+    assert!(!app.history_suppressed());
+    assert!(app.git.commit.history.drawer.open);
+    assert!(app.commit_parts().history.is_some());
+
+    app.set_commit_history(CommitHistory::Off);
+    app.run_action(Action::CloseTab);
+    app.settle_animations();
+    paint(&mut app);
+    assert!(app.git.commit.history.recent.is_none());
+    assert!(app.commit_parts().history.is_none());
+
+    app.set_commit_history(CommitHistory::Auto);
+    app.settle_animations();
+    paint(&mut app);
+    paint(&mut app);
+    assert!(app.commit_parts().history.is_some());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 设置页「提交历史」下拉菜单完整交互：打开菜单 -> 校验勾选态 -> 选择项 -> 校验变更状态 -> 重置回默认。
+#[test]
+fn history_commit_history_settings_menu_and_reset() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+    use crate::layout::{Setting, SettingControl};
+    use inlay_config::CommitHistory;
+
+    let Some((mut app, root)) = commit_history_app("git-commit-history-settings-ui", false) else {
+        return;
+    };
+    app.config.git_commit_history = None;
+    app.open_settings();
+    app.settings_show_page(crate::layout::SettingsPage::Git);
+    paint(&mut app);
+    assert_eq!(Setting::GitCommitHistory.control(), SettingControl::Choice);
+
+    // 默认选中「自动」（下标 0）。
+    app.settings_open_menu(Setting::GitCommitHistory);
+    assert_eq!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(&MenuTarget::CommitHistory)
+    );
+    assert!(app.menu_checked(MenuCommand::CommitHistory(0)));
+    assert!(!app.menu_checked(MenuCommand::CommitHistory(1)));
+    assert!(!app.menu_checked(MenuCommand::CommitHistory(2)));
+
+    // 选择「始终显示」（下标 1），配置与已修改标记同步更新。
+    app.run_menu_command(MenuCommand::CommitHistory(1));
+    assert_eq!(app.config.git_commit_history, Some(CommitHistory::Always));
+    app.refresh_changed_settings();
+    assert!(app.settings.changed.contains(&Setting::GitCommitHistory));
+    app.settings_open_menu(Setting::GitCommitHistory);
+    assert!(app.menu_checked(MenuCommand::CommitHistory(1)));
+
+    // 选择「关闭」（下标 2），再重置回默认。
+    app.run_menu_command(MenuCommand::CommitHistory(2));
+    assert_eq!(app.config.git_commit_history, Some(CommitHistory::Off));
+    app.refresh_changed_settings();
+    assert!(app.settings.changed.contains(&Setting::GitCommitHistory));
+
+    app.settings_reset(Setting::GitCommitHistory);
+    assert_eq!(app.config.git_commit_history, None);
+    assert!(!app.config.is_set("git.commitHistory"));
+    app.refresh_changed_settings();
+    assert!(!app.settings.changed.contains(&Setting::GitCommitHistory));
+    app.settings_open_menu(Setting::GitCommitHistory);
+    assert!(app.menu_checked(MenuCommand::CommitHistory(0)));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 矮窗口面板排不下、面板/编辑区迁移、编辑区分栏显示仓库日志，以及隐藏侧栏期间切日志再重开侧栏的联动。
+#[test]
+fn history_handles_short_window_log_moves_split_panes_and_hidden_sidebar() {
+    use crate::app::animation::{Spring, SpringPreset};
+    use crate::layout::SidebarView;
+    use inlay_config::{CommitHistory, LogPlacement};
+
+    let Some((mut app, root)) = commit_history_app("git-commit-history-edges", false) else {
+        return;
+    };
+    app.config.git_log_placement = Some(LogPlacement::Panel);
+    app.git.panel.docked = true;
+    app.config.git_commit_history = Some(CommitHistory::Auto);
+    app.git_refresh();
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    paint(&mut app);
+    assert!(app.commit_parts().history.is_some());
+
+    // 1. 面板打开动画首帧（share == 0、layout.git_panel.h == 0）但窗口高度足够：仍应立即判定可见，
+    //    让提交历史随面板同步开始隐藏。
+    app.git_show_log();
+    assert!(app.git_panel_shown());
+    app.git.panel.motion = Some(Spring::unit(0.0, 1.0, SpringPreset::Layout));
+    app.layout.git_panel = Rect::default();
+    assert!(!app.git_panel_shown());
+    assert!(app.git_panel_fits());
+    assert!(app.repo_log_visible());
+    assert!(app.history_suppressed());
+    app.git.panel.motion = None;
+    app.relayout();
+
+    // 2. 窗口缩矮到放不下 Git 面板（!full && room < MIN_HEIGHT）：面板不显示时提交历史不能被压制。
+    let short = offscreen(&app, (1200.0, 390.0), SCALE);
+    app.frame.renderer = Some(short);
+    app.relayout();
+    assert!(app.git.panel.open);
+    assert_eq!(app.layout.git_panel.h, 0.0);
+    assert!(!app.git_panel_shown());
+    assert!(!app.git_panel_fits());
+    assert!(!app.repo_log_visible());
+    assert!(!app.history_suppressed());
+    paint(&mut app);
+    assert!(app.commit_parts().history.is_some());
+
+    // 矮窗口下最大化 Git 面板：面板可见，提交历史重新隐藏。
+    app.toggle_git_panel_full();
+    assert!(app.git.panel.full && app.git_panel_fits());
+    assert!(app.repo_log_visible() && app.history_suppressed());
+    paint(&mut app);
+    assert!(app.commit_parts().history.is_none());
+    app.toggle_git_panel_full();
+
+    // 恢复常规窗口高度。
+    let normal = offscreen(&app, SIZE, SCALE);
+    app.frame.renderer = Some(normal);
+    app.relayout();
+    paint(&mut app);
+    assert!(app.history_suppressed());
+
+    // 3. 面板隐藏时把仓库日志移至编辑区：立即收起提交历史筛选浮层并压制提交历史；
+    //    移回面板或关闭全部面板日志后状态始终自洽。
+    app.hide_git_panel();
+    paint(&mut app);
+    assert!(app.commit_parts().history.is_some());
+    app.press_commit(CommitTarget::History(HistoryTarget::Scope));
+    assert!(app.picker_filters_history());
+    app.move_logs_to_editor();
+    assert!(!app.git.panel.docked);
+    assert!(app.history_suppressed());
+    assert!(!app.picker_filters_history());
+    paint(&mut app);
+    assert!(app.commit_parts().history.is_none());
+
+    // 在非提交视图下把日志移回面板并关闭全部面板日志：drawer.settled 直接对齐，无残留状态。
+    app.set_sidebar_view(SidebarView::Files);
+    app.move_logs_to_panel(true);
+    assert!(app.git.panel.docked && app.git.panel.open);
+    assert!(app.history_suppressed());
+    assert_eq!(app.git.commit.history.drawer.settled, 0.0);
+    app.close_panel_logs();
+    assert!(!app.git.panel.open && !app.history_suppressed());
+    assert!(app.git.commit.history.drawer.settled > 0.0);
+    app.set_sidebar_view(SidebarView::Commit);
+    paint(&mut app);
+    assert!(app.commit_parts().history.is_some());
+
+    // 4. 编辑区分栏：一侧显示仓库日志、焦点切到另一侧普通文件时，提交历史保持隐藏不反复跳动。
+    app.set_log_placement(LogPlacement::Editor);
+    app.git_show_log();
+    paint(&mut app);
+    assert!(app.history_suppressed());
+    assert!(app.run_action(Action::SplitRight));
+    let readme = root.join("README.md");
+    app.open_path(&readme);
+    paint(&mut app);
+    assert!(app.editor.active().and_then(|d| d.log.as_ref()).is_none());
+    assert!(app.repo_log_visible());
+    assert!(app.history_suppressed());
+    assert!(app.commit_parts().history.is_none());
+    // 关掉另一窗格里的仓库日志后恢复显示。
+    let other = app.editor.panes.others[0].id;
+    app.focus_pane(other);
+    app.run_action(Action::CloseTab);
+    paint(&mut app);
+    assert!(!app.repo_log_visible());
+    assert!(!app.history_suppressed());
+    assert!(app.commit_parts().history.is_some());
+
+    // 5. 隐藏侧栏（视图保持 Commit）期间切换仓库日志，再展开侧栏时直接 snap，无残留动画。
+    app.set_sidebar(false);
+    app.git_show_log();
+    app.set_sidebar(true);
+    assert_eq!(app.panels.sidebar.view, SidebarView::Commit);
+    assert!(app.history_suppressed());
+    assert_eq!(app.git.commit.history.drawer.settled, 0.0);
+    assert!(app.git.commit.history.drawer.motion.is_none());
+    assert!(app.commit_parts().history.is_none());
+
+    app.set_sidebar(false);
+    app.open_path(&readme);
+    app.set_sidebar(true);
+    assert!(!app.history_suppressed());
+    assert!(app.git.commit.history.drawer.settled > 0.0);
+    assert!(app.git.commit.history.drawer.motion.is_none());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 恢复过渡期间标题命中区不溢出覆盖下方抽屉、箭头保持稳定；
+/// 热切到 `CommitHistory::Off` 时立即清理浮层/悬停/拖动/光标且无空白占位，重绘前窗口期不误触发。
+#[test]
+fn history_recovery_clips_title_hit_and_off_clears_overlays_immediately() {
+    use crate::app::animation::{Spring, SpringPreset};
+    use crate::app::{Drag, Scrollbar};
+    use inlay_config::CommitHistory;
+    use winit::window::CursorIcon;
+
+    let Some((mut app, root)) = commit_history_app("git-commit-history-clip-and-off", false) else {
+        return;
+    };
+    // 制造一条储藏，使「储藏」抽屉紧跟在提交历史下方，验证标题命中区裁剪不抢占下方点击。
+    std::fs::write(root.join("README.md"), "stashed edit\n").unwrap();
+    git_in(&root, &["stash", "push", "-q", "-m", "below-history"]);
+
+    app.config.git_commit_history = Some(CommitHistory::Auto);
+    app.git_refresh();
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    paint(&mut app);
+    assert!(app.commit_parts().history.is_some());
+    assert!(app.commit_parts().stashes.is_some());
+
+    // 1. 模拟恢复过渡初期（0 < area.h < DRAWER_CLOSED）：箭头稳定为 1.0，标题命中区严格裁剪在
+    //    area 内，不会向下溢出覆盖下方的储藏标题。
+    let open_h = app.git.commit.history.drawer.settled;
+    app.git.commit.history.drawer.motion =
+        Some(Spring::new(10.0, open_h, 0.0, SpringPreset::Layout));
+    assert_eq!(app.history_chevron(), 1.0);
+    let area = app.commit_parts().history.unwrap();
+    let stashes = app.commit_parts().stashes.unwrap();
+    assert!(area.h < crate::app::git::commit::DRAWER_CLOSED);
+    paint(&mut app);
+    let title_hit = app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, target)| *target == CommitTarget::History(HistoryTarget::Title))
+        .map(|(rect, _)| *rect)
+        .unwrap();
+    assert!(
+        title_hit.bottom() <= area.bottom() + 0.5,
+        "title hit spilled below history area: {title_hit:?} vs {area:?}"
+    );
+    let stash_y = stashes.y + crate::app::DRAWER_TOP + 10.0;
+    assert_eq!(
+        crate::layout::hit(&app.hits.commit, stashes.x + 24.0, stash_y),
+        Some(CommitTarget::Stashes)
+    );
+
+    // 恢复正常展开态。
+    app.git.commit.history.drawer.motion = None;
+    paint(&mut app);
+
+    // 2. 跨窗口热切到 CommitHistory::Off：立即清理 recent/asked、浮层、滚动条拖动、分隔线悬停、
+    //    光标样式与残留命中区，且不留空白占位高度。
+    app.press_commit(CommitTarget::History(HistoryTarget::Scope));
+    assert!(app.picker_filters_history());
+    app.pointer.drag = Drag::Scrollbar {
+        bar: Scrollbar::CommitHistory,
+        grab: 0.0,
+    };
+    app.set_hover(Hover::HistoryDivider);
+    app.pointer.cursor_icon = CursorIcon::RowResize;
+    assert!(
+        app.hits
+            .commit
+            .iter()
+            .any(|(_, t)| matches!(t, CommitTarget::History(_)))
+    );
+
+    let mut config = app.config.clone();
+    config.git_commit_history = Some(CommitHistory::Off);
+    app.adopt_config(config);
+    assert!(app.git.commit.history.recent.is_none());
+    assert_eq!(app.git.commit.history.drawer.settled, 0.0);
+    assert!(app.git.commit.history.drawer.motion.is_none());
+    assert_eq!(app.history_section_height(), 0.0);
+    assert!(app.commit_parts().history.is_none());
+    assert!(!app.picker_filters_history());
+    assert!(matches!(app.pointer.drag, Drag::None));
+    assert_eq!(app.pointer.hover, Hover::None);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Default);
+    assert!(
+        !app.hits
+            .commit
+            .iter()
+            .any(|(_, t)| matches!(t, CommitTarget::History(_)))
+    );
+
+    // 3. 切回 Auto 重绘后，模拟重绘前窗口期（config 已改为 Off 但尚未重绘）：
+    //    press_history 与 history_context_target 均应拒绝误触发。
+    app.set_commit_history(CommitHistory::Auto);
+    paint(&mut app);
+    paint(&mut app);
+    let commit_rect = app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, t)| matches!(t, CommitTarget::History(HistoryTarget::Commit(0))))
+        .map(|(rect, _)| *rect)
+        .unwrap();
+    assert!(
+        app.history_context_target(commit_rect.x + 8.0, commit_rect.y + 8.0)
+            .is_some()
+    );
+    app.config.git_commit_history = Some(CommitHistory::Off);
+    assert!(
+        app.history_context_target(commit_rect.x + 8.0, commit_rect.y + 8.0)
+            .is_none()
+    );
+    let open_before = app.git.commit.history.drawer.open;
+    app.press_commit(CommitTarget::History(HistoryTarget::Title));
+    app.press_commit(CommitTarget::History(HistoryTarget::Scope));
+    assert_eq!(app.git.commit.history.drawer.open, open_before);
+    assert!(!app.picker_filters_history());
 
     let _ = std::fs::remove_dir_all(&root);
 }

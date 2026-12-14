@@ -134,6 +134,18 @@ impl App {
         panel.docked && panel.open && !panel.docs.is_empty() && self.layout.git_panel.h > 0.0
     }
 
+    /// 当前窗口高度下是否放得下 Git 面板（与 [`Self::place_git_panel`] 同口径）。
+    pub(crate) fn git_panel_fits(&self) -> bool {
+        let l = &self.layout;
+        let top = l.top_bar.bottom();
+        let bottom = l.status.y.max(0.0);
+        if self.git.panel.full {
+            return bottom > top;
+        }
+        let room = (bottom - top).max(0.0) - EDITOR_MIN - ISLAND_GAP;
+        room >= MIN_HEIGHT
+    }
+
     /// (`x`, `y`) 是否在显示着的 Git 面板中（不含上沿的间距）。
     pub(in crate::app) fn in_git_panel(&self, x: f32, y: f32) -> bool {
         self.git_panel_shown() && self.layout.git_panel.contains(x, y)
@@ -225,20 +237,21 @@ impl App {
             let (index, new) = self.editor.show_log(title);
             return (self.editor.documents[index].id, new);
         }
+        let found = (self.git.panel.docs.iter())
+            .position(|d| d.log.is_some() && d.title.as_deref() == Some(title));
+        let (id, new) = if let Some(i) = found {
+            self.git.panel.at = i;
+            (self.git.panel.docs[i].id, false)
+        } else {
+            let id = self.editor.allocate_id();
+            let doc = Document::log(id, title, LogView::new());
+            let panel = &mut self.git.panel;
+            panel.docs.push(doc);
+            panel.at = panel.docs.len() - 1;
+            (id, true)
+        };
         self.set_git_panel_open(true);
-        let panel = &mut self.git.panel;
-        let found =
-            (panel.docs.iter()).position(|d| d.log.is_some() && d.title.as_deref() == Some(title));
-        if let Some(i) = found {
-            panel.at = i;
-            return (panel.docs[i].id, false);
-        }
-        let id = self.editor.allocate_id();
-        let doc = Document::log(id, title, LogView::new());
-        let panel = &mut self.git.panel;
-        panel.docs.push(doc);
-        panel.at = panel.docs.len() - 1;
-        (id, true)
+        (id, new)
     }
 
     /// 面板模式下的「Git：显示日志」：面板没有日志时打开日志；焦点已在面板上时隐藏面板，否则
@@ -256,6 +269,7 @@ impl App {
         self.focus = Focus::GitPanel;
         self.relayout();
         self.leave_unshown_panel();
+        self.sync_history_visibility();
         self.request_redraw();
     }
 
@@ -268,8 +282,8 @@ impl App {
 
     /// 显示或隐藏面板，从现在露出的比例开始过渡（时长与侧栏、终端面板的开合相同）。
     ///
-    /// 显示时提交视图中的提交历史一组随之收起（完整的日志已在眼前），隐藏时恢复，见
-    /// [`App::fold_history_for_panel`]。
+    /// 调用方应在更新 `docs`、`docked`、`query.path` 并完成 [`App::relayout`] 后调用
+    /// [`App::sync_history_visibility`]，避免中间态误判。
     fn set_git_panel_open(&mut self, open: bool) {
         if open == self.git.panel.open {
             return;
@@ -285,7 +299,6 @@ impl App {
                 crate::app::animation::SpringPreset::Layout,
             ),
         });
-        self.fold_history_for_panel(open);
     }
 
     /// 隐藏面板；日志仍然保留，再次显示时原样出现。焦点在面板上时回到编辑区。
@@ -302,6 +315,7 @@ impl App {
             self.focus = Focus::Editor;
         }
         self.relayout();
+        self.sync_history_visibility();
         self.request_redraw();
     }
 
@@ -330,6 +344,7 @@ impl App {
             self.git.log.text_sel = None;
             self.sync_log_filter();
         }
+        self.sync_history_visibility();
         self.request_redraw();
     }
 
@@ -354,6 +369,7 @@ impl App {
         self.git.panel.motion = None;
         self.git.panel.full = false;
         self.settle_log_placement();
+        self.sync_history_visibility();
     }
 
     /// 换到面板中的第 `i` 个日志。
@@ -364,6 +380,7 @@ impl App {
             self.git.log.text_sel = None;
             self.sync_log_filter();
             self.follow_panel_history();
+            self.sync_history_visibility();
         }
         self.focus = Focus::GitPanel;
         self.request_redraw();
@@ -401,6 +418,7 @@ impl App {
             self.focus = Focus::GitPanel;
         }
         self.relayout();
+        self.sync_history_visibility();
         self.request_redraw();
     }
 
@@ -426,6 +444,7 @@ impl App {
             self.focus = Focus::Editor;
         }
         self.relayout();
+        self.sync_history_visibility();
         self.request_redraw();
     }
 
@@ -544,6 +563,7 @@ impl App {
     pub(in crate::app) fn toggle_git_panel_full(&mut self) {
         self.git.panel.full = !self.git.panel.full;
         self.relayout();
+        self.sync_history_visibility();
         self.request_redraw();
     }
 

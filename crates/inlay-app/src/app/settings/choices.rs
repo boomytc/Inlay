@@ -144,6 +144,14 @@ impl App {
         self.request_redraw();
     }
 
+    /// 设置提交视图中提交历史的显示方式。
+    pub(in crate::app) fn set_commit_history(&mut self, choice: inlay_config::CommitHistory) {
+        self.config.git_commit_history = Some(choice);
+        self.save_config();
+        self.sync_history_visibility();
+        self.request_redraw();
+    }
+
     /// 设置拉取、同步时合并还是变基。
     pub(in crate::app) fn set_pull_mode(&mut self, choice: inlay_config::PullMode) {
         self.config.git_pull = Some(choice);

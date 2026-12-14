@@ -58,6 +58,12 @@ impl App {
         } else if setting == Setting::GitLogPlacement {
             let choice = self.config.git_log_placement.unwrap_or_default();
             (crate::layout::log_placement_label(choice).to_owned(), false)
+        } else if setting == Setting::GitCommitHistory {
+            let choice = self.config.git_commit_history.unwrap_or_default();
+            (
+                crate::layout::commit_history_label(choice).to_owned(),
+                false,
+            )
         } else if setting == Setting::GitPullMode {
             let choice = self.config.git_pull.unwrap_or_default();
             (crate::layout::pull_mode_label(choice).to_owned(), false)

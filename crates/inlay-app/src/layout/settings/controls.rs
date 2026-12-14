@@ -103,7 +103,6 @@ impl Setting {
             | Setting::GitRememberCredentials
             | Setting::GitTrustAllRepositories
             | Setting::GitInlineBlame
-            | Setting::GitCommitHistory
             | Setting::GitLineCounts
             | Setting::GitAutoFetch
             | Setting::GitTree
@@ -157,6 +156,7 @@ impl Setting {
             | Setting::TerminalRightClick
             | Setting::GitOpenWorktree
             | Setting::GitLogPlacement
+            | Setting::GitCommitHistory
             | Setting::GitPullMode
             | Setting::Keymap => SettingControl::Choice,
             Setting::AddLanguage

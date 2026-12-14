@@ -41,6 +41,7 @@ config-pull-invalid = { $name } 的值只能是 config、merge 或 rebase，已�
 config-forge-invalid = { $name } 的值只能是 github、gitlab、bitbucket、gitea 或 forgejo，已忽略
 config-proxy-invalid = { $name } 不是有效的代理地址，未使用
 config-log-placement-invalid = { $name } 的值只能是 panel 或 editor，已忽略
+config-commit-history-invalid = { $name } 的值只能是 auto、always、off 或布尔值，已忽略
 config-auto-save-invalid = { $name } 的值只能是 off、onFocusChange 或 afterDelay，已忽略
 config-drop-folder-invalid = { $name } 的值只能是 ask、add 或 open，已忽略
 config-find-in-files-invalid = { $name } 的值只能是 sidebar 或 dialog，已忽略

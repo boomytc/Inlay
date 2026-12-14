@@ -160,6 +160,7 @@ impl App {
         } else if self.commit_shown() && in_list(self) {
             ScrollTarget::Commit
         } else if self.commit_shown()
+            && !self.history_hidden()
             && (self.history_rows_area()).is_some_and(|rows| rows.contains(x, y))
         {
             ScrollTarget::CommitHistory

@@ -873,7 +873,30 @@ const GIT: &[Field] = &[
     bool_field!("rememberCredentials", git_remember_credentials),
     bool_field!("trustAllRepositories", git_trust_all_repositories),
     bool_field!("inlineBlame", git_inline_blame),
-    bool_field!("commitHistory", git_commit_history),
+    Field {
+        key: "commitHistory",
+        read: |config, value, name, problems| {
+            config.git_commit_history = match value {
+                Json::Bool(true) => Some(CommitHistory::Auto),
+                Json::Bool(false) => Some(CommitHistory::Off),
+                Json::String(text) if text == "auto" => Some(CommitHistory::Auto),
+                Json::String(text) if text == "always" => Some(CommitHistory::Always),
+                Json::String(text) if text == "off" => Some(CommitHistory::Off),
+                _ => {
+                    problems.push(t!("config-commit-history-invalid", name = name));
+                    None
+                }
+            };
+        },
+        write: |config| {
+            let value = match config.git_commit_history? {
+                CommitHistory::Auto => "auto",
+                CommitHistory::Always => "always",
+                CommitHistory::Off => "off",
+            };
+            Some(Json::String(value.into()))
+        },
+    },
     bool_field!("lineCounts", git_line_counts),
     bool_field!("autoFetch", git_auto_fetch),
     Field {

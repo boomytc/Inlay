@@ -452,6 +452,9 @@ impl App {
             MenuTarget::LogPlacement => (0..inlay_config::LogPlacement::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::LogPlacement(i), true))
                 .collect(),
+            MenuTarget::CommitHistory => (0..inlay_config::CommitHistory::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::CommitHistory(i), true))
+                .collect(),
             MenuTarget::SearchStyle => (0..inlay_config::SearchStyle::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::SearchStyle(i), true))
                 .collect(),
@@ -1179,6 +1182,7 @@ impl App {
                 | MenuTarget::PullMode
                 | MenuTarget::Proxy
                 | MenuTarget::LogPlacement
+                | MenuTarget::CommitHistory
                 | MenuTarget::DropFolder
                 | MenuTarget::TreeSortOrder
                 | MenuTarget::SearchStyle
@@ -1209,6 +1213,7 @@ impl App {
             MenuTarget::PullMode => Some(Setting::GitPullMode),
             MenuTarget::Proxy => Some(Setting::Proxy),
             MenuTarget::LogPlacement => Some(Setting::GitLogPlacement),
+            MenuTarget::CommitHistory => Some(Setting::GitCommitHistory),
             MenuTarget::DropFolder => Some(Setting::DropFolder),
             MenuTarget::TreeSortOrder => Some(Setting::TreeSortOrder),
             MenuTarget::SearchStyle => Some(Setting::FindInFiles),

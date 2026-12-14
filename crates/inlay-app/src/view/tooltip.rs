@@ -390,10 +390,6 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
             };
             Some((commit_hit(target)?, tip))
         }
-        Hover::Commit(target @ CommitTarget::History(HistoryTarget::Refresh)) => Some((
-            commit_hit(target)?,
-            t!("workspace-tip-git-refresh").to_owned(),
-        )),
         Hover::Log(target @ crate::app::git::log::LogTarget::DetailsToggle) => {
             let rect = app.hits.log.iter().find(|(_, t)| *t == target)?.0;
             let label = if app.state.log_details.unwrap_or(true) {

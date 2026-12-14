@@ -543,6 +543,7 @@ impl App {
             | Setting::VimKey(_)
             | Setting::GitOpenWorktree
             | Setting::GitLogPlacement
+            | Setting::GitCommitHistory
             | Setting::GitPullMode
             | Setting::DropFolder
             | Setting::TreeSortOrder
@@ -575,6 +576,7 @@ impl App {
                     Setting::GitOpenWorktree => MenuTarget::OpenWorktree,
                     Setting::GitPullMode => MenuTarget::PullMode,
                     Setting::GitLogPlacement => MenuTarget::LogPlacement,
+                    Setting::GitCommitHistory => MenuTarget::CommitHistory,
                     Setting::DropFolder => MenuTarget::DropFolder,
                     Setting::TreeSortOrder => MenuTarget::TreeSortOrder,
                     Setting::FindInFiles => MenuTarget::SearchStyle,

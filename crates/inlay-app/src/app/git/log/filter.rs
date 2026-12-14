@@ -262,6 +262,7 @@ impl App {
         self.follow_panel_history();
         self.relayout();
         self.leave_unshown_panel();
+        self.sync_history_visibility();
         self.request_redraw();
     }
 
