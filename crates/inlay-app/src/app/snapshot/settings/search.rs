@@ -476,3 +476,78 @@ fn disabled_module_rows_hide_reset_and_install_links_and_enable_immediately_with
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 搜索与「已修改」视图按行判断说明文字；「恢复默认」严格裁剪在控件左侧；
+/// 同时开启「已修改」与搜索时顶部标题显示联合状态。
+#[test]
+fn settings_search_and_modified_keep_per_row_descriptions_clip_reset_and_show_combined_title() {
+    let dir = search_folder("settings-clarity-and-reset-clip");
+    let mut app = app_with(&dir, false);
+    app.config.editor_size = Some(17.0);
+    app.config.word_wrap = Some(true);
+    app.open_settings();
+
+    // 常规页标题。
+    app.settings_show_page(SettingsPage::Editor);
+    let layout = app.settings_layout();
+    assert_eq!(layout.header_title(), SettingsPage::Editor.title());
+
+    // 仅「已修改」视图：同属编辑器组的 EditorSize（无说明）与 WordWrap（有说明）共存时，
+    // 按行判断行高，不再因混入无说明项而抹除 WordWrap 的说明。
+    click_part(&mut app, SettingsPart::ModifiedFilter);
+    let layout = app.settings_layout();
+    assert_eq!(
+        layout.header_title(),
+        inlay_i18n::t!("settings-modified-title")
+    );
+    let size_row = layout.row(Setting::EditorSize).unwrap();
+    let wrap_row = layout.row(Setting::WordWrap).unwrap();
+    assert!(size_row.row.h < crate::theme::SETTINGS_ROW_TALL);
+    assert!(
+        wrap_row.row.h >= crate::theme::SETTINGS_ROW_TALL,
+        "已修改视图中带说明的设置项应保留说明行高"
+    );
+
+    // 窄窗绘制时，「恢复默认」命中区与文本严格落在 `row.control.x - 10.0` 左侧。
+    app.frame.renderer = Some(offscreen(&app, (480.0, 540.0), SCALE));
+    app.relayout();
+    paint(&mut app);
+    let narrow_layout = app.settings_layout();
+    assert!(!app.hits.reset_links.is_empty());
+    for &(setting, hit) in &app.hits.reset_links {
+        let control = narrow_layout.row(setting).unwrap().control;
+        assert!(
+            hit.right() <= control.x - 10.0 + 0.01,
+            "{setting:?}: reset hit.right()={} 超过 control.x - 10 = {}",
+            hit.right(),
+            control.x - 10.0
+        );
+    }
+
+    // 同时开启「已修改」与搜索：标题清晰展示联合状态，且按行保留说明。
+    search(&mut app, "editor");
+    let combined_layout = app.settings_layout();
+    assert!(combined_layout.modified_only && combined_layout.searching);
+    assert_eq!(
+        combined_layout.header_title(),
+        inlay_i18n::t!("settings-modified-search-results")
+    );
+    assert!(
+        combined_layout.row(Setting::WordWrap).unwrap().row.h >= crate::theme::SETTINGS_ROW_TALL
+    );
+
+    // 关闭「已修改」仅保留搜索：标题切回普通搜索结果，且跨组仍按行保留说明。
+    click_part(&mut app, SettingsPart::ModifiedFilter);
+    let search_layout = app.settings_layout();
+    assert!(!search_layout.modified_only && search_layout.searching);
+    assert_eq!(
+        search_layout.header_title(),
+        inlay_i18n::t!("settings-search-results")
+    );
+    assert!(
+        search_layout.row(Setting::EditorSize).unwrap().row.h < crate::theme::SETTINGS_ROW_TALL
+    );
+    assert!(search_layout.row(Setting::WordWrap).unwrap().row.h >= crate::theme::SETTINGS_ROW_TALL);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

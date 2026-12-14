@@ -443,3 +443,135 @@ fn the_new_editor_terminal_command_works_without_a_panel() {
     assert!(!resized, "{sent:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 回归：目标终端位于编辑区标签时，`run_in_terminal`（⌃⇧↩）仅确保该终端标签/窗格可见，
+/// 不误弹空底栏，也不会因同底互斥顶掉底部 Git 面板。
+#[cfg(unix)]
+#[test]
+fn run_in_terminal_targets_editor_terminal_without_opening_dock_or_closing_git_panel() {
+    let (mut app, dir, file) = terminal_app("terminal-editor-run-no-dock");
+    let other_path = dir.join("a.txt");
+    app.open_path(&other_path);
+    let other_doc = app.editor.active().unwrap().id;
+    app.activate_tab(app.editor.index_of(file).unwrap());
+
+    app.move_terminal_to_editor();
+    let term_doc = app.editor.active().unwrap().id;
+    // 把终端与另一个文件放到右侧拆分窗格，且让右侧窗格先显示非终端文件，左侧聚焦 short.rs。
+    let left_pane = app.editor.panes.focused;
+    app.drop_tabs(
+        &[term_doc, other_doc],
+        other_doc,
+        TabDrop::Split {
+            pane: left_pane,
+            axis: Axis::Row,
+            before: false,
+        },
+        false,
+    );
+    app.focus_pane(left_pane);
+    app.git.panel.open = true;
+    app.git.panel.docked = true;
+    paint(&mut app);
+    assert!(!app.terminal.primary.open);
+    assert!(app.terminal_in_editor());
+    assert!(app.editor_terminal_pane(term_doc).is_none());
+
+    let log = app.attach_recording_helper(&dir);
+    app.send_to_terminal();
+    assert!(!app.terminal.primary.open, "不应误弹空底部终端面板");
+    assert!(app.git.panel.open, "不应按同底互斥顶掉 Git 面板");
+    assert!(
+        app.editor_terminal_pane(term_doc).is_some(),
+        "右侧拆分窗格中的编辑器终端应被激活可见"
+    );
+    assert_eq!(app.focus, Focus::Editor);
+    assert_eq!(app.editor.active().unwrap().id, file);
+    assert_eq!(
+        app.input_sent_to(&log, 1),
+        b"fn main() {\r    println!(\"hello\");\r}\r"
+    );
+
+    // 单窗格内后台编辑器终端：发送代码后切到该标签可见，仍不打开底栏也不顶掉 Git 面板。
+    let (mut single, dir2, file2) = terminal_app("terminal-editor-run-single-pane");
+    single.move_terminal_to_editor();
+    let term_doc2 = single.editor.active().unwrap().id;
+    single.activate_tab(single.editor.index_of(file2).unwrap());
+    single.git.panel.open = true;
+    single.git.panel.docked = true;
+    paint(&mut single);
+    let log2 = single.attach_recording_helper(&dir2);
+
+    single.send_to_terminal();
+    assert!(!single.terminal.primary.open);
+    assert!(single.git.panel.open);
+    assert_eq!(single.editor.active().unwrap().id, term_doc2);
+    assert_eq!(single.focus, Focus::Terminal);
+    assert_eq!(
+        single.input_sent_to(&log2, 1),
+        b"fn main() {\r    println!(\"hello\");\r}\r"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+/// 回归：焦点已在编辑器终端标签内时，⌃\`（`toggle_terminal`）优先切回上一个非终端代码窗格/标签
+/// （若无非终端标签则切回编辑区焦点），不再反手拉起底栏并新建多余 shell。
+#[test]
+fn toggle_terminal_from_editor_terminal_focuses_previous_code_without_opening_dock() {
+    // 1. 分栏场景：左窗格是代码，右窗格是编辑器终端。
+    let (mut app, dir, file) = terminal_app("terminal-editor-toggle-split");
+    app.move_terminal_to_editor();
+    let term_doc = app.editor.active().unwrap().id;
+    let left_pane = app.editor.panes.focused;
+    app.drop_tabs(
+        &[term_doc],
+        term_doc,
+        TabDrop::Split {
+            pane: left_pane,
+            axis: Axis::Row,
+            before: false,
+        },
+        false,
+    );
+    paint(&mut app);
+    assert_eq!(app.focus, Focus::Terminal);
+    assert!(app.terminal_in_editor());
+    assert!(!app.terminal.primary.open);
+
+    app.toggle_terminal();
+    assert!(!app.terminal.primary.open, "不应拉起底部终端面板");
+    assert!(app.terminal.want.is_empty(), "不应新建多余 shell");
+    assert_eq!(app.focus, Focus::Editor);
+    assert_eq!(app.editor.active().unwrap().id, file);
+
+    // 2. 同窗格多标签场景：从编辑器终端按 ⌃\` 切回上一个代码标签。
+    let (mut same, dir2, file2) = terminal_app("terminal-editor-toggle-same");
+    same.move_terminal_to_editor();
+    let term_doc2 = same.editor.active().unwrap().id;
+    paint(&mut same);
+    assert_eq!(same.editor.active().unwrap().id, term_doc2);
+    assert_eq!(same.focus, Focus::Terminal);
+
+    same.toggle_terminal();
+    assert!(!same.terminal.primary.open);
+    assert!(same.terminal.want.is_empty());
+    assert_eq!(same.focus, Focus::Editor);
+    assert_eq!(same.editor.active().unwrap().id, file2);
+
+    // 3. 仅有编辑器终端标签（无非终端标签）：切回编辑区焦点，不拉起底栏、不建新 shell。
+    same.activate_tab(same.editor.index_of(term_doc2).unwrap());
+    same.close_tab(same.editor.index_of(file2).unwrap());
+    paint(&mut same);
+    assert_eq!(same.focus, Focus::Terminal);
+    assert!(same.terminal_in_editor());
+
+    same.toggle_terminal();
+    assert!(!same.terminal.primary.open);
+    assert!(same.terminal.want.is_empty());
+    assert_eq!(same.focus, Focus::Editor);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}

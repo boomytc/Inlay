@@ -381,6 +381,15 @@ git-pull-form-rebase = 变基
 git-pull-form-rebase-hint = 本地提交放到拉取的提交之后
 git-pull-form-pulling = 正在拉取…
 git-pull-form-branch-missing = 本地没有这个远程分支，请先获取
+git-commit-multi-repo-confirm = { $count ->
+    [1] 要提交到其他仓库吗？
+   *[other] 要同时提交到 { $count } 个仓库吗？
+}
+git-commit-multi-repo-confirm-detail = { $count ->
+    [1] 本次提交将作用于当前仓库以外的仓库：{ $names }。
+   *[other] 将使用相同的提交信息依次提交到以下仓库：{ $names }。
+}
+git-commit-multi-repo-confirm-button = 提交
 git-commit-push-confirm = 要提交并推送吗？
 git-commit-push-confirm-scope = 将 { $count } 个文件提交到「{ $branch }」，然后推送到上游。
 git-commit-push-confirm-detail = 提交后将推送到上游分支。
@@ -505,13 +514,19 @@ git-branch-picker-other = 本地
 git-branch-picker-remote = 远程
 git-commit-button = 提交
 git-commit-button-files = 提交 { $count } 个文件
+git-commit-button-files-repos = { $repos ->
+    [1] 提交（{ $count } 个文件 · 其他仓库）
+   *[other] 提交（{ $count } 个文件 · { $repos } 仓库）
+}
 git-commit-amend = 修改上次提交
 git-commit-pill-sign-off = Sign-off
 git-commit-pill-no-verify = 跳过钩子
+git-commit-pill-repos = 含 { $count } 个仓库：{ $names }
 git-commit-tip-amend-off = 点击关闭「修改上次提交」
 git-commit-tip-into-off = 点击取消并入此提交
 git-commit-tip-sign-off-off = 提交时附加 Signed-off-by，点击关闭
 git-commit-tip-no-verify-off = 本次提交跳过 Git 钩子，点击关闭
+git-commit-tip-multi-repo-off = 本次提交涉及多个仓库，点击关闭「显示全部仓库」回到仅当前仓库
 git-commit-into-fixup = 修正到 { $commit }
 git-commit-into-squash = 压缩到 { $commit }
 git-commit-into-pushed = 需要强制推送
@@ -539,7 +554,6 @@ git-log-local-branches = 本地分支
 git-log-remote-branches = 远程分支
 git-log-filter-local = 本地
 git-log-filter-remote = 远程
-git-log-filter-all = 全部
 git-log-filter-branch = 分支
 git-log-branch-picker-placeholder = 搜索分支名
 git-log-filter-author = 作者
@@ -609,6 +623,14 @@ git-tag-checkout-confirm = 要签出标签「{ $name }」吗？
 git-branch-picker-tags = 标签
 git-log-detach-confirm-detail = 签出后将处于分离 HEAD 状态，不在任何分支上；在此期间的提交需要新建分支才能保留。
 git-log-detach-confirm-button = 签出
+git-log-reset-soft-confirm = 要将「{ $branch }」软重置到 { $commit } 吗？
+git-log-reset-soft-confirm-detail = 目标提交：{ $commit }（{ $subject }）。分支将指向此提交，之后的提交改动保留在暂存区，工作区不受影响。
+git-log-reset-soft-confirm-button = 软重置
+git-log-reset-mixed-confirm = 要将「{ $branch }」混合重置到 { $commit } 吗？
+git-log-reset-mixed-confirm-detail = 目标提交：{ $commit }（{ $subject }）。分支将指向此提交，之后的提交改动保留在工作区，暂存区将被重置。
+git-log-reset-mixed-confirm-button = 混合重置
+git-log-reset-before-upstream = 此提交早于远程上游「{ $upstream }」，重置后如需同步远程将需要强制推送。
+git-log-reset-mixed-staged = 当前暂存区中有 { $count } 个文件的更改，混合重置会清空暂存区（改动仍保留在工作区）。
 git-log-reset-hard-confirm = 要将「{ $branch }」硬重置到 { $commit } 吗？
 git-log-reset-hard-confirm-detail = 工作区和暂存区中所有未提交的更改都将丢弃，「{ $branch }」上此提交之后的提交也将不再属于该分支。此操作无法撤销。
 git-log-reset-hard-confirm-button = 硬重置
@@ -780,6 +802,7 @@ git-combined-previous = 上一处更改
 git-combined-next = 下一处更改
 git-combined-collapse-files = 折叠所有文件
 git-combined-expand-files = 展开所有文件
+git-combined-readonly-hint = 合并差异仅用于审阅与暂存，点击段头打开独立差异可编辑
 
 ## 图片与 SVG 差异
 git-diff-media-visual = 视觉对比

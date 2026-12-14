@@ -601,6 +601,7 @@ impl App {
             UserEvent::GitShowLog => self.git_show_log(),
             UserEvent::GitOutput => self.refresh_git_output(),
             UserEvent::GitProgress => self.clone_progressed(),
+            UserEvent::GitCommitConfirmed => self.git_commit_resumed(),
             UserEvent::GitCommitAndPush => self.git_commit_and_push(),
             UserEvent::GitCommitAndSync => self.git_commit_and_sync(),
             UserEvent::GitUndoCommit => self.undo_last_commit(),

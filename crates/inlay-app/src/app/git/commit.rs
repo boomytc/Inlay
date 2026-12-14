@@ -146,6 +146,8 @@ pub(crate) struct CommitLabels {
     pub sign_off: f32,
     /// 「跳过钩子」胶囊的总宽度。
     pub no_verify: f32,
+    /// 多仓库跨仓提交范围胶囊的总宽度。
+    pub multi_repo: f32,
     /// 「需要强制推送」提示的宽度（并入已推送提交时）。
     pub pushed_hint: f32,
     /// 「上一次提交」那一栏的「撤销」。
@@ -548,6 +550,8 @@ pub enum CommitTarget {
     SignOff,
     /// 提交按钮下方辅助区的「跳过钩子」胶囊：点击关闭本次跳过钩子。
     NoVerify,
+    /// 提交按钮下方辅助区的多仓库跨仓提交范围胶囊：点击关闭「显示全部仓库」回到仅当前仓库。
+    MultiRepo,
     /// 没有更改时空状态下面的按钮：推送、拉取或发布，见 [`App::git_sync`]。
     NextStep,
     /// 「上一次提交」那一栏的「撤销」。
@@ -620,6 +624,8 @@ pub(crate) struct CommitParts {
     pub sign_off: Option<Rect>,
     /// 提交按钮下方的「跳过钩子」激活态胶囊；未开启时为 `None`。
     pub no_verify: Option<Rect>,
+    /// 提交按钮下方的多仓库跨仓提交范围胶囊；无跨仓已暂存改动时为 `None`。
+    pub multi_repo: Option<Rect>,
     /// 并入已推送历史提交时的「需要强制推送」提示；不显示时为 `None`。
     pub pushed_hint: Option<Rect>,
     /// 存在未暂存更改但暂存区为空时的就地引导提示；不显示时为 `None`。

@@ -287,9 +287,9 @@ impl App {
         if setting == Setting::GitLineCounts {
             self.apply_git_line_counts();
         }
-        // 关闭预览标签时，现有的预览标签成为普通标签。
+        // 关闭预览标签时，各窗格现有的预览标签都成为普通标签。
         if setting == Setting::PreviewOnClick && !on {
-            self.preview_tab = None;
+            self.preview_tabs.clear();
         }
         // 关掉以后不再沿用：之后再打开时从下一次关闭窗口开始记录。
         if setting == Setting::RestoreWindow && !on {

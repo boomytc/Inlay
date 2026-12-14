@@ -41,6 +41,10 @@ impl App {
         cmd: bool,
     ) -> bool {
         if *event.key == Key::Named(NamedKey::Escape) {
+            if self.bars.find.open {
+                self.close_search();
+                return true;
+            }
             let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut()) else {
                 return false;
             };
@@ -62,10 +66,18 @@ impl App {
             .is_some()
     }
 
+    /// 在合并差异中尝试键入、粘贴或回滚时，在状态栏给出一次性轻提示。
+    pub(in crate::app) fn hint_combined_readonly(&mut self) {
+        self.flash(t!("git-combined-readonly-hint"));
+    }
+
     /// 光标在差异右侧时把输入法提交的文字交给右侧的文档，返回是否已处理。
     pub(in crate::app) fn diff_edit_text(&mut self, text: &str) -> bool {
-        // 合并差异只读，消费输入，避免写入底层占位文档。
+        // 合并差异只读，消费输入并在状态栏提示，避免写入底层占位文档。
         if self.combined_active() {
+            if !text.is_empty() {
+                self.hint_combined_readonly();
+            }
             return true;
         }
         self.edit_at_read_caret();

@@ -208,20 +208,22 @@ impl App {
         self.config.close_tab_on_double_click == Some(true)
     }
 
-    /// 返回预览标签的序号；未启用预览标签、预览标签已关闭或已修改时为 `None`。
+    /// 返回当前前景窗格中预览标签的序号；未启用预览标签、不在前景窗格或已修改时为 `None`。
     ///
     /// 修改过（有可撤销或重做的修改）的预览标签成为普通标签，撤销修改后仍是普通标签。
     pub(crate) fn preview_index(&self) -> Option<usize> {
-        let id = self.preview_tab.filter(|_| self.preview_on_click())?;
-        let index = self.editor.index_of(id)?;
-        let doc = &self.editor.documents[index];
-        (!doc.history.has_changes()).then_some(index)
+        let id = self.preview_tabs.get(&self.editor.panes.focused).copied()?;
+        let index = self
+            .editor
+            .index_of(id)
+            .filter(|&i| self.preview_on_click() && i < self.editor.tab_count())?;
+        (!self.editor.documents[index].history.has_changes()).then_some(index)
     }
 
     /// 第 `index` 个标签是预览标签时，使其成为普通标签。
     pub(in crate::app) fn keep_tab(&mut self, index: usize) {
         if self.preview_index() == Some(index) {
-            self.preview_tab = None;
+            self.preview_tabs.remove(&self.editor.panes.focused);
             self.queue_recent_file(index);
             self.request_redraw();
         }
@@ -307,9 +309,10 @@ impl App {
             return;
         }
 
+        let pane = self.editor.panes.focused;
         let replace = self.preview_index();
         if replace.is_none()
-            && let Some(id) = self.preview_tab.take()
+            && let Some(id) = self.preview_tabs.remove(&pane)
             && let Some(index) = self.editor.index_of(id)
             && self.editor.documents[index].history.has_changes()
         {
@@ -329,14 +332,14 @@ impl App {
         }
         if !preview {
             // 以其他方式打开预览标签中的文件时，该标签成为普通标签。
-            if self.preview_tab == Some(id) {
-                self.preview_tab = None;
+            if self.preview_tabs.get(&pane) == Some(&id) {
+                self.preview_tabs.remove(&pane);
             }
         } else if added {
             if let Some(old) = replace {
                 self.replace_preview_tab(old, index);
             }
-            self.preview_tab = Some(id);
+            self.preview_tabs.insert(pane, id);
         }
         self.load_active_in_background();
 
@@ -746,8 +749,8 @@ impl App {
     /// 返回启动时新建的文件的序号；它不是唯一的标签、已关闭或已修改时为 `None`。
     pub(crate) fn startup_file_index(&self) -> Option<usize> {
         let index = self.editor.index_of(self.startup_file?)?;
-        let doc = &self.editor.documents[index];
-        (self.editor.tab_count() == 1 && !doc.history.has_changes()).then_some(index)
+        let valid = index < self.editor.tab_count() && self.editor.tab_count() == 1;
+        (valid && !self.editor.documents[index].history.has_changes()).then_some(index)
     }
 
     /// 窗口是否什么都没开：没有目录，标签至多是启动时新建、尚未修改的那个文件。

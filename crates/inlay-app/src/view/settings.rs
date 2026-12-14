@@ -349,13 +349,7 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let x = ui_text(frame, app, x, header, title, p.text_muted, header);
     let arrow = (x + 10.0, header.y + header.h / 2.0);
     icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, header);
-    let page = if layout.searching {
-        t!("settings-search-results")
-    } else if layout.modified_only {
-        t!("settings-modified-title")
-    } else {
-        layout.page.title()
-    };
+    let page = layout.header_title();
     ui_text(frame, app, x + 20.0, header, page, p.text, header);
 
     let close = layout.close;
@@ -510,7 +504,14 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             let (top, bottom) = two_lines(row.row);
             let end = ui_text(frame, app, x, top, row.setting.label(), p.text, clip);
             if !row.disabled {
-                draw_reset(app, frame, row.setting, (end, top), clip);
+                draw_reset(
+                    app,
+                    frame,
+                    row.setting,
+                    (end, top),
+                    row.control.x - 10.0,
+                    clip,
+                );
             }
             let bottom = Rect::new(x, bottom.y, room, bottom.h);
             match row.setting {
@@ -571,7 +572,14 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         _ => {
             let end = ui_text(frame, app, x, row.row, row.setting.label(), p.text, clip);
             if !row.disabled {
-                draw_reset(app, frame, row.setting, (end, row.row), clip);
+                draw_reset(
+                    app,
+                    frame,
+                    row.setting,
+                    (end, row.row),
+                    row.control.x - 10.0,
+                    clip,
+                );
             }
             if let Some(error) = error {
                 let room = (row.control.x - 12.0 - end - 16.0).max(0.0);
@@ -770,25 +778,42 @@ fn draw_import_preview(
     }
 }
 
-/// 改过的设置项在名称后面用淡色写「恢复默认」，字号同名称，记下它的位置供悬停和点击；`end`
-/// 是名称的末尾，`line` 是名称所在的一行。鼠标悬停时文字换成强调色。
+/// 改过的设置项在名称后面用淡色小字写「恢复默认」，记下它的位置供悬停和点击；`end`
+/// 是名称的末尾，`line` 是名称所在的一行，`limit` 是右侧控件左缘留白后的最大横坐标。
+/// 鼠标悬停时文字换成强调色，超出 `limit` 时截断并严格裁剪，不逼近或重叠右侧控件。
 fn draw_reset(
     app: &mut App,
     frame: &mut Frame<'_>,
     setting: Setting,
     (end, line): (f32, Rect),
+    limit: f32,
     clip: Rect,
 ) {
     if !app.settings.changed.contains(&setting) {
         return;
     }
+    let x = end + 10.0;
+    let max_right = limit.min(clip.right());
+    if max_right <= x {
+        return;
+    }
+    let reset_clip =
+        Rect::new(clip.x, clip.y, (max_right - clip.x).max(0.0), clip.h).intersect(clip);
+    if reset_clip.w <= 0.0 || reset_clip.h <= 0.0 {
+        return;
+    }
     let p = &*app.palette;
     let hovered = app.settings.hover == Some(SettingsPart::Reset(setting));
     let color = if hovered { p.accent } else { p.text_dim };
-    let x = end + 10.0;
-    let last = ui_text(frame, app, x, line, t!("settings-reset"), color, clip);
-    let hit = Rect::new(x - 4.0, line.y, last - x + 8.0, line.h);
-    app.hits.reset_links.push((setting, hit));
+    let room = (max_right - x).max(0.0);
+    let text = truncate_end(frame, t!("settings-reset"), app.fonts.ui_small, room);
+    let last = ui_text_small(frame, app, x, line, &text, color, reset_clip);
+    let hit_right = (last + 4.0).min(max_right);
+    let hit_left = (x - 4.0).min(hit_right);
+    let hit = Rect::new(hit_left, line.y, (hit_right - hit_left).max(0.0), line.h);
+    if hit.w > 0.0 {
+        app.hits.reset_links.push((setting, hit));
+    }
 }
 
 /// 「关于」页右侧的链接与许可标识。悬停底色与点击都使用布局量出的控件范围。

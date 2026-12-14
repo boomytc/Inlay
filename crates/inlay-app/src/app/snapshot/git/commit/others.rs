@@ -99,11 +99,18 @@ fn staged_files_of_other_repositories_are_committed_alongside() {
     assert_eq!(app.commit_other_rows(), staged);
 
     // 提交：只有另一个仓库暂存的文件进入提交，当前仓库未暂存的更改原样保留。
+    // 仅涉及非当前仓库时，提交卡片显示多仓范围胶囊且普通提交先弹轻量确认框。
+    paint(&mut app);
+    assert!(app.commit_parts().multi_repo.is_some());
     let status = app.git.status.clone().unwrap();
     assert!(app.commit_blocker(&status).is_some());
     app.git.commit.message.set_text("提交另一个仓库暂存的内容");
     assert_eq!(app.commit_blocker(&status), None);
     app.git_commit();
+    let alert = app.overlays.alert.as_ref().expect("跨仓提交应弹出确认框");
+    assert!(alert.detail.contains("b"), "{}", alert.detail);
+    assert!(!alert.buttons[0].destructive);
+    press_alert(&mut app, 0);
     app.poll_commit();
     assert_eq!(
         git(&b, &["log", "-1", "--format=%s"]),
@@ -253,5 +260,94 @@ fn space_on_a_partially_staged_other_repository_uses_the_selected_side() {
         "only in work tree\n"
     );
     assert_eq!(app.git.root.as_ref(), Some(&a));
+    let _ = std::fs::remove_dir_all(a.parent().unwrap());
+}
+
+/// 多仓库跨仓提交显性防误提：展示多仓范围胶囊（点击关闭「显示全部仓库」）、提交按钮文案体现
+/// 仓库数，普通跨仓提交先弹轻量确认框列出仓库清单，取消不落盘、确认后再提交。
+#[test]
+fn multi_repo_commit_pill_button_label_and_confirm_guard() {
+    let Some((mut app, a, b)) = two_repositories("git-multi-repo-safety", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.poll_git();
+
+    // 在当前仓库 a 暂存 2 个文件，在另一仓库 b 暂存 1 个文件。
+    app.stage_paths(&[a.join("src/main.rs"), a.join("src/new.rs")], true);
+    app.poll_commit();
+    app.poll_git();
+    app.press_commit(CommitTarget::OtherStage(1, 0, true));
+    app.poll_commit();
+    app.poll_git();
+    paint(&mut app);
+
+    // 1. 多仓范围胶囊显现并登记命中区与悬停提示，按钮文案同步体现文件数与仓库数。
+    let parts = app.commit_parts();
+    assert!(parts.multi_repo.is_some());
+    assert!(
+        app.hits
+            .commit
+            .iter()
+            .any(|(_, t)| *t == CommitTarget::MultiRepo)
+    );
+    assert!(Hover::Commit(CommitTarget::MultiRepo).has_tooltip());
+    let pill = crate::view::git::commit::multi_repo_text(&app).expect("应生成多仓范围胶囊文案");
+    assert!(
+        pill.contains('2') && pill.contains('a') && pill.contains('b'),
+        "{pill}"
+    );
+    let button = crate::view::git::commit::commit_button_label(&app);
+    assert!(
+        button.contains('3') && button.contains('2'),
+        "提交按钮文案应体现 3 个文件与 2 仓库：{button}"
+    );
+
+    // 2. 普通跨仓提交先弹轻量确认框：列出仓库清单，取消不落盘。
+    app.git.commit.message.set_text("跨仓提交测试");
+    app.git_commit();
+    let alert = app.overlays.alert.as_ref().expect("跨仓提交应先确认");
+    assert!(!alert.buttons[0].destructive);
+    assert!(
+        alert.detail.contains('a') && alert.detail.contains('b'),
+        "{}",
+        alert.detail
+    );
+    press_alert(&mut app, 1);
+    app.poll_commit();
+    let last = |repo: &Path| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["log", "-1", "--format=%s"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    assert_eq!(last(&a), "first");
+    assert_eq!(last(&b), "first");
+
+    // 3. 点击多仓范围胶囊可一键关闭「显示全部仓库」回到仅当前仓库。
+    app.press_commit(CommitTarget::MultiRepo);
+    paint(&mut app);
+    assert!(!app.commit_all_repositories());
+    assert!(app.commit_parts().multi_repo.is_none());
+    let single_button = crate::view::git::commit::commit_button_label(&app);
+    assert!(
+        single_button.contains('2') && !single_button.contains("仓库"),
+        "{single_button}"
+    );
+
+    // 4. 重新开启「显示全部仓库」并确认跨仓提交：两个仓库均落盘。
+    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.poll_git();
+    app.git_commit();
+    assert!(app.overlays.alert.is_some());
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    assert_eq!(last(&a), "跨仓提交测试");
+    assert_eq!(last(&b), "跨仓提交测试");
+
     let _ = std::fs::remove_dir_all(a.parent().unwrap());
 }

@@ -5,6 +5,7 @@ use inlay_i18n::t;
 use crate::app::diff::DIFF_TEXT_PAD;
 use crate::app::{App, DiffTarget, Hover};
 use crate::icons::{self, Direction};
+use crate::view::diff::header::{BUTTON_GAP, draw_group_separator, fit_version_title};
 use crate::view::diff::{BUTTON, TITLE_MIN};
 use crate::view::{center, draw_button, ellipsize, ui_text, ui_text_small};
 
@@ -23,34 +24,53 @@ pub(in crate::view::diff) fn draw_media_header(
     hits: &mut Vec<(Rect, DiffTarget)>,
 ) {
     let p = &*app.palette;
-    let files = [DiffTarget::NextFile, DiffTarget::PreviousFile];
-    let files = files.iter().copied().filter(|_| app.diff_steps_files());
-    let targets = combined.into_iter().chain(files).chain(open);
-    for target in targets {
-        let rect = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
-        right = rect.x - 2.0;
-        draw_button(
-            frame,
-            p,
-            rect,
-            header,
-            app.pointer.hover == Hover::Diff(target),
-            target == DiffTarget::Combined && combined_on,
-        );
-        let c = center(rect);
-        match target {
-            DiffTarget::PreviousFile => {
-                icons::chevron(frame, c, 8.0, Direction::Left, p.text_muted, rect)
-            }
-            DiffTarget::NextFile => {
-                icons::chevron(frame, c, 8.0, Direction::Right, p.text_muted, rect)
-            }
-            DiffTarget::OpenFile => icons::open_file(frame, c, p.text_muted, rect),
-            DiffTarget::Combined if combined_on => icons::files(frame, c, 1.0, p.text, rect),
-            DiffTarget::Combined => icons::files(frame, c, 1.0, p.text_muted, rect),
-            _ => {}
+    let groups: [&[DiffTarget]; 3] = [
+        combined.as_slice(),
+        if app.diff_steps_files() {
+            &[DiffTarget::NextFile, DiffTarget::PreviousFile]
+        } else {
+            &[]
+        },
+        open.as_slice(),
+    ];
+    let mut drawn_group = false;
+    for group in groups {
+        if group.is_empty() {
+            continue;
         }
-        hits.push((rect, target));
+        if drawn_group {
+            right = draw_group_separator(frame, p, header, right);
+        }
+        for (i, &target) in group.iter().enumerate() {
+            if i > 0 {
+                right -= BUTTON_GAP;
+            }
+            let rect = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
+            right = rect.x;
+            draw_button(
+                frame,
+                p,
+                rect,
+                header,
+                app.pointer.hover == Hover::Diff(target),
+                target == DiffTarget::Combined && combined_on,
+            );
+            let c = center(rect);
+            match target {
+                DiffTarget::PreviousFile => {
+                    icons::chevron(frame, c, 8.0, Direction::Left, p.text_muted, rect)
+                }
+                DiffTarget::NextFile => {
+                    icons::chevron(frame, c, 8.0, Direction::Right, p.text_muted, rect)
+                }
+                DiffTarget::OpenFile => icons::open_file(frame, c, p.text_muted, rect),
+                DiffTarget::Combined if combined_on => icons::files(frame, c, 1.0, p.text, rect),
+                DiffTarget::Combined => icons::files(frame, c, 1.0, p.text_muted, rect),
+                _ => {}
+            }
+            hits.push((rect, target));
+        }
+        drawn_group = true;
     }
 
     if let Some(media) = view.media.as_ref() {
@@ -234,19 +254,11 @@ fn draw_media_header_titles(
         }
         let x = start + DIFF_TEXT_PAD;
         let title = &view.side(side).title;
-        let label = ellipsize(frame, title, app.fonts.ui, (pane_clip.right() - x).max(0.0));
-        let end_x = ui_text(frame, app, x, header, &label, p.text, pane_clip);
-        if side == LEFT
-            && let Some(path) = &rel_path
-        {
-            let px = end_x + 12.0;
-            let path = ellipsize(
-                frame,
-                path,
-                app.fonts.ui_small,
-                (pane_clip.right() - px).max(0.0),
-            );
-            ui_text_small(frame, app, px, header, &path, p.text_dim, pane_clip);
+        let (main, rest) =
+            fit_version_title(frame, app.fonts.ui, title, (pane_clip.right() - x).max(0.0));
+        let end_x = ui_text(frame, app, x, header, &main, p.text, pane_clip);
+        if let Some(rest) = rest {
+            ui_text(frame, app, end_x, header, &rest, p.text_dim, pane_clip);
         }
     }
 }

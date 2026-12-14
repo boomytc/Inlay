@@ -5,7 +5,7 @@
 //! 和绘制，并把可点击的范围写回 `App`。
 
 pub(super) mod changes;
-pub(super) mod commit;
+pub(crate) mod commit;
 pub(super) mod log;
 pub(super) mod merge;
 pub(super) mod panel;

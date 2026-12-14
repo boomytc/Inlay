@@ -114,6 +114,11 @@ impl App {
             CommitTarget::Amend => self.toggle_amend(),
             CommitTarget::SignOff => self.toggle_sign_off(),
             CommitTarget::NoVerify => self.git.commit.no_verify = false,
+            CommitTarget::MultiRepo => {
+                if self.commit_all_repositories() {
+                    self.toggle_all_repositories();
+                }
+            }
             CommitTarget::NextStep => self.git_sync(),
             CommitTarget::InitRepository => self.git_init(),
             CommitTarget::CloneRepository => self.open_clone_dialog(),

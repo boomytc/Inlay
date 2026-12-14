@@ -35,7 +35,7 @@ mod dialog;
 mod diff;
 mod editor;
 mod fields;
-mod git;
+pub(crate) mod git;
 pub(crate) mod overlays;
 mod popover;
 mod popup_menu;

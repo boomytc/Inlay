@@ -8,6 +8,7 @@ settings-search-results = Search Results
 settings-search-empty = No matching settings
 settings-modified-filter = Modified ({ $count })
 settings-modified-title = Modified
+settings-modified-search-results = Modified · Search Results
 settings-modified-empty = No modified settings
 settings-open-config-short = Config
 settings-enable-module = Enable Module

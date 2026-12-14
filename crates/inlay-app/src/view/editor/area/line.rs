@@ -188,14 +188,14 @@ impl Screen<'_> {
         }
         let cells = self.draw_content(frame, &row, (tokens, faded));
         self.draw_inlays(frame, &row, inlay_hits);
-        self.draw_line_ending(frame, &row);
+        let ending_cells = usize::from(self.draw_line_ending(frame, &row));
         if self.doc.lsp_attached() {
             self.draw_lsp_diagnostics(frame, (&row, tokens), lsp_hits);
         }
         self.draw_tail(
             frame,
             &row,
-            cells,
+            cells + ending_cells,
             (folded_hits, long_hits, inline_blame_hit),
         );
         self.draw_carets(frame, &row, ime_cursor, caret);
@@ -884,10 +884,11 @@ impl Screen<'_> {
     /// 按 `editor.renderLineEndings` 在行尾绘制本行的换行符：↓ 为 LF，↵ 为 CRLF，← 为 CR。
     ///
     /// 最后一行没有换行符；截断、折叠的行和按列对齐的表格中行尾另有内容，不绘制。
-    fn draw_line_ending(&self, frame: &mut Frame<'_>, row: &Row<'_>) {
+    /// 返回是否实际绘制了换行符（绘制后行尾标注须多让出 1 格）。
+    fn draw_line_ending(&self, frame: &mut Frame<'_>, row: &Row<'_>) -> bool {
         let shown = self.app.config.render_line_endings == Some(true);
         if !shown || !row.ends || row.truncated || row.collapsed || row.aligned.is_some() {
-            return;
+            return false;
         }
         let text = self.doc.text();
         let end = text.line_span(row.line).end;
@@ -895,7 +896,7 @@ impl Screen<'_> {
             "\r\n" => "↵",
             "\n" => "↓",
             "\r" => "←",
-            _ => return,
+            _ => return false,
         };
         let (part, x) = self.place(row, row.line_end);
         // 换行符绘制在行尾的内联提示之后。
@@ -904,6 +905,7 @@ impl Screen<'_> {
         let color = self.app.palette.indent_guide_active;
         let size = self.app.fonts.code;
         frame.text(Font::mono(size), (x, baseline), mark, color, self.text_rect);
+        true
     }
 
     /// 在最后一段之后绘制截断说明和「显示整行」，以及折叠行的小块；两者的点击区域分别记录到

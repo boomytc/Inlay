@@ -280,6 +280,7 @@ impl Hover {
                         | CommitTarget::Amend
                         | CommitTarget::SignOff
                         | CommitTarget::NoVerify
+                        | CommitTarget::MultiRepo
                         | CommitTarget::OpenFile(_)
                         | CommitTarget::RevertFile(_)
                         | CommitTarget::GroupRevert(_)

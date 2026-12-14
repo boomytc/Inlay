@@ -972,8 +972,9 @@ impl SettingsLayout {
                 .into_iter()
                 .partition(|&s| s.control() != SettingControl::Action);
 
-            // 一组里各项都有说明时才写说明：各行等高。
-            let described = in_group.iter().all(|s| s.description().is_some());
+            // 常规页内一组各项都有说明时才写说明以保持等高；搜索与「已修改」视图跨组汇总，
+            // 改为按行判断，避免混入单个无说明项时抹除整组说明。
+            let group_described = in_group.iter().all(|s| s.description().is_some());
             let top = y;
             for (n, setting) in in_group.into_iter().enumerate() {
                 if n > 0 {
@@ -981,6 +982,11 @@ impl SettingsLayout {
                     separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
                 }
                 let editing = !disabled && editing == Some(setting);
+                let described = if filtered {
+                    setting.description().is_some()
+                } else {
+                    group_described
+                };
                 let place = (Rect::new(x, y, group_w, 0.0), editing, described);
                 let h = row_height(setting, place, themes, measure);
                 let row = Rect::new(x, y, group_w, h);
@@ -1050,6 +1056,16 @@ impl SettingsLayout {
     /// 返回 `setting` 所在的行；没有时返回 `None`。
     pub fn row(&self, setting: Setting) -> Option<&SettingRow> {
         self.rows.iter().find(|r| r.setting == setting)
+    }
+
+    /// 返回右侧顶部标题（位于「设置 › 」之后）；同时开启「已修改」与搜索时显示联合状态。
+    pub fn header_title(&self) -> &'static str {
+        match (self.modified_only, self.searching) {
+            (true, true) => t!("settings-modified-search-results"),
+            (false, true) => t!("settings-search-results"),
+            (true, false) => t!("settings-modified-title"),
+            (false, false) => self.page.title(),
+        }
     }
 
     /// 返回正文的最大滚动量（像素）。

@@ -1014,6 +1014,11 @@ impl App {
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
+        // 查找条打开时 `Esc` 优先关闭查找条，不直接返回日志。
+        if *key == Key::Named(NamedKey::Escape) && self.bars.find.open {
+            self.close_search();
+            return;
+        }
         // 从日志打开的差异：Esc 回到日志，选中的提交和文件列表保持原样。
         if *key == Key::Named(NamedKey::Escape)
             && doc.diff.as_ref().is_some_and(|v| v.banner.is_some())

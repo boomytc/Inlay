@@ -121,16 +121,13 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
     }
     let pills = match app.log_document(id).and_then(|d| d.log.as_deref()) {
         Some(view) => {
-            // 放不下时各下拉只写名字（见 `draw_header`）。
-            let room = parts.header_limit() - (search.right() + LOG_FILTER_GAP);
-            let chip = file_chip(app, frame, &view.query).map_or(0.0, |(_, w)| w + 4.0);
-            let full = log_pills(app, frame, &view.query, false);
-            let need = full.iter().map(|e| e.width + 4.0).sum::<f32>() + chip;
-            if need > room {
-                log_pills(app, frame, &view.query, true)
-            } else {
-                full
-            }
+            // 优先保留「清除筛选」按钮与已激活筛选值，空间紧张时先压缩或让出未激活下拉。
+            // `file_chip` 绘制前后各占一个 `PILL_GAP`，并预留微小浮点余量防止完整「清除筛选」误降级。
+            let room = (parts.header_limit() - (search.right() + LOG_FILTER_GAP)).max(0.0);
+            let chip = file_chip(app, frame, &view.query).map_or(0.0, |(_, w)| w + 2.0 * PILL_GAP);
+            let clear = clear_filter_width(app, frame, &view.query).map_or(0.0, |w| w + PILL_GAP);
+            let pill_room = (room - chip - clear - 0.25).max(0.0);
+            log_pills(app, frame, &view.query, pill_room)
         }
         None => Vec::new(),
     };
@@ -277,17 +274,23 @@ fn draw_header(
     let mut x = search.right() + LOG_FILTER_GAP;
     let pill_h = search.h;
     let y = search.y;
-    // 刷新和「⋯」总在右端；左边的各项画到它们之前为止，放不下的不画。
+    // 刷新和「⋯」总在右端；已筛选时优先为「清除筛选」留出位置，左边的各项画到它之前为止。
+    // 下拉或 `file_chip` 绘制后会推进一个 `PILL_GAP`，而「清除筛选」从 `x + PILL_GAP` 起画，共占两个间隔。
     let limit = parts.header_limit();
+    let clear_width = clear_filter_width(app, frame, query);
+    let pills_limit = clear_width
+        .map(|w| (limit - (w + 2.0 * PILL_GAP)).max(x))
+        .unwrap_or(limit);
 
     // 各个下拉框，宽度和文字随筛选条件过渡（`log_pills`）。
+    let font = Font::ui(app.fonts.ui_small);
     for row in pills {
         let (target, name, on) = pill_info(row.key, query);
         let rect = Rect::new(x, y, row.width, pill_h);
-        x = rect.right() + 4.0 * row.share;
-        if rect.w < 1.0 || rect.right() > limit {
+        if rect.w < 1.0 || rect.right() > pills_limit {
             continue;
         }
+        x = rect.right() + PILL_GAP * row.share;
         let shown = row.share >= 1.0;
         let hovered = shown && app.pointer.hover == Hover::Log(target);
         let fade = |c: Color| c.alpha(c.a * row.share);
@@ -296,45 +299,78 @@ fn draw_header(
         } else if hovered || (target == LogTarget::Branch && app.picker_filters_log()) {
             frame.rounded(rect, RADIUS_ROW, p.hover);
         }
+        let name_w = frame.measure(font, name);
+        let (text, _) = &row.text;
+        let compact_inactive = !on && row.width < PILL_PAD_L + name_w + PILL_TAIL - 0.5;
+        let compact_active = on
+            && (text.is_empty()
+                || row.width
+                    < PILL_PAD_L
+                        + name_w
+                        + PILL_VALUE_GAP
+                        + frame.measure(font, text).min(PILL_VALUE_MAX)
+                        + PILL_TAIL
+                        - 0.5);
+        let (pad_l, gap, tail, chevron_inset) =
+            if compact_inactive || (on && text.is_empty() && compact_active) {
+                (
+                    PILL_COMPACT_PAD_L,
+                    0.0,
+                    PILL_COMPACT_TAIL,
+                    PILL_COMPACT_CHEVRON,
+                )
+            } else if compact_active {
+                (
+                    PILL_ACTIVE_COMPACT_PAD_L,
+                    PILL_ACTIVE_COMPACT_GAP,
+                    PILL_ACTIVE_COMPACT_TAIL,
+                    PILL_ACTIVE_COMPACT_CHEVRON,
+                )
+            } else {
+                (PILL_PAD_L, PILL_VALUE_GAP, PILL_TAIL, PILL_CHEVRON)
+            };
         let end = ui_text_small(
             frame,
             app,
-            rect.x + 10.0,
+            rect.x + pad_l,
             rect,
             name,
             fade(p.text_dim),
             rect,
         );
-        // 旧的值先淡出、新的值再淡入（与状态栏相同），都截在箭头之前。
-        let value_clip = Rect::new(
-            end + 6.0,
-            rect.y,
-            (rect.right() - 20.0 - end - 6.0).max(0.0),
-            rect.h,
-        );
+        // 旧的值先淡出、新的值再淡入（与状态栏相同），过长时按剩余宽度截断并加省略号。
+        let value_x = end + gap;
+        let value_room = (rect.right() - tail - value_x).max(0.0);
+        let value_clip = Rect::new(value_x, rect.y, value_room, rect.h);
         let ink = if on { p.accent } else { p.text_muted };
-        if let Some((text, _, alpha)) = &row.previous {
+        if let Some((prev, _, alpha)) = &row.previous
+            && !prev.is_empty()
+            && value_room > 0.0
+        {
+            let shown_prev = fit(frame, prev, app.fonts.ui_small, value_room, false);
             ui_text_small(
                 frame,
                 app,
-                end + 6.0,
+                value_x,
                 rect,
-                text,
+                &shown_prev,
                 ink.alpha(ink.a * alpha),
                 value_clip,
             );
         }
-        let (text, _) = &row.text;
-        ui_text_small(
-            frame,
-            app,
-            end + 6.0,
-            rect,
-            text,
-            ink.alpha(ink.a * row.alpha),
-            value_clip,
-        );
-        let chevron = (rect.right() - 10.0, rect.y + rect.h / 2.0);
+        if !text.is_empty() && value_room > 0.0 {
+            let shown_text = fit(frame, text, app.fonts.ui_small, value_room, false);
+            ui_text_small(
+                frame,
+                app,
+                value_x,
+                rect,
+                &shown_text,
+                ink.alpha(ink.a * row.alpha),
+                value_clip,
+            );
+        }
+        let chevron = (rect.right() - chevron_inset, rect.y + rect.h / 2.0);
         icons::chevron(frame, chevron, 6.0, Direction::Down, fade(ink), rect);
         if shown {
             hits.push((rect, target));
@@ -343,12 +379,38 @@ fn draw_header(
 
     // 文件历史：显示所查看的文件。
     if let Some((text, w)) = file_chip(app, frame, query) {
-        let rect = Rect::new(x + 4.0, y, w, pill_h);
-        if rect.right() <= limit {
+        let rect = Rect::new(x + PILL_GAP, y, w, pill_h);
+        if rect.right() <= pills_limit {
             frame.rounded(rect, RADIUS_ROW, p.hover);
             ui_text_small(frame, app, rect.x + 10.0, rect, &text, p.text_muted, rect);
+            x = rect.right() + PILL_GAP;
         }
-        x = rect.right() + 4.0;
+    }
+
+    // 已筛选时优先保留紧凑的「清除筛选」按钮，不被右侧提交计数挤掉；极窄时退化为图标按钮。
+    if let Some(w) = clear_width {
+        let text = t!("git-log-clear-filter");
+        let rect = Rect::new(x + PILL_GAP, y, w, pill_h);
+        let hovered = app.pointer.hover == Hover::Log(LogTarget::ClearFilters);
+        let ink = if hovered { p.text } else { p.accent };
+        if rect.right() <= limit {
+            if hovered {
+                frame.rounded(rect, RADIUS_ROW, p.hover);
+            }
+            ui_text_small(frame, app, rect.x + CLEAR_FILTER_PAD, rect, text, ink, rect);
+            hits.push((rect, LogTarget::ClearFilters));
+            x = rect.right();
+        } else {
+            let compact = Rect::new(x + PILL_GAP, y, pill_h, pill_h);
+            if compact.right() <= limit {
+                if hovered {
+                    frame.rounded(compact, RADIUS_ROW, p.hover);
+                }
+                icons::close(frame, center(compact), 8.0, ink, compact);
+                hits.push((compact, LogTarget::ClearFilters));
+                x = compact.right();
+            }
+        }
     }
 
     // 列表标题栏右端是刷新、「⋯」和提交数；详情并排时最右侧的详情标题栏只放折叠开关，详情
@@ -405,28 +467,10 @@ fn draw_header(
         t!("git-log-commit-count", count = count, more = more)
     };
     let note_w = frame.measure(Font::ui(app.fonts.ui_small), &note);
-    let mut note_x = options.x - 10.0 - note_w;
-    // 提交数与左边的各项挤在一起时不画。
+    let note_x = options.x - 10.0 - note_w;
+    // 提交数与左边的各项（含「清除筛选」）挤在一起时自动让出，不压盖筛选控件。
     if x + 8.0 <= note_x {
         ui_text_small(frame, app, note_x, header, &note, p.text_dim, header);
-    } else {
-        note_x = limit + 8.0;
-    }
-
-    // 已筛选时在左侧绘制「清除筛选」，仅在与右端提交数之间的空间足够时绘制。
-    if query.filtered() {
-        let text = t!("git-log-clear-filter");
-        let w = frame.measure(Font::ui(app.fonts.ui_small), text) + 20.0;
-        let rect = Rect::new(x + 4.0, y, w, pill_h);
-        if rect.right() < note_x - 8.0 {
-            let hovered = app.pointer.hover == Hover::Log(LogTarget::ClearFilters);
-            if hovered {
-                frame.rounded(rect, RADIUS_ROW, p.hover);
-            }
-            let ink = if hovered { p.text } else { p.accent };
-            ui_text_small(frame, app, rect.x + 10.0, rect, text, ink, rect);
-            hits.push((rect, LogTarget::ClearFilters));
-        }
     }
 }
 
@@ -482,58 +526,280 @@ fn pill_info(pill: LogPill, query: &LogQuery) -> (LogTarget, &'static str, bool)
     (pill.target(), name, on)
 }
 
-/// 本帧标题栏的各个筛选下拉：值（例如「全部」「张伟」「最近 7 天」）和按文字量出的宽度，交给
-/// 过渡（`LogState::pills`）。文件历史只看那一个文件，没有「路径」。`compact` 时只写名字，
-/// 是否在按它筛选由底色表示。
+/// 筛选下拉之间的间隔（逻辑像素）。
+const PILL_GAP: f32 = 4.0;
+/// 常规筛选下拉左侧留白、名值间距、右侧箭头区与箭头中心距右缘（逻辑像素）。
+const PILL_PAD_L: f32 = 10.0;
+const PILL_VALUE_GAP: f32 = 6.0;
+const PILL_TAIL: f32 = 20.0;
+const PILL_CHEVRON: f32 = 10.0;
+/// 紧凑未激活下拉的左侧留白、右侧箭头区与箭头中心距右缘（逻辑像素）。
+const PILL_COMPACT_PAD_L: f32 = 6.0;
+const PILL_COMPACT_TAIL: f32 = 14.0;
+const PILL_COMPACT_CHEVRON: f32 = 7.0;
+/// 紧凑已激活下拉的左侧留白、名值间距、右侧箭头区与箭头中心距右缘（逻辑像素）。
+const PILL_ACTIVE_COMPACT_PAD_L: f32 = 7.0;
+const PILL_ACTIVE_COMPACT_GAP: f32 = 4.0;
+const PILL_ACTIVE_COMPACT_TAIL: f32 = 16.0;
+const PILL_ACTIVE_COMPACT_CHEVRON: f32 = 8.0;
+/// 单个已激活筛选值的最大与保底宽度（逻辑像素）。
+const PILL_VALUE_MAX: f32 = 160.0;
+const PILL_VALUE_MIN: f32 = 40.0;
+/// 紧凑「清除筛选」按钮两侧的留白（逻辑像素）。
+const CLEAR_FILTER_PAD: f32 = 7.0;
+
+/// 返回已筛选时「清除筛选」按钮的紧凑宽度；未筛选时返回 `None`。
+fn clear_filter_width(app: &App, frame: &mut Frame<'_>, query: &LogQuery) -> Option<f32> {
+    query.filtered().then(|| {
+        let text = t!("git-log-clear-filter");
+        (frame.measure(Font::ui(app.fonts.ui_small), text) + 2.0 * CLEAR_FILTER_PAD).ceil()
+    })
+}
+
+/// 单个筛选下拉的排版输入（供 [`fit_pill_specs`] 与回归测试共用）。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PillSpec {
+    pub(super) key: LogPill,
+    pub(super) active: bool,
+    pub(super) name_w: f32,
+    pub(super) value_w: f32,
+}
+
+/// 单个筛选下拉的排版结果。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct PillFit {
+    pub(super) key: LogPill,
+    pub(super) width: f32,
+    pub(super) show_value: bool,
+}
+
+/// 按可用宽度 `room` 决定各筛选下拉的宽度与去留：
+/// 未激活项省略「全部」且优先压缩；空间继续吃紧时先缩窄或让出未激活项，保住已激活筛选值不被抹空。
+pub(super) fn fit_pill_specs(specs: &[PillSpec], room: f32) -> Vec<PillFit> {
+    let normal_w = |s: &PillSpec| {
+        if s.active {
+            PILL_PAD_L + s.name_w + PILL_VALUE_GAP + s.value_w + PILL_TAIL
+        } else {
+            PILL_PAD_L + s.name_w + PILL_TAIL
+        }
+    };
+    let compact_inactive_w = |s: &PillSpec| PILL_COMPACT_PAD_L + s.name_w + PILL_COMPACT_TAIL;
+    let active_fixed_w = |s: &PillSpec| {
+        PILL_ACTIVE_COMPACT_PAD_L + s.name_w + PILL_ACTIVE_COMPACT_GAP + PILL_ACTIVE_COMPACT_TAIL
+    };
+    let fits = |items: &[PillFit]| items.iter().map(|p| p.width + PILL_GAP).sum::<f32>() <= room;
+
+    // 0) 常规排布：未激活项仅显示标签名，已激活项显示完整值（上限 `PILL_VALUE_MAX`）。
+    let normal: Vec<PillFit> = specs
+        .iter()
+        .map(|s| PillFit {
+            key: s.key,
+            width: normal_w(s),
+            show_value: s.active,
+        })
+        .collect();
+    if fits(&normal) {
+        return normal;
+    }
+
+    // 1) 优先压缩未激活下拉的左右留白，已激活下拉保持完整宽度。
+    let inactive_tight: Vec<PillFit> = specs
+        .iter()
+        .map(|s| PillFit {
+            key: s.key,
+            width: if s.active {
+                normal_w(s)
+            } else {
+                compact_inactive_w(s)
+            },
+            show_value: s.active,
+        })
+        .collect();
+    if fits(&inactive_tight) || !specs.iter().any(|s| s.active) {
+        return inactive_tight;
+    }
+
+    // 按注水法把 `budget` 分配给已激活项的值宽度：短值保留完整宽度，长值按剩余空间截断。
+    let allocate = |kept: &[bool], min_floor: f32| -> Option<Vec<PillFit>> {
+        let mut fixed = 0.0;
+        let mut active_indices = Vec::new();
+        for (i, s) in specs.iter().enumerate() {
+            if !kept[i] {
+                continue;
+            }
+            fixed += PILL_GAP
+                + if s.active {
+                    active_fixed_w(s)
+                } else {
+                    compact_inactive_w(s)
+                };
+            if s.active {
+                active_indices.push(i);
+            }
+        }
+        let budget = room - fixed;
+        let min_need: f32 = active_indices
+            .iter()
+            .map(|&i| specs[i].value_w.min(min_floor))
+            .sum();
+        if budget < min_need {
+            return None;
+        }
+        let mut alloc = vec![0.0; specs.len()];
+        let mut rest = active_indices;
+        let mut left = budget.max(0.0);
+        while !rest.is_empty() {
+            let share = left / rest.len() as f32;
+            let mut next = Vec::new();
+            let mut locked = false;
+            for i in rest {
+                if specs[i].value_w <= share {
+                    let take = specs[i].value_w.min(left);
+                    alloc[i] = take;
+                    left = (left - take).max(0.0);
+                    locked = true;
+                } else {
+                    next.push(i);
+                }
+            }
+            if !locked {
+                let share = (left / next.len() as f32).floor();
+                for i in next {
+                    alloc[i] = share.min(specs[i].value_w);
+                }
+                break;
+            }
+            rest = next;
+        }
+        let mut out: Vec<PillFit> = specs
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| kept[*i])
+            .map(|(i, s)| PillFit {
+                key: s.key,
+                width: if s.active {
+                    active_fixed_w(s) + alloc[i]
+                } else {
+                    compact_inactive_w(s)
+                },
+                show_value: s.active,
+            })
+            .collect();
+        // 消除浮点累加误差，确保返回值总宽严格不超 `room`。
+        let excess = out.iter().map(|p| p.width + PILL_GAP).sum::<f32>() - room;
+        if excess > 0.0
+            && let Some(pill) = out.iter_mut().rev().find(|p| p.show_value)
+        {
+            pill.width = (pill.width - excess).max(0.0);
+        }
+        Some(out)
+    };
+
+    // 2) 未激活下拉保持紧凑，同时收紧已激活下拉并按注水法截短长值（保证值不低于 `PILL_VALUE_MIN`）。
+    let mut kept = vec![true; specs.len()];
+    if let Some(out) = allocate(&kept, PILL_VALUE_MIN) {
+        return out;
+    }
+
+    // 3) 空间仍不足：从右向左让出未激活下拉，优先保住已激活筛选及其值文字。
+    for i in (0..specs.len()).rev() {
+        if !specs[i].active {
+            kept[i] = false;
+            if let Some(out) = allocate(&kept, PILL_VALUE_MIN) {
+                return out;
+            }
+        }
+    }
+
+    // 4) 仅剩已激活下拉仍不足 `PILL_VALUE_MIN`：尽量保留短值，实在放不下再退化为无值标签。
+    if let Some(out) = allocate(&kept, 20.0) {
+        return out;
+    }
+    specs
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| kept[*i])
+        .map(|(_, s)| PillFit {
+            key: s.key,
+            width: compact_inactive_w(s),
+            show_value: false,
+        })
+        .collect()
+}
+
+/// 本帧标题栏的各个筛选下拉：未激活项省略「全部」只显示标签名；已激活项显示筛选值，按可用宽度
+/// `room` 优先压缩未激活项、保住已激活筛选值，再交给过渡（`LogState::pills`）。文件历史没有「路径」。
 fn log_pills(
     app: &App,
     frame: &mut Frame<'_>,
     query: &LogQuery,
-    compact: bool,
+    room: f32,
 ) -> Vec<StatusEntry<LogPill>> {
-    let all = t!("git-log-filter-all");
     let size = app.fonts.ui_small;
-    let value = |pill| match pill {
+    let font = Font::ui(size);
+    let value_of = |pill| match pill {
         LogPill::Branch => match (query.branches.as_slice(), query.branch_scope) {
-            ([], BranchScope::All) => all.to_owned(),
-            ([], BranchScope::Local) => t!("git-log-filter-local").to_owned(),
-            ([], BranchScope::Remote) => t!("git-log-filter-remote").to_owned(),
-            ([one], _) => one.clone(),
-            (many, _) => t!("git-log-filter-branches", count = many.len()),
+            ([], BranchScope::All) => None,
+            ([], BranchScope::Local) => Some(t!("git-log-filter-local").to_owned()),
+            ([], BranchScope::Remote) => Some(t!("git-log-filter-remote").to_owned()),
+            ([one], _) => Some(one.clone()),
+            (many, _) => Some(t!("git-log-filter-branches", count = many.len())),
         },
         // 按自己的邮箱筛选时写「我」。
         LogPill::Author => match query.authors.as_slice() {
-            [] => all.to_owned(),
+            [] => None,
             [me] if !app.git.my_email.is_empty() && *me == app.git.my_email => {
-                t!("menu-log-author-me").to_owned()
+                Some(t!("menu-log-author-me").to_owned())
             }
-            [one] => one.clone(),
-            many => t!("git-log-filter-authors", count = many.len()),
+            [one] => Some(one.clone()),
+            many => Some(t!("git-log-filter-authors", count = many.len())),
         },
-        LogPill::Date => query.since_days.map_or(all.to_owned(), since_label),
+        LogPill::Date => query.since_days.map(since_label),
         LogPill::Path => match query.paths.as_slice() {
-            [] => all.to_owned(),
-            [one] => one.clone(),
-            many => t!("git-log-filter-paths", count = many.len()),
+            [] => None,
+            [one] => Some(one.clone()),
+            many => Some(t!("git-log-filter-paths", count = many.len())),
         },
     };
-    let pills = LogPill::ALL.into_iter();
-    let pills = pills.filter(|p| *p != LogPill::Path || query.path.is_none());
-    pills
+    let items: Vec<(LogPill, Option<String>, PillSpec)> = LogPill::ALL
+        .into_iter()
+        .filter(|p| *p != LogPill::Path || query.path.is_none())
         .map(|pill| {
-            let text = if compact { String::new() } else { value(pill) };
-            let (_, name, _) = pill_info(pill, query);
-            let name_w = frame.measure(Font::ui(size), name);
-            // 值最多占 160 逻辑像素，再长截短；只写名字时不留值的位置。
-            let value_w = frame.measure(Font::ui(size), &text).min(160.0);
-            let gap = if compact { 0.0 } else { 6.0 };
-            let width = 10.0 + name_w + gap + value_w + 20.0;
-            StatusEntry {
+            let (_, name, on) = pill_info(pill, query);
+            let value = value_of(pill);
+            let name_w = frame.measure(font, name);
+            let value_w = value
+                .as_deref()
+                .map_or(0.0, |v| frame.measure(font, v).min(PILL_VALUE_MAX));
+            let spec = PillSpec {
                 key: pill,
+                active: on && value.is_some(),
+                name_w,
+                value_w,
+            };
+            (pill, value, spec)
+        })
+        .collect();
+    let specs: Vec<PillSpec> = items.iter().map(|(_, _, spec)| *spec).collect();
+    let fitted = fit_pill_specs(&specs, room);
+    fitted
+        .into_iter()
+        .map(|fit| {
+            let text = if fit.show_value {
+                items
+                    .iter()
+                    .find(|(p, _, _)| *p == fit.key)
+                    .and_then(|(_, v, _)| v.clone())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            StatusEntry {
+                key: fit.key,
                 text,
                 item: None,
-                content: width,
-                width,
+                content: fit.width,
+                width: fit.width,
             }
         })
         .collect()

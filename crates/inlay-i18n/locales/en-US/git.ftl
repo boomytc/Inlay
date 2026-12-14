@@ -478,6 +478,15 @@ git-pull-form-rebase = Rebase
 git-pull-form-rebase-hint = Put local commits after the pulled ones
 git-pull-form-pulling = Pulling…
 git-pull-form-branch-missing = This remote branch isn’t here yet; fetch first
+git-commit-multi-repo-confirm = { $count ->
+    [one] Commit to another repository?
+   *[other] Commit to { $count } repositories?
+}
+git-commit-multi-repo-confirm-detail = { $count ->
+    [one] This commit applies to a repository other than the current one: { $names }.
+   *[other] The same commit message will be committed to these repositories: { $names }.
+}
+git-commit-multi-repo-confirm-button = Commit
 git-commit-push-confirm = Commit and push?
 git-commit-push-confirm-scope = { $count ->
     [one] 1 file will be committed to “{ $branch }” and pushed to upstream.
@@ -641,13 +650,28 @@ git-commit-button-files = { $count ->
     [one] Commit 1 File
    *[other] Commit { $count } Files
 }
+git-commit-button-files-repos = { $count ->
+    [one] { $repos ->
+        [one] Commit 1 File (1 Other Repo)
+       *[other] Commit 1 File ({ $repos } Repos)
+    }
+   *[other] { $repos ->
+        [one] Commit { $count } Files (1 Other Repo)
+       *[other] Commit { $count } Files ({ $repos } Repos)
+    }
+}
 git-commit-amend = Amend Last Commit
 git-commit-pill-sign-off = Sign-off
 git-commit-pill-no-verify = Skip Hooks
+git-commit-pill-repos = { $count ->
+    [one] 1 repo: { $names }
+   *[other] { $count } repos: { $names }
+}
 git-commit-tip-amend-off = Click to turn off “Amend Last Commit”
 git-commit-tip-into-off = Click to cancel folding into this commit
 git-commit-tip-sign-off-off = Add Signed-off-by trailer; click to turn off
 git-commit-tip-no-verify-off = Skip Git hooks for this commit; click to turn off
+git-commit-tip-multi-repo-off = This commit spans multiple repositories; click to turn off “Show All Repositories”
 git-commit-into-fixup = Fixup into { $commit }
 git-commit-into-squash = Squash into { $commit }
 git-commit-into-pushed = Needs force push
@@ -675,7 +699,6 @@ git-log-local-branches = Local Branches
 git-log-remote-branches = Remote Branches
 git-log-filter-local = Local
 git-log-filter-remote = Remote
-git-log-filter-all = All
 git-log-filter-branch = Branch
 git-log-branch-picker-placeholder = Search branches by name
 git-log-filter-author = Author
@@ -751,6 +774,17 @@ git-tag-checkout-confirm = Check out tag “{ $name }”?
 git-branch-picker-tags = Tags
 git-log-detach-confirm-detail = You’ll be in a detached HEAD state, not on any branch. To keep commits made in this state, create a branch for them.
 git-log-detach-confirm-button = Check Out
+git-log-reset-soft-confirm = Soft reset “{ $branch }” to { $commit }?
+git-log-reset-soft-confirm-detail = Target commit: { $commit } ({ $subject }). The branch will move to this commit, keeping later changes staged; the working tree is untouched.
+git-log-reset-soft-confirm-button = Soft Reset
+git-log-reset-mixed-confirm = Mixed reset “{ $branch }” to { $commit }?
+git-log-reset-mixed-confirm-detail = Target commit: { $commit } ({ $subject }). The branch will move to this commit, keeping later changes in the working tree while resetting the staging area.
+git-log-reset-mixed-confirm-button = Mixed Reset
+git-log-reset-before-upstream = This commit is before remote upstream “{ $upstream }”; syncing with the remote afterward will require a force push.
+git-log-reset-mixed-staged = { $count ->
+    [one] 1 staged file will be unstaged by mixed reset (changes stay in the working tree).
+   *[other] { $count } staged files will be unstaged by mixed reset (changes stay in the working tree).
+}
 git-log-reset-hard-confirm = Hard reset “{ $branch }” to { $commit }?
 git-log-reset-hard-confirm-detail = All uncommitted changes in the working tree and staging area will be discarded, and commits on “{ $branch }” after this commit will no longer belong to the branch. This can’t be undone.
 git-log-reset-hard-confirm-button = Hard Reset
@@ -976,6 +1010,7 @@ git-combined-previous = Previous Change
 git-combined-next = Next Change
 git-combined-collapse-files = Collapse All Files
 git-combined-expand-files = Expand All Files
+git-combined-readonly-hint = Combined diff is for review and staging only; open a file diff from the section header to edit
 
 ## Image and SVG diffs
 git-diff-media-visual = Visual Diff

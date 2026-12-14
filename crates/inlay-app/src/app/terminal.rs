@@ -528,15 +528,21 @@ impl App {
     }
 
     /// ⌃\`：面板关着时打开并把焦点放进去；开着、焦点在里面时收起，焦点回编辑区；开着但焦点在
-    /// 面板外时把焦点放进去。
+    /// 面板外时把焦点放进去；焦点在编辑器终端标签内时优先切回上一个非终端代码窗格或标签。
     pub(super) fn toggle_terminal(&mut self) {
         let in_terminal = self.focus.in_terminal();
-        if !self.terminal.primary.open || !self.terminal.dock_visible(Dock::Primary) {
+        if in_terminal && self.terminal_in_editor() {
+            if !self.focus_previous_code_pane_or_tab() {
+                self.finish_terminal_rename(true);
+                self.blur_terminal_tab();
+                self.focus = Focus::Editor;
+                self.reset_blink();
+                self.request_redraw();
+                return;
+            }
+        } else if !self.terminal.primary.open || !self.terminal.dock_visible(Dock::Primary) {
             self.open_terminal_panel();
-        } else if in_terminal
-            && self.terminal.group_dock(self.terminal.group_at) == Dock::Primary
-            && !self.terminal_in_editor()
-        {
+        } else if in_terminal && self.terminal.group_dock(self.terminal.group_at) == Dock::Primary {
             self.set_terminal_open(false);
         } else {
             self.focus_terminal_dock(Dock::Primary);
@@ -547,6 +553,67 @@ impl App {
             self.flash(inlay_i18n::t!("workspace-panel-too-small"));
         }
         self.request_redraw();
+    }
+
+    /// 焦点位于编辑器终端标签内时，优先切回上一个非终端代码窗格或标签；返回是否找到了目标。
+    fn focus_previous_code_pane_or_tab(&mut self) -> bool {
+        let non_terminal = |id: inlay_editor::DocumentId| {
+            self.editor.document(id).is_some_and(|doc| !doc.terminal)
+        };
+        let pane_of = |id: inlay_editor::DocumentId| {
+            if self.editor.tabs().iter().any(|doc| doc.id == id) {
+                Some(self.editor.panes.focused)
+            } else {
+                self.editor
+                    .panes
+                    .others
+                    .iter()
+                    .find(|pane| pane.tabs.contains(&id))
+                    .map(|pane| pane.id)
+            }
+        };
+
+        let target = self
+            .tab_switch
+            .recent()
+            .iter()
+            .copied()
+            .find_map(|id| {
+                non_terminal(id)
+                    .then(|| pane_of(id))
+                    .flatten()
+                    .map(|pane| (pane, id))
+            })
+            .or_else(|| {
+                self.editor.panes.others.iter().find_map(|pane| {
+                    pane.active
+                        .filter(|&id| non_terminal(id))
+                        .or_else(|| pane.tabs.iter().copied().find(|&id| non_terminal(id)))
+                        .map(|id| (pane.id, id))
+                })
+            })
+            .or_else(|| {
+                self.editor
+                    .tabs()
+                    .iter()
+                    .find(|doc| !doc.terminal)
+                    .map(|doc| (self.editor.panes.focused, doc.id))
+            });
+
+        let Some((pane, document)) = target else {
+            return false;
+        };
+        self.finish_terminal_rename(true);
+        if pane != self.editor.panes.focused {
+            self.focus_pane(pane);
+        }
+        if self.editor.active().map(|doc| doc.id) != Some(document)
+            && let Some(index) = self.editor.index_of(document)
+        {
+            self.activate_tab(index);
+        }
+        self.focus = Focus::Editor;
+        true
     }
 
     /// 打开面板、焦点放进去；还没有标签时开一个。

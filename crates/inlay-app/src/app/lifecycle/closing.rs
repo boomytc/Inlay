@@ -590,12 +590,18 @@ impl App {
     fn remove_tab(&mut self, index: usize, closing: bool) -> Option<Document> {
         if let Some(doc) = self.editor.documents.get(index) {
             let id = doc.id;
-            let edited_preview = self.preview_tab == Some(id) && doc.history.has_changes();
+            let edited_preview = self.preview_tabs.values().any(|&preview| preview == id)
+                && doc.history.has_changes();
             if closing {
                 self.remember_closed(doc.path.clone(), doc.selection.head);
             }
             if edited_preview {
                 self.queue_recent_file(index);
+            }
+            if index < self.editor.tab_count()
+                && self.preview_tabs.get(&self.editor.panes.focused) == Some(&id)
+            {
+                self.preview_tabs.remove(&self.editor.panes.focused);
             }
             self.cancel_format(id);
             if self.vim.is_some() {
@@ -609,6 +615,7 @@ impl App {
             _ => self.editor.close(index),
         };
         if let Some(doc) = &closed {
+            self.preview_tabs.retain(|_, preview| *preview != doc.id);
             if doc.terminal {
                 self.close_editor_terminal_session(doc.id);
             }

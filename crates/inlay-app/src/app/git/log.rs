@@ -202,6 +202,10 @@ pub enum LogConfirmed {
     Detach(String),
     /// 签出一个标签指向的提交，进入分离的 `HEAD`；参数是标签名。
     CheckoutTag(String),
+    /// 将当前分支软重置到该提交；第二项表示是否从日志标签发起。
+    ResetSoft(String, bool),
+    /// 将当前分支混合重置到该提交；第二项表示是否从日志标签发起。
+    ResetMixed(String, bool),
     /// 将当前分支硬重置到该提交。
     ResetHard(String),
     /// 删除一条储藏；执行时按提交号查找（[`inlay_editor::git::Git::stash`]）。
@@ -225,7 +229,11 @@ impl LogConfirmed {
     pub(in crate::app) fn starts_in_log(&self) -> bool {
         matches!(
             self,
-            LogConfirmed::Detach(_) | LogConfirmed::ResetHard(_) | LogConfirmed::DropCommit(_)
+            LogConfirmed::Detach(_)
+                | LogConfirmed::ResetSoft(_, true)
+                | LogConfirmed::ResetMixed(_, true)
+                | LogConfirmed::ResetHard(_)
+                | LogConfirmed::DropCommit(_)
         )
     }
 }

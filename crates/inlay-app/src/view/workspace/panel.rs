@@ -1072,7 +1072,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             ))
         }
         Hover::Commit(
-            target @ (CommitTarget::Amend | CommitTarget::SignOff | CommitTarget::NoVerify),
+            target @ (CommitTarget::Amend
+            | CommitTarget::SignOff
+            | CommitTarget::NoVerify
+            | CommitTarget::MultiRepo),
         ) => {
             let rect = app.hits.commit.iter().find(|(_, t)| *t == target)?.0;
             let label = match target {
@@ -1081,6 +1084,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 }
                 CommitTarget::Amend => t!("git-commit-tip-amend-off"),
                 CommitTarget::SignOff => t!("git-commit-tip-sign-off-off"),
+                CommitTarget::MultiRepo => t!("git-commit-tip-multi-repo-off"),
                 _ => t!("git-commit-tip-no-verify-off"),
             };
             Some((rect, label.to_owned()))

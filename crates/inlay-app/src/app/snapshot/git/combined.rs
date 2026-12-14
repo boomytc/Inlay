@@ -851,3 +851,69 @@ fn copy_path_follows_the_current_section() {
     assert_eq!(app.clipboard.copied.as_deref(), Some("second.txt"));
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+/// 回归：合并差异视图中查找条按 `Esc` 可退出；尝试键入、粘贴或回滚时在状态栏给出只读轻提示。
+#[test]
+fn combined_diff_escape_closes_find_and_edits_flash_readonly_hint() {
+    use crate::app::input::keyboard::EditorKey;
+    use winit::keyboard::{Key, NamedKey};
+
+    let Some((mut app, root)) = git_app("git-combined-esc-hint", true) else {
+        return;
+    };
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+    app.focus = Focus::Editor;
+
+    // 打开查找条并产生匹配选区后，焦点回到编辑区按 `Esc` 优先关闭查找条。
+    assert!(app.run_action(Action::Find));
+    assert!(app.bars.find.open);
+    app.bars.find.input.set_text("value_5");
+    app.bars.search.query = "value_5".into();
+    app.search_changed();
+    paint(&mut app);
+    app.focus = Focus::Editor;
+    let esc = Key::Named(NamedKey::Escape);
+    app.on_key_editor(
+        &EditorKey {
+            key: &esc,
+            text: None,
+            repeat: false,
+        },
+        false,
+    );
+    assert!(!app.bars.find.open);
+
+    let expected = inlay_i18n::t!("git-combined-readonly-hint");
+
+    // 1. 键入普通字符。
+    app.status.message = None;
+    let ch = Key::Character("a".into());
+    app.on_key_editor(
+        &EditorKey {
+            key: &ch,
+            text: Some("a"),
+            repeat: false,
+        },
+        false,
+    );
+    assert_eq!(app.status.message.as_deref(), Some(expected));
+
+    // 2. 输入法提交文字。
+    app.status.message = None;
+    assert!(app.diff_edit_text("你好"));
+    assert_eq!(app.status.message.as_deref(), Some(expected));
+
+    // 3. 粘贴。
+    app.status.message = None;
+    app.clipboard.copied = Some("pasted".into());
+    assert!(app.run_action(Action::Paste));
+    assert_eq!(app.status.message.as_deref(), Some(expected));
+
+    // 4. 触发 GitRevertChange（仍不回滚磁盘文件，同时给出只读轻提示）。
+    app.status.message = None;
+    assert!(!app.run_action(Action::GitRevertChange));
+    assert_eq!(app.status.message.as_deref(), Some(expected));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -517,18 +517,58 @@ impl App {
     /// 提交暂存区的内容，空暂存区不自动加入工作区修改。
     ///
     /// 没写提交信息、没有可以提交的内容时在状态栏说明，不提交。冲突已解决（不再有冲突标记）的
-    /// 文件随提交加入暂存区。
+    /// 文件随提交加入暂存区。普通提交涉及跨仓库（超过 1 个仓库或仅涉及非当前仓库）时先弹轻量
+    /// 确认框列出将提交的仓库清单，确认后再落盘。
     pub(in crate::app) fn git_commit(&mut self) {
         // 这是一次新的、不推送的提交；已有提交在进行或等待时不改它的意图。
         if !self.git.commit.pending() {
             self.git.commit.drop_push_intent();
         }
+        if self.confirm_multi_repo_commit() {
+            return;
+        }
         self.git_commit_resumed();
+    }
+
+    /// 若本次普通提交将跨仓库落盘（涉及超过 1 个仓库，或仅涉及非当前仓库），弹出轻量确认框并
+    /// 返回 `true`；否则返回 `false` 直接继续提交。
+    fn confirm_multi_repo_commit(&mut self) -> bool {
+        if self.git.commit.busy {
+            return false;
+        }
+        let ready = self
+            .git
+            .status
+            .as_ref()
+            .is_some_and(|status| self.commit_blocker(status).is_none());
+        if !ready {
+            return false;
+        }
+        let repos = self.commit_repo_names();
+        if repos.is_empty() {
+            return false;
+        }
+        let names = repos.join(t!("common-list-separator"));
+        let count = repos.len();
+        let message = t!("git-commit-multi-repo-confirm", count = count);
+        let detail = t!(
+            "git-commit-multi-repo-confirm-detail",
+            count = count,
+            names = names
+        );
+        let buttons = vec![
+            AlertButton::new(t!("git-commit-multi-repo-confirm-button")),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        self.show_alert(&message, &detail, buttons, None, |choice, _| {
+            (choice == 0).then_some(UserEvent::GitCommitConfirmed)
+        });
+        true
     }
 
     /// 开始或继续进行提交（暂存写完、整理或检查做完之后），「提交以后推送」的意图保留；
     /// 提交没有开始、也没有在等待时放弃该意图。
-    pub(super) fn git_commit_resumed(&mut self) {
+    pub(in crate::app) fn git_commit_resumed(&mut self) {
         self.commit_attempt();
         if !self.git.commit.pending() {
             self.git.commit.drop_push_intent();

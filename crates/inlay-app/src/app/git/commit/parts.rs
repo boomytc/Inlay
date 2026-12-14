@@ -11,6 +11,7 @@ struct AuxParts {
     amend: Option<Rect>,
     sign_off: Option<Rect>,
     no_verify: Option<Rect>,
+    multi_repo: Option<Rect>,
     pushed_hint: Option<Rect>,
     stage_hint: Option<Rect>,
     /// 辅助区整体占用的高度（含与提交按钮之间的 [`AMEND_TOP`] 间距）；无内容时为 0。
@@ -117,6 +118,7 @@ impl App {
             amend: aux.amend,
             sign_off: aux.sign_off,
             no_verify: aux.no_verify,
+            multi_repo: aux.multi_repo,
             pushed_hint: aux.pushed_hint,
             stage_hint: aux.stage_hint,
             commit,
@@ -161,6 +163,7 @@ impl App {
         let amend = show_amend.then(|| place(labels.amend));
         let sign_off = self.commit_signs_off().then(|| place(labels.sign_off));
         let no_verify = self.git.commit.no_verify.then(|| place(labels.no_verify));
+        let multi_repo = (!self.other_commit_names().is_empty()).then(|| place(labels.multi_repo));
 
         let pushed_hint = (has_pills && self.commit_message_hint().is_some()).then(|| {
             let hw = labels.pushed_hint.min(inner_w).max(0.0);
@@ -187,6 +190,7 @@ impl App {
             amend,
             sign_off,
             no_verify,
+            multi_repo,
             pushed_hint,
             stage_hint,
             height: (bottom - btn_bottom).max(0.0),

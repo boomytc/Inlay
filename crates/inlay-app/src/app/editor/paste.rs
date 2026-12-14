@@ -149,6 +149,10 @@ impl App {
 
     /// 粘贴到编辑区：依次尝试剪贴板中的文件、文本和图片。
     pub(super) fn paste_into_editor(&mut self) {
+        if self.combined_active() {
+            self.hint_combined_readonly();
+            return;
+        }
         let files = self.clipboard_files();
         if !files.is_empty() {
             self.paste_files(files);

@@ -1,3 +1,12 @@
+## 0.0.053 · 2026-12-14
+
+### Improvements
+
+- **Cleaner visuals and overlap fixes**: Git log details and diff file lists now use compact `+N −M` stats without color blocks and size filenames dynamically to prevent overlaps; the log filter bar omits redundant “All” labels when inactive and protects active filters and Clear Filters in narrow layouts. Diff headers group toolbar actions with subtle dividers, preserve the right-pane version title in narrow splits, and drop duplicate paths on the left pane. Inline blame hides automatically when the blame gutter is open and avoids overlapping wrapped inlay hints or line endings.
+- **Command palette and settings clarity**: Command palette skips duplicate subtitles in English or when titles match, and truncates long titles and filenames cleanly before right-aligned shortcuts and badges. Settings keeps helpful per-row descriptions during search or Modified filtering, prevents “Reset” from colliding with controls, and shows “Modified · Search Results” when both filters are active.
+- **Focus, split preview, and terminal polish**: Pressing `Esc` with the find bar open in diff, combined diff, or hex views now closes the find bar first. Pressing `Esc` in the Git panel unwinds comparison selection, exits maximized mode, and returns focus to the editor, and both the file tree and Git log handle `Esc` cleanly even when filters match zero items. Preview tabs are now isolated per split pane, running tasks in an editor terminal no longer displaces a bottom Git panel, toggling out of an editor terminal returns to the previous code tab, and editing or reverting in the read-only combined diff shows a subtle status bar hint.
+- **Multi-repo commit and reset safeguards**: When staged changes span multiple repositories, the Commit view highlights the repository count with a removable scope pill and asks for confirmation with the repository list before committing. Soft and mixed resets now open a lightweight confirmation showing the target commit, upstream impact, and any staged changes affected by a mixed reset.
+
 ## 0.0.052 · 2026-12-14
 
 ### Improvements

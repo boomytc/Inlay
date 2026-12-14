@@ -397,3 +397,128 @@ fn log_branch_filter_supports_local_remote_and_all_modes() {
     assert!(all.iter().any(|s| s == "remote commit"), "{all:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 窄标题栏下已激活的筛选下拉保留值文本，且「清除筛选」按钮优先保留、不被右侧提交计数挤掉。
+#[test]
+fn log_header_keeps_active_filter_value_and_clear_button_when_narrow() {
+    let Some((mut app, root)) = history_app("git-log-narrow-filters", 10, false) else {
+        return;
+    };
+    show_all_log(&mut app);
+    app.change_log_query(|q| {
+        q.branches = vec!["feature/login".into()];
+    });
+    // 故意收窄编辑区，模拟并排详情或窄分屏下标题栏空间紧张的场景。
+    app.layout.editor.w = 660.0;
+    paint(&mut app);
+
+    let has = |target: LogTarget| app.hits.log.iter().any(|(_, t)| *t == target);
+    assert!(has(LogTarget::Branch), "窄栏下已激活的分支筛选应保持可见");
+    assert!(
+        has(LogTarget::ClearFilters),
+        "已筛选时应优先保留「清除筛选」按钮，不被右侧提交计数挤掉"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 窄宽注水截断与文件历史 + 已激活筛选边界下，「清除筛选」保持完整按钮宽度，且与右侧 `header_limit`、
+/// 左侧下拉均无重叠。
+#[test]
+fn log_header_clear_button_stays_full_width_and_non_overlapping_at_tight_boundaries() {
+    let Some((mut app, root)) = history_app("git-log-clear-boundary", 10, false) else {
+        return;
+    };
+    show_all_log(&mut app);
+    app.change_log_query(|q| {
+        q.branches = vec!["feature/very-long-branch-name-for-waterfill".into()];
+        q.authors = vec!["alice@example.com".into()];
+    });
+
+    // 场景一：多激活筛选窄宽注水截断，扫过关键宽度边界。
+    for width in [560.0_f32, 580.0, 600.0, 620.0, 640.0, 660.0] {
+        app.layout.editor.w = width;
+        paint(&mut app);
+        let limit = app.log_parts().header_limit();
+        let search = app
+            .hits
+            .log
+            .iter()
+            .find(|(_, t)| *t == LogTarget::Search)
+            .map(|(r, _)| *r)
+            .unwrap();
+        let clear = app
+            .hits
+            .log
+            .iter()
+            .find(|(_, t)| *t == LogTarget::ClearFilters)
+            .map(|(r, _)| *r)
+            .unwrap_or_else(|| panic!("width={width} 时应保留「清除筛选」按钮"));
+        assert!(
+            clear.w > search.h,
+            "width={width} 时「清除筛选」不应被提前降级为图标按钮：clear={clear:?}, pill_h={}",
+            search.h
+        );
+        assert!(
+            clear.right() <= limit,
+            "width={width} 时「清除筛选」右缘不应超过 header_limit：clear={clear:?}, limit={limit}"
+        );
+        for (rect, target) in &app.hits.log {
+            if matches!(
+                target,
+                LogTarget::Branch | LogTarget::Author | LogTarget::Date | LogTarget::Path
+            ) {
+                assert!(
+                    rect.right() < clear.x,
+                    "width={width} 时筛选下拉 {target:?} ({rect:?}) 不应与「清除筛选」({clear:?}) 重叠"
+                );
+            }
+        }
+    }
+
+    // 场景二：文件历史 + 已激活筛选，确认 `file_chip` 预留口径一致，不把「清除筛选」挤过 `limit`。
+    app.change_log_query(|q| {
+        q.path = Some(root.join("src/login.rs"));
+        q.branches = vec!["feature/very-long-branch-name-for-waterfill".into()];
+        q.authors.clear();
+    });
+    for width in [620.0_f32, 650.0, 680.0, 710.0] {
+        app.layout.editor.w = width;
+        paint(&mut app);
+        let limit = app.log_parts().header_limit();
+        let search = app
+            .hits
+            .log
+            .iter()
+            .find(|(_, t)| *t == LogTarget::Search)
+            .map(|(r, _)| *r)
+            .unwrap();
+        let clear = app
+            .hits
+            .log
+            .iter()
+            .find(|(_, t)| *t == LogTarget::ClearFilters)
+            .map(|(r, _)| *r)
+            .unwrap_or_else(|| panic!("文件历史 width={width} 时应保留「清除筛选」按钮"));
+        assert!(
+            clear.w > search.h,
+            "文件历史 width={width} 时「清除筛选」应保持完整按钮宽度：clear={clear:?}, pill_h={}",
+            search.h
+        );
+        assert!(
+            clear.right() <= limit,
+            "文件历史 width={width} 时「清除筛选」右缘不应超过 header_limit：clear={clear:?}, limit={limit}"
+        );
+        for (rect, target) in &app.hits.log {
+            if matches!(
+                target,
+                LogTarget::Branch | LogTarget::Author | LogTarget::Date | LogTarget::Path
+            ) {
+                assert!(
+                    rect.right() < clear.x,
+                    "文件历史 width={width} 时下拉 {target:?} ({rect:?}) 不应与「清除筛选」({clear:?}) 重叠"
+                );
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

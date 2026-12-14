@@ -8,6 +8,7 @@ settings-search-results = 搜索结果
 settings-search-empty = 未找到匹配的设置
 settings-modified-filter = 已修改 ({ $count })
 settings-modified-title = 已修改
+settings-modified-search-results = 已修改 · 搜索结果
 settings-modified-empty = 暂无已修改的设置
 settings-open-config-short = 配置文件
 settings-enable-module = 启用模块

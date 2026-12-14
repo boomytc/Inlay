@@ -197,3 +197,22 @@ fn a_large_hex_file_returns_to_text_in_any_character_encoding() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 回归：十六进制视图中查找条打开时按 `Esc` 优先关闭查找条，不被 `hex_key` 吞掉。
+#[test]
+fn hex_view_escape_closes_open_find_bar() {
+    use crate::app::input::keyboard::EditorKey;
+
+    let (mut app, dir) = hex_app("hex-find-esc", false);
+    app.bars.find.open = true;
+    app.focus = Focus::Editor;
+    let esc = Key::Named(NamedKey::Escape);
+    let key = EditorKey {
+        key: &esc,
+        text: None,
+        repeat: false,
+    };
+    app.on_key_editor(&key, false);
+    assert!(!app.bars.find.open);
+    let _ = std::fs::remove_dir_all(&dir);
+}

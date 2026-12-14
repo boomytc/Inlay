@@ -5,8 +5,8 @@ use inlay_editor::git::recent::Side;
 use inlay_i18n::t;
 
 use super::*;
-use crate::app::NoticeKind;
 use crate::app::input::context_menu::CommitActions;
+use crate::app::{AlertButton, NoticeKind};
 
 /// 返回引用 `reference` 的标签名；不是标签时返回 `None`。
 pub(in crate::app) fn tag_name(reference: &Ref) -> Option<&str> {
@@ -270,18 +270,7 @@ impl App {
                 },
             ),
             MenuCommand::LogResetSoft | MenuCommand::LogResetMixed => {
-                let mode = if command == MenuCommand::LogResetSoft {
-                    "--soft"
-                } else {
-                    "--mixed"
-                };
-                let branch = self.current_branch_label();
-                self.git_operate(
-                    t!("git-op-reset", branch = branch, commit = tag.as_str()),
-                    // 提交号在 `--` 之前、不会被当成选项（完整的十六进制提交号不以 `-` 开头）；
-                    // 较旧的 git 2.39 的 `reset` 不支持 `--end-of-options`。
-                    move |git, root| git.operate(root, &["reset", mode, &oid, "--"]),
-                );
+                self.confirm_log_reset(command == MenuCommand::LogResetMixed, &commit, in_log);
             }
             MenuCommand::LogResetHard => self.confirm_log(LogConfirmed::ResetHard(oid)),
             MenuCommand::LogCopyOid => {
@@ -335,6 +324,127 @@ impl App {
         self.request_redraw();
     }
 
+    /// 软重置或混合重置前的轻量确认弹窗（与撤销提交一致，确认按钮不标为危险操作）：
+    /// 标明目标提交的短哈希与说明、是否回退到远程上游之前，以及混合重置清空非空暂存区的影响。
+    fn confirm_log_reset(&mut self, mixed: bool, commit: &Commit, in_log: bool) {
+        let branch = self.current_branch_label();
+        let tag = short(&commit.oid);
+        let subject = commit.subject.as_str();
+        let (message, mut detail, button, op) = if mixed {
+            (
+                t!(
+                    "git-log-reset-mixed-confirm",
+                    branch = branch.as_str(),
+                    commit = tag
+                ),
+                t!(
+                    "git-log-reset-mixed-confirm-detail",
+                    commit = tag,
+                    subject = subject
+                ),
+                t!("git-log-reset-mixed-confirm-button"),
+                LogConfirmed::ResetMixed(commit.oid.clone(), in_log),
+            )
+        } else {
+            (
+                t!(
+                    "git-log-reset-soft-confirm",
+                    branch = branch.as_str(),
+                    commit = tag
+                ),
+                t!(
+                    "git-log-reset-soft-confirm-detail",
+                    commit = tag,
+                    subject = subject
+                ),
+                t!("git-log-reset-soft-confirm-button"),
+                LogConfirmed::ResetSoft(commit.oid.clone(), in_log),
+            )
+        };
+        if let Some(upstream) = self.reset_before_upstream(&commit.oid, in_log) {
+            detail.push('\n');
+            detail.push_str(&t!(
+                "git-log-reset-before-upstream",
+                upstream = upstream.as_str()
+            ));
+        }
+        if mixed {
+            let staged = self.git.status.as_ref().map_or(0, |s| {
+                s.entries.iter().filter(|e| e.staged.is_some()).count()
+            });
+            if staged > 0 {
+                detail.push('\n');
+                detail.push_str(&t!("git-log-reset-mixed-staged", count = staged));
+            }
+        }
+        let buttons = vec![
+            AlertButton::new(button),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        self.show_alert(&message, &detail, buttons, None, move |choice, _| {
+            (choice == 0).then(|| UserEvent::GitLogConfirmed(op.clone()))
+        });
+    }
+
+    /// 若重置到提交 `oid` 会回退到当前分支远程上游之前的提交，返回该上游分支名；否则返回 `None`。
+    fn reset_before_upstream(&self, oid: &str, in_log: bool) -> Option<String> {
+        let upstream = self
+            .git
+            .branches
+            .iter()
+            .find(|b| b.current && !b.remote)
+            .and_then(|b| b.upstream.as_deref())?;
+        if !in_log {
+            let (commit, side) = self.history_commit(oid)?;
+            let at_upstream = commit
+                .refs
+                .iter()
+                .any(|r| matches!(r, Ref::Remote(name) if name == upstream));
+            return (side == Side::Both && !at_upstream).then(|| upstream.to_owned());
+        }
+        let view = self.log_view()?;
+        let target_row = view.commits.iter().position(|c| c.oid == oid)?;
+        let up_row = view.commits.iter().position(|c| {
+            c.refs
+                .iter()
+                .any(|r| matches!(r, Ref::Remote(name) if name == upstream))
+        });
+        if let Some(up_row) = up_row {
+            if target_row <= up_row {
+                return None;
+            }
+            let query = &view.query;
+            if query.graphless() || query.rewrites_parents() || query.since_days.is_some() {
+                return Some(upstream.to_owned());
+            }
+            let rows = &view.commits[up_row..=target_row];
+            let index: HashMap<&str, usize> = rows
+                .iter()
+                .enumerate()
+                .map(|(i, c)| (c.oid.as_str(), i))
+                .collect();
+            let mut reached = vec![false; rows.len()];
+            reached[0] = true;
+            for i in 0..rows.len() {
+                if !reached[i] {
+                    continue;
+                }
+                for parent in &rows[i].parents {
+                    if let Some(&j) = index.get(parent.as_str()) {
+                        reached[j] = true;
+                    }
+                }
+            }
+            return reached[rows.len() - 1].then(|| upstream.to_owned());
+        }
+        let synced_head = self
+            .git
+            .status
+            .as_ref()
+            .is_some_and(|s| s.ahead == 0 && s.oid.as_deref() != Some(oid));
+        (synced_head && view.on_head(oid) == Some(true)).then(|| upstream.to_owned())
+    }
+
     /// 先请用户确认（[`App::show_confirm`]），确认后执行 `op`；没有窗口时（测试中）直接执行。
     pub(in crate::app) fn confirm_log(&mut self, op: LogConfirmed) {
         let branch = self.current_branch_label();
@@ -378,8 +488,10 @@ impl App {
                 t!("git-remote-remove-confirm-button"),
             ),
             LogConfirmed::DropCommit(plan) => super::super::rewrite::drop_prompt(plan),
-            // 删除储藏、分支的确认在分支菜单中进行，不经过这里。
-            LogConfirmed::DropStash(_)
+            // 删除储藏、分支及软/混合重置的确认由各自入口弹出，不经过这里。
+            LogConfirmed::ResetSoft(..)
+            | LogConfirmed::ResetMixed(..)
+            | LogConfirmed::DropStash(_)
             | LogConfirmed::DropStashes(_)
             | LogConfirmed::DeleteBranch(..) => {
                 return self.run_log_confirmed(op);
@@ -419,6 +531,22 @@ impl App {
                     move |git, root| {
                         git.operate(root, &["switch", "--detach", "--end-of-options", &oid])
                     },
+                );
+            }
+            LogConfirmed::ResetSoft(oid, _) => {
+                let (tag, branch) = (short(&oid).to_owned(), self.current_branch_label());
+                self.git_operate(
+                    t!("git-op-reset", branch = branch, commit = tag.as_str()),
+                    // 提交号在 `--` 之前、不会被当成选项（完整的十六进制提交号不以 `-` 开头）；
+                    // 较旧的 git 2.39 的 `reset` 不支持 `--end-of-options`。
+                    move |git, root| git.operate(root, &["reset", "--soft", &oid, "--"]),
+                );
+            }
+            LogConfirmed::ResetMixed(oid, _) => {
+                let (tag, branch) = (short(&oid).to_owned(), self.current_branch_label());
+                self.git_operate(
+                    t!("git-op-reset", branch = branch, commit = tag.as_str()),
+                    move |git, root| git.operate(root, &["reset", "--mixed", &oid, "--"]),
                 );
             }
             LogConfirmed::ResetHard(oid) => {

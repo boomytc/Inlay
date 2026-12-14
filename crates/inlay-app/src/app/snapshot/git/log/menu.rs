@@ -315,3 +315,134 @@ fn arrows_walk_to_parent_and_child_commits() {
     assert_eq!(selected(&app), "配置：读取用户目录下的配置文件");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 软重置与混合重置先弹轻量确认框：标明目标提交短哈希与说明、是否回退到远程上游之前，
+/// 以及混合重置会清空非空暂存区的影响；取消不执行，确认后再重置。
+#[test]
+fn log_soft_and_mixed_reset_confirm_with_commit_upstream_and_staged_warnings() {
+    use crate::app::git::log::short;
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+
+    let Some((mut app, root)) = git_app("git-log-reset-confirm", false) else {
+        return;
+    };
+    let bare = root.with_extension("reset-origin.git");
+    let _ = std::fs::remove_dir_all(&bare);
+    git_in(&root, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    git_in(&root, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-q", "-m", "提交一：初始版本"]);
+    std::fs::write(root.join("src/main.rs"), "fn main() { v2(); }\n").unwrap();
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-q", "-m", "提交二：已推送版本"]);
+    git_in(&root, &["push", "-q", "-u", "origin", "main"]);
+    std::fs::write(root.join("src/main.rs"), "fn main() { v3(); }\n").unwrap();
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-q", "-m", "提交三：本地新提交"]);
+
+    // 在工作区额外暂存一个新文件，用于验证混合重置清空暂存区提示。
+    std::fs::write(root.join("staged.txt"), "keep me\n").unwrap();
+    git_in(&root, &["add", "staged.txt"]);
+    app.git_refresh();
+    show_all_log(&mut app);
+    paint(&mut app);
+
+    let oid_of = |app: &App, subject: &str| {
+        let view = app.log_view().unwrap();
+        view.commits
+            .iter()
+            .find(|c| c.subject == subject)
+            .unwrap()
+            .oid
+            .clone()
+    };
+    let head = |root: &Path| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+
+    let c1 = oid_of(&app, "提交一：初始版本");
+    let c2 = oid_of(&app, "提交二：已推送版本");
+    let c3 = oid_of(&app, "提交三：本地新提交");
+
+    // 1. 软重置到上游提交 c2：标明短哈希与说明，不显示「早于上游」和「清空暂存区」提示。
+    app.open_context_menu(MenuTarget::LogCommit(c2.clone()), (0.0, 0.0));
+    app.run_menu_command(MenuCommand::LogResetSoft);
+    let alert = app.overlays.alert.as_ref().expect("软重置应弹出确认框");
+    assert!(!alert.buttons[0].destructive);
+    assert!(alert.message.contains(short(&c2)), "{}", alert.message);
+    assert!(
+        alert.detail.contains(short(&c2)) && alert.detail.contains("提交二：已推送版本"),
+        "{}",
+        alert.detail
+    );
+    assert!(!alert.detail.contains("origin/main"), "{}", alert.detail);
+    assert!(!alert.detail.contains("清空暂存区"), "{}", alert.detail);
+    press_alert(&mut app, 1);
+    assert_eq!(head(&root), c3);
+
+    // 2. 软重置到上游之前的提交 c1：标明早于 origin/main，确认后 HEAD 回退到 c1 且改动留在暂存区。
+    app.open_context_menu(MenuTarget::LogCommit(c1.clone()), (0.0, 0.0));
+    app.run_menu_command(MenuCommand::LogResetSoft);
+    let alert = app.overlays.alert.as_ref().expect("软重置应弹出确认框");
+    assert!(alert.detail.contains(short(&c1)), "{}", alert.detail);
+    assert!(
+        alert.detail.contains("提交一：初始版本"),
+        "{}",
+        alert.detail
+    );
+    assert!(alert.detail.contains("origin/main"), "{}", alert.detail);
+    press_alert(&mut app, 0);
+    assert_eq!(head(&root), c1);
+
+    // 恢复到 c3 并重新暂存 staged.txt，测试混合重置确认与执行。
+    git_in(&root, &["reset", "--soft", &c3]);
+    git_in(&root, &["add", "staged.txt"]);
+    app.git_refresh();
+    app.poll_log();
+    paint(&mut app);
+
+    // 3. 混合重置到上游之前的提交 c1 且暂存区非空：同时提示早于 origin/main 与清空暂存区。
+    app.open_context_menu(MenuTarget::LogCommit(c1.clone()), (0.0, 0.0));
+    app.run_menu_command(MenuCommand::LogResetMixed);
+    let alert = app.overlays.alert.as_ref().expect("混合重置应弹出确认框");
+    assert!(!alert.buttons[0].destructive);
+    assert!(alert.message.contains(short(&c1)), "{}", alert.message);
+    assert!(
+        alert.detail.contains("提交一：初始版本"),
+        "{}",
+        alert.detail
+    );
+    assert!(alert.detail.contains("origin/main"), "{}", alert.detail);
+    assert!(alert.detail.contains("清空暂存区"), "{}", alert.detail);
+    // 取消不重置。
+    press_alert(&mut app, 1);
+    assert_eq!(head(&root), c3);
+
+    // 确认后执行混合重置：HEAD 移到 c1，暂存区已清空但文件保留在工作区。
+    app.open_context_menu(MenuTarget::LogCommit(c1.clone()), (0.0, 0.0));
+    app.run_menu_command(MenuCommand::LogResetMixed);
+    press_alert(&mut app, 0);
+    assert_eq!(head(&root), c1);
+    let staged_diff = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["diff", "--cached", "--name-only"])
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&staged_diff.stdout)
+            .trim()
+            .is_empty(),
+        "混合重置后暂存区应为空"
+    );
+    assert!(root.join("staged.txt").exists());
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&bare);
+}

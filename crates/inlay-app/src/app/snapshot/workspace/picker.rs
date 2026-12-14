@@ -460,3 +460,86 @@ fn picker_footer_mode_hints_context_verbs_and_recent_folders_width() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 命令面板在英文界面或中英文标题忽略末尾省略号后相同时不绘制副标题；长文件名与长命令标题
+/// 按右侧「最近打开」/快捷键边界截断并裁剪，不与右侧元素撞字重叠。
+#[test]
+fn palette_skips_duplicate_subtitles_and_clips_long_labels_within_right_bounds() {
+    use crate::view::overlays::picker::palette_shows_subtitle_for;
+    use inlay_i18n::Locale;
+
+    assert!(!palette_shows_subtitle_for(
+        Locale::EnUs,
+        "Show All Commands",
+        "Show All Commands"
+    ));
+    assert!(!palette_shows_subtitle_for(
+        Locale::EnUs,
+        "Open File",
+        "Open"
+    ));
+    assert!(!palette_shows_subtitle_for(
+        Locale::ZhCn,
+        "Save Project As…",
+        "Save Project As..."
+    ));
+    assert!(!palette_shows_subtitle_for(Locale::ZhCn, "Git", "Git"));
+    assert!(palette_shows_subtitle_for(
+        Locale::ZhCn,
+        "显示所有命令",
+        "Show All Commands"
+    ));
+
+    // 快速打开：极长文件名在窄窗且带「最近打开」标注时，不得侵入右侧标注区域。
+    let dir = sample_folder("picker-clip-long-name");
+    let short_dir = dir.join("short");
+    let long_dir = dir.join("long");
+    std::fs::create_dir_all(&short_dir).unwrap();
+    std::fs::create_dir_all(&long_dir).unwrap();
+    let long_name = format!("{}.rs", "very_long_file_name_segment_".repeat(5));
+    std::fs::write(short_dir.join("a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(long_dir.join(&long_name), "fn b() {}\n").unwrap();
+
+    let badge_pixels = |folder: &Path, other: &str| -> Vec<u32> {
+        let mut app = app_with(folder, false);
+        app.frame.renderer = Some(offscreen(&app, (420.0, 520.0), SCALE));
+        app.relayout();
+        app.open_path(&folder.join(other));
+        app.close_tab(0);
+        app.open_picker();
+        assert_eq!(app.overlays.picker.recent, 1);
+        assert_eq!(app.picker_group_split(), None);
+        paint(&mut app);
+        let parts = crate::app::workspace::picker::picker_parts(&app, app.layout.picker);
+        assert!(parts.group_split.is_none());
+        let row = parts.row(0, 0.0);
+        let img = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let right = ((row.right() - 10.0) * SCALE).round() as usize;
+        let left = ((row.right() - 56.0) * SCALE).round() as usize;
+        let top = ((row.y + 4.0) * SCALE).round() as usize;
+        let bottom = ((row.bottom() - 4.0) * SCALE).round() as usize;
+        let stride = img.width as usize;
+        let mut pixels = Vec::new();
+        for y in top..bottom {
+            pixels.extend_from_slice(&img.pixels[y * stride + left..y * stride + right]);
+        }
+        pixels
+    };
+
+    let short_badge = badge_pixels(&short_dir, "a.rs");
+    let long_badge = badge_pixels(&long_dir, &long_name);
+    assert_eq!(
+        long_badge, short_badge,
+        "长文件名不得侵入快速打开右侧「最近打开」标注区域"
+    );
+
+    // 窄窗下绘制命令面板（含快捷键与「最近使用」标注）不崩溃且正常裁剪。
+    let mut app = app_with(&short_dir, false);
+    app.frame.renderer = Some(offscreen(&app, (260.0, 520.0), SCALE));
+    app.relayout();
+    app.open_palette();
+    paint(&mut app);
+    assert!(app.picker_lists_commands());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

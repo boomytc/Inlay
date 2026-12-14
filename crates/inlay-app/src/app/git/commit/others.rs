@@ -702,6 +702,25 @@ impl App {
             .collect()
     }
 
+    /// 存在跨仓已暂存改动（超过 1 个仓库，或仅涉及非当前仓库）时，返回本次普通提交将写入的全部
+    /// 仓库名称列表（当前仓库若也有待提交改动则排在最前）；仅涉及当前仓库时返回空。
+    pub(crate) fn commit_repo_names(&self) -> Vec<String> {
+        let others = self.other_commit_names();
+        if others.is_empty() {
+            return Vec::new();
+        }
+        let own = self.git.status.as_ref().is_some_and(|status| {
+            matches!(CommitScope::of(status), CommitScope::Staged(_))
+                || status.entries.iter().any(Entry::conflicted)
+        });
+        let mut names = Vec::with_capacity(others.len() + usize::from(own));
+        if own {
+            names.push(self.git_current_repository_name());
+        }
+        names.extend(others);
+        names
+    }
+
     /// 其他仓库中勾上或暂存了、但不随这次提交写入的文件数：`committed` 是一并提交的仓库。
     pub(super) fn others_left(&self, committed: &[PathBuf]) -> usize {
         let total = self.other_staged_count();

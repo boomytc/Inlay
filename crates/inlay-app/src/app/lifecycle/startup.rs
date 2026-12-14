@@ -179,7 +179,7 @@ impl App {
                 tooltip: Default::default(),
             },
             text_content_w: 0.0,
-            preview_tab: None,
+            preview_tabs: std::collections::HashMap::new(),
             startup_file: None,
             clipboard: Default::default(),
             vim: None,

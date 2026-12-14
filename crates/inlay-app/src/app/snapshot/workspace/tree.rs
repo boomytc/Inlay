@@ -566,3 +566,50 @@ fn find_in_the_tree_filters_it_by_name() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&other);
 }
+
+/// 回归：文件树过滤出 0 条结果后切到树焦点，按 `Esc` 先关闭过滤框，再按 `Esc` 切回编辑区，
+/// 不再因 `count == 0` 提前返回而死锁。
+#[test]
+fn escape_in_empty_filtered_tree_closes_filter_and_leaves_tree_focus() {
+    let dir = search_folder("tree-filter-empty-esc");
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("src/main.rs"));
+    paint(&mut app);
+
+    app.focus = Focus::Tree;
+    app.open_tree_filter();
+    app.edit_field(|f| {
+        f.set_text("no_such_file_matching_xyz");
+        true
+    });
+    assert!(app.editor.workspace.as_ref().unwrap().rows().is_empty());
+
+    // 从过滤框切到空文件树焦点：首次 Esc 关闭过滤框并恢复行，再次 Esc 切回编辑区。
+    app.focus = Focus::Tree;
+    app.on_key_tree(&Key::Named(NamedKey::Escape));
+    assert!(app.panels.tree.filter.is_none());
+    assert!(!app.editor.workspace.as_ref().unwrap().rows().is_empty());
+    assert_eq!(app.focus, Focus::Tree);
+
+    app.on_key_tree(&Key::Named(NamedKey::Escape));
+    assert_eq!(app.focus, Focus::Editor);
+
+    // 真正为空的目录（无过滤框、count == 0）按 Esc 同样切回编辑区。
+    let empty = dir.join("empty_sub");
+    std::fs::create_dir(&empty).unwrap();
+    let mut empty_app = app_with(&empty, false);
+    assert!(
+        empty_app
+            .editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .rows()
+            .is_empty()
+    );
+    empty_app.focus = Focus::Tree;
+    empty_app.on_key_tree(&Key::Named(NamedKey::Escape));
+    assert_eq!(empty_app.focus, Focus::Editor);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -588,11 +588,20 @@ impl App {
             return;
         }
         let places = self.places_now();
-        if let Some(index) = self.preview_tab.and_then(|id| self.editor.index_of(id))
-            && self.editor.documents[index].history.has_changes()
-        {
+        let edited: Vec<_> = self
+            .preview_tabs
+            .iter()
+            .filter_map(|(&pane, &id)| {
+                let index = self.editor.index_of(id)?;
+                self.editor.documents[index]
+                    .history
+                    .has_changes()
+                    .then_some((pane, index))
+            })
+            .collect();
+        for (pane, index) in edited {
             self.queue_recent_file(index);
-            self.preview_tab = None;
+            self.preview_tabs.remove(&pane);
         }
         let files = self.take_recent_files();
         let Some(folder) = self.session_key() else {

@@ -271,3 +271,43 @@ pub(super) fn draw_picker_footer(app: &mut App, frame: &mut Frame<'_>, footer: R
     }
     app.hits.picker_mode_hints = hits;
 }
+
+/// 将裁剪矩形 `clip` 的右边界收紧到 `right`，防止左侧主/副标题撞上右侧快捷键或标注。
+pub(super) fn clip_right(clip: Rect, right: f32) -> Rect {
+    Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h).intersect(clip)
+}
+
+/// 去掉文本末尾的省略号（`…` 或 `...`）及尾随空白，供命令面板比较主标题与英文名。
+fn trim_trailing_ellipsis(text: &str) -> &str {
+    let mut s = text.trim_end();
+    loop {
+        if let Some(rest) = s.strip_suffix('…') {
+            s = rest.trim_end();
+        } else if let Some(rest) = s.strip_suffix("...") {
+            s = rest.trim_end();
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+/// 在指定界面语言 `locale` 下，命令面板是否应绘制英文副标题。
+///
+/// 英文界面下主标题本身即为英文，不再重复绘制；其他语言下主标题与英文名忽略末尾 `…`/`...`
+/// 后相同时同样跳过，避免重影。
+pub(crate) fn palette_shows_subtitle_for(
+    locale: inlay_i18n::Locale,
+    title: &str,
+    english: &str,
+) -> bool {
+    if locale == inlay_i18n::Locale::EnUs {
+        return false;
+    }
+    !trim_trailing_ellipsis(title).eq_ignore_ascii_case(trim_trailing_ellipsis(english))
+}
+
+/// 当前界面语言下，命令面板是否应绘制英文副标题。
+pub(super) fn palette_shows_subtitle(title: &str, english: &str) -> bool {
+    palette_shows_subtitle_for(inlay_i18n::locale(), title, english)
+}

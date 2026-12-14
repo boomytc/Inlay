@@ -18,7 +18,7 @@ const DETAILS_MIN: f32 = 300.0;
 const DETAILS_MAX: f32 = 520.0;
 /// 标题栏筛选输入框的最宽和最窄宽度（逻辑像素）。
 const SEARCH_MAX: f32 = 220.0;
-const SEARCH_MIN: f32 = 120.0;
+const SEARCH_MIN: f32 = 104.0;
 /// 标题栏不窄于该宽度时筛选输入框最宽（逻辑像素，取自调参），再窄 `SEARCH_SPAN` 时最窄。
 const SEARCH_ROOMY: f32 = 760.0;
 const SEARCH_SPAN: f32 = 240.0;

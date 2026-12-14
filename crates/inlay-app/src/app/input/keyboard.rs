@@ -475,8 +475,30 @@ impl App {
             self.log_key(event.key);
             return;
         }
-        // 合并差异：当前段有光标或选区时交给文本处理。
+        // 差异、合并差异与十六进制视图中，查找条打开时 `Esc` 优先关闭查找条，
+        // 避免被 `diff_key` 的「返回日志」截胡或被视图吞掉。
+        if *event.key == Key::Named(NamedKey::Escape)
+            && self.bars.find.open
+            && (self.combined_active()
+                || self.hex_active()
+                || self.editor.active().is_some_and(|d| d.diff.is_some()))
+        {
+            self.close_search();
+            return;
+        }
+        // 合并差异：只读审阅视图，尝试键入时给出轻提示；当前段有光标或选区时其余按键交给它处理。
         if self.combined_active() {
+            let control =
+                cmd || (cfg!(target_os = "macos") && self.pointer.modifiers.control_key());
+            let typing = !control
+                && (crate::app::diff::edits_text(event.key)
+                    || event.text.is_some_and(|text| {
+                        !text.is_empty() && !text.chars().any(char::is_control)
+                    }));
+            if typing {
+                self.hint_combined_readonly();
+                return;
+            }
             if self.combined_caret()
                 && self
                     .in_combined_current(|app| app.on_key_editor(event, cmd))
@@ -1282,6 +1304,24 @@ impl App {
 
         let count = ws.rows().len();
 
+        // `Esc` 提前到空树返回前处理：多选先收回为当前行，过滤打开时先关闭过滤框，
+        // 否则切回编辑区焦点，根治过滤 0 结果进入树焦点后按 `Esc` 死锁。
+        if matches!(key, Key::Named(NamedKey::Escape)) {
+            if count > 0 && ws.multi_selected() {
+                let selected = ws.selected.unwrap_or(0).min(count - 1);
+                ws.select(Some(selected));
+                self.end_tree_visual();
+                self.scroll_tree_to(selected, false);
+                self.request_redraw();
+            } else if self.panels.tree.filter.is_some() {
+                self.close_tree_filter();
+            } else {
+                self.focus = Focus::Editor;
+                self.request_redraw();
+            }
+            return;
+        }
+
         if count == 0 {
             return;
         }
@@ -1388,20 +1428,6 @@ impl App {
                 if let Some(parent) = entry.parent {
                     ws.select(Some(parent));
                 }
-            }
-            Key::Named(NamedKey::Escape) if ws.multi_selected() => {
-                ws.select(Some(selected));
-                self.end_tree_visual();
-            }
-            Key::Named(NamedKey::Escape) if self.panels.tree.filter.is_some() => {
-                self.close_tree_filter();
-                return;
-            }
-            Key::Named(NamedKey::Escape) => {
-                if self.editor.active.is_some() {
-                    self.focus = Focus::Editor;
-                }
-                return;
             }
             _ => return,
         }

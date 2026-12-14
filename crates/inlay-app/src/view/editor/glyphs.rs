@@ -56,8 +56,8 @@ impl<'a> Fade<'a> {
 }
 
 /// 绘制自动换行时一行中的一段（`range` 范围内的字符），从第 `start` 格开始（后续各段先留出缩进），
-/// 基线为 `baseline`，返回绘制结束时的格数。`faded` 中的列改用 [`Palette::text_dim`]；各字符之前
-/// 留出虚拟宽度 `gaps`（内联提示另行绘制）。
+/// 基线为 `baseline`，返回绘制结束时的格数（末段计入行尾虚拟宽度）。`faded` 中的列改用
+/// [`Palette::text_dim`]；各字符之前留出虚拟宽度 `gaps`（内联提示另行绘制）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_glyph_run(
     app: &App,
@@ -78,7 +78,8 @@ pub(super) fn draw_glyph_run(
     let mut joined = range.start;
     let mut behind = text::Behind::before(chars, range.start);
     // 需要整形的一段文字绘制到本段末尾为止，下一段从断开处接着绘制。
-    let segment = &chars[..range.end];
+    let end = range.end;
+    let segment = &chars[..end];
     let mut fade = Fade::new(faded);
     let mut gap = text::GapCursor::new(gaps, range.start);
     for col in range {
@@ -103,6 +104,9 @@ pub(super) fn draw_glyph_run(
             false => p.token(kind),
         };
         joined = col + draw_grid_char(frame, font, (x, baseline), (segment, col), color, clip);
+    }
+    if end == chars.len() {
+        cells += gap.at(end);
     }
     cells
 }

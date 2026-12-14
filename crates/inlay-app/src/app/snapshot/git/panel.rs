@@ -440,6 +440,68 @@ fn maximized_terminal_blocks_occluded_editor_log_clear_button() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 底部 Git 面板 `Esc` 退出链：依次退出比较/范围多选 → 还原最大化 → 切回编辑区焦点；
+/// 筛选结果为 0 条提交时同样生效。
+#[test]
+fn git_panel_escape_exits_compare_range_maximize_and_focus_even_when_empty() {
+    let Some((mut app, root)) = panel_app("git-panel-esc-chain", false) else {
+        return;
+    };
+    assert_eq!(app.focus, Focus::GitPanel);
+    assert!(app.log_view().unwrap().commits.len() >= 3);
+
+    // 1. 比较 + 最大化：依次取消比较 → 退出最大化 → 切回编辑区焦点。
+    app.press_log(LogTarget::Row(0));
+    app.pointer.modifiers = command_modifiers();
+    app.press_log(LogTarget::Row(2));
+    app.pointer.modifiers = ModifiersState::empty();
+    app.press_git_panel(PanelHit::Maximize);
+    assert!(app.log_view().unwrap().compare.is_some());
+    assert!(app.git.panel.full);
+
+    app.log_key(&Key::Named(NamedKey::Escape));
+    assert!(app.log_view().unwrap().compare.is_none());
+    assert!(app.git.panel.full);
+    assert_eq!(app.focus, Focus::GitPanel);
+
+    app.log_key(&Key::Named(NamedKey::Escape));
+    assert!(!app.git.panel.full);
+    assert_eq!(app.focus, Focus::GitPanel);
+
+    app.log_key(&Key::Named(NamedKey::Escape));
+    assert_eq!(app.focus, Focus::Editor);
+
+    // 2. 范围多选：先取消范围多选，再切回编辑区焦点。
+    app.focus = Focus::GitPanel;
+    app.press_log(LogTarget::Row(0));
+    app.extend_log_selection(2);
+    assert!(app.log_view().unwrap().anchor.is_some());
+
+    app.log_key(&Key::Named(NamedKey::Escape));
+    assert!(app.log_view().unwrap().anchor.is_none());
+    assert_eq!(app.focus, Focus::GitPanel);
+
+    app.log_key(&Key::Named(NamedKey::Escape));
+    assert_eq!(app.focus, Focus::Editor);
+
+    // 3. 筛选 0 结果态 + 最大化：`Esc` 依然顺畅还原最大化并切回编辑区焦点。
+    app.focus = Focus::GitPanel;
+    app.press_git_panel(PanelHit::Maximize);
+    app.change_log_query(|q| q.text = "no-such-commit-xyz-99999".into());
+    app.poll_log();
+    assert!(app.log_view().unwrap().commits.is_empty());
+    assert!(app.git.panel.full);
+
+    app.log_key(&Key::Named(NamedKey::Escape));
+    assert!(!app.git.panel.full);
+    assert_eq!(app.focus, Focus::GitPanel);
+
+    app.log_key(&Key::Named(NamedKey::Escape));
+    assert_eq!(app.focus, Focus::Editor);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// 截图：窗口底部的 Git 面板（`git-panel`、`git-panel-dark`），选中一个提交，打开着一个
 /// 文件历史的标签；状态栏的面板开关（`git-panel-status`）；设置中的「日志位置」
 /// （`git-panel-settings`）。

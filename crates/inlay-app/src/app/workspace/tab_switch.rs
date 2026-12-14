@@ -22,6 +22,13 @@ pub(crate) struct TabSwitch {
     pub(crate) list: Option<SwitchList>,
 }
 
+impl TabSwitch {
+    /// 返回最近成为当前标签页的文档列表（最近的在前）。
+    pub(in crate::app) fn recent(&self) -> &[DocumentId] {
+        &self.recent
+    }
+}
+
 /// 打开中的标签页列表。
 pub(crate) struct SwitchList {
     /// 列出的文档，按最近使用的先后排列。

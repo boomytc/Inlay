@@ -17,7 +17,10 @@ use crate::layout::{PickerParts, SearchButton};
 mod notice;
 pub(super) use notice::draw_notice_stack;
 pub(crate) mod picker;
-use picker::{draw_picker_footer, draw_picker_group_headers, draw_picker_selected_pill};
+use picker::{
+    clip_right, draw_picker_footer, draw_picker_group_headers, draw_picker_selected_pill,
+    palette_shows_subtitle,
+};
 
 /// 绘制查找条（⌘F、⌥⌘F）：浮在编辑区右上角，内含查找输入框，展开后含替换输入框。
 pub(super) fn draw_search(app: &mut App, frame: &mut Frame<'_>) {
@@ -643,16 +646,6 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         let cy = icon_center_y(app, row, app.fonts.ui);
         draw_file_icon(frame, p, (row.x + PICKER_ICON_X, cy), name, clip);
 
-        // 查询命中的字用强调色标出，文件名和目录名分别标注。
-        let matched = app.picker_matched(i);
-        let dir_len = file.path.chars().count() - name.chars().count();
-        let in_name: Vec<usize> = matched
-            .iter()
-            .filter_map(|&c| c.checked_sub(dir_len))
-            .collect();
-        let at = (row.x + PICKER_TEXT_X, row);
-        let x = marked_label(frame, app, app.fonts.ui, at, name, &in_name, p.text, clip);
-
         // 在「最近打开」分组且未拆出自然分组标题时在第一行右侧显示「最近打开」标注。
         let mut right = row.right() - 12.0;
         if i == 0 && app.overlays.picker.recent > 0 && parts.group_split.is_none() {
@@ -661,6 +654,33 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
             ui_text_small(frame, app, right, row, label, p.text_dim, clip);
             right -= 12.0;
         }
+
+        // 查询命中的字用强调色标出，文件名和目录名分别标注；按右侧边界截短并裁剪，防止撞字。
+        let matched = app.picker_matched(i);
+        let dir_len = file.path.chars().count() - name.chars().count();
+        let name_x = row.x + PICKER_TEXT_X;
+        let name_room = (right - name_x).max(0.0);
+        let shown_name = ellipsize(frame, name, app.fonts.ui, name_room);
+        let in_name: Vec<usize> = if shown_name.len() == name.len() {
+            matched
+                .iter()
+                .filter_map(|&c| c.checked_sub(dir_len))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let text_clip = clip_right(clip, right);
+        let at = (name_x, row);
+        let x = marked_label(
+            frame,
+            app,
+            app.fonts.ui,
+            at,
+            &shown_name,
+            &in_name,
+            p.text,
+            text_clip,
+        );
 
         if !dir.is_empty() {
             let room = (right - x - 8.0).max(0.0);
@@ -674,7 +694,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
                 };
                 let at = (x + 8.0, row);
                 let size = app.fonts.ui_small;
-                marked_label(frame, app, size, at, &shown, &in_dir, p.text_dim, clip);
+                marked_label(frame, app, size, at, &shown, &in_dir, p.text_dim, text_clip);
             }
         }
     }
@@ -881,14 +901,35 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
             right -= 16.0;
         }
 
-        // 查询命中的字用强调色标出来：中文名、英文名谁命中标谁。
+        // 查询命中的字用强调色标出来：中文名、英文名谁命中标谁；按右侧快捷键/标注边界截断并裁剪。
         let title = family.unwrap_or_else(|| action.title());
-        let marked = app.palette_matched(title);
-        let at = (row.x + PICKER_TEXT_X, row);
-        let x = marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
+        let title_x = row.x + PICKER_TEXT_X;
+        let title_room = (right - title_x).max(0.0);
+        let shown_title = truncate_end(frame, title, app.fonts.ui, title_room);
+        let marked = if shown_title.len() == title.len() {
+            app.palette_matched(title)
+        } else {
+            let keep = shown_title.chars().count().saturating_sub(1);
+            app.palette_matched(title)
+                .into_iter()
+                .filter(|&c| c < keep)
+                .collect()
+        };
+        let text_clip = clip_right(clip, right);
+        let at = (title_x, row);
+        let x = marked_label(
+            frame,
+            app,
+            app.fonts.ui,
+            at,
+            &shown_title,
+            &marked,
+            p.text,
+            text_clip,
+        );
+        let detail = action.english();
         let room = (right - x - 8.0).max(0.0);
-        if family.is_none() && room > 20.0 {
-            let detail = action.english();
+        if family.is_none() && palette_shows_subtitle(title, detail) && room > 20.0 {
             let text = ellipsize(frame, detail, app.fonts.ui_small, room);
             let marked = if text.len() == detail.len() {
                 app.palette_matched(&text)
@@ -896,7 +937,7 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
                 Vec::new()
             };
             let (at, size) = ((x + 8.0, row), app.fonts.ui_small);
-            marked_label(frame, app, size, at, &text, &marked, p.text_dim, clip);
+            marked_label(frame, app, size, at, &text, &marked, p.text_dim, text_clip);
         }
     }
 }

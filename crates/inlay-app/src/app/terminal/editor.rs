@@ -173,23 +173,61 @@ impl App {
         if t.tabs.is_empty() {
             self.terminal.pending_input = Some(bytes);
             self.new_terminal_tab();
+        } else if let Some(document) = self.terminal.editor_document() {
+            // 目标终端位于编辑区标签：只确保该标签/窗格可见，不弹空底栏、不触发同底互斥顶掉 Git 面板。
+            let group = self.terminal.group_at;
+            self.ensure_editor_terminal_visible(document);
+            self.relayout();
+            if self.terminal.group_at == group {
+                self.deliver_terminal_input(bytes, dead);
+            } else {
+                self.with_terminal_group(group, |app| app.deliver_terminal_input(bytes, dead));
+            }
         } else {
             let dock = self.terminal.group_dock(self.terminal.group_at);
             self.reveal_terminal_dock(dock);
             self.set_dock_open(dock, true);
             self.relayout();
-            if self.terminal_restart_needs_confirm() {
-                // 不替用户结束还可能在运行的程序：说明原因，由用户自己重新启动。
-                self.flash(inlay_i18n::t!("terminal-disconnected"));
-            } else if dead {
-                self.terminal.pending_input = Some(bytes);
-                self.restart_terminal_tab();
-            } else {
-                self.terminal_input(bytes);
-            }
+            self.deliver_terminal_input(bytes, dead);
         }
-        self.focus = focus;
+        if !self.editor.active().is_some_and(|doc| doc.terminal) {
+            self.focus = focus;
+        }
         self.request_redraw();
+    }
+
+    /// 确保位于编辑区标签的终端可见：已在某可见窗格前台时不抢走焦点；在非前台窗格的后台
+    /// 标签时直接激活该窗格的该标签（若处于单窗格放大则切过去）；在当前窗格的后台标签时切到它。
+    fn ensure_editor_terminal_visible(&mut self, document: inlay_editor::DocumentId) {
+        self.make_room_for_editor();
+        if self.editor_terminal_pane(document).is_some() {
+            return;
+        }
+        if !self.editor.panes.expanded
+            && let Some(pane) = self
+                .editor
+                .panes
+                .others
+                .iter_mut()
+                .find(|pane| pane.tabs.contains(&document))
+        {
+            pane.active = Some(document);
+            return;
+        }
+        self.focus_editor_terminal_document(document);
+    }
+
+    /// 将待执行字节送入当前终端栏；终端已断开且可能仍有程序运行时先提示，已退出则重启后再送。
+    fn deliver_terminal_input(&mut self, bytes: Vec<u8>, dead: bool) {
+        if self.terminal_restart_needs_confirm() {
+            // 不替用户结束还可能在运行的程序：说明原因，由用户自己重新启动。
+            self.flash(inlay_i18n::t!("terminal-disconnected"));
+        } else if dead {
+            self.terminal.pending_input = Some(bytes);
+            self.restart_terminal_tab();
+        } else {
+            self.terminal_input(bytes);
+        }
     }
 }
 

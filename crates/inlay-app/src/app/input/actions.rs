@@ -21,6 +21,10 @@ impl App {
     pub(in crate::app) fn run_action(&mut self, action: Action) -> bool {
         use Action::*;
 
+        if action == GitRevertChange && self.combined_active() {
+            self.hint_combined_readonly();
+            return false;
+        }
         if !self.action_available(action) {
             return false;
         }
@@ -47,6 +51,14 @@ impl App {
         // 就地重命名期间，编辑名称的命令由 `run` 限制在名称之内，其余命令先确认重命名。
         if self.lsp_renaming() && !renames_inline(action) {
             self.commit_lsp_rename();
+        }
+        // 合并差异中粘贴时在状态栏给出轻提示，不静默无响应。
+        if self.combined_active()
+            && self.focus == Focus::Editor
+            && matches!(action, Paste | MarkdownPastePlain)
+        {
+            self.hint_combined_readonly();
+            return true;
         }
         // 「未提交的更改」中编辑的命令（复制、粘贴、撤销等）交给当前段，按差异标签处理。
         if action.group() == crate::keymap::Group::Edit

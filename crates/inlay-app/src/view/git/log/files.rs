@@ -264,9 +264,9 @@ pub(in crate::view) fn draw_files_title(
         .iter()
         .filter_map(|f| f.lines)
         .fold((0, 0), |(a, d), (x, y)| (a + x, d + y));
-    // 按钮各宽 24、间隔 2 逻辑像素，从右往左排；切换按钮图标（宽 13）的右端与文件行增删方块的
+    // 按钮各宽 24、间隔 2 逻辑像素，从右往左排；切换按钮图标（宽 13）的右端与文件行增删统计的
     // 右端对齐。
-    let cx = x + width + ROW_PAD - BLOCKS_INSET - 6.5;
+    let cx = x + width + ROW_PAD - STAT_INSET - 6.5;
     let layout = Rect::new(cx - 12.0, y - 1.0, 24.0, 24.0);
     let fold = open
         .filter(|_| !flat)
@@ -277,11 +277,17 @@ pub(in crate::view) fn draw_files_title(
     let first = fold.unwrap_or(layout);
     let room = Rect::new(x, row.y, (first.x - 4.0 - x).max(0.0), row.h).intersect(area);
     let count = t!("git-log-files-changed", count = files.len());
-    let end = ui_text_small(frame, app, x, row, &count, p.text_muted, room);
-    let added = format!("+{added}");
-    let end = ui_text_small(frame, app, end + 10.0, row, &added, p.git_added, room);
-    let removed = format!("−{removed}");
-    ui_text_small(frame, app, end + 6.0, row, &removed, p.git_deleted, room);
+    let mut end = ui_text_small(frame, app, x, row, &count, p.text_muted, room);
+    let mut gap = 10.0;
+    if added > 0 {
+        let added = format!("+{added}");
+        end = ui_text_small(frame, app, end + gap, row, &added, p.git_added, room);
+        gap = 6.0;
+    }
+    if removed > 0 {
+        let removed = format!("−{removed}");
+        ui_text_small(frame, app, end + gap, row, &removed, p.git_deleted, room);
+    }
 
     let ink = |part| match hovered == Some(part) {
         true => p.text,
@@ -565,14 +571,16 @@ fn draw_file_row(
         }
         None => (x, x + icons::FILE_WIDTH + 6.0),
     };
-    // 增删统计占行右端 96 逻辑像素（取自调参），名字平时写到它左边 12 逻辑像素为止。
-    let stat_x = row.right() - STAT_W;
+    // 按本行实际统计文字宽度动态决定文件名截断右界，释放文件名空间且防止长数字压盖文件名。
+    let font = Font::ui(app.fonts.ui_small);
+    let stat = FileStatLayout::build(file.lines, p, |text| frame.measure(font, text));
+    let name_right = stat.name_right(row, left);
     let text = Label {
         key: RowName::File(file.path.clone()),
         folder: false,
         text: (&name, after.as_deref()),
         color: git_color(p, file.change),
-        span: (left, stat_x - 12.0),
+        span: (left, name_right),
     };
     let laid = lay_label(app, frame, &list.lane, (&text, row, hovered));
     let color = row_color(p, chosen, focused, hovered);
@@ -582,7 +590,7 @@ fn draw_file_row(
     draw_file_icon(frame, p, (icon, cy), &name, label_clip);
     draw_laid(app, frame, (&text, &laid, row), color, label_clip);
     if !laid.over {
-        draw_stat(app, frame, file.lines, (stat_x, row), clip);
+        stat.draw(app, frame, row, left, clip);
     }
     RowOut {
         spill: spill.filter(|_| hovered),
@@ -590,73 +598,81 @@ fn draw_file_row(
     }
 }
 
-/// 文件行右端增删统计的宽度（逻辑像素，取自调参）。
-const STAT_W: f32 = 96.0;
+/// 增删统计右端离行底色右边的距离（逻辑像素）。
+pub(super) const STAT_INSET: f32 = 7.0;
+/// `+N` 与 `−M` 两段之间的空隙（逻辑像素），与提交视图保持一致。
+pub(super) const STAT_PAIR_GAP: f32 = 4.0;
+/// 统计左侧与文件名截断右界之间的空隙（逻辑像素）。
+pub(super) const STAT_NAME_GAP: f32 = 10.0;
 
-/// 增删方块的右端离行底色右边的距离（逻辑像素）。
-const BLOCKS_INSET: f32 = 7.0;
+/// 文件行右端增删统计的排版结果：紧凑的 `+N −M`（为 0 的一侧省略）或右对齐的「二进制」文案。
+pub(super) struct FileStatLayout {
+    /// 从左到右各段：（文字，测量宽度，颜色）。
+    pub(super) parts: Vec<(String, f32, Color)>,
+    /// 整段统计占用的实际宽度（逻辑像素）；没有统计时为 0。
+    pub(super) width: f32,
+}
 
-/// 绘制文件一行右边的增删统计：「+12 −3」，后面五格小方块按增删的比例上色。
-///
-/// 每格 6 逻辑像素见方，间距 1 逻辑像素，整组靠行右端对齐。
-fn draw_stat(
-    app: &App,
-    frame: &mut Frame<'_>,
-    lines: Option<(usize, usize)>,
-    (x, row): (f32, Rect),
-    clip: Rect,
-) {
-    let p = &*app.palette;
-    let Some((added, removed)) = lines else {
-        ui_text_small(
-            frame,
-            app,
-            x + 30.0,
-            row,
-            t!("git-log-file-binary"),
-            p.text_dim,
-            clip,
-        );
-        return;
-    };
-    let text = format!("+{added} −{removed}");
-    let w = frame.measure(Font::ui(app.fonts.ui_small), &text);
-    let blocks_x = row.right() - BLOCKS_INSET - 5.0 * 7.0 + 1.0;
-    let end = ui_text_small(
-        frame,
-        app,
-        blocks_x - 8.0 - w,
-        row,
-        &format!("+{added}"),
-        p.git_added,
-        clip,
-    );
-    ui_text_small(
-        frame,
-        app,
-        end + 4.0,
-        row,
-        &format!("−{removed}"),
-        p.git_deleted,
-        clip,
-    );
-    let total = added + removed;
-    let green = if total == 0 {
-        0
-    } else {
-        ((added as f32 / total as f32) * 5.0).round() as usize
-    };
-    let red = if total == 0 { 0 } else { 5 - green };
-    let cy = row.y + row.h / 2.0;
-    for k in 0..5 {
-        let color = if k < green {
-            p.git_added
-        } else if k < green + red {
-            p.git_deleted
-        } else {
-            p.separator
+impl FileStatLayout {
+    /// 按增删行数 `lines` 与测宽闭包 `measure` 计算紧凑统计排版；`None` 表示二进制文件。
+    pub(super) fn build(
+        lines: Option<(usize, usize)>,
+        palette: &Palette,
+        mut measure: impl FnMut(&str) -> f32,
+    ) -> Self {
+        let Some((added, removed)) = lines else {
+            let text = t!("git-log-file-binary").to_owned();
+            let width = measure(&text);
+            return Self {
+                parts: vec![(text, width, palette.text_dim)],
+                width,
+            };
         };
-        let block = Rect::new(blocks_x + k as f32 * 7.0, cy - 3.0, 6.0, 6.0);
-        frame.rect_clipped(block, 1.5, color, clip);
+        let mut parts = Vec::with_capacity(2);
+        let mut width = 0.0;
+        if added > 0 {
+            let text = format!("+{added}");
+            let w = measure(&text);
+            width += w;
+            parts.push((text, w, palette.git_added));
+        }
+        if removed > 0 {
+            let text = format!("−{removed}");
+            let w = measure(&text);
+            if !parts.is_empty() {
+                width += STAT_PAIR_GAP;
+            }
+            width += w;
+            parts.push((text, w, palette.git_deleted));
+        }
+        Self { parts, width }
+    }
+
+    /// 返回给文件名保留的右边界（逻辑像素），不小于 `left`。
+    pub(super) fn name_right(&self, row: Rect, left: f32) -> f32 {
+        let right = if self.width > 0.0 {
+            row.right() - STAT_INSET - self.width - STAT_NAME_GAP
+        } else {
+            row.right() - ROW_PAD
+        };
+        right.max(left)
+    }
+
+    /// 靠行右端绘制统计文字（与 [`Self::name_right`] 使用同一右基准，避免与文件名重叠）。
+    fn draw(&self, app: &App, frame: &mut Frame<'_>, row: Rect, left: f32, clip: Rect) {
+        if self.parts.is_empty() {
+            return;
+        }
+        let stat_right = row.right() - STAT_INSET;
+        let mut x = stat_right - self.width;
+        let stat_clip =
+            Rect::new(left, row.y, (row.right() - left).max(0.0), row.h).intersect(clip);
+        for (i, (text, w, color)) in self.parts.iter().enumerate() {
+            if i > 0 {
+                x += STAT_PAIR_GAP;
+            }
+            ui_text_small(frame, app, x, row, text, *color, stat_clip);
+            x += *w;
+        }
     }
 }

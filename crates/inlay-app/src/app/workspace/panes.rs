@@ -378,6 +378,7 @@ impl App {
     pub(in crate::app) fn forget_closed_panes(&mut self) {
         let alive = self.editor.panes.tree.panes();
         self.panes.parked.retain(|p| alive.contains(&p.id));
+        self.preview_tabs.retain(|pane, _| alive.contains(pane));
         self.caches.minimap.get_mut().retain_panes(&alive);
         self.key_path
             .cache
@@ -894,6 +895,8 @@ impl App {
         self.settle_editor_glide();
         self.editor.unsplit();
         self.panes.parked.clear();
+        self.preview_tabs
+            .retain(|pane, _| *pane == self.editor.panes.focused);
         self.relayout();
         self.request_redraw();
     }
@@ -924,6 +927,7 @@ impl App {
         }
         self.unpark_pane_ui(self.editor.panes.focused);
         self.panes.parked.retain(|p| p.id != gone);
+        self.preview_tabs.remove(&gone);
         self.relayout();
     }
 }

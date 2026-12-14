@@ -331,6 +331,8 @@ pub enum UserEvent {
     GitOutput,
     /// 正在进行的克隆报告了新的进度。
     GitProgress,
+    /// 提示框中确认执行跨仓库普通提交。
+    GitCommitConfirmed,
     /// 提示框中确认提交已暂存的文件并推送。
     GitCommitAndPush,
     /// 「提交并同步」的提示框确认了。
@@ -931,8 +933,8 @@ pub struct App {
     pub(crate) overlays: input::Overlays,
     /// 编辑区水平滚动条的内容宽度（逻辑像素），绘制时更新；没有水平滚动条时为 0。
     pub text_content_w: f32,
-    /// 预览标签的文档；是否仍是预览标签见 [`App::preview_index`]。
-    preview_tab: Option<inlay_editor::DocumentId>,
+    /// 各分屏窗格各自的预览标签文档；是否仍是预览标签见 [`App::preview_index`]。
+    preview_tabs: std::collections::HashMap<inlay_editor::panes::PaneId, inlay_editor::DocumentId>,
     /// 启动时新建的未命名文件；是否仍可替换见 [`App::startup_file_index`]。
     startup_file: Option<inlay_editor::DocumentId>,
 

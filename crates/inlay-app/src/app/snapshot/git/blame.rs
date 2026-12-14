@@ -353,6 +353,137 @@ fn inline_blame_hover_shows_full_commit_and_click_opens_log() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 回归：同文档已开启左侧逐行追溯栏时自动抑制行尾当前行追溯，关闭追溯栏后恢复。
+#[test]
+fn inline_blame_suppressed_when_blame_gutter_is_open() {
+    let Some((mut app, root)) = git_app("git-inline-blame-suppress", false) else {
+        return;
+    };
+    let who = ("Alice Chen", "alice@example.com");
+    dated_commit(
+        &root,
+        "src/server.rs",
+        "fn main() {\n    let addr = \"0.0.0.0:8080\";\n}\n",
+        "init server",
+        who,
+        1,
+    );
+    app.git_refresh();
+    app.open_path(&root.join("src/server.rs"));
+    app.settings_toggle(crate::layout::Setting::GitInlineBlame);
+    let pos = app.editor.active().unwrap().text().line_start(1);
+    app.select(pos, pos);
+    paint(&mut app);
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert!(app.inline_blame(now).is_some());
+    assert!(app.hits.inline_blame.is_some());
+
+    // 开启左侧逐行追溯栏后，行尾 Inline Blame 自动抑制，避免同行双份重复。
+    assert!(app.run_action(Action::GitBlame));
+    paint(&mut app);
+    assert!(app.blame_width() > 0.0);
+    assert_eq!(app.inline_blame(now), None);
+    assert_eq!(app.hits.inline_blame, None);
+
+    // 关闭左侧逐行追溯栏后，行尾 Inline Blame 恢复显示。
+    assert!(app.run_action(Action::GitBlame));
+    paint(&mut app);
+    assert_eq!(app.blame_width(), 0.0);
+    assert!(app.inline_blame(now).is_some());
+    assert!(app.hits.inline_blame.is_some());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 回归：自动换行下末段包含行尾 LSP 内联提示与换行符标记时，Inline Blame 避开两者不压盖。
+#[test]
+fn wrapped_inline_blame_clears_trailing_inlay_hint_and_line_ending() {
+    use inlay_editor::Inlay;
+    use inlay_lsp::{InlayHint, Position, PositionEncoding, SyncKind};
+
+    let Some((mut app, root)) = git_app("git-inline-blame-wrap-inlay", false) else {
+        return;
+    };
+    let who = ("Alice Chen", "alice@example.com");
+    let long_line = "let value = compute_something_with_a_long_name_for_wrapping(a);\n";
+    dated_commit(
+        &root,
+        "src/wrap.rs",
+        &format!("{long_line}fn tail() {{}}\n"),
+        "add wrapped line",
+        who,
+        1,
+    );
+    app.git_refresh();
+    app.open_path(&root.join("src/wrap.rs"));
+    let renderer = offscreen(&app, (760.0, 500.0), SCALE);
+    app.frame.renderer = Some(renderer);
+    app.relayout();
+    app.settings_toggle(crate::layout::Setting::WordWrap);
+    app.settings_toggle(crate::layout::Setting::GitInlineBlame);
+    app.select(0, 0);
+    paint(&mut app);
+
+    // 在首行行尾附加一个 LSP 内联提示，确保该行处于自动换行状态。
+    {
+        let doc = app.editor.active_mut().unwrap();
+        assert!(
+            doc.rows_of(0) > 1,
+            "测试行应触发自动换行，当前 rows={}",
+            doc.rows_of(0)
+        );
+        doc.attach_lsp(1, PositionEncoding::Utf16, SyncKind::Incremental)
+            .unwrap();
+        let line_len = doc.text().line_span(0).end - 1;
+        let rev = doc.revision;
+        let hint = InlayHint::new(
+            Position {
+                line: 0,
+                character: 0,
+            },
+            ": i32".into(),
+        );
+        assert!(doc.set_inlays(1, rev, 0..1, vec![Inlay::new(line_len, hint, 1)]));
+    }
+    app.relayout();
+    paint(&mut app);
+
+    let inlay_rect = app
+        .hits
+        .inlays
+        .iter()
+        .find(|hit| hit.spot.line == 0)
+        .expect("行尾 LSP 内联提示已绘制")
+        .rect;
+    let (blame_without_eol, hit_line) = app
+        .hits
+        .inline_blame
+        .expect("自动换行末段应绘制 Inline Blame");
+    assert_eq!(hit_line, 0);
+    assert!(
+        blame_without_eol.x >= inlay_rect.right() + app.metrics.cell * 1.5,
+        "Inline Blame 不得压盖行尾 LSP 提示: blame={blame_without_eol:?}, inlay={inlay_rect:?}"
+    );
+
+    // 开启行尾换行符标记后，Inline Blame 应再多让出 1 格偏移，不紧贴换行符。
+    app.config.render_line_endings = Some(true);
+    paint(&mut app);
+    let (blame_with_eol, _) = app
+        .hits
+        .inline_blame
+        .expect("开启换行符标记后仍应绘制 Inline Blame");
+    let delta = blame_with_eol.x - blame_without_eol.x;
+    assert!(
+        (delta - app.metrics.cell).abs() < 1.0,
+        "绘制换行符后 Inline Blame 应右移 1 格: delta={delta}, cell={}",
+        app.metrics.cell
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// 截图：逐行追溯（`blame-light`、`blame-dark`）。
 #[test]
 #[ignore]

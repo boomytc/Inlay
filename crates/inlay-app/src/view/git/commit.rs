@@ -92,11 +92,15 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
         (frame.measure(Font::ui(size), text) + PILL_CHROME).ceil()
     };
     let amend_label = amend_text(app);
+    let multi_repo_label = multi_repo_text(app);
     let pushed_hint = app.commit_message_hint();
     app.set_commit_labels(CommitLabels {
         amend: pill_w(frame, &amend_label),
         sign_off: pill_w(frame, t!("git-commit-pill-sign-off")),
         no_verify: pill_w(frame, t!("git-commit-pill-no-verify")),
+        multi_repo: multi_repo_label
+            .as_deref()
+            .map_or(0.0, |text| pill_w(frame, text)),
         pushed_hint: pushed_hint
             .as_deref()
             .map_or(0.0, |text| frame.measure(Font::ui(size), text).ceil()),
@@ -1050,8 +1054,10 @@ fn draw_card(
         );
         ui_text_small(frame, app, start_x + 15.0, main, &text, ink, main_clip);
     } else {
-        let x = (main.x + (main.w - text_w) / 2.0).round();
-        ui_text_small(frame, app, x, main, &text, ink, main_clip);
+        let shown = fit(frame, &text, size, (main.w - 8.0).max(0.0), false);
+        let shown_w = frame.measure(Font::ui(size), &shown);
+        let x = (main.x + (main.w - shown_w) / 2.0).round();
+        ui_text_small(frame, app, x, main, &shown, ink, main_clip);
     }
 
     // 激活态修饰胶囊：仅在对应模式开启时显现，悬停高亮，点击直接关闭。
@@ -1086,6 +1092,18 @@ fn draw_card(
             no_verify,
             t!("git-commit-pill-no-verify"),
             CommitTarget::NoVerify,
+            true,
+            clip,
+            hits,
+        );
+    }
+    if let (Some(multi_repo), Some(label)) = (parts.multi_repo, multi_repo_text(app)) {
+        draw_modifier_pill(
+            app,
+            frame,
+            multi_repo,
+            &label,
+            CommitTarget::MultiRepo,
             true,
             clip,
             hits,
@@ -1190,9 +1208,40 @@ fn commit_button_text(app: &App) -> String {
         (false, None, false) => t!("git-commit-button").to_owned(),
     };
     match app.commit_scope().filter(|_| !busy && done.is_none()) {
-        Some(CommitScope::Staged(count)) => t!("git-commit-button-files", count = count),
+        Some(CommitScope::Staged(count)) => {
+            let repos = app.commit_repo_names();
+            if !repos.is_empty() {
+                t!(
+                    "git-commit-button-files-repos",
+                    count = count,
+                    repos = repos.len()
+                )
+            } else {
+                t!("git-commit-button-files", count = count)
+            }
+        }
         Some(CommitScope::Nothing) | None => text,
     }
+}
+
+/// 跨仓库提交范围胶囊文案（如「含 2 个仓库：web、api」）；仅涉及当前仓库时为 `None`。
+pub(crate) fn multi_repo_text(app: &App) -> Option<String> {
+    let repos = app.commit_repo_names();
+    if repos.is_empty() {
+        return None;
+    }
+    let names = repos.join(t!("common-list-separator"));
+    Some(t!(
+        "git-commit-pill-repos",
+        count = repos.len(),
+        names = names
+    ))
+}
+
+/// 供测试读取提交按钮当前显示的文案。
+#[cfg(test)]
+pub(crate) fn commit_button_label(app: &App) -> String {
+    commit_button_text(app)
 }
 
 /// 提交按钮下方辅助行勾选项的文字：「修改上次提交」，修正、压缩到历史提交时写明到哪个提交。

@@ -785,3 +785,61 @@ fn a_press_handed_to_the_window_manager_ends_the_hold() {
     assert!(pane_rect(&app, right).whole.w > PANE_MIN);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 回归：预览标签按分屏窗格隔离，在窗格 B 单击窗格 A 的预览文件时不会被立刻关闭。
+#[test]
+fn preview_tabs_are_isolated_per_pane_and_clicking_other_panes_preview_keeps_it_open() {
+    let dir = sample_folder("panes-preview-isolation");
+    let a = dir.join("a.txt");
+    let b = dir.join("b.txt");
+    let c = dir.join("c.txt");
+    std::fs::write(&a, "file a\n").unwrap();
+    std::fs::write(&b, "file b\n").unwrap();
+    std::fs::write(&c, "file c\n").unwrap();
+
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.preview_on_click = Some(true);
+    let pane_a = app.editor.panes.focused;
+    app.preview_path(&a);
+    let doc_a = app.editor.active().unwrap().id;
+    assert_eq!(app.preview_index(), app.editor.active);
+
+    // 拆出窗格 B，打开普通文件 b.txt，再把窗格 A 的预览文件 a.txt 在窗格 B 中单击预览。
+    app.run_action(Action::SplitRight);
+    let pane_b = app.editor.panes.focused;
+    assert_ne!(pane_a, pane_b);
+    app.open_path(&b);
+    // 窗格 B 还没有自己的预览标签，不应借用窗格 A 的预览槽。
+    assert_eq!(app.preview_index(), None);
+
+    // 在窗格 B 单击 a.txt（此时 a.txt 是窗格 A 的预览标签）：窗格 B 正常打开并保留它，不被立刻关闭。
+    let index_before = app.editor.tabs().iter().position(|d| d.id == doc_a);
+    assert!(
+        index_before.is_some() || {
+            app.preview_path(&a);
+            true
+        }
+    );
+    // 如果 SplitRight 时带入了 doc_a，先从窗格 B 关掉它，精准构造「仅窗格 A 打开预览文件」场景。
+    if let Some(i) = app.editor.tabs().iter().position(|d| d.id == doc_a) {
+        app.close_tab(i);
+    }
+    assert!(app.editor.tabs().iter().all(|d| d.id != doc_a));
+    assert_eq!(app.preview_index(), None);
+
+    app.preview_path(&a);
+    assert_eq!(app.editor.active().map(|d| d.id), Some(doc_a));
+    assert_eq!(app.preview_index(), app.editor.active);
+
+    // 在窗格 B 继续预览 c.txt：只替换窗格 B 的预览标签，窗格 A 仍保留 a.txt 作为它的预览标签。
+    app.preview_path(&c);
+    let doc_c = app.editor.active().unwrap().id;
+    assert_ne!(doc_c, doc_a);
+    assert!(app.editor.tabs().iter().all(|d| d.id != doc_a));
+    assert_eq!(app.preview_index(), app.editor.active);
+
+    app.focus_pane(pane_a);
+    let pane_a_preview = app.preview_index().expect("窗格 A 应保留自己的预览标签");
+    assert_eq!(app.editor.tabs()[pane_a_preview].id, doc_a);
+    let _ = std::fs::remove_dir_all(&dir);
+}

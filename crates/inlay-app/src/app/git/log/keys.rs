@@ -26,6 +26,10 @@ impl App {
             }
             return;
         }
+        if *key == Key::Named(NamedKey::Escape) {
+            self.log_escape();
+            return;
+        }
         let Some(view) = self.log_view() else {
             return;
         };
@@ -38,21 +42,12 @@ impl App {
             .max(2.0) as usize
             - 1;
         let at = view.selected.unwrap_or(0);
-        let ranged = view.anchor.is_some();
         let row = match key {
             Key::Named(NamedKey::ArrowUp) => at.saturating_sub(1),
             Key::Named(NamedKey::ArrowDown) => (at + 1).min(count - 1),
             Key::Named(NamedKey::PageUp) => at.saturating_sub(page),
             Key::Named(NamedKey::PageDown) => (at + page).min(count - 1),
             Key::Named(NamedKey::Home) => 0,
-            // `Esc` 退出比较，详情区域恢复显示选中的提交；选中一段时只留下当前的提交。
-            Key::Named(NamedKey::Escape) => {
-                self.clear_log_compare();
-                if ranged {
-                    self.select_log_row(at);
-                }
-                return;
-            }
             Key::Named(NamedKey::End) => count - 1,
             Key::Named(NamedKey::Enter) => {
                 if let Some(first) = self.log_first_file() {
@@ -67,6 +62,42 @@ impl App {
             self.extend_log_selection(row);
         } else {
             self.select_log_row(row);
+        }
+    }
+
+    /// 日志提交列表按 `Esc` 时的逐层退出链（在列表为空/筛选 0 结果态下同样生效）：
+    /// 取消比较或范围多选 → 若底部面板处于最大化则先还原 → 若处于面板模式则切回编辑区焦点。
+    fn log_escape(&mut self) {
+        let (comparing, ranged, at, count) = self.log_view().map_or((false, false, 0, 0), |v| {
+            (
+                v.compare.is_some(),
+                v.anchor.is_some(),
+                v.selected.unwrap_or(0),
+                v.commits.len(),
+            )
+        });
+        if comparing || ranged {
+            if comparing {
+                self.clear_log_compare();
+            }
+            if ranged {
+                if count > 0 {
+                    self.select_log_row(at.min(count - 1));
+                } else if let Some(view) = self.log_view_mut() {
+                    view.anchor = None;
+                }
+            }
+            self.request_redraw();
+            return;
+        }
+        if self.restore_git_panel_full() {
+            self.relayout();
+            self.request_redraw();
+            return;
+        }
+        if self.git.panel.docked {
+            self.focus = Focus::Editor;
+            self.request_redraw();
         }
     }
 
