@@ -487,7 +487,7 @@ impl App {
         self.drop_moved_chord();
         // 切换到不能替换的标签时收起替换。
         if self.bars.find.replace_open && !self.can_replace() {
-            self.bars.find.replace_open = false;
+            self.set_replace_open(false, false);
             if self.focus == Focus::Replace {
                 self.focus = Focus::Search;
             }
@@ -579,6 +579,13 @@ impl App {
             self.layout.search.y += top;
         }
         self.place_editor_parts();
+        // 查找条的最终宽度由侧栏、终端、窗格拆分与分栏预览共同决定：统一按最终宽度与替换行
+        // 展开进度算出最终高度（支持窄分屏紧凑两行与替换行平滑高度过渡）。
+        if self.layout.search.h > 0.0 {
+            let replace_share = self.bars.find.replace_share();
+            self.layout.search.h =
+                crate::layout::search_bar_height(self.layout.search.w, replace_share);
+        }
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
         self.place_git_picker();
@@ -853,8 +860,12 @@ impl App {
             for rect in [&mut l.top_bar, &mut l.tabs, &mut l.editor, &mut l.text] {
                 rect.w = (rect.w - shrink).max(0.0);
             }
-            // 查找条贴着编辑区右边。
-            l.search.x -= shrink;
+            // 查找条贴着编辑区右边，编辑区变窄时随之收窄。
+            if l.search.h > 0.0 {
+                let w = l.search.w.min((l.editor.w - 48.0).max(0.0));
+                l.search.w = w;
+                l.search.x = l.editor.right() - SCROLLBAR_HIT - 8.0 - w;
+            }
             let top = l.top_bar.y;
             let h = l.editor.bottom() - top;
             (
@@ -1350,7 +1361,11 @@ fn place_split_columns(l: &mut Layout, preview_left: bool, first: f32) {
             shrink - 1.0,
             l.editor.h,
         );
-        l.search.x -= shrink;
+        if l.search.h > 0.0 {
+            let search_width = l.search.w.min((first - SCROLLBAR_HIT - 16.0).max(0.0));
+            l.search.w = search_width;
+            l.search.x = l.editor.x + first - SCROLLBAR_HIT - 8.0 - search_width;
+        }
         (first, shrink)
     };
     l.editor.w = editor_width;

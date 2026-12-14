@@ -519,6 +519,50 @@ fn find_in_the_tree_filters_it_by_name() {
     assert!(app.panels.tree.filter.is_none());
     paint(&mut app);
     assert_eq!(app.layout.tree, before);
+
+    // 通过工具栏入口（含「⋯」收起菜单）触发按名称筛选，并通过内嵌 ✕ 按钮一键清空并关闭过滤。
+    assert!(TreeTool::ALL.contains(&TreeTool::Filter));
+    app.panels.sidebar.width = crate::theme::MIN_PANEL_WIDTH;
+    app.relayout();
+    paint(&mut app);
+    let menu = app.tree_tools_menu();
+    assert!(menu.iter().any(|e| matches!(
+        e,
+        crate::app::input::context_menu::MenuEntry::Item(MenuCommand::TreeFilter, true)
+    )));
+    app.run_tree_tool(TreeTool::Filter);
+    assert_eq!(app.focus, Focus::TreeFilter);
+    paint(&mut app);
+    // 即使过滤框尚无内容，处于 tree_filter 开启态也显示内嵌 ✕ 按钮。
+    assert!(
+        app.hits
+            .search_field_clears
+            .iter()
+            .any(|(_, f)| *f == Focus::TreeFilter)
+    );
+    app.edit_field(|f| {
+        f.set_text("main");
+        true
+    });
+    paint(&mut app);
+    let &(clear_rect, _) = app
+        .hits
+        .search_field_clears
+        .iter()
+        .find(|(_, f)| *f == Focus::TreeFilter)
+        .unwrap();
+    let cx = clear_rect.x + clear_rect.w / 2.0;
+    let cy = clear_rect.y + clear_rect.h / 2.0;
+    app.on_mouse_move(cx, cy);
+    assert_eq!(
+        app.pointer.hover,
+        Hover::SearchFieldClear(Focus::TreeFilter)
+    );
+    assert!(crate::view::tooltip::current_tooltip(&app).is_some());
+    click(&mut app, (cx, cy));
+    assert!(app.panels.tree.filter.is_none());
+    assert!(names(&app).len() > 2);
+
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&other);
 }

@@ -1361,3 +1361,48 @@ fn only_msys_git_commands_turn_off_argument_expansion() {
     let inherited = std::env::var_os("MSYS").map(|value| value.to_string_lossy().into_owned());
     assert_eq!(msys(&git), inherited);
 }
+
+/// 通过 `Git::with_cancel` 绑定取消令牌后，已取消的操作直接中止，运行中的操作收到取消后尽快退出。
+#[test]
+fn with_cancel_terminates_git_operate_promptly() {
+    let Some(git) = real_git() else {
+        return;
+    };
+    let dir = crate::test_util::scratch("git-operate-cancel");
+    init_repo(&dir);
+
+    // 预先取消的令牌不再启动子进程，直接返回已取消错误。
+    let pre = Cancel::default();
+    pre.cancel();
+    let err = git
+        .clone()
+        .with_cancel(pre)
+        .operate(&dir, &["status"])
+        .unwrap_err();
+    assert_eq!(err, describe(&RunError::Cancelled));
+
+    // 运行中的耗时命令在收到取消信号后尽快结束，不阻塞到超时。
+    #[cfg(unix)]
+    {
+        let cancel = Cancel::default();
+        let stop = cancel.clone();
+        let started = std::time::Instant::now();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            stop.cancel();
+        });
+        let err = git
+            .with_cancel(cancel)
+            .operate(&dir, &["-c", "alias.hang=!sleep 30", "hang"])
+            .unwrap_err();
+        handle.join().unwrap();
+        assert_eq!(err, describe(&RunError::Cancelled));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "cancelled git operate took too long: {:?}",
+            started.elapsed()
+        );
+    }
+
+    let _ = remove_repo(&dir);
+}

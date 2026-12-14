@@ -16,16 +16,19 @@ pub enum TreeTool {
     CollapseAll,
     /// 在文件树中定位当前文件。
     Locate,
+    /// 按名称筛选文件树。
+    Filter,
 }
 
 impl TreeTool {
     /// 全部工具，顺序与工具栏从左到右的顺序一致。
-    pub const ALL: [TreeTool; 5] = [
+    pub const ALL: [TreeTool; 6] = [
         TreeTool::NewFile,
         TreeTool::NewFolder,
         TreeTool::Refresh,
         TreeTool::CollapseAll,
         TreeTool::Locate,
+        TreeTool::Filter,
     ];
 
     /// 返回悬停提示文字。
@@ -36,6 +39,7 @@ impl TreeTool {
             TreeTool::Refresh => t!("workspace-tree-tool-refresh"),
             TreeTool::CollapseAll => t!("workspace-tree-tool-collapse-all"),
             TreeTool::Locate => t!("workspace-tree-tool-locate"),
+            TreeTool::Filter => t!("workspace-tree-tool-filter"),
         }
     }
 }
@@ -138,12 +142,14 @@ pub enum SidebarView {
 }
 
 impl SidebarView {
-    /// 返回悬停提示文字（含快捷键）。
-    pub fn label(self) -> String {
+    /// 返回悬停提示文字；`search_in_dialog` 为真时，「在文件中查找」快捷键绑定到浮动对话框，
+    /// 侧栏的「搜索」分段按钮不再附带该快捷键以免误导。
+    pub fn label_for(self, search_in_dialog: bool) -> String {
         match self {
             SidebarView::Files => with_key(t!("workspace-sidebar-files"), Some(Action::ShowFiles)),
             SidebarView::Search => {
-                with_key(t!("workspace-sidebar-search"), Some(Action::FindInFiles))
+                let action = (!search_in_dialog).then_some(Action::FindInFiles);
+                with_key(t!("workspace-sidebar-search"), action)
             }
             SidebarView::Commit => {
                 with_key(t!("workspace-sidebar-commit"), Some(Action::ShowCommit))

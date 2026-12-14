@@ -374,7 +374,7 @@ impl Git {
     ///
     /// 储藏已不存在时返回说明这一点的文案；其余情况同 [`Git::operate`]。
     pub fn stash(&self, root: &Path, verb: &str, oid: &str) -> Result<String, String> {
-        let stashes = self.stashes(root, &Cancel::default())?;
+        let stashes = self.stashes(root, &self.cancel)?;
         let Some(stash) = stashes.iter().find(|s| s.oid == oid) else {
             return Err(inlay_i18n::t!("git-stash-gone").to_owned());
         };
@@ -387,7 +387,7 @@ impl Git {
     ///
     /// 列表读取或删除失败时返回 Git 的说明。
     pub fn drop_stashes(&self, root: &Path, oids: &[String]) -> Result<String, String> {
-        let stashes = self.stashes(root, &Cancel::default())?;
+        let stashes = self.stashes(root, &self.cancel)?;
         if !oids.is_empty() && stashes.iter().map(|s| &s.oid).eq(oids) {
             self.operate(root, &["stash", "clear"])?;
         } else {

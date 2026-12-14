@@ -126,6 +126,10 @@ pub struct Hits {
     pub(crate) tree_segments: Vec<(usize, f32, f32, PathBuf)>,
     /// 选择面板本帧绘制的按钮区域，点击和悬停据此判定目标。
     pub(crate) picker_parts: Vec<(Rect, PickerPart)>,
+    /// 快速打开底栏右侧可点击的前缀模式提示（`>` / `@` / `:`）。
+    pub(crate) picker_mode_hints: Vec<(Rect, char)>,
+    /// 通用搜索框（文件树过滤、日志筛选等）内嵌清除按钮的命中区域与对应焦点。
+    pub(crate) search_field_clears: Vec<(Rect, Focus)>,
     /// 各标签的位置，按绘制顺序排列。
     pub(crate) tabs: Vec<TabHit>,
     /// 绘制时记下的可点击位置。
@@ -253,6 +257,8 @@ impl Hits {
             tree_hovered,
             tree_segments,
             picker_parts,
+            picker_mode_hints,
+            search_field_clears,
             tabs,
             outline,
             log,
@@ -329,6 +335,8 @@ impl Hits {
         *tree_hovered = None;
         tree_segments.clear();
         picker_parts.clear();
+        picker_mode_hints.clear();
+        search_field_clears.clear();
         tabs.clear();
         outline.clear();
         log.clear();

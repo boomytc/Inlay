@@ -382,3 +382,81 @@ fn picker_pane_max_accounts_for_group_headers() {
     assert!((content - expected_content).abs() < 0.01);
     assert!((max_scroll - (expected_content - parts.list.h).max(0.0)).abs() < 0.01);
 }
+
+/// 快速打开底栏右侧展示可点击的 `>` / `@` / `:` 轻提示；不同模式精准显示动作动词；
+/// 最近目录模式释放顶部输入框宽度（不再硬编码扣减 100px）。
+#[test]
+fn picker_footer_mode_hints_context_verbs_and_recent_folders_width() {
+    let dir = search_folder("picker-footer-ux");
+    let mut app = app_with(&dir.join("src/main.rs"), false);
+    paint(&mut app);
+
+    // QuickOpen 模式下底栏右侧提供 `>` / `@` / `:` 点击切换前缀。
+    app.open_picker();
+    paint(&mut app);
+    assert_eq!(
+        crate::view::overlays::picker::picker_accept_label(&app),
+        inlay_i18n::t!("workspace-picker-hint-open")
+    );
+    let prefixes: Vec<char> = app.hits.picker_mode_hints.iter().map(|(_, c)| *c).collect();
+    assert_eq!(prefixes, ['>', '@', ':']);
+
+    let click_prefix = |app: &mut App, target: char| {
+        let &(rect, _) = app
+            .hits
+            .picker_mode_hints
+            .iter()
+            .find(|(_, c)| *c == target)
+            .unwrap();
+        click(app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+        paint(app);
+    };
+    click_prefix(&mut app, '>');
+    assert!(app.picker_lists_commands());
+    assert_eq!(
+        crate::view::overlays::picker::picker_accept_label(&app),
+        inlay_i18n::t!("workspace-picker-hint-run")
+    );
+
+    click_prefix(&mut app, '@');
+    assert!(app.picker_lists_symbols());
+    assert_eq!(
+        crate::view::overlays::picker::picker_accept_label(&app),
+        inlay_i18n::t!("workspace-picker-hint-goto")
+    );
+
+    click_prefix(&mut app, ':');
+    assert_eq!(app.overlays.picker.input.text(), ":");
+    assert_eq!(
+        crate::view::overlays::picker::picker_accept_label(&app),
+        inlay_i18n::t!("workspace-picker-hint-goto")
+    );
+
+    // 语言切换与通知历史模式按实际动作展示文案。
+    app.open_language_menu();
+    assert_eq!(
+        crate::view::overlays::picker::picker_accept_label(&app),
+        inlay_i18n::t!("workspace-picker-hint-switch")
+    );
+
+    app.notify(NoticeKind::Info, "hello notice");
+    app.open_notice_history();
+    assert_eq!(
+        crate::view::overlays::picker::picker_accept_label(&app),
+        inlay_i18n::t!("workspace-picker-hint-copy")
+    );
+
+    // 最近目录模式：顶部输入行右侧不再挤占文案，释放完整输入宽度。
+    app.open_recent_folders();
+    paint(&mut app);
+    let bar = crate::app::workspace::picker::picker_parts(&app, app.layout.picker).bar;
+    let input_w = app.overlays.picker.input.view.area.w;
+    assert!(
+        input_w > bar.w - PICKER_TEXT_X - 40.0,
+        "input_w={input_w}, bar.w={}",
+        bar.w
+    );
+    assert!(app.hits.picker_mode_hints.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

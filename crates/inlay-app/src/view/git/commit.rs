@@ -59,13 +59,16 @@ const CONTEXT_PICK_TAIL: f32 = 18.0;
 /// Git 上下文按钮里，图标中心和文字左边离按钮左边的距离（逻辑像素）：
 /// 图标 12 宽，左右各留 6，左边缘与上方工作区标题对齐。
 const LOCATION_LEAD: (f32, f32) = (12.0, 24.0);
-/// 「修改上次提交」的勾选框中心离那一段左边的距离（逻辑像素）：边长 12 的勾选框左边留 1。
-const AMEND_CHECK: f32 = 7.0;
-/// 「修改上次提交」的文字离该区域左边的距离（逻辑像素）：勾选框右边再隔 8，与设置里勾选项中
-/// 勾选框与文字的间隔相同。
-const AMEND_TEXT: f32 = 21.0;
-/// 「修改上次提交」文字右边可点击的宽度（逻辑像素）。
-const AMEND_END: f32 = 6.0;
+/// 激活态修饰胶囊左侧留白（逻辑像素）。
+const PILL_PAD_LEFT: f32 = 7.0;
+/// 激活态修饰胶囊文字与关闭「×」图标之间的间隔（逻辑像素）。
+const PILL_CLOSE_GAP: f32 = 4.0;
+/// 激活态修饰胶囊内关闭「×」图标的边长（逻辑像素）。
+const PILL_CLOSE_SIZE: f32 = 6.0;
+/// 激活态修饰胶囊右侧留白（逻辑像素）。
+const PILL_PAD_RIGHT: f32 = 6.0;
+/// 激活态修饰胶囊中文字以外占用的宽度（逻辑像素）。
+const PILL_CHROME: f32 = PILL_PAD_LEFT + PILL_CLOSE_GAP + PILL_CLOSE_SIZE + PILL_PAD_RIGHT;
 /// 数量徽标的高度（逻辑像素）：各处的徽标一样高，在所在行中上下居中。
 const COUNT_PILL: f32 = 14.0;
 
@@ -83,10 +86,20 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
     let wrap = wrap_area_field(app, frame, width, &mut field, focused);
     app.git.commit.message = field;
     app.set_commit_message_lines(wrap.lines());
-    // 底行的勾选框和「撤销」按文字宽度排：先量好，排版时就用上了。
+    // 提交按钮下方胶囊和「撤销」按文字宽度排：先量好，排版时就用上了。
     let size = app.fonts.ui_small;
+    let pill_w = |frame: &mut Frame<'_>, text: &str| {
+        (frame.measure(Font::ui(size), text) + PILL_CHROME).ceil()
+    };
+    let amend_label = amend_text(app);
+    let pushed_hint = app.commit_message_hint();
     app.set_commit_labels(CommitLabels {
-        amend: AMEND_TEXT + frame.measure(Font::ui(size), &amend_text(app)) + AMEND_END,
+        amend: pill_w(frame, &amend_label),
+        sign_off: pill_w(frame, t!("git-commit-pill-sign-off")),
+        no_verify: pill_w(frame, t!("git-commit-pill-no-verify")),
+        pushed_hint: pushed_hint
+            .as_deref()
+            .map_or(0.0, |text| frame.measure(Font::ui(size), text).ceil()),
         undo: frame.measure(Font::ui(size), t!("git-commit-undo")),
     });
     let parts = app.commit_parts();
@@ -1041,41 +1054,115 @@ fn draw_card(
         ui_text_small(frame, app, x, main, &text, ink, main_clip);
     }
 
-    // 「修改上次提交」仅在启用或处于 Fixup/Squash 时显示在按钮下方。
+    // 激活态修饰胶囊：仅在对应模式开启时显现，悬停高亮，点击直接关闭。
     if let Some(amend) = parts.amend {
-        let hovered = app.pointer.hover == Hover::Commit(CommitTarget::Amend);
-        let cy = amend.y + amend.h / 2.0;
-        let state = (app.git.commit.amend || app.git.commit.into.is_some()).then_some(true);
-        let border = p.text_dim.alpha(if hovered { 1.0 } else { 0.55 });
-        let ink = if hovered { p.text } else { p.text_muted };
-        let check = (amend.x + AMEND_CHECK, cy);
-        icons::checkbox(
+        draw_modifier_pill(
+            app,
             frame,
-            check,
-            state,
-            p.accent,
-            border,
-            p.text_on_accent,
+            amend,
+            &amend_text(app),
+            CommitTarget::Amend,
+            false,
             clip,
+            hits,
         );
-        let x = amend.x + AMEND_TEXT;
-        ui_text_small(frame, app, x, amend, &amend_text(app), ink, clip);
-        hits.push((amend, CommitTarget::Amend));
+    }
+    if let Some(sign_off) = parts.sign_off {
+        draw_modifier_pill(
+            app,
+            frame,
+            sign_off,
+            t!("git-commit-pill-sign-off"),
+            CommitTarget::SignOff,
+            false,
+            clip,
+            hits,
+        );
+    }
+    if let Some(no_verify) = parts.no_verify {
+        draw_modifier_pill(
+            app,
+            frame,
+            no_verify,
+            t!("git-commit-pill-no-verify"),
+            CommitTarget::NoVerify,
+            true,
+            clip,
+            hits,
+        );
     }
 
-    // 并入已推送的历史提交时，在辅助行右侧提醒需要强制推送；放不下时不写。
-    if let (Some(amend), Some(hint)) = (parts.amend, app.commit_message_hint()) {
-        let left = amend.right() + 8.0;
-        let right = menu.right() - 4.0;
-        let hint_w = frame.measure(Font::ui(size), &hint);
-        if right - left >= hint_w {
-            let room = Rect::new(left, amend.y, right - left, amend.h);
-            let clip = panel.intersect(card).intersect(room);
-            ui_text_small(frame, app, right - hint_w, amend, &hint, p.warning, clip);
-        }
+    // 并入已推送的历史提交时，在胶囊行旁（或下一行）提醒需要强制推送。
+    if let (Some(hint_rect), Some(hint)) = (parts.pushed_hint, app.commit_message_hint()) {
+        let shown = fit(frame, &hint, size, hint_rect.w, false);
+        ui_text_small(frame, app, hint_rect.x, hint_rect, &shown, p.warning, clip);
+    }
+
+    // 存在未暂存更改但暂存区为空时，在提交按钮下方给出就地淡色引导提示。
+    if let Some(stage_hint) = parts.stage_hint {
+        let shown = fit(
+            frame,
+            t!("git-commit-nothing-checked"),
+            size,
+            stage_hint.w,
+            false,
+        );
+        ui_text_small(
+            frame,
+            app,
+            stage_hint.x,
+            stage_hint,
+            &shown,
+            p.text_dim,
+            clip,
+        );
     }
 
     caret
+}
+
+/// 绘制一个提交卡片底部的激活态修饰胶囊（例如「修改上次提交 ×」「Sign-off ×」「跳过钩子 ×」）。
+///
+/// `warn` 为真时使用警告色系（用于「跳过钩子」），否则使用强调色系；悬停时加深底色并高亮关闭图标。
+#[allow(clippy::too_many_arguments)]
+fn draw_modifier_pill(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    text: &str,
+    target: CommitTarget,
+    warn: bool,
+    clip: Rect,
+    hits: &mut Vec<(Rect, CommitTarget)>,
+) {
+    let p = &*app.palette;
+    let hovered = app.pointer.hover == Hover::Commit(target);
+    let base = if warn { p.warning } else { p.accent };
+    let fill = base.alpha(base.a * if hovered { 0.26 } else { 0.14 });
+    let ink = if hovered && !warn { p.text } else { base };
+    let close_ink = ink.alpha(ink.a * if hovered { 1.0 } else { 0.72 });
+    frame.rect_clipped(rect, rect.h / 2.0, fill, clip);
+    let text_room = (rect.w - PILL_CHROME).max(0.0);
+    let shown = fit(frame, text, app.fonts.ui_small, text_room, false);
+    let text_clip = clip.intersect(Rect::new(rect.x + PILL_PAD_LEFT, rect.y, text_room, rect.h));
+    ui_text_small(
+        frame,
+        app,
+        rect.x + PILL_PAD_LEFT,
+        rect,
+        &shown,
+        ink,
+        text_clip,
+    );
+    let close_x = rect.right() - PILL_PAD_RIGHT - PILL_CLOSE_SIZE / 2.0;
+    let close_y = rect.y + rect.h / 2.0;
+    if close_x - PILL_CLOSE_SIZE / 2.0 >= rect.x + PILL_PAD_LEFT {
+        icons::close(frame, (close_x, close_y), PILL_CLOSE_SIZE, close_ink, clip);
+    }
+    let hit = rect.intersect(clip);
+    if hit.w > 0.0 && hit.h > 0.0 {
+        hits.push((hit, target));
+    }
 }
 
 /// 提交按钮上的文字。

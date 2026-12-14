@@ -267,8 +267,9 @@ fn settings_font_name_is_checked_and_can_be_abandoned() {
         ))
     );
 
-    // 配置中原本就是用不了的字体（例如手动改了配置文件）：打开设置、换到该页时在该行写明原因。
+    // 配置中原本就是用不了的字体（例如手动改了配置文件）：切回通用页重开设置时不报错，换到编辑器页时写明原因。
     app.settings_cancel_field();
+    app.settings_show_page(SettingsPage::General);
     app.close_settings();
     app.config.editor_font = Some(path.clone());
     app.open_settings();
@@ -305,10 +306,10 @@ fn settings_font_name_is_checked_and_can_be_abandoned() {
     assert_eq!(app.config.editor_font, None);
     assert_eq!(app.focus, Focus::Editor);
 
-    // 再次打开：从第一页的顶部开始。
+    // 再次打开：同一窗口会话内延续上次所在的设置页与选中项。
     app.open_settings();
-    assert_eq!(app.settings.selected, Setting::Language);
-    assert_eq!(app.settings_layout().page, SettingsPage::General);
+    assert_eq!(app.settings.selected, Setting::EditorFont);
+    assert_eq!(app.settings_layout().page, SettingsPage::Editor);
     assert_eq!(app.settings.scroll, 0.0);
 
     let _ = std::fs::remove_dir_all(&dir);

@@ -40,6 +40,8 @@ pub(crate) enum ScrollTarget {
     LogDetails,
     /// 日志左侧的分支面板。
     LogBranches,
+    /// Git 面板标题行的标签条。
+    GitPanelTabs,
     /// Git 面板中日志的提交列表（面板模式）；编辑区模式下提交列表按编辑区的文档滚动。
     GitPanel,
     /// 从日志打开的差异左侧的文件栏。
@@ -80,6 +82,7 @@ impl ScrollTarget {
                 | Self::Tree
                 | Self::TerminalStrip
                 | Self::LogFiles
+                | Self::GitPanelTabs
                 | Self::GitPanel
         )
     }
@@ -133,6 +136,10 @@ impl App {
         }
         // Git 面板最大化时盖在侧栏、编辑区和终端上面：先于它们判断。
         if self.in_git_panel(x, y) {
+            let header_bottom = self.layout.git_panel.y + crate::app::git::panel::PANEL_HEADER;
+            if y < header_bottom {
+                return ScrollTarget::GitPanelTabs;
+            }
             let parts = self.log_parts();
             return if parts.details.contains(x, y) {
                 ScrollTarget::LogDetails
@@ -290,6 +297,10 @@ impl App {
             ScrollTarget::DiffImage => self.scroll_diff_image_by(sx, sy),
             ScrollTarget::Table => self.scroll_table(sx, sy, origin),
             ScrollTarget::Editor(id) => self.scroll_editor_by_pixels(id, sx, sy),
+            ScrollTarget::GitPanelTabs => {
+                self.git.panel.tab_scroll =
+                    (self.git.panel.tab_scroll - along).clamp(0.0, self.git.panel.tab_max_scroll);
+            }
             ScrollTarget::GitPanel => self.scroll_panel_log(dy),
             ScrollTarget::Picker
             | ScrollTarget::Commit

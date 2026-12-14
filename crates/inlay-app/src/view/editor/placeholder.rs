@@ -153,7 +153,7 @@ fn draw_page(
 }
 
 /// 绘制打开了目录但没有标签时的欢迎页：几条常用操作，前面是图标，快捷键放在圆角键帽里；
-/// 点击一项执行该命令，悬停时铺底色。
+/// 点击一项执行该命令，悬停时铺底色并提亮图标与标题文字。
 pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
     #[derive(Clone, Copy)]
     enum Icon {
@@ -162,8 +162,8 @@ pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
         New,
         Find,
         Quick,
-        Sidebar,
-        Settings,
+        Commands,
+        Recent,
     }
 
     // 只有 macOS 的选择器能同时选文件和目录，其他平台上打开文件和打开目录是两项。
@@ -196,38 +196,47 @@ pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
             Action::FindInFiles,
         ),
         (
-            Icon::Sidebar,
-            t!("editor-welcome-toggle-sidebar"),
-            Action::ToggleSidebar,
+            Icon::Commands,
+            t!("editor-welcome-command-palette"),
+            Action::ShowCommands,
         ),
         (
-            Icon::Settings,
-            t!("editor-welcome-settings"),
-            Action::Settings,
+            Icon::Recent,
+            t!("editor-welcome-recent-files"),
+            Action::OpenRecentFile,
         ),
     ]);
-    // 一行的高度与整列的宽度（逻辑像素）。
+    // 一行的高度与整列的基准宽度（逻辑像素）。
     const ROW: f32 = 36.0;
     const WIDTH: f32 = 280.0;
 
     let p = &*app.palette;
     let editor = app.layout.editor;
-    let left = (editor.x + (editor.w - WIDTH) / 2.0).round();
+    let width = WIDTH.min((editor.w - 32.0).max(0.0));
+    if width <= 0.0 {
+        app.hits.start = Vec::new();
+        return;
+    }
+    let left = (editor.x + (editor.w - width) / 2.0).round();
     let top = (editor.y + (editor.h - items.len() as f32 * ROW) / 2.0).round();
 
     let mut hits = Vec::with_capacity(items.len());
     for (i, (icon, action, key)) in items.into_iter().enumerate() {
-        let row = Rect::new(left, top + i as f32 * ROW, WIDTH, ROW);
+        let row = Rect::new(left, top + i as f32 * ROW, width, ROW);
         let (cx, cy) = (row.x + 10.0, icon_center_y(app, row, app.fonts.ui));
-        let color = p.text_muted;
         // 悬停底色左右各多出 8，使图标与底色边缘留出间距；上下各收进 4，相邻两行的底色之间
-        // 留出空隙。点击范围与底色相同。
+        // 留出空隙。点击范围与底色相同并裁剪到编辑区内。
         let target = StartAction::Command(key);
         let pill = row.inset(-8.0, 4.0);
-        if app.pointer.hover == Hover::Start(target) {
+        let hovered = app.pointer.hover == Hover::Start(target);
+        if hovered {
             frame.rect_clipped(pill, RADIUS_ROW, p.hover, editor);
         }
-        hits.push((pill, target));
+        let hit = pill.intersect(editor);
+        if hit.w > 0.0 && hit.h > 0.0 {
+            hits.push((hit, target));
+        }
+        let color = if hovered { p.text } else { p.text_muted };
 
         match icon {
             Icon::Open => icons::folder(frame, (cx - 7.5, cy - 6.0), true, color, editor),
@@ -235,12 +244,26 @@ pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
             Icon::New => icons::new_file(frame, (cx - 6.0, cy - 7.5), color, editor),
             Icon::Find => icons::search(frame, (cx, cy), 1.0, color, editor),
             Icon::Quick => icons::files(frame, (cx, cy), 1.0, color, editor),
-            Icon::Sidebar => icons::sidebar(frame, (cx, cy), true, color, editor),
-            Icon::Settings => icons::gear(frame, (cx, cy), color, editor),
+            Icon::Commands => icons::list_view(frame, (cx, cy), color, editor),
+            Icon::Recent => icons::history(frame, (cx, cy), color, editor),
         }
 
-        ui_text(frame, app, row.x + 32.0, row, action, p.text_muted, editor);
-        if let Some(key) = keymap::shortcut(key) {
+        let shortcut = keymap::shortcut(key);
+        let key_w = shortcut
+            .as_deref()
+            .map_or(0.0, |k| measure_kbd(frame, app.fonts.ui_small, k) + 12.0);
+        let show_key = shortcut.is_some() && (row.w - 32.0 - key_w) >= 40.0;
+        let text_room = if show_key {
+            (row.w - 32.0 - key_w).max(0.0)
+        } else {
+            (row.w - 32.0).max(0.0)
+        };
+        if text_room > 0.0 {
+            let shown = ellipsize(frame, action, app.fonts.ui, text_room);
+            let text_clip = Rect::new(row.x + 32.0, row.y, text_room, row.h).intersect(editor);
+            ui_text(frame, app, row.x + 32.0, row, &shown, color, text_clip);
+        }
+        if show_key && let Some(key) = shortcut {
             draw_keycap(app, frame, row, &key, editor);
         }
     }

@@ -263,7 +263,7 @@ impl Git {
     ///
     /// 没有配置远程仓库或 `git` 运行失败时返回原因。
     pub fn default_remote(&self, root: &Path) -> Result<String, String> {
-        let remotes = self.remotes(root, &Cancel::default())?;
+        let remotes = self.remotes(root, &self.cancel)?;
         let origin = remotes.iter().find(|r| *r == "origin").or(remotes.first());
         origin
             .cloned()

@@ -218,6 +218,228 @@ fn closing_the_folder_closes_the_panel_logs() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 同底互斥、右停靠并存：底部终端与底部 Git 面板互不叠放；终端停靠在右侧时允许两者同时打开。
+#[test]
+fn bottom_terminal_and_git_panel_are_mutually_exclusive_while_right_terminal_coexists() {
+    use crate::app::terminal::Dock;
+
+    let Some((mut app, root)) = panel_app("git-panel-terminal-coop", false) else {
+        return;
+    };
+    app.config.terminal_enabled = Some(true);
+    app.config.terminal_right = Some(false);
+    assert!(app.git_panel_shown());
+
+    // 终端停靠在底部：打开底部终端自动隐藏 Git 面板。
+    app.set_dock_open(Dock::Primary, true);
+    app.relayout();
+    paint(&mut app);
+    assert!(app.terminal_dock_shown(Dock::Primary));
+    assert!(!app.git.panel.open && !app.git_panel_shown());
+
+    // 再打开 Git 面板时自动隐藏底部终端面板。
+    app.toggle_git_panel();
+    paint(&mut app);
+    assert!(app.git_panel_shown());
+    assert!(!app.terminal.primary.open && !app.terminal_dock_shown(Dock::Primary));
+
+    // 终端改停靠在右侧：打开右侧终端与底部 Git 面板允许并存。
+    app.config.terminal_right = Some(true);
+    app.set_dock_open(Dock::Primary, true);
+    app.relayout();
+    paint(&mut app);
+    assert!(app.terminal_dock_shown(Dock::Primary));
+    assert!(app.git_panel_shown());
+
+    // 再次切换（先关再开）Git 面板时，右侧终端保持打开不被隐藏。
+    app.hide_git_panel();
+    app.toggle_git_panel();
+    paint(&mut app);
+    assert!(app.terminal_dock_shown(Dock::Primary));
+    assert!(app.git_panel_shown());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 退出 Git 面板最大化防遮挡：`make_room_for_editor`、打开文件、切换标签与切换侧栏视图均自动还原 `full`。
+#[test]
+fn git_panel_full_exits_when_revealing_editor_or_sidebar() {
+    use crate::layout::SidebarView;
+
+    let Some((mut app, root)) = panel_app("git-panel-exit-full", false) else {
+        return;
+    };
+    app.open_path(&root.join("src/main.rs"));
+    app.new_file();
+    assert_eq!(app.editor.tab_count(), 2);
+
+    // 1. `make_room_for_editor`（供打开差异、本地差异等共用）还原 `git.panel.full`。
+    app.press_git_panel(PanelHit::Maximize);
+    assert!(app.git.panel.full);
+    app.make_room_for_editor();
+    app.relayout();
+    assert!(!app.git.panel.full && app.git_panel_shown());
+
+    // 2. 点击/切换编辑区顶栏标签自动退出 `git.panel.full`。
+    app.press_git_panel(PanelHit::Maximize);
+    assert!(app.git.panel.full);
+    app.activate_tab(0);
+    assert!(!app.git.panel.full);
+
+    // 3. 通过打开文件（快速打开同路径）自动退出 `git.panel.full`。
+    app.press_git_panel(PanelHit::Maximize);
+    assert!(app.git.panel.full);
+    app.open_path(&root.join("src/main.rs"));
+    assert!(!app.git.panel.full);
+
+    // 4. 切换侧栏视图自动退出 `git.panel.full`。
+    app.press_git_panel(PanelHit::Maximize);
+    assert!(app.git.panel.full);
+    app.set_sidebar_view(SidebarView::Search);
+    assert!(!app.git.panel.full);
+
+    // 即使切到当前已选中的侧栏视图，同样退出 `git.panel.full` 露出侧栏。
+    app.press_git_panel(PanelHit::Maximize);
+    assert!(app.git.panel.full);
+    app.set_sidebar_view(SidebarView::Search);
+    assert!(!app.git.panel.full);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 矮窗口下状态栏终端图标按实际可见尺寸判断高亮；空间不足时打开面板给出 `flash` 提示。
+#[test]
+fn short_window_flashes_space_hint_and_terminal_visibility_matches_layout() {
+    use crate::app::terminal::Dock;
+
+    let Some((mut app, root)) = panel_app("git-panel-short-hint", false) else {
+        return;
+    };
+    app.config.terminal_enabled = Some(true);
+    app.config.terminal_right = Some(false);
+    app.hide_git_panel();
+
+    let short = offscreen(&app, (1200.0, 280.0), SCALE);
+    app.frame.renderer = Some(short);
+    app.relayout();
+    paint(&mut app);
+
+    // 矮窗口打开 Git 面板：放不下，给出窗口空间不足提示且面板未显示。
+    app.clear_flash();
+    app.click_git_panel_button();
+    paint(&mut app);
+    assert!(!app.git_panel_shown());
+    assert_eq!(
+        app.status.message.as_deref(),
+        Some(inlay_i18n::t!("workspace-panel-too-small"))
+    );
+
+    // 矮窗口打开底部终端：放不下，实际可见判断为假且给出提示。
+    app.clear_flash();
+    app.click_terminal_button();
+    paint(&mut app);
+    assert_eq!(app.layout.terminal.h, 0.0);
+    assert!(!app.terminal_dock_shown(Dock::Primary));
+    assert_eq!(
+        app.status.message.as_deref(),
+        Some(inlay_i18n::t!("workspace-panel-too-small"))
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Git 面板标题行在多标签溢出时支持横向滚动，且切换标签后自动滚入当前标签。
+#[test]
+fn git_panel_header_tabs_scroll_horizontally_when_overflowing() {
+    use crate::app::scroll::ScrollTarget;
+
+    let Some((mut app, root)) = panel_app("git-panel-tab-scroll", false) else {
+        return;
+    };
+    let narrow = offscreen(&app, (560.0, 680.0), SCALE);
+    app.frame.renderer = Some(narrow);
+    app.measure_fonts();
+    for i in 0..8 {
+        app.open_log_document(&format!("Long File History Tab Name {i}"));
+    }
+    app.relayout();
+    paint(&mut app);
+
+    assert!(
+        app.git.panel.tab_max_scroll > 0.0,
+        "多标签溢出时应产生正的最大横向滚动量"
+    );
+    let header_pt = (app.layout.git_panel.x + 40.0, app.layout.git_panel.y + 12.0);
+    assert_eq!(
+        app.scroll_target_at(header_pt.0, header_pt.1),
+        ScrollTarget::GitPanelTabs
+    );
+    let before = app.git.panel.tab_scroll;
+    app.scroll_target_by(ScrollTarget::GitPanelTabs, header_pt, false, (0.0, 120.0));
+    assert!(app.git.panel.tab_scroll < before);
+
+    // 切回第 0 个标签后，下一次绘制自动滚到最左端使其可见。
+    app.select_panel_log(0);
+    paint(&mut app);
+    assert_eq!(app.git.panel.tab_scroll, 0.0);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 回归：编辑区 Git 日志标签的筛选框内嵌 `✕` 按钮被最大化终端遮挡时，悬停与点击不得穿透。
+#[test]
+fn maximized_terminal_blocks_occluded_editor_log_clear_button() {
+    use crate::app::{Focus, Hover, terminal::Dock};
+
+    let Some((mut app, root)) = panel_app("git-log-clear-occluded", false) else {
+        return;
+    };
+    app.press_git_panel(PanelHit::ToEditor);
+    app.git.log.filter.set_text("hello");
+    app.log_filter_changed();
+    app.relayout();
+    paint(&mut app);
+
+    let (clear_rect, _) = *app
+        .hits
+        .search_field_clears
+        .iter()
+        .find(|(_, f)| *f == Focus::LogFilter)
+        .expect("编辑区 Git 日志筛选框有内容时应绘制内嵌清除按钮");
+    let pt = (
+        clear_rect.x + clear_rect.w / 2.0,
+        clear_rect.y + clear_rect.h / 2.0,
+    );
+
+    // 打开并最大化终端面板盖住编辑区。
+    app.config.terminal_enabled = Some(true);
+    app.config.terminal_right = Some(false);
+    app.set_dock_open(Dock::Primary, true);
+    app.set_terminal_maximized(Dock::Primary, true);
+    app.settle_animations();
+    app.relayout();
+    paint(&mut app);
+    assert!(
+        app.terminal_contains(pt.0, pt.1),
+        "最大化终端应覆盖编辑区日志筛选框清除按钮位置：{pt:?}"
+    );
+
+    app.on_mouse_move(pt.0, pt.1);
+    assert_ne!(
+        app.pointer.hover,
+        Hover::SearchFieldClear(Focus::LogFilter),
+        "最大化终端遮挡下不应悬停命中底层日志筛选框清除按钮"
+    );
+    click(&mut app, pt);
+    assert_eq!(
+        app.git.log.filter.text(),
+        "hello",
+        "点击被最大化终端遮挡的坐标不应清空底层日志筛选框"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// 截图：窗口底部的 Git 面板（`git-panel`、`git-panel-dark`），选中一个提交，打开着一个
 /// 文件历史的标签；状态栏的面板开关（`git-panel-status`）；设置中的「日志位置」
 /// （`git-panel-settings`）。

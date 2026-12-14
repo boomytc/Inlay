@@ -658,3 +658,72 @@ fn the_search_dialog_has_a_vim_normal_mode() {
     assert_eq!(app.search_dialog.selected, 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Dialog 模式下侧栏顶部「搜索」分段按钮的提示不再误标 `FindInFiles` 快捷键；
+/// 浮动对话框的「在侧栏打开以替换」将查询、匹配选项和掩码带入侧栏并展开替换框；
+/// 停靠「搜索」标签栏直观显示生效的目录范围或文件掩码。
+#[test]
+fn search_dialog_sidebar_tooltip_replace_handoff_and_dock_filter_badge() {
+    let dir = search_folder("search-dialog-handoff");
+    let mut app = app_with(&dir.join("src/main.rs"), false);
+    paint(&mut app);
+
+    // 1. 侧栏「搜索」按钮 Tooltip：Sidebar 模式带快捷键，Dialog 模式不带 FindInFiles 快捷键。
+    let find_key = crate::keymap::shortcut(crate::keymap::Action::FindInFiles).unwrap();
+    app.config.find_in_files = Some(inlay_config::SearchStyle::Sidebar);
+    app.pointer.hover = Hover::ViewTab(SidebarView::Search);
+    let (_, tip_sidebar) = crate::view::tooltip::current_tooltip(&app).unwrap();
+    assert!(tip_sidebar.contains(&find_key), "{tip_sidebar}");
+
+    app.config.find_in_files = Some(inlay_config::SearchStyle::Dialog);
+    let (_, tip_dialog) = crate::view::tooltip::current_tooltip(&app).unwrap();
+    assert!(!tip_dialog.contains(&find_key), "{tip_dialog}");
+
+    // 2. 停靠「搜索」标签过滤范围与掩码徽章摘要。
+    app.open_search_dialog_with(Some("alpha".into()));
+    assert_eq!(
+        crate::view::workspace::search_dialog::dock_filter_badge(&app),
+        None
+    );
+    app.search_dialog.in_dir = true;
+    app.search_dialog.mask_on = true;
+    app.search_dialog.mask.set_text("*.rs");
+    let badge = crate::view::workspace::search_dialog::dock_filter_badge(&app).unwrap();
+    assert!(badge.contains("src") && badge.contains("*.rs"), "{badge}");
+    app.dock_search_results();
+    paint(&mut app);
+
+    // 3. 对话框「在侧栏打开以替换」按钮与 Tooltip：关闭对话框并同步查询/选项/掩码，展开替换框。
+    app.open_search_dialog_with(Some("alpha".into()));
+    app.search_dialog.case_sensitive = true;
+    app.search_dialog.whole_word = true;
+    app.search_dialog.regex = true;
+    app.search_dialog.mask_on = true;
+    app.search_dialog.mask.set_text("*.rs");
+    paint(&mut app);
+    let replace_rect = app.search_dialog_parts().replace;
+    app.pointer.hover =
+        Hover::SearchDialog(crate::app::workspace::search_dialog::DialogPart::Replace);
+    let (_, replace_tip) = crate::view::tooltip::current_tooltip(&app).unwrap();
+    assert!(!replace_tip.is_empty());
+
+    click(
+        &mut app,
+        (
+            replace_rect.x + replace_rect.w / 2.0,
+            replace_rect.y + replace_rect.h / 2.0,
+        ),
+    );
+    assert!(!app.search_dialog.open);
+    assert_eq!(app.panels.sidebar.view, SidebarView::Search);
+    assert!(app.panels.sidebar.visible);
+    assert_eq!(app.panels.global.query.text(), "alpha");
+    assert!(app.panels.global.case_sensitive);
+    assert!(app.panels.global.whole_word);
+    assert!(app.panels.global.regex);
+    assert_eq!(app.panels.global.include.text(), "*.rs");
+    assert!(app.panels.global.replace_open);
+    assert_eq!(app.focus, Focus::GlobalReplace);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

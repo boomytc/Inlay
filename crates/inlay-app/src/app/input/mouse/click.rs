@@ -348,6 +348,11 @@ impl App {
             }
             Target::TreeTool(tool) => self.run_tree_tool(tool),
             Target::TreeMore => self.open_tree_tools_menu(),
+            Target::SearchFieldClear(focus) => self.clear_search_field(focus),
+            Target::TreeFilter => {
+                self.focus = Focus::TreeFilter;
+                self.click_field(x, y);
+            }
             Target::ProjectName => self.open_project_menu(),
             Target::SidebarButton => self.toggle_sidebar(),
             Target::NewTab => self.press_new_tab(),
@@ -658,6 +663,9 @@ impl App {
                     first: if vertical { first.h } else { first.w },
                 };
             }
+            Target::OutlineDivider if self.click_count(x, y) == 2 => {
+                self.reset_outline_height();
+            }
             Target::OutlineDivider => {
                 let (start, size) = self.outline_drag_start(y);
                 self.pointer.drag = Drag::OutlineDivider { start, size };
@@ -677,6 +685,9 @@ impl App {
                 self.pointer.drag = Drag::GitPanelDivider { start: y, size };
             }
             Target::GitPanel(hit) => self.press_git_panel(hit),
+            Target::TerminalDivider(dock) if self.click_count(x, y) == 2 => {
+                self.reset_terminal_dock_size(dock);
+            }
             Target::TerminalDivider(dock) => {
                 // 最大化、还原途中按下时停在终点，从当前大小开始拖。
                 self.terminal.dock_mut(dock).grow = None;
@@ -692,6 +703,24 @@ impl App {
         }
     }
 
+    /// 处理点击通用搜索框右侧的内嵌清除/关闭按钮：文件树过滤一键清空并关闭，日志筛选框清空内容并刷新。
+    fn clear_search_field(&mut self, focus: Focus) {
+        match focus {
+            Focus::TreeFilter => self.close_tree_filter(),
+            Focus::LogFilter => {
+                self.git.log.filter.set_text("");
+                self.log_filter_changed();
+                self.request_redraw();
+            }
+            Focus::LogBranchSearch => {
+                self.git.log.branch_filter.set_text("");
+                self.log_branch_search_changed();
+                self.request_redraw();
+            }
+            _ => {}
+        }
+    }
+
     /// 按下滚动条 `bar`，抓住滑块 `grab` 处开始拖；点在轨道上时滑块立即跳到鼠标处，
     /// 无需等待鼠标移动。
     pub(super) fn grab_scrollbar(&mut self, bar: Scrollbar, grab: f32) {
@@ -701,10 +730,11 @@ impl App {
         self.on_mouse_move(x, y);
     }
 
-    /// 点在查找条上：点按钮时焦点留在原来的输入框里；点在第二行时编辑替换文字。
+    /// 点在查找条上：点按钮时焦点留在原来的输入框里；点在替换行时编辑替换文字。
     fn click_search(&mut self, x: f32, y: f32) {
         let search = self.layout.search;
-        match SearchParts::new(search).button_at(x, y) {
+        let parts = SearchParts::new(search);
+        match parts.button_at(x, y) {
             Some(button) => {
                 if !matches!(self.focus, Focus::Search | Focus::Replace) {
                     self.focus = Focus::Search;
@@ -712,7 +742,7 @@ impl App {
                 self.press_search_button(button);
             }
             None => {
-                self.focus = if y >= search.y + BAR_HEIGHT {
+                self.focus = if parts.replace_field.h > 0.0 && y >= parts.replace_field.y {
                     Focus::Replace
                 } else {
                     Focus::Search

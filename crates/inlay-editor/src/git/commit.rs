@@ -285,8 +285,8 @@ impl Git {
             let live = std::sync::Arc::clone(&live);
             std::sync::Arc::new(move |bytes: &[u8]| output::feed(&live, bytes))
         };
-        let (input, cancel) = (message.as_bytes().to_vec(), Cancel::default());
-        match process::run_watched(command, input, COMMIT_TIMEOUT, &cancel, Some(watch)) {
+        let input = message.as_bytes().to_vec();
+        match process::run_watched(command, input, COMMIT_TIMEOUT, &self.cancel, Some(watch)) {
             Ok(output) => {
                 // hooks 的输出可能在标准输出里。
                 let mut text = output.stderr;
@@ -310,7 +310,7 @@ impl Git {
     fn short_head(&self, root: &Path) -> Result<String, String> {
         let mut command = self.command(root);
         command.args(["rev-parse", "--short", "HEAD"]);
-        let oid = self.run(&mut command, SHOW_TIMEOUT, &Cancel::default())?;
+        let oid = self.run(&mut command, SHOW_TIMEOUT, &self.cancel)?;
         Ok(String::from_utf8_lossy(&oid).trim().to_owned())
     }
 

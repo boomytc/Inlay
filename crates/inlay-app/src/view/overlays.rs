@@ -16,7 +16,7 @@ use crate::layout::{PickerParts, SearchButton};
 
 mod notice;
 pub(super) use notice::draw_notice_stack;
-mod picker;
+pub(crate) mod picker;
 use picker::{draw_picker_footer, draw_picker_group_headers, draw_picker_selected_pill};
 
 /// 绘制查找条（⌘F、⌥⌘F）：浮在编辑区右上角，内含查找输入框，展开后含替换输入框。
@@ -61,7 +61,7 @@ fn draw_search_bar(
         can_replace && hovered(SearchButton::Expand),
         false,
     );
-    let direction = if expanded {
+    let direction = if app.bars.find.replace_open {
         Direction::Down
     } else {
         Direction::Right
@@ -104,16 +104,38 @@ fn draw_search_bar(
     let failed = search.error().is_some() || (!query.is_empty() && matches == 0 && !searching);
     let count_color = if failed { p.error } else { p.text_dim };
 
-    // 匹配计数靠查找区域右端，查找输入框使用剩余的宽度。
+    // 匹配计数夹紧在输入区内部右端，为输入框保底保留至少 `SEARCH_FIELD_MIN`（90px）可用宽度，
+    // 防止「无结果」「正则表达式无效」等长文案压盖左侧展开箭头或挤灭输入框。
     let field = parts.field;
-    let count_x = field.right() - frame.measure(Font::ui(app.fonts.ui_small), &count);
-    ui_text_small(frame, app, count_x, field, &count, count_color, field);
-
-    let text_right = if count.is_empty() {
-        field.right()
+    let count_gap = 10.0;
+    let min_input = crate::layout::SEARCH_FIELD_MIN.min(field.w);
+    let count_room = (field.w - min_input - count_gap).max(0.0);
+    let (shown_count, count_x, text_right) = if count.is_empty() || count_room < 12.0 {
+        (Cow::Borrowed(""), field.right(), field.right())
     } else {
-        count_x - 10.0
+        let shown = ellipsize(frame, &count, app.fonts.ui_small, count_room);
+        let measured = frame.measure(Font::ui(app.fonts.ui_small), &shown);
+        let min_count_x = (field.x + min_input + count_gap).min(field.right());
+        let x = (field.right() - measured).clamp(min_count_x, field.right());
+        (shown, x, (x - count_gap).max(field.x + min_input))
     };
+    if !shown_count.is_empty() {
+        let count_clip = Rect::new(
+            count_x,
+            field.y,
+            (field.right() - count_x).max(0.0),
+            field.h,
+        );
+        ui_text_small(
+            frame,
+            app,
+            count_x,
+            field,
+            &shown_count,
+            count_color,
+            count_clip,
+        );
+    }
     let text_area = Rect::new(field.x, field.y, (text_right - field.x).max(0.0), field.h);
     let focused = app.focus == Focus::Search;
     let mut caret = draw_bar_field(
@@ -124,6 +146,16 @@ fn draw_search_bar(
         t!("workspace-find-placeholder"),
         focused,
     );
+
+    if parts.compact {
+        let sep = Rect::new(
+            bar.x + 6.0,
+            bar.y + BAR_HEIGHT,
+            (bar.w - 12.0).max(0.0),
+            1.0,
+        );
+        frame.rect_clipped(sep, 0.0, p.popup_border, bar);
+    }
 
     let toggles = [
         (
@@ -190,31 +222,50 @@ fn draw_search_bar(
         return caret;
     }
 
-    let line = Rect::new(
-        field.x,
-        bar.y + BAR_HEIGHT,
-        parts.close.right() - field.x,
-        1.0,
-    );
-    frame.rect(line, p.popup_border);
+    let replace_alpha = app.bars.find.replace_share().clamp(0.0, 1.0);
+    let replace_area = parts.replace_field;
+    let replace_clip = bar.intersect(Rect::new(
+        bar.x,
+        replace_area.y,
+        bar.w,
+        (bar.bottom() - replace_area.y).max(0.0),
+    ));
+    frame.with_opacity(replace_alpha, |frame| {
+        let line = Rect::new(
+            field.x,
+            replace_area.y,
+            (parts.close.right() - field.x).max(0.0),
+            1.0,
+        );
+        frame.rect_clipped(line, 0.0, p.popup_border, replace_clip);
 
-    let focused = app.focus == Focus::Replace;
-    let area = parts.replace_field;
-    let placeholder = t!("workspace-find-replace-placeholder");
-    let replace_caret = draw_bar_field(app, frame, area, replace, placeholder, focused);
-    caret = caret.or(replace_caret);
-
-    // 「替换」「全部替换」是图标按钮，位于「下一个」「关闭」的正下方；没有结果时置灰。
-    for button in [SearchButton::ReplaceOne, SearchButton::ReplaceAll] {
-        let rect = parts.rect(button);
-        draw_button(frame, p, rect, bar, can_step && hovered(button), false);
-
-        if button == SearchButton::ReplaceOne {
-            icons::replace_one(frame, center(rect), step, bar);
-        } else {
-            icons::replace_all(frame, center(rect), step, bar);
+        let focused = app.focus == Focus::Replace;
+        let placeholder = t!("workspace-find-replace-placeholder");
+        if replace_clip.h >= BAR_HEIGHT * 0.5 {
+            let replace_caret =
+                draw_bar_field(app, frame, replace_area, replace, placeholder, focused);
+            caret = caret.or(replace_caret);
         }
-    }
+
+        // 「替换」「全部替换」是图标按钮，靠右对齐；没有结果时置灰。
+        for button in [SearchButton::ReplaceOne, SearchButton::ReplaceAll] {
+            let rect = parts.rect(button);
+            draw_button(
+                frame,
+                p,
+                rect,
+                replace_clip,
+                can_step && hovered(button),
+                false,
+            );
+
+            if button == SearchButton::ReplaceOne {
+                icons::replace_one(frame, center(rect), step, replace_clip);
+            } else {
+                icons::replace_all(frame, center(rect), step, replace_clip);
+            }
+        }
+    });
 
     caret
 }
@@ -339,7 +390,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     let parts = crate::app::workspace::picker::picker_parts(app, rect);
     let (bar, list) = (parts.bar, parts.list);
 
-    let hint_x = {
+    let text_right = {
         let app_mut = &mut *app;
         let p = &*app_mut.palette;
 
@@ -352,7 +403,8 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         icons::magnifier(frame, (x, cy), p.text_dim, bar);
 
         let total = if app_mut.overlays.picker.folders {
-            t!("workspace-picker-folders-new-window").to_owned()
+            // 「新窗口打开」的提示已移入底栏，顶部输入行不再挤占宽度。
+            String::new()
         } else if app_mut.overlays.picker.recent_files {
             t!(
                 "workspace-picker-recent-files",
@@ -396,16 +448,20 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
                 None => t!("workspace-picker-files", count = total),
             }
         };
-        let hint_w = frame.measure(Font::ui(app_mut.fonts.ui_small), &total);
-        let hint_x = bar.right() - 14.0 - hint_w;
-        ui_text_small(frame, app_mut, hint_x, bar, &total, p.text_dim, bar);
-        hint_x
+        if total.is_empty() {
+            bar.right() - 14.0
+        } else {
+            let hint_w = frame.measure(Font::ui(app_mut.fonts.ui_small), &total);
+            let hint_x = bar.right() - 14.0 - hint_w;
+            ui_text_small(frame, app_mut, hint_x, bar, &total, p.text_dim, bar);
+            hint_x - 12.0
+        }
     };
 
-    // 输入文本与下方各行的名称从同一个 x 位置开始，右端不伸到输入框右端的文字下面。
+    // 输入文本与下方各行的名称从同一个 x 位置开始，右端紧贴右侧提示文字（无提示时释放整行宽度）。
     let text_x = bar.x + PICKER_TEXT_X;
-    let text_w = (hint_x - 12.0 - text_x).min(bar.w - PICKER_TEXT_X - 100.0);
-    let text_area = Rect::new(text_x, bar.y, text_w.max(0.0), bar.h);
+    let text_w = (text_right - text_x).max(0.0);
+    let text_area = Rect::new(text_x, bar.y, text_w, bar.h);
 
     let placeholder = if app.overlays.picker.folders {
         t!("workspace-picker-folders-placeholder")

@@ -1460,6 +1460,7 @@ fn tree_tool_of(command: MenuCommand) -> Option<TreeTool> {
         MenuCommand::TreeRefresh => TreeTool::Refresh,
         MenuCommand::TreeCollapseAll => TreeTool::CollapseAll,
         MenuCommand::TreeLocate => TreeTool::Locate,
+        MenuCommand::TreeFilter => TreeTool::Filter,
         _ => return None,
     })
 }

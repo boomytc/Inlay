@@ -164,7 +164,12 @@ impl App {
     ///
     /// 动画中途反向时继承当前位置与速度。
     pub(in crate::app) fn set_sidebar(&mut self, visible: bool) {
+        let restored = visible && self.restore_git_panel_full();
         if visible == self.panels.sidebar.visible {
+            if restored {
+                self.relayout();
+                self.request_redraw();
+            }
             return;
         }
 
@@ -184,6 +189,18 @@ impl App {
             self.snap_history_visibility();
         }
         self.request_redraw();
+    }
+
+    /// 侧栏与编辑区之间的分隔条是否正被悬停或拖动（悬停在侧栏外溢行上时不算）。
+    pub(crate) fn splitter_active(&self) -> bool {
+        if matches!(self.pointer.drag, Drag::Splitter { .. }) {
+            return true;
+        }
+        let (_, y) = self.mouse();
+        self.pointer.hover == Hover::Splitter
+            && !self.over_tree_overflow_row(y)
+            && !self.over_commit_overflow_row(y)
+            && !self.over_result_overflow_row(y)
     }
 
     /// 窗口建好时按现场恢复侧栏的开关：启动时恢复的目录在窗口创建之前打开。
@@ -1073,6 +1090,7 @@ impl App {
                 }
             }
             TreeTool::Locate => self.locate_active_in_tree(),
+            TreeTool::Filter => self.open_tree_filter(),
         }
 
         self.request_redraw();

@@ -80,6 +80,15 @@ impl App {
         if let Some((bar, grab)) = self.scrollbar_at(x, y).filter(|(bar, _)| log_bar(*bar)) {
             return Target::Scrollbar(bar, grab);
         }
+        if let Some(focus) = self
+            .hits
+            .search_field_clears
+            .iter()
+            .rev()
+            .find_map(|&(r, f)| (f != Focus::TreeFilter && r.contains(x, y)).then_some(f))
+        {
+            return Target::SearchFieldClear(focus);
+        }
         if let Some(target) = hit(&self.hits.log, x, y) {
             return Target::Log(target);
         }
@@ -283,6 +292,12 @@ impl App {
             Target::SearchDialog(part) => Hover::SearchDialog(part),
             Target::SearchDock(part) => Hover::SearchDock(part),
             Target::Picker
+                if let Some(&(_, prefix)) =
+                    (self.hits.picker_mode_hints.iter()).find(|(rect, _)| rect.contains(x, y)) =>
+            {
+                Hover::PickerModeHint(prefix)
+            }
+            Target::Picker
                 if let Some(&(_, part)) =
                     (self.hits.picker_parts.iter()).find(|(rect, _)| rect.contains(x, y)) =>
             {
@@ -293,6 +308,8 @@ impl App {
                 .filter(|&i| i < self.overlays.picker.hits.len())
                 .map_or(Hover::None, Hover::PickerRow),
             Target::TreeMore => Hover::TreeMore,
+            Target::SearchFieldClear(focus) => Hover::SearchFieldClear(focus),
+            Target::TreeFilter => Hover::None,
             Target::Scrollbar(bar, _) => Hover::Scrollbar(bar),
             Target::Minimap => Hover::Minimap,
             Target::Panel(hover) => hover,
@@ -684,8 +701,23 @@ impl App {
                 None => Target::Terminal,
             };
         }
+        if self.panels.tree.filter.is_some() && l.tree_filter.contains(x, y) {
+            if self
+                .hits
+                .search_field_clears
+                .iter()
+                .any(|&(r, f)| f == Focus::TreeFilter && r.contains(x, y))
+            {
+                return Target::SearchFieldClear(Focus::TreeFilter);
+            }
+            return Target::TreeFilter;
+        }
         if l.tree.contains(x, y) || self.in_tree_overflow(x, y) {
             return Target::Tree(self.tree_row_at(y));
+        }
+        // 从设置页重新运行快速设置时，快速设置覆盖编辑区，拦截编辑区内的点击与悬停。
+        if self.setup.open && self.setup.overlay && l.editor.contains(x, y) {
+            return hit(&self.hits.start, x, y).map_or(Target::Blocked, Target::Start);
         }
         if let Some(action) = hit(&self.hits.placeholder, x, y) {
             return Target::Placeholder(action);
@@ -703,6 +735,15 @@ impl App {
                 Some(target) => Target::Diff(target),
                 None => Target::CombinedBody,
             };
+        }
+        if let Some(focus) = self
+            .hits
+            .search_field_clears
+            .iter()
+            .rev()
+            .find_map(|&(r, f)| (f != Focus::TreeFilter && r.contains(x, y)).then_some(f))
+        {
+            return Target::SearchFieldClear(focus);
         }
         if let Some(target) = hit(&self.hits.log, x, y) {
             return Target::Log(target);
@@ -1025,7 +1066,7 @@ impl App {
     /// 纵坐标 `y` 是否位于正在显示完整名称的行上；该行位于最上层，覆盖分隔条和文件树的滚动条。
     ///
     /// 只有已展开的行优先。沿边缘上下移动到其他行时，该行尚未展开，滚动条正常响应。
-    pub(in crate::app) fn over_tree_overflow_row(&self, y: f32) -> bool {
+    pub(crate) fn over_tree_overflow_row(&self, y: f32) -> bool {
         self.panels.sidebar.view == SidebarView::Files
             && self
                 .panels
@@ -1112,6 +1153,10 @@ pub(super) enum Target {
     /// 快速打开面板内。
     Picker,
     TreeMore,
+    /// 通用搜索框右侧的内嵌清除/关闭按钮。
+    SearchFieldClear(Focus),
+    /// 文件树上方的过滤输入框。
+    TreeFilter,
     /// 滚动条，以及按下时抓住滑块的位置。
     Scrollbar(Scrollbar, f32),
     /// 侧栏中由视图切换、项目名、分支、搜索和提交面板处理的区域，参数为悬停目标。

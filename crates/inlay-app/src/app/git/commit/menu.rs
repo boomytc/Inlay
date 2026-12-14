@@ -173,7 +173,7 @@ impl App {
     }
 
     /// 打开或关闭当前仓库提交时的签署行。
-    fn toggle_sign_off(&mut self) {
+    pub(super) fn toggle_sign_off(&mut self) {
         let Some(root) = self.git.root.clone() else {
             return;
         };

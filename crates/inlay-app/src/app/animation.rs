@@ -155,6 +155,8 @@ pub enum Card {
     Picker,
     /// 编辑区顶部的输入条（跳转到行、新建分支、储藏等）。
     Bar,
+    /// 编辑区查找条（⌘F、⌥⌘F）。
+    Find,
     /// 窗口正中的功能对话框（新建工作树）。
     Dialog,
     /// 窗口内绘制的提示框（平台没有系统提示框时使用）。
@@ -167,7 +169,7 @@ impl Card {
     /// 返回卡片的圆角半径：输入条和面板用较小的 `RADIUS_BAR`，对话框和提示框用 `RADIUS_CARD`。
     pub fn radius(self) -> f32 {
         match self {
-            Card::Picker | Card::Bar => crate::theme::RADIUS_BAR,
+            Card::Picker | Card::Bar | Card::Find => crate::theme::RADIUS_BAR,
             Card::Dialog | Card::Alert | Card::Search => crate::theme::RADIUS_CARD,
         }
     }
@@ -325,6 +327,7 @@ impl App {
         match card {
             Card::Picker => &mut self.overlays.picker.card,
             Card::Bar => &mut self.motion.bar_card,
+            Card::Find => &mut self.motion.find_card,
             Card::Dialog => &mut self.motion.dialog_card,
             Card::Alert => &mut self.motion.alert_card,
             Card::Search => &mut self.motion.search_card,
@@ -506,9 +509,14 @@ impl App {
         }
         self.overlays.picker.card.settle();
         self.motion.bar_card.settle();
+        self.motion.find_card.settle();
         self.motion.dialog_card.settle();
         self.motion.alert_card.settle();
         self.motion.search_card.settle();
+        settle_spring(&mut self.bars.find.replace_motion, |s| *s);
+        if let Some(list) = &mut self.tab_switch.list {
+            settle(&mut list.fade_in, |c| *c);
+        }
         settle_spring(&mut self.settings.mode_slide, |s| s.1);
         settle(&mut self.overlays.tooltip.leaving, |l| l.3);
         if let Some(bar) = &mut self.disk.loads.bar {
@@ -630,9 +638,16 @@ impl App {
             || self.settings.motion.is_some()
             || self.overlays.picker.card.motion.is_some()
             || self.motion.bar_card.motion.is_some()
+            || self.motion.find_card.motion.is_some()
             || self.motion.dialog_card.motion.is_some()
             || self.motion.alert_card.motion.is_some()
             || self.motion.search_card.motion.is_some()
+            || self.bars.find.replace_motion.is_some()
+            || self
+                .tab_switch
+                .list
+                .as_ref()
+                .is_some_and(|list| list.fade_in.is_some())
             || self.settings.mode_slide.is_some()
             || self.settings.switch_slide.is_some()
             || self.settings.key_slide.is_some()
@@ -802,6 +817,8 @@ pub(crate) struct Motions {
     pub(crate) tool_fold: ToolFold,
     /// 编辑区顶部输入条出现、消失的动画。
     pub(in crate::app) bar_card: animation::CardFx,
+    /// 编辑区查找条出现、消失的动画。
+    pub(in crate::app) find_card: animation::CardFx,
     /// 对话框出现、消失的动画。
     pub(crate) dialog_card: animation::CardFx,
     /// 窗口内绘制的提示框出现、消失的动画。

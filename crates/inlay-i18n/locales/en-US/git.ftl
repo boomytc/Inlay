@@ -215,6 +215,7 @@ git-output-empty = No Git operations have run yet
 git-output-exit-code = Exit code: { $code }
 git-output-no-exit-code = No exit code
 git-op-busy = Wait for the current Git operation to finish
+git-op-running = Git: { $what }…
 git-op-done = Finished { $what }
 git-op-done-summary = Finished { $what }: { $summary }
 git-op-done-in = Finished { $what } in “{ $name }”
@@ -641,6 +642,12 @@ git-commit-button-files = { $count ->
    *[other] Commit { $count } Files
 }
 git-commit-amend = Amend Last Commit
+git-commit-pill-sign-off = Sign-off
+git-commit-pill-no-verify = Skip Hooks
+git-commit-tip-amend-off = Click to turn off “Amend Last Commit”
+git-commit-tip-into-off = Click to cancel folding into this commit
+git-commit-tip-sign-off-off = Add Signed-off-by trailer; click to turn off
+git-commit-tip-no-verify-off = Skip Git hooks for this commit; click to turn off
 git-commit-into-fixup = Fixup into { $commit }
 git-commit-into-squash = Squash into { $commit }
 git-commit-into-pushed = Needs force push

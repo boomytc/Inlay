@@ -58,6 +58,8 @@ pub enum DialogPart {
     Close,
     /// 关闭按钮左边的「在底部显示」。
     Dock,
+    /// 「在侧栏打开以替换」按钮：关闭对话框并把查询与选项带入侧栏搜索、展开替换框。
+    Replace,
     /// 查询输入框。
     Query,
     /// 查询框右端的「过滤」：显示或隐藏文件掩码。
@@ -87,6 +89,7 @@ pub(crate) struct DialogParts {
     pub bar: Rect,
     pub close: Rect,
     pub dock: Rect,
+    pub replace: Rect,
     /// 范围分段控件的底槽和其中的两段（整个项目、当前文件所在的目录）。
     pub track: Rect,
     pub scopes: [Rect; 2],
@@ -287,6 +290,42 @@ impl App {
             d.engine.clear();
         }
         self.open_search_dialog_with(Some(seed));
+    }
+
+    /// 关闭对话框并在侧栏全局搜索中打开，带入当前查询词、大小写/全词/正则选项（以及已启用的
+    /// 文件掩码）并展开替换框。
+    pub(in crate::app) fn open_sidebar_replace_from_dialog(&mut self) {
+        let d = &self.search_dialog;
+        let query = d.query.text().to_owned();
+        let (case, word, regex) = (d.case_sensitive, d.whole_word, d.regex);
+        let include = d
+            .mask_on
+            .then(|| d.mask.text().trim().to_owned())
+            .filter(|s| !s.is_empty());
+        self.close_search_dialog();
+
+        let g = &mut self.panels.global;
+        let options_changed = (g.case_sensitive, g.whole_word, g.regex) != (case, word, regex);
+        (g.case_sensitive, g.whole_word, g.regex) = (case, word, regex);
+        let mut include_changed = false;
+        if let Some(mask) = include {
+            if g.include.text() != mask {
+                g.include.set_text(&mask);
+                include_changed = true;
+            }
+            g.details_open = true;
+        }
+        let seed = (!query.is_empty()).then_some(query);
+        let query_changed = seed
+            .as_deref()
+            .is_some_and(|s| s != self.panels.global.query.text());
+        self.show_global_search(true, seed);
+        if (options_changed || include_changed)
+            && !query_changed
+            && !self.panels.global.query.text().is_empty()
+        {
+            self.global_changed(true);
+        }
     }
 
     /// 打开对话框，`seed` 有值时作为查询。
@@ -931,9 +970,10 @@ impl App {
         // 叉的右边对齐在 `SIDE`，按钮的悬停底色伸进边距。
         let close = button(card.right() - SIDE + (BUTTON - CLOSE_MARK) / 2.0);
         let dock = button(close.x - BUTTON_GAP);
+        let replace = button(dock.x - BUTTON_GAP);
         let track_w = SEGMENT_W * 2.0 + 4.0;
         let track = Rect::new(
-            dock.x - 8.0 - track_w,
+            replace.x - 8.0 - track_w,
             bar.y + (bar.h - FIELD_H) / 2.0,
             track_w,
             FIELD_H,
@@ -994,6 +1034,7 @@ impl App {
             bar,
             close,
             dock,
+            replace,
             track,
             scopes,
             query_row,
@@ -1063,6 +1104,9 @@ impl App {
         if parts.dock.contains(x, y) {
             return Some(DialogPart::Dock);
         }
+        if parts.replace.contains(x, y) {
+            return Some(DialogPart::Replace);
+        }
         if parts.query_row.contains(x, y) {
             return Some(DialogPart::Query);
         }
@@ -1104,6 +1148,7 @@ impl App {
         let rect = self.search_dialog_rect();
         match part {
             DialogPart::Dock => return self.dock_search_results(),
+            DialogPart::Replace => return self.open_sidebar_replace_from_dialog(),
             DialogPart::Close => return self.close_search_dialog(),
             DialogPart::Title => {
                 self.pointer.drag = Drag::SearchDialog {

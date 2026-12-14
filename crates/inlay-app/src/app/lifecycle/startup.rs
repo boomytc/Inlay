@@ -132,6 +132,7 @@ impl App {
                 about_logo_delay: 0.0,
                 tool_fold: ToolFold::default(),
                 bar_card: Default::default(),
+                find_card: Default::default(),
                 dialog_card: Default::default(),
                 alert_card: Default::default(),
                 search_card: Default::default(),

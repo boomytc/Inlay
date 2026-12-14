@@ -6,6 +6,11 @@ settings-title = Settings
 settings-search-placeholder = Search Settings
 settings-search-results = Search Results
 settings-search-empty = No matching settings
+settings-modified-filter = Modified ({ $count })
+settings-modified-title = Modified
+settings-modified-empty = No modified settings
+settings-open-config-short = Config
+settings-enable-module = Enable Module
 
 ## Pages and groups.
 
@@ -56,6 +61,10 @@ settings-explorer-menu = Explorer Context Menu
 settings-explorer-menu-desc = Add an entry that opens files and folders in Inlay to their context menus
 settings-file-associations = Associate File Types
 settings-file-associations-desc = List Inlay among the programs for source and text files
+settings-group-setup = Quick Setup
+settings-quick-setup = Run Quick Setup Again
+settings-quick-setup-desc = Reopen the initial setup wizard to adjust your starter preferences
+settings-quick-setup-button = Open Setup
 settings-group-settings-file = Settings File
 settings-export = Export Settings
 settings-export-desc = Save settings and shortcuts to a file for another device

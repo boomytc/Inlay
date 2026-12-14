@@ -920,6 +920,8 @@ impl App {
         // 也不沿用「修改上一次提交」。操作完成时只显示提示（见 `poll_branch_ops`、`poll_commit`）。
         self.git.branch.running = None;
         self.git.branch.finished = None;
+        self.git.branch.notice_due = None;
+        self.dismiss_notice(crate::app::NoticeKey::GitOp);
         self.reset_commit_view();
         self.git.root = root;
         self.restore_kept_refs();

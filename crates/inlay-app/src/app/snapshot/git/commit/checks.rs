@@ -148,6 +148,94 @@ fn the_commit_menu_signs_off_and_skips_hooks_once() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 提交卡片底部的激活态修饰胶囊（修改上次提交、Sign-off、跳过钩子）仅在对应模式开启时显现、
+/// 点击可直接关闭；存在未暂存更改但暂存区为空时在提交按钮下方给出就地提示，暂存或开启 amend 后消失。
+#[test]
+fn commit_card_modifier_pills_and_empty_staging_hint() {
+    use crate::app::input::context_menu::MenuCommand::{
+        CommitAmend, CommitNoVerify, CommitSignOff,
+    };
+
+    let Some((mut app, root)) = git_app("git-commit-pills-hint", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+
+    // 存在未暂存更改且暂存区为空时，显示就地引导提示；无修饰模式开启时不显示任何胶囊。
+    let parts = app.commit_parts();
+    assert!(app.commit_stage_hint());
+    assert!(parts.amend.is_none());
+    assert!(parts.sign_off.is_none());
+    assert!(parts.no_verify.is_none());
+    let stage_hint = parts.stage_hint.expect("missing empty staging hint");
+    assert!(stage_hint.y >= parts.commit.bottom());
+
+    // 开启「修改上次提交」后：空暂存区允许修改提交信息，引导提示消失，同时显现修改上次提交胶囊。
+    app.run_commit_button_command(CommitAmend);
+    app.run_commit_button_command(CommitSignOff);
+    app.run_commit_button_command(CommitNoVerify);
+    paint(&mut app);
+    let parts = app.commit_parts();
+    assert!(!app.commit_stage_hint());
+    assert!(parts.stage_hint.is_none());
+    let amend_rect = parts.amend.expect("missing amend pill");
+    let sign_off_rect = parts.sign_off.expect("missing sign-off pill");
+    let no_verify_rect = parts.no_verify.expect("missing no-verify pill");
+    // 所有胶囊均位于提交按钮下方，不遮挡提交信息输入框，且均已登记命中区并支持悬停提示。
+    for (rect, target) in [
+        (amend_rect, CommitTarget::Amend),
+        (sign_off_rect, CommitTarget::SignOff),
+        (no_verify_rect, CommitTarget::NoVerify),
+    ] {
+        assert!(rect.y >= parts.commit.bottom());
+        assert!(rect.y >= parts.message.bottom());
+        assert!(
+            app.hits.commit.iter().any(|(_, t)| *t == target),
+            "missing pill hit for {target:?}"
+        );
+        assert!(Hover::Commit(target).has_tooltip());
+    }
+
+    // 窄侧栏下多枚胶囊自动折行，不越界且不与提交输入框重叠。
+    app.layout.sidebar.w = 190.0;
+    paint(&mut app);
+    let narrow = app.commit_parts();
+    let card = narrow.card.unwrap();
+    for rect in [
+        narrow.amend.unwrap(),
+        narrow.sign_off.unwrap(),
+        narrow.no_verify.unwrap(),
+    ] {
+        assert!(rect.y >= narrow.commit.bottom());
+        assert!(rect.right() <= card.right() + 0.5);
+        assert!(rect.bottom() <= card.bottom() + 0.5);
+    }
+
+    // 点击各胶囊可直接关闭对应模式。
+    app.press_commit(CommitTarget::NoVerify);
+    assert!(!app.git.commit.no_verify);
+    app.press_commit(CommitTarget::SignOff);
+    assert!(!app.commit_signs_off());
+    app.press_commit(CommitTarget::Amend);
+    assert!(!app.git.commit.amend);
+    paint(&mut app);
+    let after_clear = app.commit_parts();
+    assert!(after_clear.amend.is_none());
+    assert!(after_clear.sign_off.is_none());
+    assert!(after_clear.no_verify.is_none());
+    assert!(after_clear.stage_hint.is_some());
+
+    // 暂存更改后，空暂存区就地引导提示随之消失。
+    app.stage_paths(&[root.join("src/main.rs")], true);
+    app.poll_commit();
+    paint(&mut app);
+    assert!(!app.commit_stage_hint());
+    assert!(app.commit_parts().stage_hint.is_none());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// 更改列表中的三个键：显示差异、打开源文件、回滚；它们只在焦点位于更改列表时生效，同一个键
 /// 在别处仍是原来的命令。右键菜单按这些键显示快捷键。
 #[test]

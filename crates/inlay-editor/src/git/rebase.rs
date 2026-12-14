@@ -119,16 +119,16 @@ impl Git {
     pub fn rebase_plan(&self, root: &Path, oid: &str) -> Result<RebasePlan, String> {
         self.require_trust(root)?;
         self.on_branch(root, oid)?;
-        let cancel = Cancel::default();
+        let cancel = &self.cancel;
         // 根提交没有父提交，范围取整条历史；读不到提交时返回原因，不当作根提交处理。
-        let base = self.parents(root, oid, &cancel)?.into_iter().next();
+        let base = self.parents(root, oid, cancel)?.into_iter().next();
         let range = base
             .as_ref()
             .map_or_else(|| "HEAD".to_owned(), |base| format!("{base}..HEAD"));
 
         let mut command = self.command(root);
         command.args(["log", "--reverse", "--format=%H%x1f%P%x1f%B%x1e", &range]);
-        let stdout = self.run(&mut command, LOG_TIMEOUT, &cancel)?;
+        let stdout = self.run(&mut command, LOG_TIMEOUT, cancel)?;
         let (commits, merges) = parse_commits(&String::from_utf8_lossy(&stdout));
         if merges {
             return Err(inlay_i18n::t!("git-rebase-has-merges").to_owned());
@@ -136,7 +136,7 @@ impl Git {
 
         let mut command = self.command(root);
         command.args(["rev-list", "--count", &range, "--not", "--remotes"]);
-        let local = self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+        let local = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
         let local: usize = String::from_utf8_lossy(&local).trim().parse().unwrap_or(0);
         Ok(RebasePlan {
             base,
@@ -160,7 +160,7 @@ impl Git {
             "HEAD",
         ];
         command.args(args);
-        match self.run(&mut command, STATUS_TIMEOUT, &Cancel::default()) {
+        match self.run(&mut command, STATUS_TIMEOUT, &self.cancel) {
             Ok(_) => Ok(()),
             Err(_) => Err(inlay_i18n::t!("git-rebase-not-on-branch").to_owned()),
         }
@@ -174,16 +174,16 @@ impl Git {
     /// 同 [`Git::rebase_plan`]。
     pub fn reword_plan(&self, root: &Path, oid: &str) -> Result<RebasePlan, String> {
         self.require_trust(root)?;
-        let cancel = Cancel::default();
+        let cancel = &self.cancel;
         let mut command = self.command(root);
         command.args(["rev-parse", "--verify", "--quiet", "HEAD"]);
-        let head = self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+        let head = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
         if String::from_utf8_lossy(&head).trim() != oid {
             return self.rebase_plan(root, oid);
         }
         let mut command = self.command(root);
         command.args(["log", "-1", "--format=%H%x1f%P%x1f%B%x1e", oid]);
-        let stdout = self.run(&mut command, LOG_TIMEOUT, &cancel)?;
+        let stdout = self.run(&mut command, LOG_TIMEOUT, cancel)?;
         let (commits, _) = parse_commits(&String::from_utf8_lossy(&stdout));
         let mut command = self.command(root);
         command.args([
@@ -194,7 +194,7 @@ impl Git {
             "--not",
             "--remotes",
         ]);
-        let local = self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+        let local = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
         let local: usize = String::from_utf8_lossy(&local).trim().parse().unwrap_or(0);
         Ok(RebasePlan {
             base: None,
@@ -212,7 +212,7 @@ impl Git {
         self.require_trust(root)?;
         let mut command = self.command(root);
         command.args(["rev-parse", "--verify", "--quiet", "HEAD"]);
-        let head = self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())?;
+        let head = self.run(&mut command, STATUS_TIMEOUT, &self.cancel)?;
         if String::from_utf8_lossy(&head).trim() != oid {
             return Err(inlay_i18n::t!("git-rebase-moved").to_owned());
         }
@@ -237,12 +237,12 @@ impl Git {
         steps: &[RebaseStep],
     ) -> Result<bool, String> {
         self.require_trust(root)?;
-        let cancel = Cancel::default();
+        let cancel = &self.cancel;
         // 待办列表里没有的提交会被丢弃：范围读出以后又有了提交时不变基。
         let mut command = self.command(root);
         let range = base.map_or_else(|| "HEAD".to_owned(), |base| format!("{base}..HEAD"));
         command.args(["rev-list", &range]);
-        let listed = self.run(&mut command, LOG_TIMEOUT, &cancel)?;
+        let listed = self.run(&mut command, LOG_TIMEOUT, cancel)?;
         let mut current: Vec<&str> = std::str::from_utf8(&listed)
             .unwrap_or_default()
             .lines()
@@ -257,7 +257,7 @@ impl Git {
         let path_of = |name: &str| -> Result<String, String> {
             let mut command = self.command(root);
             command.args(["rev-parse", "--git-path", name]);
-            let out = self.run(&mut command, STATUS_TIMEOUT, &cancel)?;
+            let out = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
             Ok(String::from_utf8_lossy(&out).trim().to_owned())
         };
         let todo_path = path_of("inlay-rebase-todo")?;
@@ -313,7 +313,7 @@ impl Git {
     fn rebase_stopped(&self, root: &Path) -> Result<bool, String> {
         let mut command = self.command(root);
         command.args(["rev-parse", "--git-path", "rebase-merge"]);
-        let out = self.run(&mut command, STATUS_TIMEOUT, &Cancel::default())?;
+        let out = self.run(&mut command, STATUS_TIMEOUT, &self.cancel)?;
         let state = String::from_utf8_lossy(&out).trim().to_owned();
         Ok(inlay_backend::fs::exists(crate::host::resolve(
             root, &state,

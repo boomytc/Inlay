@@ -718,6 +718,7 @@ impl App {
         if let (Some(language), Some(doc)) = (language, self.editor.active_mut()) {
             doc.choose_language(language);
         }
+        self.make_room_for_editor();
         self.focus = Focus::Editor;
         self.relayout();
         self.request_redraw();

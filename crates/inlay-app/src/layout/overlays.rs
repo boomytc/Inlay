@@ -268,15 +268,38 @@ impl PickerParts {
 /// 按 `SearchParts::new` 的排布，三个选项开关和四个按钮占用后，查找文字区域（含右端的匹配计数）
 /// 宽 243 像素。
 pub const SEARCH_WIDTH: f32 = 488.0;
+/// 查找条切换为紧凑两行布局的宽度阈值（逻辑像素）：宽于此值时单行排列，更窄时拆为两行
+/// （上行输入+计数+关闭，下行选项开关+导航+过滤），避免计数压盖展开箭头。
+pub const SEARCH_COMPACT_WIDTH: f32 = 340.0;
+/// 查找输入框至少保留的可用宽度（逻辑像素）：匹配计数过长时截短或退让。
+pub const SEARCH_FIELD_MIN: f32 = 90.0;
+
+/// 返回宽度为 `width` 的查找条在替换展开进度 `replace_share`（0 到 1）下的高度（逻辑像素）。
+///
+/// 宽度小于 [`SEARCH_COMPACT_WIDTH`] 时查找区占两行，展开替换时平滑增加一行。
+pub fn search_bar_height(width: f32, replace_share: f32) -> f32 {
+    if width <= 0.0 {
+        return 0.0;
+    }
+    let base_rows = if width < SEARCH_COMPACT_WIDTH {
+        2.0
+    } else {
+        1.0
+    };
+    ((base_rows + replace_share.clamp(0.0, 1.0)) * BAR_HEIGHT).round()
+}
 
 /// 查找条中各部件的位置，绘制和点击判断共用。
 ///
-/// 第一行依次是：展开按钮、查找文字（右端是匹配计数）、三个选项开关、竖线、上一个、下一个、
-/// 「只显示匹配的行」、关闭。
+/// 宽于 [`SEARCH_COMPACT_WIDTH`] 时为单行排布：展开按钮、查找文字（右端是匹配计数）、三个选项
+/// 开关、竖线、上一个、下一个、「只显示匹配的行」、关闭；更窄时自动切为紧凑两行（上行展开按钮、
+/// 查找文字与计数、关闭，下行三个选项开关、竖线、导航与过滤）。
 ///
-/// 展开时有第二行：替换文字、「替换」「全部替换」两个按钮。收起时第二行的部件尺寸为 0。
+/// 展开替换时在底部增加替换行：替换文字、「替换」「全部替换」两个按钮；收起时替换行尺寸为 0。
 #[derive(Debug, Clone, Copy)]
 pub struct SearchParts {
+    /// 是否处于窄分屏紧凑两行布局（`bar.w < SEARCH_COMPACT_WIDTH`）。
+    pub compact: bool,
     /// 展开或收起替换的按钮。
     pub expand: Rect,
     /// 查找文字和匹配计数所在的区域。
@@ -297,50 +320,98 @@ pub struct SearchParts {
     pub filter: Rect,
     /// 关闭按钮。
     pub close: Rect,
-    /// 替换文字所在的区域（第二行）。
+    /// 替换文字所在的区域（展开替换时位于底部行）。
     pub replace_field: Rect,
-    /// 「替换」按钮（第二行）。
+    /// 「替换」按钮（展开替换时位于底部行）。
     pub replace_one: Rect,
-    /// 「全部替换」按钮（第二行）。
+    /// 「全部替换」按钮（展开替换时位于底部行）。
     pub replace_all: Rect,
 }
 
 impl SearchParts {
-    /// 根据查找条的矩形 `bar` 计算各部件的位置；`bar` 高度超过一行时才有第二行的部件。
+    /// 根据查找条的矩形 `bar` 计算各部件的位置；`bar` 高度超过查找区高度时才有替换行部件。
     pub fn new(bar: Rect) -> SearchParts {
         const B: f32 = BUTTON_SMALL;
 
+        let compact = bar.w < SEARCH_COMPACT_WIDTH;
         let y = bar.y + (BAR_HEIGHT - B) / 2.0;
         let expand = Rect::new(bar.x + 6.0, y, B, B);
         let close = Rect::new(bar.right() - 6.0 - B, y, B, B);
-        let filter = Rect::new(close.x - BUTTON_GAP - B, y, B, B);
-        let next = Rect::new(filter.x - BUTTON_GAP - B, y, B, B);
-        let prev = Rect::new(next.x - BUTTON_GAP - B, y, B, B);
-        let divider = Rect::new(prev.x - 6.0, bar.y + 10.0, 1.0, BAR_HEIGHT - 20.0);
-        let regex_toggle = Rect::new(divider.x - 5.0 - TOGGLE_W, y, TOGGLE_W, B);
-        let word_toggle = Rect::new(regex_toggle.x - BUTTON_GAP - TOGGLE_W, y, TOGGLE_W, B);
-        let case_toggle = Rect::new(word_toggle.x - BUTTON_GAP - TOGGLE_W, y, TOGGLE_W, B);
         let field_x = expand.right() + 6.0;
-        let field = Rect::new(
-            field_x,
-            bar.y,
-            (case_toggle.x - 8.0 - field_x).max(0.0),
-            BAR_HEIGHT,
-        );
 
-        // 第二行的两个图标按钮在「只显示匹配的行」「关闭」正下方。
-        let (replace_field, replace_one, replace_all) = if bar.h > BAR_HEIGHT + 1.0 {
-            let y = bar.y + BAR_HEIGHT + (BAR_HEIGHT - B) / 2.0;
-            let all = Rect::new(close.x, y, B, B);
-            let one = Rect::new(filter.x, y, B, B);
-            let y = bar.y + BAR_HEIGHT;
-            let field = Rect::new(field_x, y, (one.x - 8.0 - field_x).max(0.0), BAR_HEIGHT);
-            (field, one, all)
+        let (field, case_toggle, word_toggle, regex_toggle, divider, prev, next, filter, base_h) =
+            if compact {
+                let field = Rect::new(
+                    field_x,
+                    bar.y,
+                    (close.x - 8.0 - field_x).max(0.0),
+                    BAR_HEIGHT,
+                );
+                let y2 = bar.y + BAR_HEIGHT + (BAR_HEIGHT - B) / 2.0;
+                let case_toggle = Rect::new(bar.x + 6.0, y2, TOGGLE_W, B);
+                let word_toggle = Rect::new(case_toggle.right() + BUTTON_GAP, y2, TOGGLE_W, B);
+                let regex_toggle = Rect::new(word_toggle.right() + BUTTON_GAP, y2, TOGGLE_W, B);
+                let filter = Rect::new(bar.right() - 6.0 - B, y2, B, B);
+                let next = Rect::new(filter.x - BUTTON_GAP - B, y2, B, B);
+                let prev = Rect::new(next.x - BUTTON_GAP - B, y2, B, B);
+                let divider = if prev.x > regex_toggle.right() + 4.0 {
+                    let dx = ((regex_toggle.right() + prev.x) / 2.0).round();
+                    Rect::new(dx, bar.y + BAR_HEIGHT + 10.0, 1.0, BAR_HEIGHT - 20.0)
+                } else {
+                    Rect::default()
+                };
+                (
+                    field,
+                    case_toggle,
+                    word_toggle,
+                    regex_toggle,
+                    divider,
+                    prev,
+                    next,
+                    filter,
+                    2.0 * BAR_HEIGHT,
+                )
+            } else {
+                let filter = Rect::new(close.x - BUTTON_GAP - B, y, B, B);
+                let next = Rect::new(filter.x - BUTTON_GAP - B, y, B, B);
+                let prev = Rect::new(next.x - BUTTON_GAP - B, y, B, B);
+                let divider = Rect::new(prev.x - 6.0, bar.y + 10.0, 1.0, BAR_HEIGHT - 20.0);
+                let regex_toggle = Rect::new(divider.x - 5.0 - TOGGLE_W, y, TOGGLE_W, B);
+                let word_toggle = Rect::new(regex_toggle.x - BUTTON_GAP - TOGGLE_W, y, TOGGLE_W, B);
+                let case_toggle = Rect::new(word_toggle.x - BUTTON_GAP - TOGGLE_W, y, TOGGLE_W, B);
+                let field = Rect::new(
+                    field_x,
+                    bar.y,
+                    (case_toggle.x - 8.0 - field_x).max(0.0),
+                    BAR_HEIGHT,
+                );
+                (
+                    field,
+                    case_toggle,
+                    word_toggle,
+                    regex_toggle,
+                    divider,
+                    prev,
+                    next,
+                    filter,
+                    BAR_HEIGHT,
+                )
+            };
+
+        // 替换行的两个图标按钮靠右对齐（单行模式下在「只显示匹配的行」「关闭」正下方）。
+        let (replace_field, replace_one, replace_all) = if bar.h > base_h + 1.0 {
+            let top = bar.y + base_h;
+            let ry = top + (BAR_HEIGHT - B) / 2.0;
+            let all = Rect::new(close.x, ry, B, B);
+            let one = Rect::new(all.x - BUTTON_GAP - B, ry, B, B);
+            let rfield = Rect::new(field_x, top, (one.x - 8.0 - field_x).max(0.0), BAR_HEIGHT);
+            (rfield, one, all)
         } else {
             Default::default()
         };
 
         SearchParts {
+            compact,
             expand,
             field,
             case_toggle,

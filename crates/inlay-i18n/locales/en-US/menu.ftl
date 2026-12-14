@@ -129,6 +129,7 @@ menu-download = Download…
 menu-reveal-in-tree = Reveal in File Tree
 menu-tree-collapse-all = Collapse All Folders
 menu-tree-locate = Reveal Active File
+menu-tree-filter = Filter by Name
 menu-reveal-source = Show in Source
 menu-filter-no-match = No matches
 menu-text-width = Text Width

@@ -623,6 +623,7 @@ impl App {
             Setting::Updates => return self.settings_check_updates(),
             Setting::ExportSettings => return self.pick(Pick::ExportSettings),
             Setting::ImportSettings => return self.pick(Pick::ImportSettings),
+            Setting::QuickSetup => return self.rerun_quick_setup(),
             Setting::Keymap => return self.open_keymap_menu_at(row.control),
             Setting::KeyMatches => return self.show_key_matches(),
             _ => return,

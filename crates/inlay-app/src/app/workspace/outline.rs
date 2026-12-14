@@ -340,6 +340,20 @@ impl App {
         self.request_redraw();
     }
 
+    /// 大纲上沿的分隔条是否正被悬停或拖动。
+    pub(crate) fn outline_divider_active(&self) -> bool {
+        self.panels.outline.open
+            && (self.pointer.hover == Hover::OutlineDivider
+                || matches!(self.pointer.drag, Drag::OutlineDivider { .. }))
+    }
+
+    /// 双击大纲分隔条恢复默认高度（[`OUTLINE_HEIGHT`]）。
+    pub(in crate::app) fn reset_outline_height(&mut self) {
+        self.panels.outline.height = OUTLINE_HEIGHT;
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 展开或收起文件树下方的大纲，从现在的高度过渡过去；收起时焦点在大纲上的交给文件树。大纲
     /// 在辅助栏中时没有展开、收起。
     pub(in crate::app) fn toggle_outline_section(&mut self) {

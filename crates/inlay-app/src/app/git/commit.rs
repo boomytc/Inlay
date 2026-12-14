@@ -83,10 +83,18 @@ pub(crate) const COMMIT_ROW: f32 = 24.0;
 const TOOL: f32 = 24.0;
 /// 提交卡片底行的高度（逻辑像素）：提交按钮一行，与 `BUTTON_SMALL` 同高。
 const FOOTER_H: f32 = 24.0;
-/// 提交卡片里「修改上次提交」一行的高度（逻辑像素）：边长 12 的勾选框上下各留 3。
+/// 提交卡片里激活态修饰胶囊的高度（逻辑像素）。
 const AMEND_H: f32 = 18.0;
-/// 辅助行（勾选框、强制推送提醒）与上方提交按钮之间的距离（逻辑像素）。
+/// 辅助区（激活态修饰胶囊、空暂存区提示）与上方提交按钮之间的距离（逻辑像素）。
 const AMEND_TOP: f32 = 4.0;
+/// 激活态修饰胶囊之间的水平间距（逻辑像素）。
+const PILL_GAP_X: f32 = 4.0;
+/// 激活态修饰胶囊折行时的垂直间距（逻辑像素）。
+const PILL_GAP_Y: f32 = 4.0;
+/// 空暂存区就地引导提示一行的高度（逻辑像素）。
+const STAGE_HINT_H: f32 = 16.0;
+/// 空暂存区就地引导提示与上方胶囊行之间的距离（逻辑像素）。
+const STAGE_HINT_GAP: f32 = 4.0;
 /// 提交信息与下面按钮一行之间的距离（逻辑像素）。
 ///
 /// 取 6：文字最后一行到按钮的空隙约 11，按钮不贴着文字。
@@ -132,8 +140,14 @@ const LIST_MIN: f32 = 72.0;
 /// 第一次绘制之前都是 0，按钮按最窄排；绘制时先量好再排版，同一帧里就用上了。
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct CommitLabels {
-    /// 「修改上次提交」：勾选框连同后面的文字。
+    /// 「修改上次提交」（或修正/压缩到历史提交）胶囊的总宽度。
     pub amend: f32,
+    /// 「Sign-off」胶囊的总宽度。
+    pub sign_off: f32,
+    /// 「跳过钩子」胶囊的总宽度。
+    pub no_verify: f32,
+    /// 「需要强制推送」提示的宽度（并入已推送提交时）。
+    pub pushed_hint: f32,
     /// 「上一次提交」那一栏的「撤销」。
     pub undo: f32,
 }
@@ -528,8 +542,12 @@ pub enum CommitTarget {
     Commit,
     /// 拆分按钮右边的下拉箭头：弹「提交并推送」「修改上次提交」等操作菜单。
     CommitMenu,
-    /// 提交按钮下方辅助行的「修改上次提交」勾选框和文字。
+    /// 提交按钮下方辅助区的「修改上次提交」（或修正/压缩到历史提交）胶囊：点击关闭该模式。
     Amend,
+    /// 提交按钮下方辅助区的「Sign-off」胶囊：点击关闭当前仓库的签署行。
+    SignOff,
+    /// 提交按钮下方辅助区的「跳过钩子」胶囊：点击关闭本次跳过钩子。
+    NoVerify,
     /// 没有更改时空状态下面的按钮：推送、拉取或发布，见 [`App::git_sync`]。
     NextStep,
     /// 「上一次提交」那一栏的「撤销」。
@@ -596,8 +614,16 @@ pub(crate) struct CommitParts {
     pub message: Rect,
     /// 框高过渡结束后提交信息区的外框；文字按它排版，过渡途中只绘制在 `message` 之内。
     pub message_settled: Rect,
-    /// 提交按钮下方的「修改上次提交」勾选框和文字；未开启时为 `None`。
+    /// 提交按钮下方的「修改上次提交」（或修正/压缩）激活态胶囊；未开启时为 `None`。
     pub amend: Option<Rect>,
+    /// 提交按钮下方的「Sign-off」激活态胶囊；未开启时为 `None`。
+    pub sign_off: Option<Rect>,
+    /// 提交按钮下方的「跳过钩子」激活态胶囊；未开启时为 `None`。
+    pub no_verify: Option<Rect>,
+    /// 并入已推送历史提交时的「需要强制推送」提示；不显示时为 `None`。
+    pub pushed_hint: Option<Rect>,
+    /// 存在未暂存更改但暂存区为空时的就地引导提示；不显示时为 `None`。
+    pub stage_hint: Option<Rect>,
     /// 拆分按钮左边的「提交」。
     pub commit: Rect,
     /// 拆分按钮右边的下拉箭头。
@@ -1033,9 +1059,24 @@ impl App {
         self.git.status.is_some()
     }
 
-    /// 是否显示提交按钮下方的辅助行（修改上一次提交或并入历史提交）。
-    pub(crate) fn commit_aux_shown(&self) -> bool {
-        self.git.commit.amend || self.git.commit.into.is_some()
+    /// 是否存在未暂存更改但暂存区为空，需要在提交按钮下方就地提示先暂存更改。
+    ///
+    /// 坚守不自动暂存原则：仅在用户有未暂存更改且未处于修改上次提交、冲突或合并/变基暂停时显现，
+    /// 避免变淡的提交按钮无从理解。
+    pub(crate) fn commit_stage_hint(&self) -> bool {
+        if self.git.commit.busy || self.git.commit.committed.is_some() || self.git.commit.amend {
+            return false;
+        }
+        let Some(status) = self.git.status.as_ref() else {
+            return false;
+        };
+        if status.operation.is_some() || status.entries.iter().any(Entry::conflicted) {
+            return false;
+        }
+        let has_unstaged = status.entries.iter().any(|e| e.unstaged.is_some());
+        has_unstaged
+            && matches!(CommitScope::of(status), CommitScope::Nothing)
+            && self.other_staged_count() == 0
     }
 
     /// 提交按钮现在是不是「提交并推送」：按住 ⌥ 时是（和项目菜单里 ⌥ 换出备选项一样），合并、变基
@@ -1154,14 +1195,10 @@ impl App {
 
     /// 返回提交信息框按行数应有的高度（逻辑像素）：[`MESSAGE_MIN_LINES`] 行起，最多
     /// [`MESSAGE_MAX_LINES`] 行；窗口较矮时缩小，为列表留出 [`LIST_MIN`]，但不少于一行。
-    fn commit_message_target(&self, avail_h: f32) -> f32 {
+    fn commit_message_target(&self, avail_h: f32, inner_w: f32) -> f32 {
         let lines = (self.git.commit.message_lines).clamp(MESSAGE_MIN_LINES, MESSAGE_MAX_LINES);
         let want = lines as f32 * MESSAGE_LINE + 2.0 * MESSAGE_PAD;
-        let aux_h = if self.commit_aux_shown() {
-            AMEND_TOP + AMEND_H
-        } else {
-            0.0
-        };
+        let aux_h = self.commit_aux_height(inner_w);
         let below = FOOTER_GAP + FOOTER_H + aux_h + SIDEBAR_GAP + LIST_MIN;
         let min = MESSAGE_LINE + 2.0 * MESSAGE_PAD;
         want.min(avail_h - below).max(min)

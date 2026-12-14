@@ -95,10 +95,15 @@ impl SettingsPage {
     /// 格式化页中每种语言占一行，Vim 分组下每个冲突的键占一行，由 `listed` 给出。
     pub fn sections(self, listed: &Listed) -> Vec<Section> {
         use Setting as S;
-        let plain = |items: Vec<Setting>| Section { title: None, items };
+        let plain = |items: Vec<Setting>| Section {
+            title: None,
+            items,
+            disabled_module: None,
+        };
         let group = |title: &'static str, items: Vec<Setting>| Section {
             title: Some(title),
             items,
+            disabled_module: None,
         };
         match self {
             SettingsPage::General => {
@@ -127,6 +132,7 @@ impl SettingsPage {
                     }
                     sections.push(group(t!("settings-group-integration"), items));
                 }
+                sections.push(group(t!("settings-group-setup"), vec![S::QuickSetup]));
                 sections.push(group(
                     t!("settings-group-settings-file"),
                     vec![S::ExportSettings, S::ImportSettings],
@@ -578,7 +584,7 @@ impl Setting {
             S::GitCommitHistory | S::GitLineCounts => SettingsPage::Git,
             S::GitRememberCredentials | S::GitTrustAllRepositories => SettingsPage::Git,
             S::ExplorerMenu | S::FileAssociations => SettingsPage::General,
-            S::ExportSettings | S::ImportSettings => SettingsPage::General,
+            S::ExportSettings | S::ImportSettings | S::QuickSetup => SettingsPage::General,
             S::GitModule | S::TerminalModule | S::RemoteModule | S::LspModule => {
                 SettingsPage::Modules
             }

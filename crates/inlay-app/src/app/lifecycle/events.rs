@@ -815,6 +815,8 @@ impl App {
         earliest(&mut wake, self.auto_save_tick(now));
         let copying = self.copy_tick(now);
         earliest(&mut wake, copying);
+        let git_op = self.git_op_tick(now);
+        earliest(&mut wake, git_op);
         if self.git_trust_due() {
             self.check_git_trust();
         }

@@ -488,6 +488,7 @@ pub fn spin_turn() -> f32 {
 
 /// 绘制按 `turn`（圈数，可为任意实数）顺时针转动的四分之三圆弧，表示操作正在进行，半径为
 /// `radius`（逻辑像素）。
+#[cfg(test)]
 pub fn spinner(
     frame: &mut Frame<'_>,
     (cx, cy): (f32, f32),

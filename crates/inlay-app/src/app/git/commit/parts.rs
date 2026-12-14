@@ -5,11 +5,23 @@ use super::*;
 /// 提交区的按钮：提交和下拉箭头。
 type CardButtons = (Rect, Rect);
 
+/// 提交按钮下方辅助区（激活态修饰胶囊、强制推送提醒与空暂存区引导）的排版结果。
+#[derive(Default)]
+struct AuxParts {
+    amend: Option<Rect>,
+    sign_off: Option<Rect>,
+    no_verify: Option<Rect>,
+    pushed_hint: Option<Rect>,
+    stage_hint: Option<Rect>,
+    /// 辅助区整体占用的高度（含与提交按钮之间的 [`AMEND_TOP`] 间距）；无内容时为 0。
+    height: f32,
+}
+
 impl App {
     /// 计算提交视图的布局。
     ///
     /// 自上而下依次为标题行、多仓库按需切换条（仅多仓库且未展开全部仓库时）、说明条（有进行中的操作时）、置顶的提交区（输入框、全宽
-    /// 「✓ 提交 | ⌄」按钮及按需显示的辅助行）、改动列表、提交历史、工作树、储藏和尚未推送的
+    /// 「✓ 提交 | ⌄」按钮及按需显示的辅助区）、改动列表、提交历史、工作树、储藏和尚未推送的
     /// 上一次提交。
     pub(crate) fn commit_parts(&self) -> CommitParts {
         let s = self.layout.sidebar;
@@ -61,7 +73,7 @@ impl App {
         let bottom_edge = undo.map_or(panel.bottom(), |(bar, ..)| bar.y);
 
         // 提交区置顶：紧接在标题行（或按需出现的多仓库切换条、说明条）下方。
-        let (card, message, message_settled, amend, buttons) = if self.commit_compose_shown() {
+        let (card, message, message_settled, aux, buttons) = if self.commit_compose_shown() {
             let avail_h = (bottom_edge - compose_top).max(0.0);
             self.commit_card_parts(compose_top, avail_h, inner_x, inner_w)
         } else {
@@ -102,7 +114,11 @@ impl App {
             card,
             message,
             message_settled,
-            amend,
+            amend: aux.amend,
+            sign_off: aux.sign_off,
+            no_verify: aux.no_verify,
+            pushed_hint: aux.pushed_hint,
+            stage_hint: aux.stage_hint,
             commit,
             commit_menu,
             undo,
@@ -113,18 +129,82 @@ impl App {
         }
     }
 
-    /// 置顶提交区的各部分：包围框、提交信息框（当前的和过渡结束后的）、辅助行和按钮。
+    /// 返回提交按钮下方辅助区在宽度 `inner_w` 下占用的总高度（逻辑像素）。
+    pub(super) fn commit_aux_height(&self, inner_w: f32) -> f32 {
+        self.commit_aux_parts(0.0, inner_w, 0.0).height
+    }
+
+    /// 排布提交按钮下方的激活态修饰胶囊（修改上次提交/修正/压缩、Sign-off、跳过钩子）、
+    /// 强制推送提醒以及空暂存区就地引导提示；胶囊超宽时自动折行，确保不溢出也不遮挡输入框。
+    fn commit_aux_parts(&self, inner_x: f32, inner_w: f32, btn_bottom: f32) -> AuxParts {
+        let labels = self.git.commit.labels;
+        let aux_y = btn_bottom + AMEND_TOP;
+        let mut x = inner_x;
+        let mut y = aux_y;
+        let mut has_pills = false;
+        let mut row_used = false;
+        let mut place = |raw_w: f32| -> Rect {
+            let w = raw_w.min(inner_w).max(0.0);
+            if row_used && w > 0.0 && x + w > inner_x + inner_w + 0.5 {
+                x = inner_x;
+                y += AMEND_H + PILL_GAP_Y;
+                row_used = false;
+            }
+            let rect = Rect::new(x, y, w, AMEND_H);
+            x = rect.right() + PILL_GAP_X;
+            row_used = true;
+            has_pills = true;
+            rect
+        };
+
+        let show_amend = self.git.commit.amend || self.git.commit.into.is_some();
+        let amend = show_amend.then(|| place(labels.amend));
+        let sign_off = self.commit_signs_off().then(|| place(labels.sign_off));
+        let no_verify = self.git.commit.no_verify.then(|| place(labels.no_verify));
+
+        let pushed_hint = (has_pills && self.commit_message_hint().is_some()).then(|| {
+            let hw = labels.pushed_hint.min(inner_w).max(0.0);
+            if hw > 0.0 && x + hw <= inner_x + inner_w + 0.5 {
+                Rect::new(inner_x + inner_w - hw, y, hw, AMEND_H)
+            } else {
+                y += AMEND_H + PILL_GAP_Y;
+                Rect::new(inner_x, y, hw, AMEND_H)
+            }
+        });
+
+        let mut bottom = if has_pills { y + AMEND_H } else { btn_bottom };
+        let stage_hint = self.commit_stage_hint().then(|| {
+            let hint_y = if has_pills {
+                bottom + STAGE_HINT_GAP
+            } else {
+                aux_y
+            };
+            bottom = hint_y + STAGE_HINT_H;
+            Rect::new(inner_x, hint_y, inner_w, STAGE_HINT_H)
+        });
+
+        AuxParts {
+            amend,
+            sign_off,
+            no_verify,
+            pushed_hint,
+            stage_hint,
+            height: (bottom - btn_bottom).max(0.0),
+        }
+    }
+
+    /// 置顶提交区的各部分：包围框、提交信息框（当前的和过渡结束后的）、辅助区和按钮。
     ///
     /// 自上而下是提交信息框（1 至 10 行）、全宽「✓ 提交 | ⌄」拆分按钮，
-    /// 以及按需出现的辅助行（「修改上次提交」或格式提示）。
+    /// 以及按需出现的激活态修饰胶囊和空暂存区就地引导提示。
     fn commit_card_parts(
         &self,
         compose_top: f32,
         avail_h: f32,
         inner_x: f32,
         inner_w: f32,
-    ) -> (Option<Rect>, Rect, Rect, Option<Rect>, CardButtons) {
-        let settled_h = self.commit_message_target(avail_h);
+    ) -> (Option<Rect>, Rect, Rect, AuxParts, CardButtons) {
+        let settled_h = self.commit_message_target(avail_h, inner_w);
         let message_h = self
             .git
             .commit
@@ -137,27 +217,15 @@ impl App {
         let commit_menu = Rect::new(inner_x + inner_w - menu_w, btn_y, menu_w, FOOTER_H);
         let commit = Rect::new(inner_x, btn_y, (inner_w - menu_w).max(0.0), FOOTER_H);
 
-        let show_amend = self.git.commit.amend || self.git.commit.into.is_some();
-        let aux_y = btn_y + FOOTER_H + AMEND_TOP;
-        let amend = show_amend.then(|| {
-            Rect::new(
-                inner_x - 1.0,
-                aux_y,
-                self.git.commit.labels.amend.min(inner_w + 1.0),
-                AMEND_H,
-            )
-        });
-        let card_bottom = if show_amend {
-            aux_y + AMEND_H
-        } else {
-            btn_y + FOOTER_H
-        };
+        let btn_bottom = btn_y + FOOTER_H;
+        let aux = self.commit_aux_parts(inner_x, inner_w, btn_bottom);
+        let card_bottom = btn_bottom + aux.height;
         let card = Some(Rect::new(
             inner_x,
             compose_top,
             inner_w,
             (card_bottom - compose_top).max(0.0),
         ));
-        (card, message, message_settled, amend, (commit, commit_menu))
+        (card, message, message_settled, aux, (commit, commit_menu))
     }
 }

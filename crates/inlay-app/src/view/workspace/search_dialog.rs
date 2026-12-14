@@ -50,6 +50,16 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
     let count = ellipsize(frame, &count, app.fonts.ui_small, room);
     ui_text_small(frame, app, end + 10.0, header, &count, count_color, card);
     draw_scopes(app, frame, &parts);
+    let replace = parts.replace;
+    draw_button(
+        frame,
+        p,
+        replace,
+        card,
+        hovered(app, DialogPart::Replace),
+        false,
+    );
+    icons::replace_all(frame, center(replace), p.text_muted, replace);
     let dock = parts.dock;
     draw_button(frame, p, dock, card, hovered(app, DialogPart::Dock), false);
     icons::panel(
@@ -290,6 +300,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             Some((parts.mask_toggle, label.to_owned()))
         }
         DialogPart::Dock => Some((parts.dock, dock_tip(app))),
+        DialogPart::Replace => Some((
+            parts.replace,
+            t!("workspace-search-open-sidebar-replace").to_owned(),
+        )),
         DialogPart::Close => {
             let key = stroke(KeyCode::Escape, Mods::NONE);
             Some((parts.close, format!("{}{TIP_KEY}{key}", t!("common-close"))))
@@ -382,8 +396,32 @@ pub(in crate::view) fn draw_dock(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 绘制底部面板「搜索」标签的顶部一行，与快速打开的输入行相同：放大镜、查询，右端是结果统计和
-/// 搜索选项。
+/// 返回停靠「搜索」标签栏中当前生效的过滤范围或文件掩码摘要；都没有时返回 `None`。
+pub(crate) fn dock_filter_badge(app: &App) -> Option<String> {
+    let d = &app.search_dialog;
+    let mut parts = Vec::new();
+    if d.in_dir
+        && let Some(dir) = &d.dir
+    {
+        let root = app.editor.root();
+        let shown = root
+            .and_then(|root| dir.strip_prefix(root).ok())
+            .filter(|r| !r.as_os_str().is_empty())
+            .map(|r| r.display().to_string())
+            .unwrap_or_else(|| inlay_editor::display_name(dir).into_owned());
+        parts.push(t!("workspace-search-dock-scope", dir = shown));
+    }
+    if d.mask_on {
+        let mask = d.mask.text().trim();
+        if !mask.is_empty() {
+            parts.push(mask.to_owned());
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// 绘制底部面板「搜索」标签的顶部一行，与快速打开的输入行相同：放大镜、查询，右端是过滤状态、
+/// 结果统计和搜索选项。
 fn draw_dock_query(app: &mut App, frame: &mut Frame<'_>, dock: &DockParts) {
     let card = app.layout.terminal;
     let row = dock.summary;
@@ -394,7 +432,22 @@ fn draw_dock_query(app: &mut App, frame: &mut Frame<'_>, dock: &DockParts) {
     icons::magnifier(frame, glass, app.palette.text_dim, card);
     let (summary, color) = summary(app);
     let summary_w = frame.measure(Font::ui(app.fonts.ui_small), &summary);
-    let room = (dock.query.w - summary_w - 16.0).max(0.0);
+    let badge = dock_filter_badge(app);
+    let max_badge = ((dock.query.w - summary_w - 96.0) * 0.45).max(0.0);
+    let badge_drawn = badge.and_then(|text| {
+        if max_badge < 36.0 {
+            return None;
+        }
+        let inner = (max_badge - 14.0).max(0.0);
+        let text = ellipsize(frame, &text, app.fonts.ui_small, inner).into_owned();
+        let w = frame.measure(Font::ui(app.fonts.ui_small), &text) + 14.0;
+        Some((text, w))
+    });
+    let right_used = summary_w
+        + badge_drawn
+            .as_ref()
+            .map_or(0.0, |(_, w)| w + if summary_w > 0.0 { 8.0 } else { 0.0 });
+    let room = (dock.query.w - right_used - 16.0).max(0.0);
     let area = Rect::new(dock.query.x, row.y, room, row.h);
     let focused = app.docked_query_focused();
     let mut query = std::mem::take(&mut app.search_dialog.query);
@@ -404,9 +457,23 @@ fn draw_dock_query(app: &mut App, frame: &mut Frame<'_>, dock: &DockParts) {
     if focused && caret.is_some() {
         app.ime.cursor = caret;
     }
+    let p = &*app.palette;
     let d = &app.search_dialog;
-    let x = dock.query.right() - summary_w;
-    ui_text_small(frame, app, x, row, &summary, color, card);
+    let summary_x = dock.query.right() - summary_w;
+    if let Some((text, badge_w)) = badge_drawn {
+        let gap = if summary_w > 0.0 { 8.0 } else { 0.0 };
+        let h = 18.0_f32.min((row.h - 4.0).max(14.0));
+        let chip = Rect::new(
+            (summary_x - gap - badge_w).round(),
+            (row.y + (row.h - h) / 2.0).round(),
+            badge_w,
+            h,
+        );
+        frame.rect_clipped(chip, 4.0, p.border, card);
+        frame.rect_clipped(chip.inset(1.0, 1.0), 3.0, p.group_bg, card);
+        ui_text_small(frame, app, chip.x + 7.0, chip, &text, p.accent, card);
+    }
+    ui_text_small(frame, app, summary_x, row, &summary, color, card);
     let on = [d.case_sensitive, d.whole_word, d.regex];
     let hovered = |i| app.pointer.hover == Hover::SearchDock(DialogPart::Option(i));
     let toggles = [0, 1, 2].map(|i| (dock.options[i], on[i], hovered(i)));
@@ -489,7 +556,7 @@ fn draw_empty(app: &App, frame: &mut Frame<'_>, area: Rect, dialog: bool) {
     let widths: Vec<(f32, f32)> = (items.iter())
         .map(|(k, label)| {
             (
-                frame.measure(Font::ui(size), k) + 12.0,
+                controls::measure_kbd(frame, size, k),
                 frame.measure(Font::ui(size), label),
             )
         })
@@ -498,19 +565,9 @@ fn draw_empty(app: &App, frame: &mut Frame<'_>, area: Rect, dialog: bool) {
         widths.iter().map(|(k, l)| k + 6.0 + l).sum::<f32>() + 20.0 * (items.len() - 1) as f32;
     let row = Rect::new(area.x, row.bottom() + 8.0, area.w, line_h);
     let mut x = (area.x + (area.w - total) / 2.0).round();
-    for ((k, label), (key_w, label_w)) in items.iter().zip(widths) {
-        let chip = Rect::new(x, (row.y + (row.h - 20.0) / 2.0).round(), key_w, 20.0);
-        frame.rect_clipped(chip, RADIUS_ROW, p.selected_inactive, area);
-        caps_label(
-            frame,
-            app,
-            size,
-            (chip.x + 6.0, chip),
-            k,
-            p.text_muted,
-            area,
-        );
-        x = chip.right() + 6.0;
+    for ((k, label), (_, label_w)) in items.iter().zip(widths) {
+        let kbd_end = controls::draw_kbd(app, frame, x, row, k, area);
+        x = kbd_end + 6.0;
         ui_text_small(frame, app, x, row, label, p.text_dim, area);
         x += label_w + 20.0;
     }

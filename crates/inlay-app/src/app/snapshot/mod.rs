@@ -526,6 +526,16 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
     let rect = match part {
         SettingsPart::Close => layout.close,
         SettingsPart::SearchField => layout.search,
+        SettingsPart::ModifiedFilter => layout.modified_filter,
+        SettingsPart::OpenConfig => layout.open_config,
+        SettingsPart::EnableModule(m) => {
+            layout
+                .enable_buttons
+                .iter()
+                .find(|(_, module)| *module == m)
+                .unwrap()
+                .0
+        }
         SettingsPart::Page(page) => layout.pages.iter().find(|(p, _)| *p == page).unwrap().1,
         SettingsPart::Reset(s) => {
             let links = app.hits.reset_links.iter();

@@ -65,6 +65,12 @@ pub(crate) struct GitPanel {
     pub(crate) full: bool,
     /// 显示、隐藏的过渡：弹簧（0 到 1）；不在过渡中时为 `None`。
     pub(crate) motion: Option<crate::app::animation::Spring>,
+    /// 标题行标签的横向滚动偏移（逻辑像素）。
+    pub(crate) tab_scroll: f32,
+    /// 标题行标签的最大横向滚动偏移（逻辑像素），由绘制时按当前标签宽度与可用宽度更新。
+    pub(crate) tab_max_scroll: f32,
+    /// 上一次自动滚入可见范围时的当前日志、标签总数与标签区宽度。
+    pub(crate) tab_revealed: Option<(DocumentId, usize, f32)>,
 }
 
 impl Default for GitPanel {
@@ -78,6 +84,9 @@ impl Default for GitPanel {
             height: None,
             full: false,
             motion: None,
+            tab_scroll: 0.0,
+            tab_max_scroll: 0.0,
+            tab_revealed: None,
         }
     }
 }
@@ -273,18 +282,32 @@ impl App {
         self.request_redraw();
     }
 
-    /// 窗口太矮、面板排不下（见 [`App::place_git_panel`]）时，焦点不停在看不见的面板上。
+    /// 窗口太矮、面板排不下（见 [`App::place_git_panel`]）时，焦点不停在看不见的面板上，
+    /// 并提示窗口空间不足。
     pub(in crate::app) fn leave_unshown_panel(&mut self) {
         if self.focus == Focus::GitPanel && !self.git_panel_shown() {
             self.focus = Focus::Editor;
+        }
+        if self.git.panel.docked && self.git.panel.open && !self.git_panel_fits() {
+            self.flash(inlay_i18n::t!("workspace-panel-too-small"));
         }
     }
 
     /// 显示或隐藏面板，从现在露出的比例开始过渡（时长与侧栏、终端面板的开合相同）。
     ///
+    /// 打开 Git 面板时，若终端停靠在底部则自动收起底部终端（同底互斥）；终端停靠在右侧时
+    /// 允许两者并存。
+    ///
     /// 调用方应在更新 `docs`、`docked`、`query.path` 并完成 [`App::relayout`] 后调用
     /// [`App::sync_history_visibility`]，避免中间态误判。
     fn set_git_panel_open(&mut self, open: bool) {
+        if open {
+            for dock in crate::app::terminal::Dock::ALL {
+                if !self.dock_right(dock) && self.terminal.dock(dock).open {
+                    self.set_dock_open(dock, false);
+                }
+            }
+        }
         if open == self.git.panel.open {
             return;
         }
@@ -299,6 +322,34 @@ impl App {
                 crate::app::animation::SpringPreset::Layout,
             ),
         });
+    }
+
+    /// 面板最大化着时还原，让出侧栏和编辑区；返回是否确实退出了最大化。
+    pub(in crate::app) fn restore_git_panel_full(&mut self) -> bool {
+        if std::mem::take(&mut self.git.panel.full) {
+            self.sync_history_visibility();
+            return true;
+        }
+        false
+    }
+
+    /// 底部终端打开时自动隐藏 Git 面板：仅更新面板状态与焦点，由调用方统一重排与重绘，
+    /// 避免覆盖终端的焦点。
+    pub(in crate::app) fn dismiss_git_panel_for_bottom_dock(&mut self) {
+        if !self.git.panel.open {
+            return;
+        }
+        self.set_git_panel_open(false);
+        if std::mem::take(&mut self.git.panel.full) {
+            self.git.panel.motion = None;
+        }
+        if matches!(
+            self.focus,
+            Focus::GitPanel | Focus::LogFilter | Focus::LogBranchSearch
+        ) {
+            self.focus = Focus::Editor;
+        }
+        self.sync_history_visibility();
     }
 
     /// 隐藏面板；日志仍然保留，再次显示时原样出现。焦点在面板上时回到编辑区。
@@ -368,6 +419,9 @@ impl App {
         self.git.panel.open = false;
         self.git.panel.motion = None;
         self.git.panel.full = false;
+        self.git.panel.tab_scroll = 0.0;
+        self.git.panel.tab_max_scroll = 0.0;
+        self.git.panel.tab_revealed = None;
         self.settle_log_placement();
         self.sync_history_visibility();
     }
@@ -510,7 +564,7 @@ impl App {
 
     /// 状态栏的 Git 面板开关：面板显示着时隐藏，否则显示并把焦点放进去（没有日志时打开日志）。
     pub(in crate::app) fn click_git_panel_button(&mut self) {
-        if self.git.panel.open {
+        if self.git.panel.open && self.git_panel_fits() {
             self.hide_git_panel();
         } else {
             self.focus = Focus::GitPanel;

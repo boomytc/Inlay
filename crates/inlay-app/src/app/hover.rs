@@ -24,6 +24,10 @@ pub enum Hover {
     SearchDock(workspace::search_dialog::DialogPart),
     /// 选择面板里的一个按钮。
     PickerPart(PickerPart),
+    /// 快速打开底栏右侧可点击的前缀模式提示（`>` / `@` / `:`）。
+    PickerModeHint(char),
+    /// 通用搜索框右侧内嵌的清除/关闭按钮。
+    SearchFieldClear(Focus),
     ProjectName,
     SidebarButton,
     NewTab,
@@ -150,6 +154,7 @@ impl Hover {
         matches!(
             self,
             Hover::TreeTool(_)
+                | Hover::SearchFieldClear(_)
                 | Hover::TerminalHeader(
                     terminal::HeaderHit::Position
                         | terminal::HeaderHit::SearchDialog
@@ -164,6 +169,12 @@ impl Hover {
                 )
                 | Hover::Status(
                     StatusItem::Position
+                        | StatusItem::LineEnding
+                        | StatusItem::Encoding
+                        | StatusItem::Indent
+                        | StatusItem::Language
+                        | StatusItem::Branch
+                        | StatusItem::Worktree
                         | StatusItem::GitSync
                         | StatusItem::Terminal
                         | StatusItem::OtherTerminal
@@ -212,6 +223,7 @@ impl Hover {
                     workspace::search_dialog::DialogPart::Option(_)
                         | workspace::search_dialog::DialogPart::MaskToggle
                         | workspace::search_dialog::DialogPart::Dock
+                        | workspace::search_dialog::DialogPart::Replace
                         | workspace::search_dialog::DialogPart::Close
                         | workspace::search_dialog::DialogPart::Scope(1)
                 )
@@ -255,9 +267,6 @@ impl Hover {
                         | CommitTarget::History(
                             HistoryTarget::Scope
                                 | HistoryTarget::LocateHead
-                                | HistoryTarget::Fetch
-                                | HistoryTarget::Pull
-                                | HistoryTarget::Push
                                 | HistoryTarget::Commit(_),
                         )
                         | CommitTarget::StashDropAll
@@ -268,6 +277,9 @@ impl Hover {
                         | CommitTarget::More
                         | CommitTarget::Commit
                         | CommitTarget::CommitMenu
+                        | CommitTarget::Amend
+                        | CommitTarget::SignOff
+                        | CommitTarget::NoVerify
                         | CommitTarget::OpenFile(_)
                         | CommitTarget::RevertFile(_)
                         | CommitTarget::GroupRevert(_)

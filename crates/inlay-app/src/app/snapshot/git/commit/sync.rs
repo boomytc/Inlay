@@ -288,3 +288,51 @@ fn a_rewritten_branch_is_not_force_pushed_without_confirmation() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&remote);
 }
+
+/// 仅领先上游（`behind == 0`）时点击状态栏同步控件直接走推送流程（`PushIntent::Push`），
+/// 而不是先拉再推的同步确认框。
+#[test]
+fn the_sync_control_pushes_directly_when_only_ahead() {
+    use crate::app::git::commit::PushIntent;
+    use crate::app::git::form::{Direction, FormKind};
+
+    let Some((mut app, root)) = git_app("git-sync-push-only", false) else {
+        return;
+    };
+    let remote = root.with_extension("push-only-remote.git");
+    let _ = std::fs::remove_dir_all(&remote);
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-q", "-m", "one"]);
+    git_in(&root, &["init", "-q", "--bare", remote.to_str().unwrap()]);
+    git_in(
+        &root,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git_in(&root, &["push", "-q", "-u", "origin", "main"]);
+    git_in(
+        &root,
+        &["commit", "-q", "--allow-empty", "-m", "local only"],
+    );
+    app.git_refresh();
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    assert_eq!(app.git_sync_state(), SyncState::Push(1));
+
+    // 打开推送对话框（PushIntent::Push），而非同步确认提示框。
+    app.open_status_menu(crate::app::StatusItem::GitSync);
+    assert!(app.overlays.alert.is_none());
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    let FormKind::Transfer(form) = &dialog.kind else {
+        panic!("expected transfer push dialog, got {:?}", dialog.kind);
+    };
+    assert_eq!(form.direction, Direction::Push(PushIntent::Push));
+
+    // 提交后直接推送到上游并同步一致。
+    app.submit_form_dialog();
+    app.poll_branch_ops();
+    assert!(app.overlays.form_dialog.is_none());
+    assert_eq!(app.git_sync_state(), SyncState::InSync);
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&remote);
+}

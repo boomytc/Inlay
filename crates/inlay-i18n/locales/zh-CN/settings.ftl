@@ -6,6 +6,11 @@ settings-title = 设置
 settings-search-placeholder = 搜索设置
 settings-search-results = 搜索结果
 settings-search-empty = 未找到匹配的设置
+settings-modified-filter = 已修改 ({ $count })
+settings-modified-title = 已修改
+settings-modified-empty = 暂无已修改的设置
+settings-open-config-short = 配置文件
+settings-enable-module = 启用模块
 
 ## 分类与分组。
 
@@ -56,6 +61,10 @@ settings-explorer-menu = 资源管理器右键菜单
 settings-explorer-menu-desc = 在文件和文件夹的右键菜单中加入用 Inlay 打开的一项
 settings-file-associations = 关联文件类型
 settings-file-associations-desc = 把 Inlay 列为源代码和文本文件的可选程序
+settings-group-setup = 快速设置
+settings-quick-setup = 重新运行快速设置
+settings-quick-setup-desc = 重新打开初始配置向导，随时调整常用偏好与功能开关
+settings-quick-setup-button = 打开引导
 settings-group-settings-file = 设置文件
 settings-export = 导出设置
 settings-export-desc = 把设置和快捷键保存为文件，可在其他设备导入

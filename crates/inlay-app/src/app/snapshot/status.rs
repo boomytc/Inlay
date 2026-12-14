@@ -8,6 +8,8 @@ use crate::app::BreadcrumbTarget;
 use crate::app::input::context_menu::PopupRow;
 use crate::app::status::breadcrumb::{FolderEntry, folder_entries};
 
+mod responsive;
+
 #[test]
 fn every_crumb_opens_sibling_folder_below_top_bar() {
     let dir = search_folder("breadcrumb");

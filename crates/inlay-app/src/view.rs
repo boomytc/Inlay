@@ -26,6 +26,8 @@ use crate::layout::{SearchParts, drawn_scroll, drawn_scroll_line, scrollbar_thum
 use crate::theme::*;
 
 mod alert;
+#[cfg(test)]
+pub(crate) use alert::button_role as alert_button_role;
 mod controls;
 pub(crate) use controls::shimmer_text;
 use controls::{draw_kbd, draw_keycap, measure_kbd};
@@ -34,7 +36,7 @@ mod diff;
 mod editor;
 mod fields;
 mod git;
-mod overlays;
+pub(crate) mod overlays;
 mod popover;
 mod popup_menu;
 pub(crate) mod preview;
@@ -43,8 +45,8 @@ mod shaped;
 mod status;
 mod suggest;
 mod terminal;
-mod tooltip;
-mod workspace;
+pub(crate) mod tooltip;
+pub(crate) mod workspace;
 
 pub(crate) use editor::{MinimapCache, RulerCache};
 use fields::*;
@@ -233,6 +235,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     draw_window_controls(app, frame);
     draw_status(app, frame);
     draw_island_corners(app, frame, !covered && !git_full, !git_full);
+    draw_divider_indicators(app, frame);
     draw_file_drop(app, frame);
     draw_tree_overflow_closing(app, frame);
     draw_tree_overflow(app, frame);
@@ -242,8 +245,12 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     workspace::panel::draw_result_overflow(app, frame);
     git::changes::draw_change_popup(app, frame);
 
-    if layout.search.h > 0.0 {
-        draw_search(app, frame);
+    let find_open = layout.search.h > 0.0;
+    app.track_card(Card::Find, find_open);
+    draw_card_ghost(app, frame, Card::Find);
+    if find_open {
+        let rect = app.layout.search;
+        draw_moving_card(app, frame, Card::Find, rect, draw_search);
     }
     workspace::search_dialog::draw(app, frame);
 
@@ -353,6 +360,44 @@ fn draw_notices(app: &mut App, frame: &mut Frame<'_>) {
 fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
     popup_menu::draw(app, frame);
     alert::draw(app, frame);
+}
+
+/// 绘制侧栏分隔条与终端面板分隔条在悬停或拖拽时的 2px 居中强调色指示线，与其他分隔线视觉一致。
+fn draw_divider_indicators(app: &App, frame: &mut Frame<'_>) {
+    use crate::app::terminal::Dock;
+
+    let p = &*app.palette;
+    let l = &app.layout;
+    let draw_line = |frame: &mut Frame<'_>, rect: Rect, vertical: bool| {
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let line = if vertical {
+            let x = (rect.x + (rect.w - 2.0) / 2.0).round();
+            let h = (rect.h - 2.0 * RADIUS_ISLAND).max(0.0);
+            Rect::new(x, rect.y + RADIUS_ISLAND, 2.0, h)
+        } else {
+            let y = (rect.y + (rect.h - 2.0) / 2.0).round();
+            let w = (rect.w - 2.0 * RADIUS_ISLAND).max(0.0);
+            Rect::new(rect.x + RADIUS_ISLAND, y, w, 2.0)
+        };
+        if line.w > 0.0 && line.h > 0.0 {
+            frame.rect_clipped(line, 1.0, p.accent, rect);
+        }
+    };
+
+    if app.splitter_active() {
+        draw_line(frame, l.splitter, true);
+    }
+
+    for (dock, rect) in [
+        (Dock::Primary, l.terminal_divider),
+        (Dock::Other, l.other_terminal_divider),
+    ] {
+        if app.terminal_divider_active(dock) {
+            draw_line(frame, rect, app.dock_right(dock));
+        }
+    }
 }
 
 /// 把侧栏、编辑区（以及终端面板）的四角改为圆角。
@@ -632,6 +677,8 @@ fn field_box(
 
 /// 在 `rect` 中绘制带放大镜的输入框 `field`（外框见 [`field_box`]，`base` 是它所在处的底色），
 /// 焦点为 `focus` 时记下输入法的光标位置。日志标签的筛选框和文件树的过滤框共用。
+///
+/// 当输入框有内容，或为文件树过滤框（`Focus::TreeFilter`）开启态时，在右端绘制内嵌清除/关闭按钮。
 fn draw_search_field(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -641,19 +688,51 @@ fn draw_search_field(
     focus: crate::app::Focus,
     placeholder: &str,
 ) {
-    let p = &*app.palette;
     let focused = app.focus == focus;
-    field_box(app, frame, rect, base, focused, false);
-    icons::magnifier(
-        frame,
-        (rect.x + 14.0, rect.y + rect.h / 2.0),
-        p.text_dim,
-        rect,
+    let show_clear =
+        (!field.text().is_empty() || focus == crate::app::Focus::TreeFilter) && rect.w >= 48.0;
+    let clear = show_clear.then(|| {
+        let size = (rect.h - 4.0).clamp(12.0, 18.0);
+        Rect::new(
+            rect.right() - size - 3.0,
+            rect.y + (rect.h - size) / 2.0,
+            size,
+            size,
+        )
+    });
+    let text_right = match clear {
+        Some(clear) => clear.x - 2.0,
+        None => rect.right() - 6.0,
+    };
+    {
+        let p = &*app.palette;
+        field_box(app, frame, rect, base, focused, false);
+        icons::magnifier(
+            frame,
+            (rect.x + 14.0, rect.y + rect.h / 2.0),
+            p.text_dim,
+            rect,
+        );
+    }
+    let area = Rect::new(
+        rect.x + 26.0,
+        rect.y,
+        (text_right - (rect.x + 26.0)).max(0.0),
+        rect.h,
     );
-    let area = Rect::new(rect.x + 26.0, rect.y, (rect.w - 32.0).max(0.0), rect.h);
     let caret = draw_bar_field(app, frame, area, field, placeholder, focused);
     if focused {
         app.ime.cursor = caret;
+    }
+    if let Some(clear) = clear {
+        let hovered = app.pointer.hover == Hover::SearchFieldClear(focus);
+        let p = &*app.palette;
+        if hovered {
+            frame.rect_clipped(clear, RADIUS_ROW, p.hover, rect);
+        }
+        let color = if hovered { p.text } else { p.text_dim };
+        icons::close(frame, center(clear), 6.5, color, rect);
+        app.hits.search_field_clears.push((clear, focus));
     }
 }
 
@@ -825,8 +904,9 @@ fn center(rect: Rect) -> (f32, f32) {
 }
 
 /// 对话框、提示框底部按钮的种类。
+/// 按钮的样式：主按钮铺强调色，危险按钮用错误色底纹和文字，普通按钮用次要底色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ButtonRole {
+pub(crate) enum ButtonRole {
     /// 主按钮：强调色实底、白色文字，按回车等同于点击该按钮。
     Primary,
     /// 其他按钮：浅灰底。
@@ -856,17 +936,16 @@ fn draw_action_button(
 ) {
     let p = &*app.palette;
     let hovered = enabled && hovered;
-    let ink = match role {
-        ButtonRole::Destructive => p.error,
-        _ => p.text,
-    };
-    let (fill, color) = match (role == ButtonRole::Primary, enabled, hovered) {
-        (true, false, _) => (p.hover, p.text_dim),
-        (true, true, false) => (p.accent_fill, p.text_on_accent),
-        (true, true, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
-        (false, false, _) => (p.hover, p.text_dim),
-        (false, _, false) => (p.hover, ink),
-        (false, _, true) => (p.selected_inactive, ink),
+    let (fill, color) = match (role, enabled, hovered) {
+        (ButtonRole::Primary, false, _) => (p.hover, p.text_dim),
+        (ButtonRole::Primary, true, false) => (p.accent_fill, p.text_on_accent),
+        (ButtonRole::Primary, true, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
+        (ButtonRole::Destructive, false, _) => (p.hover, p.text_dim),
+        (ButtonRole::Destructive, true, false) => (p.error.alpha(p.error.a * 0.14), p.error),
+        (ButtonRole::Destructive, true, true) => (p.error.alpha(p.error.a * 0.24), p.error),
+        (ButtonRole::Normal, false, _) => (p.hover, p.text_dim),
+        (ButtonRole::Normal, true, false) => (p.hover, p.text),
+        (ButtonRole::Normal, true, true) => (p.selected_inactive, p.text),
     };
     frame.rounded(rect, RADIUS_ROW, fill);
     let w = frame.measure(Font::ui(app.fonts.ui), text);

@@ -236,6 +236,9 @@ impl App {
                 self.focus = Focus::SettingsSearch;
                 self.click_field(x, y);
             }
+            Some(SettingsPart::ModifiedFilter) => self.toggle_settings_modified_filter(),
+            Some(SettingsPart::OpenConfig) => self.open_config_file(),
+            Some(SettingsPart::EnableModule(setting)) => self.settings_set_switch(setting, true),
             Some(SettingsPart::Copy(setting)) => self.settings_copy_value(setting),
             Some(SettingsPart::Link(setting)) => self.settings_open_link(setting),
             Some(SettingsPart::Install(id)) => {
@@ -268,6 +271,16 @@ impl App {
 
         if !rect.contains(x, y) {
             self.close_picker();
+            return true;
+        }
+
+        if let Some(&(_, prefix)) = self
+            .hits
+            .picker_mode_hints
+            .iter()
+            .find(|(r, _)| r.contains(x, y))
+        {
+            self.switch_picker_prefix(prefix);
             return true;
         }
 

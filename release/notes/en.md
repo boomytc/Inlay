@@ -1,3 +1,14 @@
+## 0.0.052 · 2026-12-14
+
+### Improvements
+
+- **Git workflow polish**: Simplified the sidebar commit history header, made the status bar sync control push directly when only ahead, and added removable active pills beneath the Commit button for Amend, Fixup/Squash, Sign-off and Skip Hooks alongside an inline hint when changes are unstaged. Long-running Git operations now promote to a cancellable progress notice, and destructive confirmations use a danger-styled primary button.
+- **Panel coordination and responsive status bar**: Bottom Git and terminal panels coordinate cleanly while coexisting when docked on the right; opening files or switching editor tabs exits maximized Git panel automatically, and overflowing Git panel tabs scroll horizontally. In narrow windows, the status bar protects the message area and core controls, truncates long branch and worktree names, and adds tooltips (with full names) for line ending, encoding, indentation, language, branch and worktree.
+- **Narrow find bar and shell polish**: The editor find bar adapts to a compact two-row layout in narrow splits and adds smooth animations for opening, expanding Replace, and the `⌃Tab` switcher. Sidebar, outline and terminal dividers share unified hover highlights, outline and terminal dividers reset on double-click, and the empty editor welcome view adapts to narrow splits with Command Palette and Recent Files actions.
+- **Search workflow and file tree filtering**: Added an “Open in Sidebar to Replace” button to the floating search dialog and active scope badges to the docked search tab. Added “Filter by Name” to the file tree toolbar and overflow menu, plus an inline clear button for tree and Git log search fields.
+- **Context-aware picker footer**: Quick Open now offers clickable `>` command, `@` symbol and `:` line mode hints in its footer, Recent Folders moves the New Window shortcut hint to the footer to free input width, and picker modes show context-specific action labels.
+- **Settings and Quick Setup enhancements**: Settings search matches configuration keys and surfaces disabled modules with one-click enablement. Added a Modified filter and quick Config file access, remembered the last settings page and scroll position within a session, added “Run Quick Setup Again” under General, and added module descriptions with consistent button labels in Quick Setup.
+
 ## 0.0.051 · 2026-12-14
 
 ### Improvements

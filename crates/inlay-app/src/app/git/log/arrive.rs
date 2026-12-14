@@ -158,6 +158,7 @@ impl App {
                 Loaded::LocalDiff { title, view } => match view {
                     Ok(view) => {
                         self.editor.show_diff(&title, *view);
+                        self.make_room_for_editor();
                         self.focus = Focus::Editor;
                         self.relayout();
                     }
@@ -267,6 +268,7 @@ impl App {
                             self.open_merge_review(*review, id);
                         }
                         self.select_log_diff(source, file);
+                        self.make_room_for_editor();
                         self.sync_log_files_panel();
                         self.reveal_log_files_selected();
                         self.relayout();

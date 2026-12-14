@@ -45,9 +45,10 @@ fn search_finds_settings_on_every_page() {
     assert_eq!(titles, ["外观", "编辑器", "Markdown", "终端"]);
     assert_eq!(app.settings.selected, Setting::UiSize);
 
-    // 说明也参与匹配，不区分大小写：「lint」只出现在「保存时修复问题」的说明中。
+    // 说明与配置键均参与匹配，不区分大小写：「lint」出现在「保存时修复问题」的说明中，
+    // 以及 `terminal.shellIntegration` 配置键中。
     search(&mut app, "LINT");
-    assert_eq!(listed(&app).0, [Setting::FixOnSave]);
+    assert!(listed(&app).0.contains(&Setting::FixOnSave));
 
     // 主题的各项都在「外观」之下。
     search(&mut app, "主题");
@@ -110,12 +111,32 @@ fn search_finds_settings_on_every_page() {
     let pairs = inlay_config::AutoPair::ALL.map(Setting::AutoPair);
     assert_eq!(listed(&app).0, pairs);
 
-    // 终端模块关闭时不列出终端页的设置项。
+    // 终端模块关闭时仍以灰显分组呈现命中的终端设置项，并提供一键启用入口。
     app.config.terminal_enabled = Some(false);
     search(&mut app, "字号");
+    let layout = app.settings_layout();
+    let enabled: Vec<_> = layout
+        .rows
+        .iter()
+        .filter(|r| !r.disabled && r.setting.page() != SettingsPage::Keys)
+        .map(|r| r.setting)
+        .collect();
+    let disabled: Vec<_> = layout
+        .rows
+        .iter()
+        .filter(|r| r.disabled)
+        .map(|r| r.setting)
+        .collect();
     assert_eq!(
-        listed(&app).0,
+        enabled,
         [Setting::UiSize, Setting::EditorSize, Setting::MarkdownSize]
+    );
+    assert_eq!(disabled, [Setting::TerminalSize]);
+    assert!(
+        layout
+            .enable_buttons
+            .iter()
+            .any(|(_, m)| *m == Setting::TerminalModule)
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -248,4 +269,210 @@ fn search_reaches_the_keymap_and_command_shortcuts() {
     assert_eq!(app.settings_layout().page, SettingsPage::Keys);
     assert_eq!(app.settings.keys_query.text(), "转到行");
     assert_eq!(app.focus, Focus::KeySearch);
+}
+
+/// 配置键匹配（`wordWrap`、`confirmPush`、`commitHistory`）与已关闭模块灰显分组一键启用。
+#[test]
+fn search_matches_config_keys_and_enables_disabled_modules() {
+    let dir = search_folder("settings-search-keys-disabled");
+    let mut app = app_with(&dir, false);
+    app.config.git_enabled = Some(false);
+    app.open_settings();
+
+    search(&mut app, "wordWrap");
+    assert!(listed(&app).0.contains(&Setting::WordWrap));
+
+    search(&mut app, "confirmPush");
+    let layout = app.settings_layout();
+    assert!(
+        layout
+            .rows
+            .iter()
+            .any(|r| r.setting == Setting::GitConfirmPush && r.disabled)
+    );
+    assert!(
+        layout
+            .enable_buttons
+            .iter()
+            .any(|(_, m)| *m == Setting::GitModule)
+    );
+
+    search(&mut app, "commitHistory");
+    let layout = app.settings_layout();
+    let row = layout.row(Setting::GitCommitHistory).unwrap();
+    assert!(row.disabled);
+    // 灰显行不可直接交互。
+    let row_center = (
+        row.control.x + row.control.w / 2.0,
+        row.control.y + row.control.h / 2.0,
+    );
+    assert_eq!(app.settings_part_at(row_center.0, row_center.1), None);
+
+    // 点击「启用模块」按钮后 Git 模块立即开启，该设置项转为可交互状态。
+    click_part(&mut app, SettingsPart::EnableModule(Setting::GitModule));
+    assert!(app.git_enabled());
+    let layout = app.settings_layout();
+    let row = layout.row(Setting::GitCommitHistory).unwrap();
+    assert!(!row.disabled);
+    assert!(layout.enable_buttons.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 窗口会话内记住上次打开的设置页与滚动位置；「已修改 (N)」筛选、打开配置文件和重新运行快速设置。
+#[test]
+fn settings_remembers_context_filters_modified_opens_config_and_reruns_setup() {
+    let dir = search_folder("settings-ux-enhancements");
+    let config_path = dir.join("config.json");
+    let mut app = app_with(&dir.join("src/main.rs"), false);
+    app.store.config_path = Some(config_path.clone());
+    app.config.editor_size = Some(17.0);
+    app.config.word_wrap = Some(true);
+    app.open_settings();
+
+    // 切换到编辑器页并滚动，关闭后重开延续上下文。
+    app.settings_show_page(SettingsPage::Editor);
+    let max = app.settings_layout().max_scroll();
+    assert!(max > 20.0);
+    app.settings.scroll = 40.0_f32.min(max);
+    let saved_scroll = app.settings.scroll;
+    app.close_settings();
+    app.open_settings();
+    assert_eq!(app.settings_layout().page, SettingsPage::Editor);
+    assert!((app.settings.scroll - saved_scroll).abs() < 1.0);
+
+    // 「已修改 (N)」筛选仅列出非默认设置项。
+    click_part(&mut app, SettingsPart::ModifiedFilter);
+    let layout = app.settings_layout();
+    assert!(layout.modified_only);
+    let shown: Vec<_> = layout.rows.iter().map(|r| r.setting).collect();
+    assert_eq!(shown, [Setting::EditorSize, Setting::WordWrap]);
+    // 再次点击退出筛选。
+    click_part(&mut app, SettingsPart::ModifiedFilter);
+    assert!(!app.settings_layout().modified_only);
+
+    // 「打开配置文件」关闭设置并在编辑区打开 config.json。
+    click_part(&mut app, SettingsPart::OpenConfig);
+    assert!(!app.settings.open);
+    assert!(config_path.exists());
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(config_path.as_path())
+    );
+
+    // 在已打开工作区和文件的窗口中，从设置页点击「重新运行快速设置」以覆盖层展示并可完成退出。
+    app.open_settings();
+    app.settings_show_page(SettingsPage::General);
+    app.settings_scroll_into_view();
+    let row = app.settings_layout().row(Setting::QuickSetup).unwrap().row;
+    let layout = app.settings_layout();
+    let top = row.y - layout.body.y + app.settings.scroll;
+    app.settings.scroll = top.clamp(0.0, layout.max_scroll());
+    click_part(&mut app, SettingsPart::Action(Setting::QuickSetup));
+    assert!(!app.settings.open);
+    assert!(app.setup_shown() && app.setup.overlay);
+    paint(&mut app);
+    let (done_rect, _) = *app
+        .hits
+        .start
+        .iter()
+        .find(|(_, a)| *a == StartAction::FinishSetup)
+        .unwrap();
+    click(
+        &mut app,
+        (
+            done_rect.x + done_rect.w / 2.0,
+            done_rect.y + done_rect.h / 2.0,
+        ),
+    );
+    assert!(!app.setup_shown() && !app.setup.overlay);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 回归：已关闭模块的灰显设置行不得登记「恢复默认」/「安装方法…」链接命中；
+/// 开启动效时，启用模块后首帧布局立即反映真实 `settings_modules()` 而非导航弹簧比例。
+#[test]
+fn disabled_module_rows_hide_reset_and_install_links_and_enable_immediately_with_animation() {
+    let dir = search_folder("settings-disabled-links-and-anim");
+    let mut app = app_with(&dir, false);
+    app.config.ui_animations = Some(true);
+    app.config.git_enabled = Some(false);
+    app.config.git_confirm_push = Some(false);
+    app.config.lsp_enabled = Some(false);
+    app.open_settings();
+
+    // 1. 「已修改」视图里已关闭的 Git 模块行灰显，不登记 reset_links 命中。
+    click_part(&mut app, SettingsPart::ModifiedFilter);
+    paint(&mut app);
+    let layout = app.settings_layout();
+    assert!(
+        layout
+            .rows
+            .iter()
+            .any(|r| r.setting == Setting::GitConfirmPush && r.disabled)
+    );
+    assert!(
+        !app.hits
+            .reset_links
+            .iter()
+            .any(|(s, _)| *s == Setting::GitConfirmPush),
+        "已关闭模块的灰显行不应登记恢复默认链接命中：{:?}",
+        app.hits.reset_links
+    );
+
+    // 2. 搜索已关闭 LSP 模块的工具行时，不登记 install_links 命中。
+    let lsp_setting = Setting::LspCommand("rust", 0);
+    app.settings.listed.lsp = vec![("rust", 0)];
+    app.settings.tool_rows.push((
+        lsp_setting,
+        crate::app::settings::FormatRow {
+            tool: "rust-analyzer".to_owned(),
+            unset: false,
+            detail: "auto".to_owned(),
+            auto: None,
+            project: None,
+            warning: Some("missing".to_owned()),
+            install: vec!["rustup component add rust-analyzer".to_owned()],
+            removable: false,
+        },
+    ));
+    click_part(&mut app, SettingsPart::ModifiedFilter);
+    search(&mut app, "rust-analyzer");
+    let layout = app.settings_layout();
+    assert!(
+        layout
+            .rows
+            .iter()
+            .any(|r| r.setting == lsp_setting && r.disabled)
+    );
+    paint(&mut app);
+    assert!(
+        !app.hits
+            .install_links
+            .iter()
+            .any(|(s, _)| *s == lsp_setting),
+        "已关闭模块的灰显行不应登记安装方法链接命中：{:?}",
+        app.hits.install_links
+    );
+
+    // 3. 开启动效时启用 Git 模块：即便导航动画首帧 share 仍为 0，布局仍立即退出灰显态。
+    search(&mut app, "confirmPush");
+    assert!(
+        app.settings_layout()
+            .row(Setting::GitConfirmPush)
+            .unwrap()
+            .disabled
+    );
+    click_part(&mut app, SettingsPart::EnableModule(Setting::GitModule));
+    assert!(app.git_enabled());
+    assert!(
+        !app.settings_layout()
+            .row(Setting::GitConfirmPush)
+            .unwrap()
+            .disabled,
+        "启用模块后首帧布局应立即按真实模块状态解除灰显"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

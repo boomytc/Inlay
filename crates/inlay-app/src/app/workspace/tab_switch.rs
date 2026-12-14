@@ -30,6 +30,8 @@ pub(crate) struct SwitchList {
     pub(crate) selected: usize,
     /// 打开时按住的修饰键（不含 `Shift`）：全部松开时切换；没有时按回车切换。
     held: ModifiersState,
+    /// 打开时的轻量淡入时钟；动画关闭或淡入结束后为 `None`。
+    pub(crate) fade_in: Option<crate::app::animation::Clock>,
 }
 
 impl App {
@@ -84,10 +86,12 @@ impl App {
             (false, _) => n - 1,
         };
         let held = self.pointer.modifiers - ModifiersState::SHIFT;
+        let fade_in = self.clock(crate::app::animation::DETAILS_FADE);
         self.tab_switch.list = Some(SwitchList {
             rows,
             selected,
             held,
+            fade_in,
         });
         self.request_redraw();
     }

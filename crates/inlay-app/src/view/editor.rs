@@ -76,6 +76,13 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
     app.preview.pdf.page = None;
     app.preview.pdf.strip = Rect::default();
 
+    if app.setup.open && app.setup.overlay {
+        let area = app.layout.editor;
+        frame.rect(area, app.palette.editor_bg);
+        workspace::start::draw(app, frame);
+        return None;
+    }
+
     let Some(index) = app.editor.active else {
         // 没有标签：释放缩放后的预览缓存，避免继续占用内存。
         app.preview.picture_cache = None;

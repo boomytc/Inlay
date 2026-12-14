@@ -202,11 +202,12 @@ impl Layout {
 
         let search = if search_rows > 0 {
             let w = SEARCH_WIDTH.min(editor.w - 48.0).max(0.0);
+            let replace_share = if search_rows > 1 { 1.0 } else { 0.0 };
             Rect::new(
                 editor.right() - SCROLLBAR_HIT - 8.0 - w,
                 editor.y + 8.0,
                 w,
-                search_rows as f32 * BAR_HEIGHT,
+                search_bar_height(w, replace_share),
             )
         } else {
             Rect::default()

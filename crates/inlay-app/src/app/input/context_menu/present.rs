@@ -1313,7 +1313,7 @@ impl App {
     }
 
     /// 文件树工具栏「⋯」的菜单：列出收起的各个工具，按工具栏中的顺序排列。
-    pub(super) fn tree_tools_menu(&self) -> Vec<MenuEntry> {
+    pub(in crate::app) fn tree_tools_menu(&self) -> Vec<MenuEntry> {
         crate::layout::folded_tools(self.hits.tree_tools.len())
             .iter()
             .map(|&tool| {
@@ -1323,6 +1323,7 @@ impl App {
                     TreeTool::Refresh => MenuCommand::TreeRefresh,
                     TreeTool::CollapseAll => MenuCommand::TreeCollapseAll,
                     TreeTool::Locate => MenuCommand::TreeLocate,
+                    TreeTool::Filter => MenuCommand::TreeFilter,
                 };
                 MenuEntry::Item(command, true)
             })

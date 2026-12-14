@@ -91,8 +91,53 @@ pub(super) fn draw_picker_group_headers(
     }
 }
 
+/// 返回当前选择面板模式下按 `↩` 对应的动作动词，供底栏提示精确展示。
+pub(crate) fn picker_accept_label(app: &App) -> &'static str {
+    let picker = &app.overlays.picker;
+    if app.picker_lists_commands() {
+        t!("workspace-picker-hint-run")
+    } else if app.picker_lists_symbols() || super::picker_goes_to_line(app) {
+        t!("workspace-picker-hint-goto")
+    } else if picker.languages {
+        t!("workspace-picker-hint-switch")
+    } else if picker.python.is_some() {
+        t!("workspace-picker-hint-apply")
+    } else if picker.notices {
+        let has_action = picker
+            .hits
+            .get(picker.selected)
+            .and_then(|&i| app.notices.history().get(i))
+            .is_some_and(|logged| logged.action.is_some());
+        if has_action {
+            t!("workspace-picker-hint-run")
+        } else {
+            t!("workspace-picker-hint-copy")
+        }
+    } else if let Some(list) = &picker.vim_list {
+        match list.kind {
+            inlay_vim::Listing::Registers => t!("workspace-picker-hint-paste"),
+            inlay_vim::Listing::Marks => t!("workspace-picker-hint-goto"),
+            inlay_vim::Listing::Buffers => t!("workspace-picker-hint-switch"),
+        }
+    } else if picker.remote.is_some() {
+        if app.remote_picker_host().is_none() {
+            t!("workspace-picker-hint-connect")
+        } else {
+            t!("workspace-picker-hint-open")
+        }
+    } else if picker.compare_file.is_some() {
+        t!("workspace-picker-hint-compare")
+    } else {
+        t!("workspace-picker-hint-open")
+    }
+}
+
 /// 绘制快速打开与命令面板底部的单行上下文操作提示栏（带 `<Kbd>` 胶囊）。
-pub(super) fn draw_picker_footer(app: &App, frame: &mut Frame<'_>, footer: Rect, clip: Rect) {
+///
+/// - 左侧按当前模式精准显示动作提示；最近目录模式包含 `⌥↩` / `Alt+↩` 新窗口打开。
+/// - 快速打开文本模式下，右侧展示可点击的轻提示：`>` 命令 · `@` 符号 · `:` 行号，点击直接切换前缀。
+pub(super) fn draw_picker_footer(app: &mut App, frame: &mut Frame<'_>, footer: Rect, clip: Rect) {
+    app.hits.picker_mode_hints.clear();
     if footer.h < 12.0 {
         return;
     }
@@ -100,34 +145,129 @@ pub(super) fn draw_picker_footer(app: &App, frame: &mut Frame<'_>, footer: Rect,
     if clip.h <= 0.0 || clip.w <= 0.0 {
         return;
     }
-    let p = &*app.palette;
     let small = app.fonts.ui_small;
     frame.rect_clipped(
         Rect::new(footer.x + 1.0, footer.y, (footer.w - 2.0).max(0.0), 1.0),
         0.0,
-        p.border,
+        app.palette.border,
         clip,
     );
 
-    let accept_label = if app.picker_lists_commands() {
-        t!("workspace-picker-hint-run")
-    } else {
-        t!("workspace-picker-hint-open")
-    };
-    let items = [
-        ("↑↓", t!("workspace-picker-hint-select")),
-        ("↩", accept_label),
-        ("Esc", t!("workspace-picker-hint-close")),
+    let accept_label = picker_accept_label(app);
+    let mut items: Vec<(String, &'static str)> = vec![
+        ("↑↓".to_owned(), t!("workspace-picker-hint-select")),
+        ("↩".to_owned(), accept_label),
     ];
+    if app.overlays.picker.folders {
+        use crate::keymap::{KeyCode, Mods, Os, Stroke};
+        let key = Stroke {
+            key: KeyCode::Enter,
+            mods: Mods::ALT,
+        }
+        .label(Os::CURRENT);
+        items.push((key, t!("workspace-picker-hint-new-window")));
+    }
+    items.push(("Esc".to_owned(), t!("workspace-picker-hint-close")));
+
     let mut x = footer.x + 14.0;
-    for (kbd, label) in items {
+    for (kbd, label) in &items {
         let kbd_end = crate::view::draw_kbd(app, frame, x, footer, kbd, clip);
         let text_x = kbd_end + 5.0;
         let lw = frame.measure(Font::ui(small), label);
         if text_x + lw > footer.right() - 10.0 {
             break;
         }
-        ui_text_small(frame, app, text_x, footer, label, p.text_dim, clip);
+        ui_text_small(
+            frame,
+            app,
+            text_x,
+            footer,
+            label,
+            app.palette.text_dim,
+            clip,
+        );
         x = text_x + lw + 14.0;
     }
+
+    if !app.picker_in_text_mode() {
+        return;
+    }
+
+    // 右侧轻提示：`>` 命令 · `@` 符号 · `:` 行号，点击直接切换前缀模式。
+    let active_prefix = if app.picker_lists_commands() {
+        Some('>')
+    } else if app.picker_lists_symbols() {
+        Some('@')
+    } else if super::picker_goes_to_line(app) {
+        Some(':')
+    } else {
+        None
+    };
+    let modes = [
+        ('>', t!("workspace-picker-mode-commands")),
+        ('@', t!("workspace-picker-mode-symbols")),
+        (':', t!("workspace-picker-mode-line")),
+    ];
+    let sep = "·";
+    let sep_w = frame.measure(Font::ui(small), sep);
+    let pad_x = 4.0;
+    let inner_gap = 3.0;
+    let sep_gap = 4.0;
+    let measured: Vec<(char, &'static str, f32, f32, f32)> = modes
+        .into_iter()
+        .map(|(prefix, label)| {
+            let mut buf = [0u8; 4];
+            let ps = prefix.encode_utf8(&mut buf);
+            let pw = frame.measure(Font::ui(small), ps);
+            let lw = frame.measure(Font::ui(small), label);
+            let chip_w = pad_x * 2.0 + pw + inner_gap + lw;
+            (prefix, label, pw, lw, chip_w)
+        })
+        .collect();
+    let total_w: f32 = measured.iter().map(|m| m.4).sum::<f32>()
+        + (measured.len().saturating_sub(1) as f32) * (sep_w + sep_gap * 2.0);
+    let right_start = (footer.right() - 12.0 - total_w).round();
+    if right_start < x {
+        return;
+    }
+
+    let chip_h = 18.0_f32.min((footer.h - 4.0).max(14.0));
+    let chip_y = (footer.y + (footer.h - chip_h) / 2.0).round();
+    let mut cx = right_start;
+    let p = &*app.palette;
+    let mut hits = Vec::with_capacity(measured.len());
+    for (idx, (prefix, label, pw, _, chip_w)) in measured.into_iter().enumerate() {
+        if idx > 0 {
+            ui_text_small(frame, app, cx + sep_gap, footer, sep, p.text_dim, clip);
+            cx += sep_w + sep_gap * 2.0;
+        }
+        let chip = Rect::new(cx, chip_y, chip_w, chip_h);
+        let active = active_prefix == Some(prefix);
+        let hovered = app.pointer.hover == Hover::PickerModeHint(prefix);
+        if active {
+            frame.rect_clipped(chip, 4.0, p.selected_inactive, clip);
+        } else if hovered {
+            frame.rect_clipped(chip, 4.0, p.hover, clip);
+        }
+        let (prefix_color, label_color) = if active || hovered {
+            (p.text, p.text)
+        } else {
+            (p.text_muted, p.text_dim)
+        };
+        let mut buf = [0u8; 4];
+        let ps = prefix.encode_utf8(&mut buf);
+        ui_text_small(frame, app, chip.x + pad_x, chip, ps, prefix_color, clip);
+        ui_text_small(
+            frame,
+            app,
+            chip.x + pad_x + pw + inner_gap,
+            chip,
+            label,
+            label_color,
+            clip,
+        );
+        hits.push((chip, prefix));
+        cx += chip_w;
+    }
+    app.hits.picker_mode_hints = hits;
 }

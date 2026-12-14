@@ -50,6 +50,8 @@ mod worktree;
 
 use parse::*;
 use pathspec::{merge_folders, nul_separated, path_batches};
+#[cfg(test)]
+use sync::publish_remote;
 pub use trust::*;
 pub use worktree::*;
 
@@ -681,6 +683,8 @@ pub struct Git {
     trust: Arc<Mutex<Trust>>,
     /// 处理输入请求的 askpass 程序，见 [`Git::with_askpass`]。
     askpass: Option<Askpass>,
+    /// 取消正在运行的 `git` 操作的令牌，见 [`Git::with_cancel`]。
+    cancel: Cancel,
 }
 
 /// 运行中的 `git` 命令接受的控制（见 [`Git::run_controlled`]）。
@@ -985,7 +989,7 @@ impl Git {
         }
         let mut batches = path_batches(root, paths);
         if batches.len() > 1 {
-            let status = self.status(root, &Cancel::default())?;
+            let status = self.status(root, &self.cancel)?;
             let changed: Vec<PathBuf> = (status.entries.into_iter())
                 .flat_map(|e| std::iter::once(e.path).chain(e.from))
                 .collect();
@@ -1025,7 +1029,11 @@ impl Git {
         timeout: Duration,
         prepare: impl FnOnce(&mut Command),
     ) -> Result<String, String> {
-        self.run_controlled(root, args, input, timeout, prepare, Control::default())
+        let control = Control {
+            cancel: self.cancel.clone(),
+            watch: None,
+        };
+        self.run_controlled(root, args, input, timeout, prepare, control)
     }
 
     /// 和 [`Git::run_prepared`] 相同，运行中按 `control` 取消或读取输出。
@@ -1087,6 +1095,18 @@ impl Git {
         self
     }
 
+    /// 返回绑定取消令牌 `cancel` 的副本：请求取消后尽快终止正在运行的 `git` 子进程。
+    #[must_use]
+    pub fn with_cancel(mut self, cancel: Cancel) -> Self {
+        self.cancel = cancel;
+        self
+    }
+
+    /// 返回当前绑定的取消令牌。
+    pub fn cancel(&self) -> &Cancel {
+        &self.cancel
+    }
+
     /// 为 `command` 设置 [`Git::with_askpass`] 指定的 askpass 程序。
     ///
     /// `git` 优先使用凭据助手，没有结果时才运行该程序。`SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖
@@ -1109,122 +1129,6 @@ impl Git {
         } else if askpass.credential_helper && locate::runs_here(root) {
             locate::add_credential_helper(command, &askpass.program);
         }
-    }
-
-    /// 推送当前分支：有上游时推到上游，上游与当前分支不同名时写明推到上游的分支（`git` 默认
-    /// 拒绝推到不同名的上游）；推送去另一个远程或设置了 `push.default` 时按其设置。
-    ///
-    /// 没有上游时发布到 [`Git::publish_target`] 选出的远程（见 [`Git::publish`]）。
-    ///
-    /// # Errors
-    ///
-    /// 没有任何远程、`git` 报错（被拒绝、需要认证）时返回原因。
-    pub fn push(&self, root: &Path, has_upstream: bool) -> Result<String, String> {
-        self.require_trust(root)?;
-        if has_upstream {
-            let mut args = vec!["push".to_owned()];
-            args.extend(self.push_target(root, &Cancel::default()));
-            return self.operate(root, &args);
-        }
-        let remote = self.publish_target(root, None)?;
-        self.publish(root, &remote)
-    }
-
-    /// 发布当前分支：推到远程 `remote` 上同名的分支，并设为上游（`push -u`）。
-    ///
-    /// `remote` 配置了对应当前分支的推送的引用（`remote.<名字>.push`，例如代码评审的
-    /// `refs/for/<分支>`）时按它推送，不设上游（见 [`Git::push_destination`]）。
-    ///
-    /// # Errors
-    ///
-    /// `remote` 以 `-` 开头、`git` 报错（被拒绝、需要认证）时返回原因。
-    pub fn publish(&self, root: &Path, remote: &str) -> Result<String, String> {
-        self.require_trust(root)?;
-        // 远程名来自仓库的配置，`git` 允许以 `-` 开头的远程名（`--receive-pack=…` 会运行命令）：
-        // 拒绝这样的远程，推送时另外加 `--end-of-options`。
-        if remote.starts_with('-') {
-            return Err(inlay_i18n::t!("git-push-no-remote").to_owned());
-        }
-        if let Some(target) = self.configured_push(root, remote, None, &Cancel::default()) {
-            let spec = format!("HEAD:{target}");
-            return self.operate(root, &["push", "--end-of-options", remote, &spec]);
-        }
-        self.operate(
-            root,
-            &["push", "--set-upstream", "--end-of-options", remote, "HEAD"],
-        )
-    }
-
-    /// 把 `head`（`HEAD` 或一个提交号）推送到远程 `remote` 的分支 `branch`；`tags` 为真时一并
-    /// 推送全部标签，`track` 为真时把它设为上游。
-    ///
-    /// `branch` 以 `refs/` 开头时是完整的引用名，按原样推送：代码评审服务以推到
-    /// `refs/for/<目标分支>` 表示提交评审。
-    ///
-    /// # Errors
-    ///
-    /// `remote`、`branch` 以 `-` 开头，或 `git` 报错（被拒绝、需要认证）时返回原因。
-    pub fn push_to(
-        &self,
-        root: &Path,
-        (head, remote, branch): (&str, &str, &str),
-        tags: bool,
-        track: bool,
-    ) -> Result<String, String> {
-        self.require_trust(root)?;
-        if remote.starts_with('-') || branch.starts_with('-') {
-            return Err(inlay_i18n::t!("git-push-no-remote").to_owned());
-        }
-        let spec = match branch.starts_with("refs/") {
-            true => format!("{head}:{branch}"),
-            false => format!("{head}:refs/heads/{branch}"),
-        };
-        let mut args = vec!["push"];
-        if tags {
-            args.push("--tags");
-        }
-        if track {
-            args.push("--set-upstream");
-        }
-        args.extend(["--end-of-options", remote, &spec]);
-        self.operate(root, &args)
-    }
-
-    /// 返回发布分支 `branch`（`None` 时是当前分支）时使用的远程：优先取分支和仓库配置的推送
-    /// 目标，其次是 `origin`，都没有时取第一个；跳过以 `-` 开头的远程名。
-    ///
-    /// # Errors
-    ///
-    /// 没有可用的远程或 `git` 运行失败时返回原因。
-    pub fn publish_target(&self, root: &Path, branch: Option<&str>) -> Result<String, String> {
-        let remotes = self.remotes(root, &Cancel::default())?;
-        let usable: Vec<&String> = remotes.iter().filter(|r| !r.starts_with('-')).collect();
-        if usable.is_empty() {
-            return Err(inlay_i18n::t!("git-push-no-remote").to_owned());
-        }
-        if let [only] = usable.as_slice() {
-            return Ok((*only).clone());
-        }
-        let preferred = self.preferred_remote(root, branch);
-        publish_remote(&usable, &preferred)
-            .cloned()
-            .ok_or_else(|| inlay_i18n::t!("git-push-no-remote").to_owned())
-    }
-
-    /// 分支 `branch`（`None` 时是当前分支）配置的推送目标，优先的在前，顺序和 `git push` 选择
-    /// 远程时相同；上游已不存在的分支仍然留着 `branch.<名字>.remote`。
-    fn preferred_remote(&self, root: &Path, branch: Option<&str>) -> Vec<String> {
-        let cancel = Cancel::default();
-        let branch = (branch.map(str::to_owned))
-            .unwrap_or_else(|| self.current_branch(root, &cancel).unwrap_or_default());
-        [
-            format!("branch.{branch}.pushRemote"),
-            "remote.pushDefault".to_owned(),
-            format!("branch.{branch}.remote"),
-        ]
-        .iter()
-        .filter_map(|key| self.config(root, key, &cancel))
-        .collect()
     }
 
     fn command(&self, root: &Path) -> Command {
@@ -1473,25 +1377,6 @@ fn online<'a>(args: impl IntoIterator<Item = &'a OsStr>) -> bool {
         return ONLINE.iter().any(|command| arg == *command);
     }
     false
-}
-
-/// 选出发布分支（第一次推送）的远程：先按 `preferred`（当前分支和仓库配置的推送目标，优先的在前），
-/// 其次是 `origin`，都没有时取 `remotes` 中的第一个；没有远程时返回 `None`。
-///
-/// 与 `git push` 一致：没有配置推送目标时推到 `origin`。远程按名字排列，审阅他人的拉取请求时
-/// 添加的远程可能排在 `origin` 之前，不能直接取第一个。
-fn publish_remote<'a>(remotes: &[&'a String], preferred: &[String]) -> Option<&'a String> {
-    let named = |name: &str| {
-        remotes
-            .iter()
-            .find(|remote| remote.as_str() == name)
-            .copied()
-    };
-    preferred
-        .iter()
-        .find_map(|name| named(name))
-        .or_else(|| named("origin"))
-        .or_else(|| remotes.first().copied())
 }
 
 #[cfg(test)]

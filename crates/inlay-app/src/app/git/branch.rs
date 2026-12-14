@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
 
 use inlay_editor::git::{Branch, BranchDeleted, Carried, Git, Operation, Remote, Stash};
 use inlay_i18n::t;
@@ -17,11 +18,14 @@ use super::commit::{COMMITTED_SHOWN, PushIntent};
 use super::question;
 use super::unusable;
 use super::worktree::RemoveCheck;
-use crate::app::NoticeKind;
 use crate::app::animation::{Clock, TREE_ANIMATION};
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
-use crate::app::{App, UserEvent};
+use crate::app::lifecycle::notice::NoticeAction;
+use crate::app::{App, NoticeKey, NoticeKind, UserEvent};
 use crate::askpass::{Listener, Question};
+
+/// Git 后台操作超过该时长仍未完成时，自动升格为右上角可取消的常驻进度提示（1.5 秒）。
+pub(in crate::app) const OP_NOTICE_DELAY: Duration = Duration::from_millis(1500);
 
 /// 对一个分支做的事。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -236,8 +240,10 @@ pub(crate) struct BranchState {
     pub(in crate::app) remember: Option<Arc<AtomicBool>>,
     /// 用户是否取消了当前操作的输入请求；为真时该操作的失败不按错误提示。
     pub(in crate::app) declined: bool,
-    /// 可以取消的操作（克隆）的编号及其取消标记；操作结束时清除。
+    /// 当前正在进行的 Git 后台操作的编号及其取消令牌；操作结束或取消时清除。
     pub(in crate::app) cancel: Option<(u64, inlay_editor::format::Cancel)>,
+    /// 当前操作超过 [`OP_NOTICE_DELAY`] 后升格为右上角常驻进度提示的时刻；已弹出或无操作时为 `None`。
+    pub(in crate::app) notice_due: Option<Instant>,
     /// 登录对话框中填写的密码、提问的来源及其远程地址，用于答复同一来源随后的密码请求，
     /// 该来源结束时清除。
     pub(in crate::app) password: Option<(super::question::Asker, String, String)>,
@@ -255,6 +261,7 @@ impl Default for BranchState {
             remember: None,
             declined: false,
             cancel: None,
+            notice_due: None,
             password: None,
         }
     }
@@ -894,6 +901,9 @@ impl App {
         self.git.branch.declined = false;
         self.git.branch.started += 1;
         let id = self.git.branch.started;
+        let cancel = inlay_editor::format::Cancel::default();
+        self.git.branch.cancel = Some((id, cancel.clone()));
+        self.git.branch.notice_due = Some(Instant::now() + OP_NOTICE_DELAY);
         let wake = self.link.proxy.clone();
         let questions = self.git.branch.questions.0.clone();
         // 凭据只为本机运行的 `git` 保存：远端主机和发行版中的 `git` 访问不到本机的凭据存储。
@@ -906,7 +916,7 @@ impl App {
                     let listener =
                         wake.and_then(|proxy| question::listen(proxy, questions, id, remember));
                     let askpass = listener.as_ref().and_then(Listener::askpass);
-                    work(&git.with_askpass(askpass), &dir)
+                    work(&git.with_askpass(askpass).with_cancel(cancel), &dir)
                 }
                 Err(e) => Err(unusable(&e)),
             };
@@ -918,6 +928,52 @@ impl App {
             });
         });
         self.request_redraw();
+    }
+
+    /// 取消当前正在运行的 Git 后台操作：通知子进程尽快退出，收起进度提示，
+    /// 操作返回时按已取消处理而不报错误，并释放 `git.branch.running` 槽位。
+    pub(in crate::app) fn cancel_git_operation(&mut self) {
+        let branch = &mut self.git.branch;
+        let Some((id, cancel)) = branch.cancel.take() else {
+            return;
+        };
+        branch.notice_due = None;
+        let active = id == branch.started && branch.running.is_some();
+        if active {
+            branch.declined = true;
+            cancel.cancel();
+        }
+        self.dismiss_notice(NoticeKey::GitOp);
+        if active {
+            self.end_git_questions(id);
+        }
+    }
+
+    /// 到时刻时将长耗时 Git 后台操作升格为右上角可点击「取消」的常驻进度提示；
+    /// 快速操作（早于 [`OP_NOTICE_DELAY`] 完成）不弹出通知，保持轻盈无打扰。
+    pub(in crate::app) fn git_op_tick(&mut self, now: Instant) -> Option<Instant> {
+        let due = self.git.branch.notice_due?;
+        if self.git.branch.running.is_none() || self.git.branch.cancel.is_none() {
+            self.git.branch.notice_due = None;
+            return None;
+        }
+        if now < due {
+            return Some(due);
+        }
+        self.git.branch.notice_due = None;
+        let id = self.git.branch.started;
+        // 克隆对话框打开着时自身已显示进度与取消按钮，不再在右上角重复弹出常驻通知。
+        let clone_dialog = self.overlays.form_dialog.as_ref().is_some_and(|d| {
+            d.running == Some(id) && matches!(d.kind, super::form::FormKind::Clone(_))
+        });
+        if clone_dialog {
+            return None;
+        }
+        if let Some(what) = self.git.branch.running.as_deref() {
+            let message = t!("git-op-running", what = what);
+            self.pin_notice(NoticeKey::GitOp, message, NoticeAction::CancelGitOp);
+        }
+        None
     }
 
     /// 同步控件上对勾的不透明度：过渡和侧栏里展开、收起的时长相同，没有对勾时为 0。
@@ -940,6 +996,10 @@ impl App {
                 .is_some_and(|(id, _)| *id == done.id)
             {
                 self.git.branch.cancel = None;
+            }
+            if self.git.branch.started == done.id {
+                self.git.branch.notice_due = None;
+                self.dismiss_notice(NoticeKey::GitOp);
             }
             // 做的时候换了目录（换的时候 `running` 已经清掉，见 `git_folder_changed`）：只说一声在
             // 哪个仓库里做完了；新建的工作树仍然打开，检查完的不再移除。换回原来的目录、又起了新

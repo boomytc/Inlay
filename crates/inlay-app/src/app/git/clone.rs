@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
-use inlay_editor::format::Cancel;
 use inlay_editor::git::{repository_dir_name, valid_dir_name};
 use inlay_i18n::t;
 
@@ -224,22 +223,15 @@ impl App {
         };
         let new_window = self.editor.root().is_some();
         let name = inlay_editor::display_name(&dir).into_owned();
-        let cancel = Cancel::default();
         let report = self.clone_reporter();
-        let started = self.git.branch.started;
-        let running = cancel.clone();
         self.git_operate_in(
             parent,
             t!("git-op-clone", name = name.as_str()),
             move |git, parent| {
-                git.clone_repository(parent, &url, &target, &running, report)
+                git.clone_repository(parent, &url, &target, git.cancel(), report)
                     .map(|summary| (summary, Then::Open(dir, new_window)))
             },
         );
-        // 上一个操作尚未完成时没有发起克隆。
-        if self.git.branch.started != started {
-            self.git.branch.cancel = Some((self.git.branch.started, cancel));
-        }
     }
 
     /// 返回把克隆的总进度写入 [`super::GitState::clone_progress`] 并唤醒界面的函数。总进度以
@@ -272,13 +264,6 @@ impl App {
 
     /// 取消正在进行的克隆：终止 `git`，删除写了一部分的目录，结束时只提示已取消。
     pub(in crate::app) fn cancel_clone(&mut self) {
-        let branch = &mut self.git.branch;
-        let Some((id, cancel)) = branch.cancel.take() else {
-            return;
-        };
-        if id == branch.started && branch.running.is_some() {
-            branch.declined = true;
-            cancel.cancel();
-        }
+        self.cancel_git_operation();
     }
 }

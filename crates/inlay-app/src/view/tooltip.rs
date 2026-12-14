@@ -72,14 +72,7 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
         git::commit::draw_history_card(app, frame, i, app.tooltip_opacity());
         return;
     }
-    let tip = workspace::panel::tooltip(app)
-        .or_else(|| workspace::search_dialog::tooltip(app))
-        .or_else(|| git_tip(app))
-        .or_else(|| button_tip(app))
-        .or_else(|| link_tip(app))
-        .or_else(|| log_tip(app))
-        .or_else(|| tree_tip(app));
-    let Some((button, label)) = tip else {
+    let Some((button, label)) = current_tooltip(app) else {
         return;
     };
     use crate::app::animation::TipPlace;
@@ -100,6 +93,17 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
     *app.overlays.tooltip.last.borrow_mut() = Some((button, label, place));
 }
 
+/// 返回当前悬停目标对应的单行提示（位置与文案）；无提示时返回 `None`。
+pub(crate) fn current_tooltip(app: &App) -> Option<(Rect, String)> {
+    workspace::panel::tooltip(app)
+        .or_else(|| workspace::search_dialog::tooltip(app))
+        .or_else(|| git_tip(app))
+        .or_else(|| button_tip(app))
+        .or_else(|| link_tip(app))
+        .or_else(|| log_tip(app))
+        .or_else(|| tree_tip(app))
+}
+
 /// 返回鼠标所在的文件树中文件的详情（设置 `tree.showDetails` 打开时）：对着这一行，文字是大小和
 /// 修改时间。
 fn tree_tip(app: &App) -> Option<(Rect, String)> {
@@ -118,9 +122,29 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
             button.label(),
         ),
         Hover::TreeTool(tool) => match app.hits.tree_tools.iter().find(|(_, t)| *t == tool) {
-            Some(&(button, _)) => (button, tool.label().to_owned()),
+            Some(&(button, _)) => {
+                let text = if tool == crate::layout::TreeTool::Filter {
+                    crate::layout::with_key(tool.label(), Some(Action::Find))
+                } else {
+                    tool.label().to_owned()
+                };
+                (button, text)
+            }
             None => return None,
         },
+        Hover::SearchFieldClear(focus) => {
+            let &(rect, _) = app
+                .hits
+                .search_field_clears
+                .iter()
+                .find(|(_, f)| *f == focus)?;
+            let text = if focus == crate::app::Focus::TreeFilter {
+                t!("workspace-tree-filter-clear")
+            } else {
+                t!("workspace-search-field-clear")
+            };
+            (rect, text.to_owned())
+        }
         Hover::TreeMore => (
             app.hits.tree_more?,
             t!("workspace-tip-more-actions").to_owned(),
@@ -364,31 +388,6 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
                 t!("git-history-tip-locate-head-missing")
             };
             Some((commit_hit(target)?, tip.to_owned()))
-        }
-        Hover::Commit(
-            target @ CommitTarget::History(
-                op @ (HistoryTarget::Fetch | HistoryTarget::Pull | HistoryTarget::Push),
-            ),
-        ) => {
-            let part = match op {
-                HistoryTarget::Fetch => crate::app::PickerPart::Fetch,
-                HistoryTarget::Pull => crate::app::PickerPart::Pull,
-                _ => crate::app::PickerPart::Push,
-            };
-            let command = app.picker_action_command(part);
-            let label = app.menu_label(command);
-            let detail = if let Some(task) = app.git.branch.running.as_deref() {
-                Some(t!("workspace-status-branch-running", task = task))
-            } else if app.git.remotes.is_empty() {
-                Some(t!("git-push-no-remote").to_owned())
-            } else {
-                label.subtitle
-            };
-            let tip = match detail {
-                Some(detail) => format!("{}\n{detail}", label.title),
-                None => label.title,
-            };
-            Some((commit_hit(target)?, tip))
         }
         Hover::Log(target @ crate::app::git::log::LogTarget::DetailsToggle) => {
             let rect = app.hits.log.iter().find(|(_, t)| *t == target)?.0;

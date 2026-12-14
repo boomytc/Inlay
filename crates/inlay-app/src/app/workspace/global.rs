@@ -448,7 +448,12 @@ impl App {
 
     /// 把侧栏切换到视图 `view`（文件树或搜索）。
     pub(in crate::app) fn set_sidebar_view(&mut self, view: SidebarView) {
+        let restored = self.restore_git_panel_full();
         if self.panels.sidebar.view == view {
+            if restored {
+                self.relayout();
+                self.request_redraw();
+            }
             return;
         }
 

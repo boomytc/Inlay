@@ -37,10 +37,14 @@ const RECENT_GAP: f32 = 28.0;
 const RECENT_HEAD_GAP: f32 = 4.0;
 /// 「最近」一行的高度（逻辑像素）。
 const RECENT_ROW: f32 = 30.0;
-/// 「快速设置」的行数：外观、主题、语言和四个模块。
-const SETUP_ROWS: f32 = 7.0;
-/// 「快速设置」中一行的高度（逻辑像素）：比开始操作的行高，容纳分段控件。
+/// 「快速设置」的基础行数（外观、主题、语言）。
+const SETUP_BASIC_ROWS: f32 = 3.0;
+/// 「快速设置」的模块行数（Git、终端、远程、语言服务器）。
+const SETUP_MODULE_ROWS: f32 = 4.0;
+/// 「快速设置」中基础一行的高度（逻辑像素）：比开始操作的行高，容纳分段控件。
 const SETUP_ROW: f32 = 38.0;
+/// 「快速设置」中带一行简洁功能说明的模块行高度（逻辑像素）。
+const SETUP_MODULE_ROW: f32 = 48.0;
 /// 分段控件的高度（逻辑像素），与设置中「模式」的分段控件相同。
 const SEGMENTS_H: f32 = 28.0;
 /// 分段控件中一段的文字两侧各留的空白（逻辑像素）。
@@ -580,7 +584,7 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     let clip = app.layout.editor;
     // 标题块的高度（逻辑像素）：应用名 34、说明 20，再留 2 的间隔。
     let title_h = 56.0;
-    let rows = SETUP_ROWS * SETUP_ROW;
+    let rows = SETUP_BASIC_ROWS * SETUP_ROW + SETUP_MODULE_ROWS * SETUP_MODULE_ROW;
     let total = title_h + GAP + rows + GAP + SETUP_BUTTON_H;
     let w = WIDTH.min(clip.w - 48.0).max(0.0);
     let x = (clip.x + (clip.w - w) / 2.0).round();
@@ -599,7 +603,7 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
     }
     y += title_h + GAP;
 
-    // 第 `index` 行的区域和图标的中心。
+    // 第 `index` 行基础项的区域和图标的中心。
     let line = |app: &App, index: usize| {
         let row = Rect::new(x, y + index as f32 * SETUP_ROW, w, SETUP_ROW);
         let icon = (row.x + 18.0, icon_center_y(app, row, app.fonts.ui));
@@ -647,30 +651,78 @@ fn draw_setup(app: &mut App, frame: &mut Frame<'_>, rise: f32) {
         draw_dropdown(app, frame, row, label_end, language, StartAction::Language);
     }
 
-    let (row, icon) = line(app, 3);
+    // 四个可选模块：名称下方附一行简洁说明，开关与上方控件右对齐。
+    let modules_y = y + SETUP_BASIC_ROWS * SETUP_ROW;
+    let module_row = |index: usize| {
+        Rect::new(
+            x,
+            modules_y + index as f32 * SETUP_MODULE_ROW,
+            w,
+            SETUP_MODULE_ROW,
+        )
+    };
+    let desc_room = (w - 36.0 - crate::theme::SETTINGS_SWITCH_W - 22.0).max(0.0);
+    let draw_module_text =
+        |app: &App, frame: &mut Frame<'_>, row: Rect, title: &str, desc: &str| {
+            let top = Rect::new(row.x + 36.0, row.y + 6.0, desc_room, 19.0);
+            let bottom = Rect::new(row.x + 36.0, row.y + 25.0, desc_room, 17.0);
+            ui_text(frame, app, top.x, top, title, p.text, clip);
+            let desc = ellipsize(frame, desc, app.fonts.ui_small, desc_room);
+            ui_text_small(frame, app, bottom.x, bottom, &desc, p.text_dim, clip);
+        };
+
+    let row = module_row(0);
     {
-        named(app, frame, row, "Git");
+        let icon = (row.x + 18.0, row.y + row.h / 2.0);
+        draw_module_text(
+            app,
+            frame,
+            row,
+            "Git",
+            t!("workspace-start-module-git-desc"),
+        );
         icons::git(frame, icon, 1.0, p.text_muted, clip);
         draw_switch(app, frame, row, app.git_enabled(), Module::Git);
     }
 
-    let (row, icon) = line(app, 4);
+    let row = module_row(1);
     {
-        named(app, frame, row, t!("settings-terminal-module"));
+        let icon = (row.x + 18.0, row.y + row.h / 2.0);
+        draw_module_text(
+            app,
+            frame,
+            row,
+            t!("settings-terminal-module"),
+            t!("workspace-start-module-terminal-desc"),
+        );
         icons::terminal(frame, icon, p.text_muted, clip);
         draw_switch(app, frame, row, app.terminal_enabled(), Module::Terminal);
     }
 
-    let (row, icon) = line(app, 5);
+    let row = module_row(2);
     {
-        named(app, frame, row, t!("workspace-start-module-remote"));
+        let icon = (row.x + 18.0, row.y + row.h / 2.0);
+        draw_module_text(
+            app,
+            frame,
+            row,
+            t!("workspace-start-module-remote"),
+            t!("workspace-start-module-remote-desc"),
+        );
         icons::server(frame, icon, p.text_muted, clip);
         draw_switch(app, frame, row, app.remote_enabled(), Module::Remote);
     }
 
-    let (row, icon) = line(app, 6);
+    let row = module_row(3);
     {
-        named(app, frame, row, t!("settings-lsp-module"));
+        let icon = (row.x + 18.0, row.y + row.h / 2.0);
+        draw_module_text(
+            app,
+            frame,
+            row,
+            t!("settings-lsp-module"),
+            t!("workspace-start-module-lsp-desc"),
+        );
         icons::language_server(frame, icon, p.text_muted, clip);
         draw_switch(app, frame, row, app.lsp_enabled(), Module::Lsp);
     }
@@ -763,7 +815,8 @@ fn draw_setup_buttons(app: &mut App, frame: &mut Frame<'_>, mut right: f32, top:
             if keys {
                 t!("workspace-start-setup-back")
             } else {
-                t!("workspace-setup-skip")
+                // 第一页改动已立即生效，次按钮明确表达完成并跳过快捷键页，避免「跳过」带来的误解。
+                t!("workspace-start-setup-done")
             },
             ButtonRole::Normal,
             if keys {

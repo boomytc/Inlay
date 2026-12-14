@@ -903,13 +903,13 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Status(item @ crate::app::StatusItem::Terminal) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             let dock = crate::app::terminal::Dock::Primary;
-            let label = aux_panel_label(app, dock, app.terminal.primary.open);
+            let label = aux_panel_label(app, dock, app.terminal_dock_shown(dock));
             Some((rect, with_key(label, Some(Action::ToggleTerminalPanel))))
         }
         Hover::Status(item @ crate::app::StatusItem::OtherTerminal) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             let dock = crate::app::terminal::Dock::Other;
-            let label = aux_panel_label(app, dock, app.terminal.other.open);
+            let label = aux_panel_label(app, dock, app.terminal_dock_shown(dock));
             let action = None;
             Some((rect, with_key(label, action)))
         }
@@ -973,6 +973,38 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 false => t!("cmd-go-to-line"),
             };
             Some((rect, with_key(label, Some(Action::GoToLine))))
+        }
+        Hover::Status(item @ crate::app::StatusItem::LineEnding) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-tip-line-ending").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::Encoding) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-tip-encoding").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::Indent) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-tip-indent").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::Language) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-tip-language").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::Branch) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            let tip = match crate::view::status::branch_full_label(app) {
+                Some(full) => format!("{}\n{full}", t!("workspace-tip-branch")),
+                None => t!("workspace-tip-branch").to_owned(),
+            };
+            Some((rect, tip))
+        }
+        Hover::Status(item @ crate::app::StatusItem::Worktree) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            let tip = match crate::view::status::worktree_full_label(app) {
+                Some(full) => format!("{}\n{full}", t!("workspace-tip-worktree")),
+                None => t!("workspace-tip-worktree").to_owned(),
+            };
+            Some((rect, tip))
         }
         Hover::Status(item @ crate::app::StatusItem::Lsp) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
@@ -1038,6 +1070,20 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 parts.commit,
                 format!("{name}{}{key}", crate::layout::TIP_KEY),
             ))
+        }
+        Hover::Commit(
+            target @ (CommitTarget::Amend | CommitTarget::SignOff | CommitTarget::NoVerify),
+        ) => {
+            let rect = app.hits.commit.iter().find(|(_, t)| *t == target)?.0;
+            let label = match target {
+                CommitTarget::Amend if app.git.commit.into.is_some() => {
+                    t!("git-commit-tip-into-off")
+                }
+                CommitTarget::Amend => t!("git-commit-tip-amend-off"),
+                CommitTarget::SignOff => t!("git-commit-tip-sign-off-off"),
+                _ => t!("git-commit-tip-no-verify-off"),
+            };
+            Some((rect, label.to_owned()))
         }
         Hover::Commit(
             target @ (CommitTarget::OpenFile(_)
@@ -1311,12 +1357,13 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::TabList => Some((app.tabs.list?, t!("workspace-tip-all-tabs").to_owned())),
         Hover::ViewTab(view) => {
             let rect = app.sidebar_tabs().into_iter().find(|(_, v)| *v == view)?.0;
+            let search_in_dialog = app.search_style() == inlay_config::SearchStyle::Dialog;
             let label = match (view, app.commit_count_text()) {
                 (SidebarView::Commit, Some(count)) => {
                     let name = t!("workspace-tip-commit-changes", count = count);
                     with_key(&name, Some(Action::ShowCommit))
                 }
-                _ => view.label(),
+                _ => view.label_for(search_in_dialog),
             };
             Some((rect, label))
         }

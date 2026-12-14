@@ -41,12 +41,6 @@ pub enum HistoryTarget {
     Scope,
     /// 标题栏的「定位 HEAD」：滚到当前 HEAD 所在的提交。
     LocateHead,
-    /// 标题栏的「获取」。
-    Fetch,
-    /// 标题栏的「拉取」（按住 ⌥ 切换变基或合并拉取）。
-    Pull,
-    /// 标题栏的「推送 / 发布」。
-    Push,
     /// 第几个提交（`Recent::commits` 的下标）：查看该提交的全部更改，双击在日志中选中该提交。
     Commit(usize),
     /// 最后一行「在日志中查看更早的提交」。
@@ -790,22 +784,6 @@ impl App {
                 }
             }
             HistoryTarget::LocateHead => self.locate_history_head(),
-            HistoryTarget::Fetch => {
-                if self.picker_action_enabled(crate::app::PickerPart::Fetch) {
-                    self.run_branch_command(MenuCommand::GitFetch);
-                }
-            }
-            HistoryTarget::Pull => {
-                if self.picker_action_enabled(crate::app::PickerPart::Pull) {
-                    let command = self.picker_action_command(crate::app::PickerPart::Pull);
-                    self.run_branch_command(command);
-                }
-            }
-            HistoryTarget::Push => {
-                if self.picker_action_enabled(crate::app::PickerPart::Push) {
-                    self.run_branch_command(MenuCommand::GitPush);
-                }
-            }
             HistoryTarget::Commit(i) => {
                 let Some((commit, _)) = self.git.commit.history.commit(i) else {
                     return;

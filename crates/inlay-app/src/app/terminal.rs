@@ -543,6 +543,9 @@ impl App {
         }
         self.reset_blink();
         self.relayout();
+        if self.terminal.primary.open && !self.terminal_dock_fits(Dock::Primary) {
+            self.flash(inlay_i18n::t!("workspace-panel-too-small"));
+        }
         self.request_redraw();
     }
 

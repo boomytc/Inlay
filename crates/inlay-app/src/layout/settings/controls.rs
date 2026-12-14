@@ -174,7 +174,9 @@ impl Setting {
                 SettingControl::Link
             }
             Setting::Updates | Setting::KeyMatches => SettingControl::Button,
-            Setting::ExportSettings | Setting::ImportSettings => SettingControl::Button,
+            Setting::ExportSettings | Setting::ImportSettings | Setting::QuickSetup => {
+                SettingControl::Button
+            }
         }
     }
 }

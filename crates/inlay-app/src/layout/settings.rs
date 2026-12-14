@@ -46,6 +46,8 @@ pub struct Section {
     pub title: Option<&'static str>,
     /// 组内的设置项，从上到下排列。
     pub items: Vec<Setting>,
+    /// 所属已关闭模块的开关设置项；为 `Some` 时表示该分组来自已关闭模块（搜索时灰显并附一键启用）。
+    pub disabled_module: Option<Setting>,
 }
 
 /// 统一声明 [`Setting`] 单元变体及其配置键、名称与说明文字，消除四处重复的百项 `match` 表。
@@ -398,6 +400,8 @@ define_settings! {
         ExportSettings => (_, t!("settings-export"), (t!("settings-export-desc"))),
         /// 用导出的文件替换当前的配置。
         ImportSettings => (_, t!("settings-import"), (t!("settings-import-desc"))),
+        /// 重新运行快速设置引导。
+        QuickSetup => (_, t!("settings-quick-setup"), (t!("settings-quick-setup-desc"))),
         /// 键位方案；只在搜索结果中作为一行列出，「快捷键」页顶部另有一份。
         Keymap => (_, t!("settings-keys-keymap"), (t!("settings-keys-keymap-description"))),
         /// 搜索结果中名称或按键与搜索内容相符的命令：点击后在「快捷键」页中查看。
@@ -425,21 +429,27 @@ define_settings! {
 }
 
 impl Setting {
-    /// 名称或说明中是否含有 `query`；`query` 须已去掉首尾空白并转为小写，比较时不区分大小写。
+    /// 名称、配置键或说明中是否含有 `query`；比较时不区分大小写。
     pub fn matches(self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        let query = query.as_str();
         let has = |text: &str| text.to_lowercase().contains(query);
         // 语言服务器的一行同样按内置服务器的名称查找。
         let server = match self {
             Setting::LspCommand(id, _) => inlay_lsp::servers_for(id).any(|server| has(server.name)),
             _ => false,
         };
-        server || has(self.label()) || self.description().is_some_and(|text| has(&text))
+        server
+            || has(self.label())
+            || self.key().is_some_and(has)
+            || self.description().is_some_and(|text| has(&text))
     }
 
-    /// 返回搜索 `query` 时列出的设置项，顺序与搜索结果中从上到下的顺序相同（见
-    /// [`search_sections`]）；键盘上下移动按此顺序进行。
+    /// 返回搜索 `query` 时列出的可交互设置项（不含已关闭模块的灰显分组），顺序与搜索结果中
+    /// 从上到下的顺序相同（见 [`search_sections`]）；键盘上下移动按此顺序进行。
     pub fn found(query: &str, listed: &Listed, modules: Modules) -> Vec<Setting> {
         (search_sections(query, listed, modules).into_iter())
+            .filter(|section| section.disabled_module.is_none())
             .flat_map(|section| section.items)
             .collect()
     }
@@ -539,6 +549,12 @@ pub enum SettingsPart {
     Close,
     /// 分类栏顶部的搜索框。
     SearchField,
+    /// 搜索框下方的「已修改 (N)」筛选切换按钮。
+    ModifiedFilter,
+    /// 搜索框下方的「打开配置文件」按钮。
+    OpenConfig,
+    /// 搜索命中已关闭模块分组时，标题右侧的「启用」按钮。
+    EnableModule(Setting),
     /// 分类栏中的一项。
     Page(SettingsPage),
     /// 名称后面的「恢复默认」，改过的项才有：点击后恢复默认。
@@ -594,8 +610,14 @@ pub struct SettingsView<'a> {
     pub page: SettingsPage,
     /// 分类栏顶部搜索框中的文字；不为空白时正文换成搜索结果。
     pub query: &'a str,
+    /// 是否仅显示已修改（非默认值）的设置项。
+    pub modified_only: bool,
+    /// 当前取值与默认不同的设置项列表。
+    pub changed: &'a [Setting],
     /// 随状态列出的行（格式化页的语言、Vim 的冲突键）。
     pub listed: &'a Listed,
+    /// 各可选功能的实际启用状态（用于搜索与「已修改」视图的灰显分组判定，与导航栏收放动画解耦）。
+    pub modules: Modules,
     /// 分类栏中「终端」一项的显示比例（0 到 1，开关终端模块时渐变，见
     /// [`SettingsPage::listed`]）。
     pub terminal: f32,
@@ -633,18 +655,19 @@ pub fn settings_card(window: Rect, (dx, dy): (f32, f32)) -> Rect {
     )
 }
 
-/// 返回搜索 `query` 时正文列出的各组：每页中名称或说明含有 `query` 的设置项
+/// 返回搜索 `query` 时正文列出的各组：每页中名称、配置键或说明含有 `query` 的设置项
 /// （[`Setting::matches`]）合为一组，以页名为标题；页名或组标题含有 `query` 时是该页或该组的
 /// 全部设置项。
 ///
 /// 各组按页的顺序排列，组内按页内的顺序；组下方的文字按钮不参与搜索。「快捷键」页列出键位方案
 /// （[`Setting::Keymap`]），以及有命令的名称或按键与 `query` 相符时的 [`Setting::KeyMatches`]。
-/// `modules` 为各模块是否开启（见 [`SettingsPage::listed`]）。
+/// 已关闭模块下命中的设置项不再静默丢弃，而是附在末尾作为 `disabled_module: Some(...)` 的
+/// 灰显分组，便于用户发现并一键启用。
 pub fn search_sections(query: &str, listed: &Listed, modules: Modules) -> Vec<Section> {
     let query = query.trim().to_lowercase();
     let query = query.as_str();
     let named = move |title: &str| title.to_lowercase().contains(query);
-    let found = SettingsPage::listed(modules).map(|page| {
+    let collect_page = |page: SettingsPage, disabled_module: Option<Setting>| {
         let whole = named(page.title());
         let items: Vec<Setting> = if page == SettingsPage::Keys {
             let keymap = (whole || Setting::Keymap.matches(query)).then_some(Setting::Keymap);
@@ -662,9 +685,115 @@ pub fn search_sections(query: &str, listed: &Listed, modules: Modules) -> Vec<Se
         Section {
             title: Some(page.title()),
             items,
+            disabled_module,
         }
-    });
-    let found: Vec<Section> = found.filter(|s| !s.items.is_empty()).collect();
+    };
+    let mut found: Vec<Section> = SettingsPage::listed(modules)
+        .map(|page| collect_page(page, None))
+        .filter(|s| !s.items.is_empty())
+        .collect();
+
+    // 已关闭模块对应的设置页：命中的项单独归为灰显分组并附带一键启用开关。
+    let disabled_pages = [
+        (
+            !modules.lsp,
+            SettingsPage::LanguageServices,
+            Setting::LspModule,
+        ),
+        (!modules.git, SettingsPage::Git, Setting::GitModule),
+        (
+            !modules.terminal,
+            SettingsPage::Terminal,
+            Setting::TerminalModule,
+        ),
+    ];
+    for (disabled, page, module_setting) in disabled_pages {
+        if !disabled {
+            continue;
+        }
+        let section = collect_page(page, Some(module_setting));
+        if !section.items.is_empty() {
+            found.push(section);
+        }
+    }
+    if !modules.remote {
+        let remote_title = t!("settings-remote-module");
+        let sign_in = t!("settings-group-sign-in");
+        if named(remote_title) || named(sign_in) || Setting::RemoteRememberPasswords.matches(query)
+        {
+            found.push(Section {
+                title: Some(remote_title),
+                items: vec![Setting::RemoteRememberPasswords],
+                disabled_module: Some(Setting::RemoteModule),
+            });
+        }
+    }
+    found
+}
+
+/// 返回「已修改」筛选下的分组：`query` 非空时在搜索结果中进一步按 `changed` 过滤；
+/// `query` 为空时按页顺序汇总全部取值非默认的设置项。
+pub fn modified_sections(
+    query: &str,
+    listed: &Listed,
+    modules: Modules,
+    changed: &[Setting],
+) -> Vec<Section> {
+    if !query.trim().is_empty() {
+        return search_sections(query, listed, modules)
+            .into_iter()
+            .filter_map(|mut section| {
+                section.items.retain(|s| changed.contains(s));
+                (!section.items.is_empty()).then_some(section)
+            })
+            .collect();
+    }
+    let collect_page = |page: SettingsPage, disabled_module: Option<Setting>| {
+        let items: Vec<Setting> = page
+            .sections(listed)
+            .into_iter()
+            .flat_map(|section| section.items)
+            .filter(|s| s.control() != SettingControl::Action && changed.contains(s))
+            .collect();
+        Section {
+            title: Some(page.title()),
+            items,
+            disabled_module,
+        }
+    };
+    let mut found: Vec<Section> = SettingsPage::listed(modules)
+        .map(|page| collect_page(page, None))
+        .filter(|s| !s.items.is_empty())
+        .collect();
+    let disabled_pages = [
+        (
+            !modules.lsp,
+            SettingsPage::LanguageServices,
+            Setting::LspModule,
+        ),
+        (!modules.git, SettingsPage::Git, Setting::GitModule),
+        (
+            !modules.terminal,
+            SettingsPage::Terminal,
+            Setting::TerminalModule,
+        ),
+    ];
+    for (disabled, page, module_setting) in disabled_pages {
+        if !disabled {
+            continue;
+        }
+        let section = collect_page(page, Some(module_setting));
+        if !section.items.is_empty() {
+            found.push(section);
+        }
+    }
+    if !modules.remote && changed.contains(&Setting::RemoteRememberPasswords) {
+        found.push(Section {
+            title: Some(t!("settings-remote-module")),
+            items: vec![Setting::RemoteRememberPasswords],
+            disabled_module: Some(Setting::RemoteModule),
+        });
+    }
     found
 }
 
@@ -682,7 +811,11 @@ pub struct SettingsLayout {
     pub nav: Rect,
     /// 分类栏顶部的搜索框。
     pub search: Rect,
-    /// 分类列表可滚动的区域，搜索框固定在上方。
+    /// 搜索框下方的「已修改 (N)」筛选切换按钮。
+    pub modified_filter: Rect,
+    /// 搜索框下方的「打开配置文件」直达按钮。
+    pub open_config: Rect,
+    /// 分类列表可滚动的区域，搜索框与快捷工具行固定在上方。
     pub nav_body: Rect,
     /// 分类列表限制到有效范围内的滚动量。
     pub nav_scroll: f32,
@@ -695,6 +828,8 @@ pub struct SettingsLayout {
     /// 是否在显示搜索结果（搜索框不为空白）：此时正文是 [`search_sections`] 的各组，分类栏中
     /// 不标出当前页。
     pub searching: bool,
+    /// 是否开启了「已修改」筛选。
+    pub modified_only: bool,
     /// 右侧顶部：「设置 › 外观」和关闭按钮。
     pub header: Rect,
     /// 关闭按钮。
@@ -705,6 +840,8 @@ pub struct SettingsLayout {
     pub groups: Vec<Rect>,
     /// 组上方的标题：标题所在行的位置和标题文字。
     pub headings: Vec<(Rect, &'static str)>,
+    /// 搜索命中已关闭模块时，标题行右端的一键启用按钮位置与对应模块开关设置项。
+    pub enable_buttons: Vec<(Rect, Setting)>,
     /// 组内行与行之间的细线。
     pub separators: Vec<Rect>,
     /// 各设置行。
@@ -726,6 +863,8 @@ pub struct SettingRow {
     pub row: Rect,
     /// 控件的矩形。
     pub control: Rect,
+    /// 所属模块当前是否关闭（搜索结果中的灰显只读项）。
+    pub disabled: bool,
 }
 
 impl SettingsLayout {
@@ -742,7 +881,10 @@ impl SettingsLayout {
         let &SettingsView {
             page,
             query,
+            modified_only,
+            changed,
             listed,
+            modules,
             terminal,
             git,
             lsp,
@@ -752,17 +894,21 @@ impl SettingsLayout {
             offset,
         } = view;
         let searching = !query.trim().is_empty();
+        let filtered = searching || modified_only;
         let card = settings_card(window, offset);
 
         let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w), card.h);
         // 「语言服务器」「Git」「终端」三项的高度按显示比例收放，下方各项随之滑动。
+        let config_w = measure(t!("settings-open-config-short"), SettingsText::Description);
         let nav::NavParts {
             search,
+            modified_filter,
+            open_config,
             list: nav_body,
             scroll: nav_scroll,
             max_scroll: nav_max_scroll,
             pages,
-        } = nav::NavParts::compute(nav, nav_scroll, |page| match page {
+        } = nav::NavParts::compute(nav, nav_scroll, config_w, |page| match page {
             SettingsPage::Terminal => terminal,
             SettingsPage::Git => git,
             SettingsPage::LanguageServices => lsp,
@@ -791,28 +937,34 @@ impl SettingsLayout {
         let mut y = body.y - super::drawn_scroll(scroll);
         let mut groups = Vec::new();
         let mut headings = Vec::new();
+        let mut enable_buttons = Vec::new();
         let mut separators = Vec::new();
         let mut rows = Vec::new();
 
-        let sections = if searching {
-            let modules = Modules {
-                git: git > 0.0,
-                terminal: terminal > 0.0,
-                remote: listed.remote,
-                lsp: lsp > 0.0,
-            };
+        let sections = if modified_only {
+            modified_sections(query, listed, modules, changed)
+        } else if searching {
             search_sections(query, listed, modules)
         } else {
             page.sections(listed)
         };
+        let enable_label = t!("settings-enable-module");
+        let enable_w = (measure(enable_label, SettingsText::Description) + 16.0).max(52.0);
         for (i, section) in sections.into_iter().enumerate() {
             if i > 0 {
                 y += SETTINGS_GROUP_GAP;
             }
+            let disabled = section.disabled_module.is_some();
             if let Some(title) = section.title {
-                // 与组的底色左对齐。
+                // 与组的底色左对齐；已关闭模块的分组在标题右端摆放一键启用按钮。
                 let line = Rect::new(x, y, group_w, SETTINGS_TITLE);
                 headings.push((line, title));
+                if let Some(module_setting) = section.disabled_module {
+                    let bh = 20.0_f32.min(SETTINGS_TITLE);
+                    let bw = enable_w.min(group_w);
+                    let btn = Rect::new(line.right() - bw, line.y + (line.h - bh) / 2.0, bw, bh);
+                    enable_buttons.push((btn, module_setting));
+                }
                 y += SETTINGS_TITLE;
             }
             let (in_group, below): (Vec<Setting>, Vec<Setting>) = section
@@ -828,7 +980,7 @@ impl SettingsLayout {
                     let inner = group_w - SETTINGS_INSET * 2.0;
                     separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
                 }
-                let editing = editing == Some(setting);
+                let editing = !disabled && editing == Some(setting);
                 let place = (Rect::new(x, y, group_w, 0.0), editing, described);
                 let h = row_height(setting, place, themes, measure);
                 let row = Rect::new(x, y, group_w, h);
@@ -837,6 +989,7 @@ impl SettingsLayout {
                     setting,
                     row,
                     control,
+                    disabled,
                 });
                 y += h;
             }
@@ -854,13 +1007,14 @@ impl SettingsLayout {
                     setting,
                     row,
                     control: row,
+                    disabled,
                 });
                 y += SETTINGS_LINK_H;
             }
         }
 
         // 「关于」页最下方：版权与许可声明，不可点击。
-        let footer = (page == SettingsPage::About && !searching).then(|| {
+        let footer = (page == SettingsPage::About && !filtered).then(|| {
             y += SETTINGS_FOOTER_GAP;
             let line = Rect::new(x, y, group_w, SETTINGS_DESC_LINE);
             y += SETTINGS_DESC_LINE;
@@ -871,17 +1025,21 @@ impl SettingsLayout {
             card,
             nav,
             search,
+            modified_filter,
+            open_config,
             nav_body,
             nav_scroll,
             nav_max_scroll,
             pages,
             page,
             searching,
+            modified_only,
             header,
             close,
             body,
             groups,
             headings,
+            enable_buttons,
             separators,
             rows,
             footer,
@@ -912,6 +1070,12 @@ impl SettingsLayout {
         if self.search.contains(x, y) {
             return Some(SettingsPart::SearchField);
         }
+        if self.modified_filter.contains(x, y) {
+            return Some(SettingsPart::ModifiedFilter);
+        }
+        if self.open_config.contains(x, y) {
+            return Some(SettingsPart::OpenConfig);
+        }
 
         if self.nav_body.contains(x, y)
             && let Some(&(page, _)) = self.pages.iter().find(|(_, r)| r.contains(x, y))
@@ -923,7 +1087,18 @@ impl SettingsLayout {
             return None;
         }
 
-        let row = self.rows.iter().find(|r| r.control.contains(x, y))?;
+        if let Some(&(_, module)) = self
+            .enable_buttons
+            .iter()
+            .find(|(rect, _)| rect.contains(x, y))
+        {
+            return Some(SettingsPart::EnableModule(module));
+        }
+
+        let row = self
+            .rows
+            .iter()
+            .find(|r| !r.disabled && r.control.contains(x, y))?;
 
         match row.setting.control() {
             SettingControl::Font if font_menu_button(row.control).contains(x, y) => {

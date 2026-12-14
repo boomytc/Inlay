@@ -626,6 +626,7 @@ pub enum MenuCommand {
     TreeCollapseAll,
     /// 文件树工具栏的「⋯」：定位当前文件。
     TreeLocate,
+    TreeFilter,
     SelectAll,
     /// Markdown 预览：把光标放到右键点中的字在原文中的位置，切回文字（只看预览时改为分栏）。
     RevealSource,
@@ -911,6 +912,7 @@ impl MenuCommand {
             MenuCommand::TreeRefresh => t!("workspace-tree-tool-refresh"),
             MenuCommand::TreeCollapseAll => t!("menu-tree-collapse-all"),
             MenuCommand::TreeLocate => t!("menu-tree-locate"),
+            MenuCommand::TreeFilter => t!("menu-tree-filter"),
             MenuCommand::SelectAll => t!("cmd-select-all"),
             MenuCommand::RevealSource => t!("menu-reveal-source"),
             MenuCommand::MarkdownLineNumbers => t!("menu-markdown-line-numbers"),

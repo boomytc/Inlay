@@ -38,6 +38,23 @@ const BUTTON_PAD: f32 = 5.0;
 /// 取自调参：小号界面字体下约为「…」加三四个汉字的宽度，更窄时文字无法辨认。
 const MIN_TEXT: f32 = 60.0;
 
+/// 状态栏左侧消息区（Vim 模式、两段快捷键等待提示、`flash` 等）保底预留的最小宽度（逻辑像素）。
+const MIN_LEFT_AREA: f32 = 160.0;
+
+/// 状态栏分支名和工作树名占用的最大宽度（逻辑像素，含图标与下拉箭头）；超出时截短并在悬停提示中显示全名。
+const BRANCH_MAX_WIDTH: f32 = 160.0;
+
+/// 窗口极窄时分支名和工作树名继续收窄的下限（逻辑像素，含图标与下拉箭头）。
+const BRANCH_MIN_WIDTH: f32 = 64.0;
+
+/// 窗口较窄时按优先级依次隐藏的低频文档元数据。
+const DOCUMENT_DROP_ORDER: [StatusKey; 4] = [
+    StatusKey::LineEnding,
+    StatusKey::Encoding,
+    StatusKey::Indent,
+    StatusKey::Words,
+];
+
 /// 文档组的项，按从左到右的顺序。
 const DOCUMENT: &[StatusKey] = &[
     StatusKey::Words,
@@ -84,6 +101,102 @@ const WARNING_MARK: char = '\u{E001}';
 /// 一个图标记号所占的宽度（逻辑像素）：与前文的间距 8、图标 11、图标与条数的间距 3。
 const MARK_ADVANCE: f32 = 22.0;
 
+/// 返回字号为 `size` 时最宽的数字字符，用于让含数字的状态项在位数不变时不抖动宽度。
+fn widest_digit(frame: &mut Frame<'_>, size: f32) -> char {
+    ('0'..='9')
+        .map(|digit| {
+            (
+                frame.measure(Font::ui(size), digit.encode_utf8(&mut [0; 4])),
+                digit,
+            )
+        })
+        .fold((0.0, '0'), |a, b| if b.0 > a.0 { b } else { a })
+        .1
+}
+
+/// 测量单个状态项在状态栏中的占用宽度（不含与下一项之间的 `STATUS_GAP`）。
+fn measure_entry_width(
+    frame: &mut Frame<'_>,
+    size: f32,
+    widest: char,
+    key: StatusKey,
+    text: &str,
+    item: Option<StatusItem>,
+) -> (f32, f32) {
+    let extra = match item {
+        Some(StatusItem::Branch | StatusItem::Worktree) => BRANCH_ICON + BRANCH_ARROW,
+        Some(StatusItem::Update) => UPDATE_ICON,
+        _ => 0.0,
+    };
+    // 下载的百分比按「100%」计宽：从个位数涨到 100 时按钮不变宽。
+    let stable: String = if key == StatusKey::Update && text.ends_with('%') {
+        format!("{widest}{widest}{widest}%")
+    } else {
+        text.chars()
+            .map(|c| if c.is_ascii_digit() { widest } else { c })
+            .collect()
+    };
+    (
+        measure_marked(frame, size, text) + extra,
+        measure_marked(frame, size, &stable) + extra,
+    )
+}
+
+/// 把分支文字截短到最多 `max_w` 逻辑像素：优先截短分支名，保留领先/落后提交数。
+fn fit_branch_label(frame: &mut Frame<'_>, size: f32, label: &str, max_w: f32) -> String {
+    if max_w <= 0.0 {
+        return String::new();
+    }
+    if frame.measure(Font::ui(size), label) <= max_w {
+        return label.to_owned();
+    }
+    let (name, _, _) = branch_parts(label);
+    let suffix = &label[name.len()..];
+    let suffix_w = frame.measure(Font::ui(size), suffix);
+    let name_room = max_w - suffix_w;
+    if name_room >= 36.0 && !suffix.is_empty() {
+        let short = ellipsize(frame, name, size, name_room);
+        format!("{short}{suffix}")
+    } else {
+        ellipsize(frame, label, size, max_w).into_owned()
+    }
+}
+
+/// 返回状态栏分支项的完整文字（未截短），供状态栏绘制与悬停提示共用。
+pub(in crate::view) fn branch_full_label(app: &App) -> Option<String> {
+    app.git
+        .status
+        .as_ref()
+        .and_then(branch_label)
+        .map(|mut label| {
+            if let Some(running) = &app.git.branch.running {
+                label.push_str(" · ");
+                label.push_str(&t!(
+                    "workspace-status-branch-running",
+                    task = running.as_str()
+                ));
+            } else if let Some(operation) = app.git.status.as_ref().and_then(|s| s.operation) {
+                label.push_str(" · ");
+                let operation = operation.label();
+                label.push_str(&t!(
+                    "workspace-status-branch-operation",
+                    operation = operation
+                ));
+            }
+            label
+        })
+}
+
+/// 返回状态栏工作树/仓库位置项的完整文字（未截短），供状态栏绘制与悬停提示共用。
+pub(in crate::view) fn worktree_full_label(app: &App) -> Option<String> {
+    if app.git.status.is_some() && app.git_has_locations() {
+        let (name, worktree) = app.git_location_label();
+        Some(worktree.map_or(name.clone(), |worktree| format!("{name} › {worktree}")))
+    } else {
+        None
+    }
+}
+
 /// 从 `right` 起向左绘制状态栏右侧的一组项，并把可点击项的命中区域追加到 `hits`。
 ///
 /// `group` 列出该组可能出现的全部项，`entries` 是本帧要显示的项，宽度与不透明度由 `motion`
@@ -104,35 +217,15 @@ fn draw_group(
 ) {
     let size = app.fonts.ui_small;
     // 占用宽度按最宽的数字计算每一位数字：光标移动时位数不变，宽度也不变。
-    let widest = ('0'..='9')
-        .map(|digit| {
-            (
-                frame.measure(Font::ui(size), digit.encode_utf8(&mut [0; 4])),
-                digit,
-            )
-        })
-        .fold((0.0, '0'), |a, b| if b.0 > a.0 { b } else { a })
-        .1;
+    let widest = widest_digit(frame, size);
     let entries = entries
         .into_iter()
         .map(|(key, text, item)| {
-            let extra = match item {
-                Some(StatusItem::Branch | StatusItem::Worktree) => BRANCH_ICON + BRANCH_ARROW,
-                Some(StatusItem::Update) => UPDATE_ICON,
-                _ => 0.0,
-            };
-            // 下载的百分比按「100%」计宽：从个位数涨到 100 时按钮不变宽。
-            let stable: String = if key == StatusKey::Update && text.ends_with('%') {
-                format!("{widest}{widest}{widest}%")
-            } else {
-                text.chars()
-                    .map(|c| if c.is_ascii_digit() { widest } else { c })
-                    .collect()
-            };
+            let (content, width) = measure_entry_width(frame, size, widest, key, &text, item);
             StatusEntry {
                 key,
-                content: measure_marked(frame, size, &text) + extra,
-                width: measure_marked(frame, size, &stable) + extra,
+                content,
+                width,
                 text,
                 item,
             }
@@ -140,8 +233,13 @@ fn draw_group(
         .collect();
 
     let p = &*app.palette;
+    let min_x = bar.x + 4.0;
     for row in motion.sync(group, entries, animate).into_iter().rev() {
         let w = row.width;
+        if *right - w < min_x {
+            // 超出状态栏左边界时不再越界绘制，也不登记窗外命中区域。
+            break;
+        }
         *right -= w;
         let pill = Rect::new(
             *right - BUTTON_PAD,
@@ -162,7 +260,10 @@ fn draw_group(
             let center = (*right + UPDATE_ICON / 2.0 - 2.5, bar.y + bar.h / 2.0);
             button.draw_icon(frame, center, ink.alpha(ink.a * row.alpha * opacity), clip);
             if let Some(item) = row.item.filter(|_| opacity >= 1.0) {
-                hits.push((pill, item));
+                let hit = pill.intersect(bar);
+                if hit.w > 0.0 && hit.h > 0.0 {
+                    hits.push((hit, item));
+                }
             }
         } else if let Some(item) = row.item.filter(|_| opacity >= 1.0) {
             // 可点击项与路径各段的样式相同：悬停时铺按钮底色，菜单打开时显示为按下状态。
@@ -176,7 +277,10 @@ fn draw_group(
                     || (item == StatusItem::Branch
                         && app.branch_picker_from(crate::app::GitAnchor::Status)),
             );
-            hits.push((pill, item));
+            let hit = pill.intersect(bar);
+            if hit.w > 0.0 && hit.h > 0.0 {
+                hits.push((hit, item));
+            }
         }
         // 内容靠右对齐（更新按钮除外，见下）。宽度过渡途中内容可能宽于占用宽度，超出部分不绘制，
         // 以免与左侧的项重叠。裁剪范围向左多留 `ICON_OVERHANG`：分支图标的线条略超出内容的左边，
@@ -442,7 +546,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     if share > 0.0 {
         let item = StatusItem::Terminal;
         let (pill, center) = icon_slot(bar, &mut right, BOX_INK, share);
-        let open = app.terminal.primary.open;
+        let open = app.terminal_dock_shown(crate::app::terminal::Dock::Primary);
         let hovered = enabled && app.pointer.hover == Hover::Status(item);
         frame.with_opacity(opacity, |frame| {
             draw_button(frame, p, pill, bar, hovered, false);
@@ -684,6 +788,115 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         let label = lsp_label(label, app.lsp_counts());
         items.push((StatusKey::Lsp, label, Some(StatusItem::Lsp)));
     }
+
+    // 提前准备标志胶囊与 Git 分支/工作树项的宽度，以便在窄窗口下为左侧消息区预留至少
+    // `MIN_LEFT_AREA`（160px），并按优先级有序隐藏低频文档元数据。
+    let flags: Vec<(&str, bool, f32)> = shown
+        .map(|doc| {
+            [
+                (doc.readonly, t!("workspace-status-readonly"), true),
+                (doc.is_large(), t!("workspace-status-large-file"), false),
+            ]
+            .into_iter()
+            .filter(|(on, ..)| *on)
+            .map(|(_, text, locked)| {
+                let icon_w = if locked { 13.0 } else { 0.0 };
+                let w = frame.measure(Font::ui(app.fonts.ui_small), text) + icon_w + 16.0;
+                (text, locked, w)
+            })
+            .collect()
+        })
+        .unwrap_or_default();
+    let flags_w: f32 = flags.iter().map(|(_, _, w)| *w + 2.0).sum();
+
+    // Git 模块开着、目录在仓库里时，右侧一组的最左边是工作树（有多个位置时）和分支名，分支名有上游
+    // 时跟着领先落后的提交数，有分支操作在跑时跟着在做什么。点击弹出系统菜单。开关模块、换仓库时淡
+    // 入淡出（`App::track_modules`），消失途中用最后绘制的分支名；左边的路径能占的宽度跟着慢慢变。
+    let live = branch_full_label(app);
+    let branch_share = app.motion.module_fx.branch.share(live.is_some());
+    let branch_opacity = app.motion.module_fx.branch.opacity(live.is_some());
+    if live.is_some() {
+        app.motion.module_fx.branch_label.clone_from(&live);
+    }
+    let branch_text = live
+        .or_else(|| app.motion.module_fx.branch_label.clone())
+        .filter(|_| branch_share > 0.0);
+    let worktree_text = branch_text.as_ref().and_then(|_| worktree_full_label(app));
+    let git_sync_shown = branch_text.is_some()
+        && app.git.status.is_some()
+        && app.git_sync_state() != crate::app::SyncState::NoRemote;
+    let git_sync_w = if git_sync_shown {
+        HISTORY_INK + ICON_GAP
+    } else {
+        0.0
+    };
+
+    let size = app.fonts.ui_small;
+    let widest = widest_digit(frame, size);
+    let measure_entries =
+        |frame: &mut Frame<'_>, list: &[(StatusKey, String, Option<StatusItem>)]| {
+            list.iter()
+                .map(|(k, text, item)| {
+                    measure_entry_width(frame, size, widest, *k, text, *item).1 + STATUS_GAP
+                })
+                .sum::<f32>()
+        };
+    let branch_chrome = BRANCH_ICON + BRANCH_ARROW;
+    let measure_git = |frame: &mut Frame<'_>, cap: f32| -> f32 {
+        let Some(ref branch) = branch_text else {
+            return 0.0;
+        };
+        let text_cap = (cap - branch_chrome).max(0.0);
+        let fitted_branch = fit_branch_label(frame, size, branch, text_cap);
+        let mut total = git_sync_w
+            + measure_entry_width(
+                frame,
+                size,
+                widest,
+                StatusKey::Branch,
+                &fitted_branch,
+                Some(StatusItem::Branch),
+            )
+            .1
+            + STATUS_GAP;
+        if let Some(ref wt) = worktree_text {
+            let fitted_wt = ellipsize(frame, wt, size, text_cap);
+            total += measure_entry_width(
+                frame,
+                size,
+                widest,
+                StatusKey::Worktree,
+                &fitted_wt,
+                Some(StatusItem::Worktree),
+            )
+            .1 + STATUS_GAP;
+        }
+        total * branch_share
+    };
+
+    let left_floor = (bar.x + MIN_LEFT_AREA + 16.0).min(bar.right());
+    let avail = (right - left_floor).max(0.0);
+    let git_full_w = measure_git(frame, BRANCH_MAX_WIDTH);
+    let doc_budget = (avail - flags_w - git_full_w).max(0.0);
+    let mut doc_w = measure_entries(frame, &items);
+    for drop_key in DOCUMENT_DROP_ORDER {
+        if doc_w <= doc_budget {
+            break;
+        }
+        let before = items.len();
+        items.retain(|(key, ..)| *key != drop_key);
+        if items.len() != before {
+            doc_w = measure_entries(frame, &items);
+        }
+    }
+    let branch_cap = if branch_text.is_some() && doc_w + flags_w + git_full_w > avail {
+        let count = 1 + usize::from(worktree_text.is_some());
+        let git_room = ((avail - doc_w - flags_w) / branch_share - git_sync_w).max(0.0);
+        (git_room / count as f32 - STATUS_GAP).clamp(BRANCH_MIN_WIDTH, BRANCH_MAX_WIDTH)
+    } else {
+        BRANCH_MAX_WIDTH
+    };
+
     draw_group(
         frame,
         app,
@@ -697,85 +910,56 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         &mut status_hits,
     );
 
-    if let Some(doc) = shown {
-        // 只读和大文件是需要留意的状态，用带底色的小胶囊排在右侧一组的最左边。
-        let flags = [
-            (doc.readonly, t!("workspace-status-readonly"), true),
-            (doc.is_large(), t!("workspace-status-large-file"), false),
-        ];
-
-        for (_, text, locked) in flags.into_iter().filter(|(on, ..)| *on) {
-            let icon_w = if locked { 13.0 } else { 0.0 };
-            let w = frame.measure(Font::ui(app.fonts.ui_small), text) + icon_w + 16.0;
-            let chip = Rect::new(right + 8.0 - w, bar.y + 4.0, w, bar.h - 8.0);
-            frame.rounded(chip, chip.h / 2.0, p.selected_inactive);
-
-            if locked {
-                let cy = icon_center_y(app, chip, app.fonts.ui_small);
-                icons::lock(frame, (chip.x + 13.0, cy), p.text_muted, bar);
-            }
-
-            let x = chip.x + 8.0 + icon_w;
-            ui_text_small(frame, app, x, chip, text, p.text_muted, bar);
-            right = chip.x - 10.0;
+    let min_x = bar.x + 4.0;
+    for (text, locked, w) in flags {
+        let icon_w = if locked { 13.0 } else { 0.0 };
+        let chip = Rect::new(right + 8.0 - w, bar.y + 4.0, w, bar.h - 8.0);
+        if chip.x < min_x {
+            break;
         }
+        frame.rounded(chip, chip.h / 2.0, p.selected_inactive);
+
+        if locked {
+            let cy = icon_center_y(app, chip, app.fonts.ui_small);
+            icons::lock(frame, (chip.x + 13.0, cy), p.text_muted, bar);
+        }
+
+        let x = chip.x + 8.0 + icon_w;
+        ui_text_small(frame, app, x, chip, text, p.text_muted, bar);
+        right = chip.x - 10.0;
     }
 
-    // Git 模块开着、目录在仓库里时，右侧一组的最左边是工作树（有多个位置时）和分支名，分支名有上游
-    // 时跟着领先落后的提交数，有分支操作在跑时跟着在做什么。点击弹出系统菜单。开关模块、换仓库时淡
-    // 入淡出（`App::track_modules`），消失途中用最后绘制的分支名；左边的路径能占的宽度跟着慢慢变。
-    let live = app
-        .git
-        .status
-        .as_ref()
-        .and_then(branch_label)
-        .map(|mut label| {
-            if let Some(running) = &app.git.branch.running {
-                label.push_str(" · ");
-                label.push_str(&t!(
-                    "workspace-status-branch-running",
-                    task = running.as_str()
-                ));
-            } else if let Some(operation) = app.git.status.as_ref().and_then(|s| s.operation) {
-                label.push_str(" · ");
-                let operation = operation.label();
-                label.push_str(&t!(
-                    "workspace-status-branch-operation",
-                    operation = operation
-                ));
-            }
-            label
-        });
-    let share = app.motion.module_fx.branch.share(live.is_some());
-    let opacity = app.motion.module_fx.branch.opacity(live.is_some());
-    if live.is_some() {
-        app.motion.module_fx.branch_label.clone_from(&live);
-    }
-    if let Some(label) = live.or_else(|| app.motion.module_fx.branch_label.clone())
-        && share > 0.0
-    {
+    if let Some(label) = branch_text {
         let start = right;
-        draw_git_sync_button(app, frame, bar, opacity, &mut right, &mut status_hits);
-        let mut items = Vec::new();
-        if app.git.status.is_some() && app.git_has_locations() {
-            let (name, worktree) = app.git_location_label();
-            let name = worktree.map_or(name.clone(), |worktree| format!("{name} › {worktree}"));
-            items.push((StatusKey::Worktree, name, Some(StatusItem::Worktree)));
+        draw_git_sync_button(
+            app,
+            frame,
+            bar,
+            branch_opacity,
+            &mut right,
+            &mut status_hits,
+        );
+        let text_cap = (branch_cap - branch_chrome).max(0.0);
+        let mut git_items = Vec::new();
+        if let Some(name) = worktree_text {
+            let shown = ellipsize(frame, &name, size, text_cap).into_owned();
+            git_items.push((StatusKey::Worktree, shown, Some(StatusItem::Worktree)));
         }
-        items.push((StatusKey::Branch, label, Some(StatusItem::Branch)));
+        let shown = fit_branch_label(frame, size, &label, text_cap);
+        git_items.push((StatusKey::Branch, shown, Some(StatusItem::Branch)));
         draw_group(
             frame,
             app,
             &mut motion,
             animate,
             &[StatusKey::Worktree, StatusKey::Branch],
-            items,
-            opacity,
+            git_items,
+            branch_opacity,
             bar,
             &mut right,
             &mut status_hits,
         );
-        right = start - (start - right) * share;
+        right = start - (start - right) * branch_share;
     }
 
     let left = Rect::new(bar.x, bar.y, (right - 16.0 - bar.x).max(0.0), bar.h);
@@ -931,7 +1115,7 @@ fn draw_other_terminal_toggle(
     frame.with_opacity(opacity, |frame| {
         draw_button(frame, p, pill, bar, hovered, false);
     });
-    let lit = app.terminal.other.open || hovered;
+    let lit = app.terminal_dock_shown(Dock::Other) || hovered;
     let color = if lit { p.text } else { p.text_muted };
     let side = app.dock_right(Dock::Other);
     icons::panel(frame, center, side, color.alpha(opacity), bar);
@@ -952,7 +1136,10 @@ fn draw_git_sync_button(
 ) {
     use crate::app::SyncState;
     let state = app.git_sync_state();
-    if app.git.status.is_none() || state == SyncState::NoRemote {
+    if app.git.status.is_none()
+        || state == SyncState::NoRemote
+        || *right - HISTORY_INK < bar.x + 4.0
+    {
         return;
     }
     let p = &*app.palette;

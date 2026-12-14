@@ -76,7 +76,12 @@ impl App {
                     CursorIcon::Text
                 }
                 Some(SettingsPart::KeySearch | SettingsPart::SearchField) => CursorIcon::Text,
-                Some(SettingsPart::Link(_)) => CursorIcon::Pointer,
+                Some(
+                    SettingsPart::Link(_)
+                    | SettingsPart::ModifiedFilter
+                    | SettingsPart::OpenConfig
+                    | SettingsPart::EnableModule(_),
+                ) => CursorIcon::Pointer,
                 _ => CursorIcon::Default,
             };
             self.set_cursor_icon(icon);
@@ -217,6 +222,8 @@ impl App {
         } else if matches!(
             self.pointer.hover,
             Hover::Log(crate::app::git::log::LogTarget::Line(..))
+                | Hover::SearchFieldClear(_)
+                | Hover::PickerModeHint(_)
                 | Hover::InlineBlame(_)
                 | Hover::TerminalBlock(_)
                 | Hover::Diff(

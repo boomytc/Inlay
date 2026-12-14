@@ -86,8 +86,10 @@ pub struct SettingsState {
     pub tool_plans: formatters::ToolPlans,
     /// 正在后台查询工具所在的系统中装了哪些工具，查完后重新计算各行。
     pub probing: bool,
-    /// 分类栏顶部的搜索框：按设置项的名称和说明搜索，不为空白时正文换成搜索结果。
+    /// 分类栏顶部的搜索框：按设置项的名称、配置键和说明搜索，不为空白时正文换成搜索结果。
     pub search: TextField,
+    /// 是否仅显示已修改（非默认值）的设置项。
+    pub modified_only: bool,
     /// 搜索开始前选中的设置项，以及搜索时自动选中的第一条结果：清空搜索框时仍选中后者（没有另选
     /// 结果）则回到前者。进入结果或换页后为 `None`。
     pub before_search: Option<(Setting, Setting)>,
@@ -201,7 +203,7 @@ pub(crate) const ZOOM_STEPS: [u16; 9] = [70, 80, 90, 100, 110, 125, 150, 175, 20
 impl App {
     /// 打开设置浮层；已经打开时不处理。
     ///
-    /// 每次打开都从第一页的顶部开始。
+    /// 同一窗口会话内重开时延续上次所在的设置页与滚动位置，搜索框和「已修改」筛选复位。
     pub(crate) fn open_settings(&mut self) {
         if self.settings.open {
             return;
@@ -219,12 +221,29 @@ impl App {
             .clock(super::animation::DIALOG_IN)
             .map(|clock| super::animation::CardMotion::new(true, clock));
         self.settings.cache = None;
-        self.settings.nav_scroll = 0.0;
-        self.settings.scroll = 0.0;
-        self.settings.selected = Setting::default();
         self.settings.logo_played = false;
         self.settings.search.set_text("");
-        self.settings.before_search = None;
+        self.settings.modified_only = false;
+        if let Some((before, first)) = self.settings.before_search.take()
+            && self.settings.selected == first
+        {
+            self.settings.selected = before;
+        }
+        // 延续上次打开的分类与滚动位置；若该分类对应的模块已关闭，则回退到通用页顶部。
+        match self.settings.selected {
+            Setting::Keymap | Setting::KeyMatches => self.settings.selected = Setting::KeySearch,
+            Setting::VimKey(_) if self.vim.is_none() => self.settings.selected = Setting::VimMode,
+            Setting::RemoteRememberPasswords if !self.remote_enabled() => {
+                self.settings.selected = Setting::RemoteModule;
+            }
+            _ => {}
+        }
+        if !SettingsPage::listed(self.settings_modules())
+            .any(|page| page == self.settings.selected.page())
+        {
+            self.settings.selected = Setting::default();
+            self.settings.scroll = 0.0;
+        }
         self.settings.error = self.broken_font(self.settings.selected.page());
         self.settings.keyboard = false;
         self.settings.hover = None;
@@ -243,6 +262,11 @@ impl App {
         self.reset_lsp_settings();
         self.settings.integration = crate::shell_integration::read();
         self.refresh_changed_settings();
+        // 窗口尺寸可能变化：将记住的滚动位置限制回有效范围。
+        let layout = self.settings_layout();
+        self.settings.nav_scroll = self.settings.nav_scroll.clamp(0.0, layout.nav_max_scroll);
+        let (_, max_scroll) = self.settings_scroll_area();
+        self.settings.scroll = self.settings.scroll.clamp(0.0, max_scroll);
         // 列出字体要读取字体文件，先在后台读好，打开字体菜单时不必等待；「默认 Shell」菜单中的
         // shell 同样在后台检测。
         std::thread::spawn(cpui_render::installed_fonts);
@@ -253,7 +277,11 @@ impl App {
                 let _ = proxy.send_event(UserEvent::FormatterReady);
             });
         }
-        self.focus = Focus::Settings;
+        self.focus = if self.settings.selected.page() == SettingsPage::Keys {
+            Focus::KeySearch
+        } else {
+            Focus::Settings
+        };
         self.set_hover(Hover::None);
         self.request_redraw();
     }
@@ -321,6 +349,7 @@ impl App {
         let layout = self.settings_layout();
         if layout.page == SettingsPage::Keys
             && !layout.searching
+            && !layout.modified_only
             && let Some(part) = self.keys_part_at(layout.body, x, y)
         {
             return Some(part);
@@ -373,7 +402,10 @@ impl App {
         let view = SettingsView {
             page: self.settings.selected.page(),
             query: self.settings.search.text(),
+            modified_only: self.settings.modified_only,
+            changed: &self.settings.changed,
             listed: &self.settings.listed,
+            modules: self.settings_modules(),
             terminal: self
                 .motion
                 .module_fx
@@ -436,10 +468,70 @@ impl App {
         }
     }
 
-    /// 返回键盘上下移动经过的设置项：搜索时为搜索结果，否则为各页的全部设置项。
+    /// 是否处于搜索或「已修改」筛选视图。
+    pub(crate) fn settings_filtered(&self) -> bool {
+        self.settings_searching() || self.settings.modified_only
+    }
+
+    /// 切换「已修改」筛选视图：开启时仅显示非默认值的设置项。
+    pub(in crate::app) fn toggle_settings_modified_filter(&mut self) {
+        self.settings_leave_field();
+        self.set_recording(false);
+        self.settings.modified_only ^= true;
+        self.settings.scroll = 0.0;
+        self.settings.keyboard = false;
+        if self.settings_filtered() {
+            if let Some(&first) = self.settings_items().first() {
+                let before = (self.settings.before_search).map_or(self.settings.selected, |b| b.0);
+                self.settings.selected = first;
+                self.settings.before_search = Some((before, first));
+            }
+        } else if let Some((before, first)) = self.settings.before_search.take()
+            && self.settings.selected == first
+        {
+            self.settings.selected = before;
+        }
+        self.focus = Focus::Settings;
+        self.request_redraw();
+    }
+
+    /// 关闭设置并在编辑器中直接打开用户配置文件（文件尚不存在时先创建空配置对象）。
+    #[allow(clippy::disallowed_methods, reason = "用户配置文件保存在本机配置目录")]
+    pub(in crate::app) fn open_config_file(&mut self) {
+        let Some(path) = self.store.config_path.clone() else {
+            return;
+        };
+        if !path.exists() {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Err(e) = std::fs::write(&path, "{}\n") {
+                self.notify(
+                    NoticeKind::Error,
+                    t!("settings-config-write-failed", error = e.to_string()),
+                );
+                return;
+            }
+        }
+        self.close_settings();
+        self.open_path(&path);
+    }
+
+    /// 返回键盘上下移动经过的设置项：搜索或「已修改」筛选时为可交互的筛选结果，否则为各页的全部设置项。
     fn settings_items(&self) -> Vec<Setting> {
         let (listed, modules) = (&self.settings.listed, self.settings_modules());
-        if self.settings_searching() {
+        if self.settings.modified_only {
+            crate::layout::modified_sections(
+                self.settings.search.text(),
+                listed,
+                modules,
+                &self.settings.changed,
+            )
+            .into_iter()
+            .filter(|section| section.disabled_module.is_none())
+            .flat_map(|section| section.items)
+            .collect()
+        } else if self.settings_searching() {
             Setting::found(self.settings.search.text(), listed, modules)
         } else {
             Setting::all(listed, modules)
@@ -504,9 +596,10 @@ impl App {
         }
         self.settings_leave_field();
         self.settings.before_search = None;
-        // 换页即离开搜索结果；选中的结果在该页时仍选中它。
-        if self.settings_searching() {
+        // 换页即离开搜索结果与「已修改」筛选；选中的结果在该页时仍选中它。
+        if self.settings_filtered() {
             self.settings.search.set_text("");
+            self.settings.modified_only = false;
             self.settings.scroll = 0.0;
         }
         if self.settings.selected.page() != page {
@@ -619,8 +712,8 @@ impl App {
         };
 
         self.settings.keyboard = true;
-        // 搜索结果在同一列中，跨页移动不回到顶部。
-        if all[next].page() != self.settings.selected.page() && !self.settings_searching() {
+        // 搜索或「已修改」结果在同一列中，跨页移动不回到顶部。
+        if all[next].page() != self.settings.selected.page() && !self.settings_filtered() {
             self.settings.scroll = 0.0;
             self.settings.error = self.broken_font(all[next].page());
         }
@@ -705,7 +798,7 @@ impl App {
 
     /// 当前设置页的滚动区域和最大滚动量：快捷键页为命令列表，其他页为正文。
     pub(in crate::app) fn settings_scroll_area(&self) -> (Rect, f32) {
-        if self.settings.selected.page() == SettingsPage::Keys {
+        if self.settings.selected.page() == SettingsPage::Keys && !self.settings_filtered() {
             let keys = self.keys_layout();
             (keys.list, keys.max_scroll())
         } else {

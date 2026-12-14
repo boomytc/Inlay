@@ -224,10 +224,17 @@ fn draw_tree_tools(app: &App, frame: &mut Frame<'_>) {
     for (button, tool, shown) in tools {
         let kept = app.hits.tree_tools.iter().any(|&(_, t)| t == tool);
         let hovered = kept && app.pointer.hover == Hover::TreeTool(tool);
-        let color = if hovered { p.text } else { p.text_muted };
+        let active = tool == TreeTool::Filter && app.panels.tree.filter.is_some();
+        let color = if active {
+            p.accent
+        } else if hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
         // 透明度比位置变化得快：滑到「⋯」上时已经接近透明，几个图标叠在一起也不会混成一片。
         frame.with_opacity(shown * shown, |frame| {
-            draw_button(frame, p, button, clip, hovered, false);
+            draw_button(frame, p, button, clip, hovered, active);
             draw_tree_tool_icon(frame, tool, center(button), color, button.intersect(clip));
         });
     }
@@ -262,6 +269,7 @@ fn draw_tree_tool_icon(
         TreeTool::Refresh => icons::refresh(frame, center, color, clip),
         TreeTool::CollapseAll => icons::collapse_all(frame, center, color, clip),
         TreeTool::Locate => icons::locate(frame, center, color, clip),
+        TreeTool::Filter => icons::filter(frame, center, color, clip),
     }
 }
 

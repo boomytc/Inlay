@@ -110,13 +110,7 @@ fn draw_contents(
         let rect = Rect::new(right - w, row_y, w, BUTTON_H);
         right = rect.x - BUTTON_GAP;
         let hovered = alert.hover == Some(AlertPart::Button(i));
-        let role = if i == 0 && button.key.is_none() {
-            ButtonRole::Primary
-        } else if button.destructive {
-            ButtonRole::Destructive
-        } else {
-            ButtonRole::Normal
-        };
+        let role = button_role(i, button);
         draw_action_button(app, frame, rect, &button.title, role, true, hovered);
         buttons.push(rect);
     }
@@ -136,6 +130,17 @@ fn draw_contents(
 
     if let Some(alert) = app.overlays.alert.as_mut() {
         alert.parts = AlertParts { buttons, checkbox };
+    }
+}
+
+/// 返回提示框第 `index` 个按钮对应的绘制角色：危险操作按钮始终采用危险样式，即使它作为第一个默认按钮。
+pub(crate) fn button_role(index: usize, button: &crate::app::AlertButton) -> ButtonRole {
+    if button.destructive {
+        ButtonRole::Destructive
+    } else if index == 0 && button.key.is_none() {
+        ButtonRole::Primary
+    } else {
+        ButtonRole::Normal
     }
 }
 

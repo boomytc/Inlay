@@ -209,6 +209,7 @@ impl App {
         self.overlays.picker.remote = None;
         self.overlays.picker.compare_file = None;
         self.hits.picker_parts.clear();
+        self.hits.picker_mode_hints.clear();
         self.overlays.picker.fold = None;
         self.overlays.picker.select_run = None;
         self.overlays.picker.select_urgency = 1.0;
@@ -395,6 +396,21 @@ impl App {
             rect.h = height;
         }
         rect
+    }
+
+    /// 在快速打开文本模式下切换前缀（`>` 命令、`@` 符号、`:` 行号）；由底栏轻提示点击触发。
+    pub(in crate::app) fn switch_picker_prefix(&mut self, prefix: char) {
+        if !self.overlays.picker.open || !self.picker_in_text_mode() {
+            return;
+        }
+        let text = prefix.to_string();
+        self.overlays.picker.input.set_text(&text);
+        self.overlays.picker.input.set_caret(text.len(), false);
+        self.focus = Focus::Picker;
+        self.picker_refresh();
+        self.relayout();
+        self.reset_blink();
+        self.request_redraw();
     }
 
     /// 面板是否按输入框的前缀切换内容（文件、`>` 命令、`@` 符号、`:` 位置）：位置浮窗和分支、

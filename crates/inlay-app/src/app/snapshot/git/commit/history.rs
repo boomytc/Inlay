@@ -201,15 +201,9 @@ fn history_lists_the_branch_and_its_upstream_below_the_changes() {
     paint(&mut app);
     assert_eq!(app.history_card(i), Some(&CardState::Failed));
 
-    // 提交历史标题行展开时显示筛选、定位 HEAD、获取、拉取与推送按钮（不含重复的刷新）；
+    // 提交历史标题行展开时仅显示分支范围筛选与定位 HEAD 两个按钮；
     // 完整日志仍可从顶部按钮打开，且自动模式下打开仓库日志时自动隐藏提交历史。
-    let tools = [
-        HistoryTarget::Scope,
-        HistoryTarget::LocateHead,
-        HistoryTarget::Fetch,
-        HistoryTarget::Pull,
-        HistoryTarget::Push,
-    ];
+    let tools = [HistoryTarget::Scope, HistoryTarget::LocateHead];
     for tool in tools {
         let hit = CommitTarget::History(tool);
         assert!(
@@ -626,11 +620,10 @@ fn history_scope_filter_persists_and_locate_head_scrolls_to_head() {
 }
 
 /// 空筛选结果（如无远程分支时选「远程」）仍保留提交历史标题栏与筛选入口，且收起时切换范围会自动展开；
-/// 同时校验拉取（含 ⌥ 变基）、游离 HEAD 推送及筛选按钮的悬停提示与去重。
+/// 同时校验筛选按钮与定位 HEAD 按钮的悬停提示及去重。
 #[test]
 fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
     use inlay_editor::git::recent::RecentScope;
-    use winit::keyboard::ModifiersState;
 
     let Some((mut app, root)) = git_app("git-commit-history-edge", false) else {
         return;
@@ -714,28 +707,20 @@ fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
         "scope tip missing active scope: {scope_tip}"
     );
 
-    // 模拟当前分支落后上游 2 个提交：按住 ⌥ 时悬停「拉取」按钮的真实提示包含提交数、上游名与变基说明。
-    app.git.remotes = vec!["origin".into()];
-    if let Some(branch) = app.git.branches.iter_mut().find(|b| b.current) {
-        branch.upstream = Some("origin/main".into());
-    }
-    if let Some(status) = app.git.status.as_mut() {
-        status.behind = 2;
-    }
-    app.pointer.modifiers = ModifiersState::ALT;
-    let pull_rect = app
+    // 定位 HEAD 按钮在包含 HEAD 时提示可定位，切到不含 HEAD 的空范围时提示当前筛选不含 HEAD。
+    let locate_rect = app
         .hits
         .commit
         .iter()
-        .find(|(_, t)| *t == CommitTarget::History(HistoryTarget::Pull))
+        .find(|(_, t)| *t == CommitTarget::History(HistoryTarget::LocateHead))
         .unwrap()
         .0;
-    app.on_mouse_move(pull_rect.x + 4.0, pull_rect.y + 4.0);
+    app.on_mouse_move(locate_rect.x + 4.0, locate_rect.y + 4.0);
     app.overlays.tooltip.since = Some(
         std::time::Instant::now() - crate::theme::TOOLTIP_DELAY - std::time::Duration::from_secs(1),
     );
     paint(&mut app);
-    let pull_tip = app
+    let locate_tip = app
         .overlays
         .tooltip
         .last
@@ -743,40 +728,17 @@ fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
         .as_ref()
         .map(|(_, text, _)| text.clone())
         .unwrap();
-    assert!(
-        pull_tip.starts_with("拉取并变基\n"),
-        "pull tip missing action title: {pull_tip}"
-    );
-    assert!(pull_tip.contains("2"), "pull tip missing count: {pull_tip}");
-    assert!(
-        pull_tip.contains("origin/main"),
-        "pull tip missing upstream: {pull_tip}"
-    );
-    assert!(
-        pull_tip.contains("变基"),
-        "pull tip missing rebase: {pull_tip}"
-    );
-    app.pointer.modifiers = ModifiersState::empty();
+    assert_eq!(locate_tip, "定位到当前 HEAD 提交");
 
-    // 游离 HEAD 时推送不可用，悬停真实提示包含操作名与分离 HEAD 原因。
-    git_in(&root, &["checkout", "-q", "--detach", "HEAD"]);
-    app.git_refresh();
-    app.git.remotes = vec!["origin".into()];
+    app.set_history_scope(RecentScope::Remote);
     paint(&mut app);
-    assert!(!app.picker_action_enabled(crate::app::PickerPart::Push));
-    let push_rect = app
-        .hits
-        .commit
-        .iter()
-        .find(|(_, t)| *t == CommitTarget::History(HistoryTarget::Push))
-        .unwrap()
-        .0;
-    app.on_mouse_move(push_rect.x + 4.0, push_rect.y + 4.0);
+    paint(&mut app);
+    app.on_mouse_move(locate_rect.x + 4.0, locate_rect.y + 4.0);
     app.overlays.tooltip.since = Some(
         std::time::Instant::now() - crate::theme::TOOLTIP_DELAY - std::time::Duration::from_secs(1),
     );
     paint(&mut app);
-    let push_tip = app
+    let missing_tip = app
         .overlays
         .tooltip
         .last
@@ -784,7 +746,7 @@ fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
         .as_ref()
         .map(|(_, text, _)| text.clone())
         .unwrap();
-    assert_eq!(push_tip, "推送\n分离 HEAD 状态无法推送");
+    assert_eq!(missing_tip, "当前筛选结果不包含 HEAD 提交");
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -934,23 +896,16 @@ fn history_scope_disambiguates_refs_reopens_nested_groups_and_survives_narrow_wi
             "scope button vanished at sidebar width {width}"
         );
         let scope = scope.unwrap();
-        for tool in [
-            HistoryTarget::LocateHead,
-            HistoryTarget::Fetch,
-            HistoryTarget::Pull,
-            HistoryTarget::Push,
-        ] {
-            if let Some((rect, _)) = app
-                .hits
-                .commit
-                .iter()
-                .find(|(_, t)| *t == CommitTarget::History(tool))
-            {
-                assert!(
-                    scope.right() <= rect.x + 0.5,
-                    "scope button overlaps {tool:?} at sidebar width {width}: {scope:?} vs {rect:?}"
-                );
-            }
+        if let Some((rect, _)) = app
+            .hits
+            .commit
+            .iter()
+            .find(|(_, t)| *t == CommitTarget::History(HistoryTarget::LocateHead))
+        {
+            assert!(
+                scope.right() <= rect.x + 0.5,
+                "scope button overlaps LocateHead at sidebar width {width}: {scope:?} vs {rect:?}"
+            );
         }
     }
 

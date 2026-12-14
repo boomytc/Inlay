@@ -118,6 +118,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     frame.rect_corners(layout.nav, [r, 0.0, 0.0, r], p.group_bg, layout.card);
 
     let search_caret = draw_search(app, frame, layout);
+    draw_nav_tools(app, frame, layout);
     frame.within(layout.nav_body, |frame| draw_nav(app, frame, layout));
     // 分类放不下时，列表右侧的滚动条与正文的相同：滚动时或鼠标移到右边缘时显示。
     let thumb = settings_thumb(layout.nav_body, layout.nav_scroll, layout.nav_max_scroll);
@@ -131,7 +132,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 
     // 滚动内容被限制在标题下方的区域内：滚到上方的行不会压在标题上，滚到下方的行不会绘制到
     // 卡片之外。「快捷键」页的搜索框在标题行中，由该页自行裁剪。
-    let caret = if layout.page == SettingsPage::Keys && !layout.searching {
+    let caret = if layout.page == SettingsPage::Keys && !layout.searching && !layout.modified_only {
         keys::draw(app, frame, layout.body)
     } else {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
@@ -168,6 +169,69 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) ->
     caret
 }
 
+/// 绘制分类栏搜索框下方的「已修改 (N)」筛选切换与「打开配置文件」快捷入口。
+fn draw_nav_tools(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
+    let p = &*app.palette;
+    let nav = layout.nav;
+
+    // 左侧：「已修改 (N)」筛选切换。
+    let modified = layout.modified_filter;
+    let active = layout.modified_only;
+    let hovered = app.settings.hover == Some(SettingsPart::ModifiedFilter);
+    let fill = if active {
+        p.accent.alpha(0.16)
+    } else if hovered {
+        p.hover
+    } else {
+        p.editor_bg
+    };
+    let border = if active { p.accent } else { p.border };
+    frame.rect_clipped(modified, RADIUS_ROW, border, nav);
+    frame.rect_clipped(modified.inset(1.0, 1.0), RADIUS_ROW - 1.0, fill, nav);
+    let count = app.settings.changed.len();
+    let label = t!("settings-modified-filter", count = count);
+    let room = (modified.w - 10.0).max(0.0);
+    let shown = ellipsize(frame, &label, app.fonts.ui_small, room);
+    let w = frame.measure(Font::ui(app.fonts.ui_small), &shown);
+    let color = if active {
+        p.accent
+    } else if hovered || count > 0 {
+        p.text
+    } else {
+        p.text_muted
+    };
+    ui_text_small(
+        frame,
+        app,
+        (modified.x + (modified.w - w) / 2.0).round(),
+        modified,
+        &shown,
+        color,
+        modified,
+    );
+
+    // 右侧：「打开配置文件」直达入口。
+    let open = layout.open_config;
+    let hovered = app.settings.hover == Some(SettingsPart::OpenConfig);
+    let fill = if hovered { p.hover } else { p.editor_bg };
+    frame.rect_clipped(open, RADIUS_ROW, p.border, nav);
+    frame.rect_clipped(open.inset(1.0, 1.0), RADIUS_ROW - 1.0, fill, nav);
+    let label = t!("settings-open-config-short");
+    let room = (open.w - 10.0).max(0.0);
+    let shown = ellipsize(frame, label, app.fonts.ui_small, room);
+    let w = frame.measure(Font::ui(app.fonts.ui_small), &shown);
+    let color = if hovered { p.text } else { p.text_muted };
+    ui_text_small(
+        frame,
+        app,
+        (open.x + (open.w - w) / 2.0).round(),
+        open,
+        &shown,
+        color,
+        open,
+    );
+}
+
 /// 绘制分类栏：每项一个图标加名称，行样式与文件树的行相同：当前页铺选中底色，悬停的项铺淡底色。
 fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let nav_opacity = |app: &App, page: SettingsPage| match page {
@@ -182,7 +246,7 @@ fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     };
 
     let mut pill_drawn = false;
-    if layout.searching {
+    if layout.searching || layout.modified_only {
         app.motion
             .animator
             .remove_layout(LayoutKey::SettingsNavPill);
@@ -236,8 +300,8 @@ fn draw_nav_row(
     pill_drawn: bool,
 ) {
     let p = &*app.palette;
-    // 搜索时正文是各页的结果，不标出当前页。
-    let current = page == layout.page && !layout.searching;
+    // 搜索或「已修改」筛选时正文是各页的结果，不标出当前页。
+    let current = page == layout.page && !layout.searching && !layout.modified_only;
     let hovered = app.settings.hover == Some(SettingsPart::Page(page));
     // 当前页铺一层不带色相的底色（共享胶囊已绘制时跳过），悬停的项铺淡底色。
     if current && !pill_drawn {
@@ -287,6 +351,8 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, header);
     let page = if layout.searching {
         t!("settings-search-results")
+    } else if layout.modified_only {
+        t!("settings-modified-title")
     } else {
         layout.page.title()
     };
@@ -307,10 +373,14 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     let body = layout.body;
 
     // 没有匹配的设置项：在正文顶部说明，与组内名称左对齐。
-    if layout.searching && layout.rows.is_empty() {
+    if (layout.searching || layout.modified_only) && layout.rows.is_empty() {
         let x = body.x + SETTINGS_PAD + SETTINGS_INSET;
         let line = Rect::new(x, body.y, body.w, SETTINGS_ROW);
-        let text = t!("settings-search-empty");
+        let text = if layout.modified_only && !layout.searching {
+            t!("settings-modified-empty")
+        } else {
+            t!("settings-search-empty")
+        };
         ui_text(frame, app, x, line, text, p.text_muted, body);
         return None;
     }
@@ -318,6 +388,31 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     // 组标题使用小字号和淡色，避免与设置项争夺视觉重心。
     for &(rect, title) in &layout.headings {
         ui_text_small(frame, app, rect.x, rect, title, p.text_dim, body);
+    }
+    // 已关闭模块分组标题右端的「启用」按钮。
+    let enable_label = t!("settings-enable-module");
+    let enable_tw = frame.measure(Font::ui(app.fonts.ui_small), enable_label);
+    for &(btn, module_setting) in &layout.enable_buttons {
+        if btn.bottom() < body.y || btn.y > body.bottom() {
+            continue;
+        }
+        let hovered = app.settings.hover == Some(SettingsPart::EnableModule(module_setting));
+        let fill = if hovered {
+            p.accent.alpha(0.22)
+        } else {
+            p.accent.alpha(0.12)
+        };
+        frame.rect_clipped(btn, RADIUS_ROW, p.accent.alpha(0.45), body);
+        frame.rect_clipped(btn.inset(1.0, 1.0), RADIUS_ROW - 1.0, fill, body);
+        ui_text_small(
+            frame,
+            app,
+            (btn.x + (btn.w - enable_tw) / 2.0).round(),
+            btn,
+            enable_label,
+            p.accent,
+            body,
+        );
     }
     for &group in &layout.groups {
         frame.rect_clipped(group, RADIUS_CARD, p.group_bg, body);
@@ -331,7 +426,12 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         if row.row.bottom() < body.y || row.row.y > body.bottom() {
             continue;
         }
-        caret = caret.or(draw_row(app, frame, row, body));
+        let row_caret = if row.disabled {
+            frame.with_opacity(0.5, |frame| draw_row(app, frame, row, body))
+        } else {
+            draw_row(app, frame, row, body)
+        };
+        caret = caret.or(row_caret);
     }
 
     // 「关于」页最下方的版权与许可声明：小号淡色，居中；放不下时在末尾截短。
@@ -409,7 +509,9 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         _ if tall => {
             let (top, bottom) = two_lines(row.row);
             let end = ui_text(frame, app, x, top, row.setting.label(), p.text, clip);
-            draw_reset(app, frame, row.setting, (end, top), clip);
+            if !row.disabled {
+                draw_reset(app, frame, row.setting, (end, top), clip);
+            }
             let bottom = Rect::new(x, bottom.y, room, bottom.h);
             match row.setting {
                 // 编辑时用确认提示或错误原因代替设置说明。
@@ -427,7 +529,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                     ui_text_small(frame, app, x, bottom, &hint, color, clip);
                 }
                 Setting::FormatCommand(_) | Setting::FixCommand(_) | Setting::LspCommand(..) => {
-                    draw_tool_detail(app, frame, row.setting, bottom)
+                    draw_tool_detail(app, frame, row.setting, bottom, row.disabled)
                 }
                 // Git 模块开着但用不了：说明换成原因。
                 Setting::GitModule
@@ -468,7 +570,9 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         }
         _ => {
             let end = ui_text(frame, app, x, row.row, row.setting.label(), p.text, clip);
-            draw_reset(app, frame, row.setting, (end, row.row), clip);
+            if !row.disabled {
+                draw_reset(app, frame, row.setting, (end, row.row), clip);
+            }
             if let Some(error) = error {
                 let room = (row.control.x - 12.0 - end - 16.0).max(0.0);
                 let error = ellipsize(frame, &error, app.fonts.ui_small, room);
@@ -533,13 +637,13 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         SettingControl::Button
             if matches!(
                 row.setting,
-                Setting::ExportSettings | Setting::ImportSettings
+                Setting::ExportSettings | Setting::ImportSettings | Setting::QuickSetup
             ) =>
         {
-            let label = if row.setting == Setting::ExportSettings {
-                t!("settings-export-button")
-            } else {
-                t!("settings-import-button")
+            let label = match row.setting {
+                Setting::ExportSettings => t!("settings-export-button"),
+                Setting::ImportSettings => t!("settings-import-button"),
+                _ => t!("settings-quick-setup-button"),
             };
             draw_action_button(
                 app,
@@ -815,7 +919,13 @@ fn two_lines(row: Rect) -> (Rect, Rect) {
 /// 可安装的工具再跟一个「安装方法…」链接。
 ///
 /// 空间不足时先截短前面的说明文本，警告本身放不下时在末尾截短。说明为空时警告从行首开始。
-fn draw_tool_detail(app: &mut App, frame: &mut Frame<'_>, setting: Setting, line: Rect) {
+fn draw_tool_detail(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    setting: Setting,
+    line: Rect,
+    disabled: bool,
+) {
     let p = &*app.palette;
     let Some(row) = app.settings.tool_row(setting).cloned() else {
         return;
@@ -825,10 +935,11 @@ fn draw_tool_detail(app: &mut App, frame: &mut Frame<'_>, setting: Setting, line
     // 说明、警告、链接之间的间距（逻辑像素）。
     const GAP: f32 = 10.0;
 
-    let link_w = if row.install.is_empty() {
-        0.0
-    } else {
+    let show_install = !disabled && !row.install.is_empty();
+    let link_w = if show_install {
         GAP + frame.measure(Font::ui(size), link)
+    } else {
+        0.0
     };
     let gap = if row.detail.is_empty() { 0.0 } else { GAP };
     let warning = (row.warning.as_ref())
@@ -846,7 +957,7 @@ fn draw_tool_detail(app: &mut App, frame: &mut Frame<'_>, setting: Setting, line
         icons::warning(frame, icon, p.warning, line);
         x = ui_text_small(frame, app, x + 16.0, line, warning, p.warning, line);
     }
-    if !row.install.is_empty() {
+    if show_install {
         x += GAP;
         let end = ui_text_small(frame, app, x, line, link, p.accent, line);
         let hit = Rect::new(x - 2.0, line.y, end - x + 4.0, line.h);

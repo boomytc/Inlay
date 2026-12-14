@@ -56,10 +56,11 @@ impl App {
             self.bars.find.input.select_all();
         }
 
+        let was_open = self.bars.find.open;
         self.bars.find.open = true;
         self.bars.search.set_include_empty_matches(true);
-        // 预览只读，不能替换。
-        self.bars.find.replace_open = replace && !preview;
+        // 预览只读，不能替换；查找条已开着时平滑展开或收起替换行。
+        self.set_replace_open(replace && !preview, was_open);
         self.focus = if replace && !self.bars.search.query.is_empty() {
             Focus::Replace
         } else {
@@ -177,6 +178,7 @@ impl App {
         self.remember_search();
         self.stop_line_filter();
         self.bars.find.open = false;
+        self.bars.find.replace_motion = None;
         let vim_highlights = self.vim_highlights();
         self.bars.search.set_include_empty_matches(!vim_highlights);
         self.bars.find.pending_jump = None;
@@ -297,6 +299,27 @@ impl App {
         self.ensure_caret_visible();
     }
 
+    /// 设置替换行是否展开；`animate` 为真时启动平滑高度过渡，否则直接到位。
+    pub(in crate::app) fn set_replace_open(&mut self, open: bool, animate: bool) {
+        if open == self.bars.find.replace_open {
+            if !animate {
+                self.bars.find.replace_motion = None;
+            }
+            return;
+        }
+        let from = self.bars.find.replace_share();
+        let to = f32::from(u8::from(open));
+        self.bars.find.replace_open = open;
+        self.bars.find.replace_motion = if animate {
+            match self.bars.find.replace_motion {
+                Some(prev) => Some(prev.retarget(to)),
+                None => self.unit_spring(from, to, crate::app::animation::SpringPreset::Snappy),
+            }
+        } else {
+            None
+        };
+    }
+
     /// 执行查找条上按钮 `button` 的操作；鼠标点击和对应的快捷键都经过这里。
     pub(in crate::app) fn press_search_button(&mut self, button: SearchButton) {
         match button {
@@ -304,7 +327,8 @@ impl App {
                 if !self.can_replace() {
                     return;
                 }
-                self.bars.find.replace_open = !self.bars.find.replace_open;
+                let next = !self.bars.find.replace_open;
+                self.set_replace_open(next, true);
 
                 if !self.bars.find.replace_open && self.focus == Focus::Replace {
                     self.focus = Focus::Search;
@@ -802,7 +826,9 @@ fn usable_seed(
 #[derive(Default)]
 pub struct FindBar {
     pub(in crate::app) open: bool,
-    pub(in crate::app) replace_open: bool,
+    pub(crate) replace_open: bool,
+    /// 替换行展开、收起的过渡弹簧（0 到 1）；不在过渡中时为 `None`。
+    pub(in crate::app) replace_motion: Option<crate::app::animation::Spring>,
     /// 查找条上是否开启了「只显示匹配的行」。
     pub(crate) filter_lines: bool,
     /// 上次筛选使用的缓存键，以及筛选后是否隐藏了行。
@@ -816,4 +842,13 @@ pub struct FindBar {
     /// 查找条由 Vim 的 `/`、`?` 打开时的查找方向和打开时的大小写选项：回车时把查找内容交给
     /// Vim 查找，`Esc` 时放弃（见 `App::vim_open_find`）。
     pub(in crate::app) vim: Option<crate::app::vim::VimFind>,
+}
+
+impl FindBar {
+    /// 返回替换行展开的进度（0 到 1）；不在过渡中时直接返回目标值。
+    pub(crate) fn replace_share(&self) -> f32 {
+        let target = f32::from(u8::from(self.replace_open));
+        self.replace_motion
+            .map_or(target, |spring| spring.value().clamp(0.0, 1.0))
+    }
 }

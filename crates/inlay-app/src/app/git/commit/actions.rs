@@ -115,13 +115,14 @@ impl App {
         }
     }
 
-    /// 点击同步控件：有差异时同步，没有上游时发布，其余时候获取远程更新。
+    /// 点击同步控件：仅领先上游时直接推送，双方均有新提交时同步，没有上游时发布，其余时候获取远程更新。
     ///
-    /// 会推送的发布和同步先确认（[`App::ask_push`]）；只拉取时不确认。
+    /// 会推送的发布、推送和同步先确认（[`App::ask_push`]）；只拉取时不确认。
     pub(in crate::app) fn git_sync(&mut self) {
         match self.git_sync_state() {
             SyncState::Publish => self.run_branch_command(MenuCommand::GitPush),
-            SyncState::Push(_) | SyncState::Both { .. } => self.ask_push(PushIntent::Sync),
+            SyncState::Push(_) => self.ask_push(PushIntent::Push),
+            SyncState::Both { .. } => self.ask_push(PushIntent::Sync),
             SyncState::Pull(_) => self.run_git_sync(false),
             SyncState::NoRemote | SyncState::Hidden | SyncState::InSync => {
                 self.run_branch_command(MenuCommand::GitFetch);

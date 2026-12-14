@@ -1,6 +1,7 @@
 //! 停靠面板的可见性、动画和焦点。
 
 use super::*;
+use crate::theme::ISLAND_GAP;
 
 /// 终端面板相对于 `terminal.position` 所指定默认位置的归属。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +115,56 @@ impl App {
         self.terminal_dock_card(self.terminal.group_dock(self.terminal.group_at))
     }
 
+    /// 指定停靠面板当前是否实际可见（已打开且排出了正宽高）。
+    pub(crate) fn terminal_dock_shown(&self, dock: Dock) -> bool {
+        let card = self.terminal_dock_card(dock);
+        self.terminal.dock(dock).open && card.w > 0.0 && card.h > 0.0
+    }
+
+    /// 当前窗口尺寸下是否放得下指定停靠面板（与 `App::place_terminal_dock` 同口径）。
+    pub(crate) fn terminal_dock_fits(&self, dock: Dock) -> bool {
+        if self.terminal.dock(dock).maximized {
+            return true;
+        }
+        let l = &self.layout;
+        if self.dock_right(dock) {
+            let col_w = if l.column.w > 0.0 {
+                l.column.w
+            } else {
+                l.editor.w
+            };
+            col_w - EDITOR_MIN_WIDTH - ISLAND_GAP >= MIN_WIDTH
+        } else {
+            let top = l.top_bar.bottom();
+            let bottom = l.status.y.max(0.0);
+            let room = (bottom - top).max(0.0) - EDITOR_MIN - ISLAND_GAP;
+            room >= MIN_HEIGHT
+        }
+    }
+
+    /// 指定停靠面板的分隔条是否正被悬停或拖动。
+    pub(crate) fn terminal_divider_active(&self, dock: Dock) -> bool {
+        self.pointer.hover == crate::app::Hover::TerminalDivider(dock)
+            || matches!(
+                self.pointer.drag,
+                crate::app::Drag::TerminalDivider { dock: d, .. } if d == dock
+            )
+    }
+
+    /// 双击终端分隔条后恢复默认尺寸（右侧恢复默认宽度，底部恢复默认高度）。
+    pub(in crate::app) fn reset_terminal_dock_size(&mut self, dock: Dock) {
+        let state = self.terminal.dock_mut(dock);
+        state.maximized = false;
+        state.grow = None;
+        if self.dock_right(dock) {
+            self.terminal.width = DEFAULT_WIDTH;
+        } else {
+            self.terminal.height = DEFAULT_HEIGHT;
+        }
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 返回卡片包含逻辑坐标 `(x, y)` 的停靠面板，未命中时为 `None`。
     pub(in crate::app) fn terminal_dock_at(&self, x: f32, y: f32) -> Option<Dock> {
         Dock::ALL
@@ -187,6 +238,15 @@ impl App {
     ///
     /// 只改面板，不新建、不关标签。
     pub(in crate::app) fn set_dock_open(&mut self, dock: Dock, open: bool) {
+        if open {
+            // 同底互斥：打开底部终端面板时自动隐藏底部 Git 面板；打开右侧终端面板时
+            // 允许与 Git 面板并存，但若 Git 面板最大化着则先还原以免遮挡。
+            if !self.dock_right(dock) && self.git.panel.open {
+                self.dismiss_git_panel_for_bottom_dock();
+            } else if self.git.panel.full {
+                self.restore_git_panel_full();
+            }
+        }
         if open == self.terminal.dock(dock).open {
             return;
         }
@@ -251,10 +311,13 @@ impl App {
     ///
     /// 与焦点位置无关，收起时焦点在面板外的留在原处。
     pub(in crate::app) fn click_terminal_button(&mut self) {
-        if self.terminal.primary.open {
+        if self.terminal.primary.open && self.terminal_dock_fits(Dock::Primary) {
             self.set_terminal_open(false);
         } else {
             self.open_terminal_panel();
+            if !self.terminal_dock_fits(Dock::Primary) {
+                self.flash(inlay_i18n::t!("workspace-panel-too-small"));
+            }
         }
         self.reset_blink();
         self.relayout();
@@ -263,12 +326,15 @@ impl App {
 
     /// 切换另一侧面板并在展开后恢复该处的焦点。
     pub(in crate::app) fn toggle_other_terminal_dock(&mut self) {
-        if self.terminal.other.open {
+        if self.terminal.other.open && self.terminal_dock_fits(Dock::Other) {
             self.set_dock_open(Dock::Other, false);
         } else if self.terminal.dock_has_tabs(Dock::Other) {
             // 只放着辅助标签：显示最后一个辅助标签。
             if let Some(&tab) = self.aux_tabs_in(Dock::Other).last() {
                 self.show_aux_tab(tab);
+            }
+            if !self.terminal_dock_fits(Dock::Other) {
+                self.flash(inlay_i18n::t!("workspace-panel-too-small"));
             }
         }
         self.reset_blink();
@@ -423,6 +489,7 @@ impl App {
         if let Some(dock) = self.terminal.fullscreen_dock() {
             self.set_terminal_maximized(dock, false);
         }
+        self.restore_git_panel_full();
     }
 
     /// 切换默认面板的位置（编辑区右边或下面），写回配置文件并重新排版（见
@@ -445,6 +512,9 @@ impl App {
             }
         }
         if self.terminal.primary.open {
+            if !self.dock_right(Dock::Primary) && self.git.panel.open {
+                self.dismiss_git_panel_for_bottom_dock();
+            }
             self.terminal.primary.motion = self
                 .panel_unit_spring(0.0, 1.0, crate::app::animation::SpringPreset::Layout)
                 .map(|spring| PanelMotion {

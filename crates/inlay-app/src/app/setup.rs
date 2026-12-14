@@ -21,6 +21,8 @@ pub(in crate::app) const OUTRO: Duration = Duration::from_millis(380);
 pub(crate) struct SetupKeys {
     /// 仅当前窗口打开，重启不恢复。
     pub open: bool,
+    /// 从设置页在已打开目录/标签的窗口中重新运行快速设置时，以覆盖编辑区的方式展示。
+    pub overlay: bool,
     /// 是否在显示这一页。
     pub shown: bool,
     /// 本机可以导入快捷键的来源，进入这一页时查找。
@@ -47,8 +49,20 @@ impl App {
         self.request_redraw();
     }
 
+    /// 从设置页重新运行快速设置：关闭设置浮层；若当前窗口已打开目录或标签，则覆盖编辑区显示。
+    pub(in crate::app) fn rerun_quick_setup(&mut self) {
+        self.close_settings();
+        self.open_quick_setup();
+        if self.editor.workspace.is_some() || self.editor.active.is_some() {
+            self.setup.overlay = true;
+        }
+        self.request_redraw();
+    }
+
     pub(crate) fn setup_shown(&self) -> bool {
-        self.setup.open && self.editor.workspace.is_none() && self.editor.active.is_none()
+        self.setup.open
+            && (self.setup.overlay
+                || (self.editor.workspace.is_none() && self.editor.active.is_none()))
     }
 
     /// 处理开始页显示「快速设置」时的按键 `key`，返回是否已处理：回车等同于点击「继续」或
@@ -129,13 +143,16 @@ impl App {
         if self.setup.leaving {
             self.apply_setup_keys();
         }
+        let was_overlay = std::mem::take(&mut self.setup.overlay);
         self.motion
             .animator
             .stop_tween(super::animation::AnimKey::SetupPage);
-        let clock = self.clock(OUTRO);
-        self.motion
-            .animator
-            .start_tween(super::animation::AnimKey::SetupOutro, clock);
+        if !was_overlay {
+            let clock = self.clock(OUTRO);
+            self.motion
+                .animator
+                .start_tween(super::animation::AnimKey::SetupOutro, clock);
+        }
         self.setup.open = false;
         self.request_redraw();
     }

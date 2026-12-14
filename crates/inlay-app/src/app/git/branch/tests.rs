@@ -143,3 +143,123 @@ fn web_links_are_offered_for_branches_on_the_remote() {
     assert!(!offered(branch("topic", false, false, None), true));
     assert!(!offered(branch("origin/dev", true, false, None), false));
 }
+
+/// 长耗时 Git 操作超过 `OP_NOTICE_DELAY` 后自动升格为右上角可点击「取消」的常驻进度通知，
+/// 快速完成时保持安静；点击取消会触发 `Cancel` 令牌并关闭通知，子进程返回后释放 `running` 槽位。
+#[test]
+fn long_running_git_op_promotes_to_cancellable_notice_and_clears() {
+    let mut app = App::for_test(Default::default(), Default::default());
+    let now = Instant::now();
+    let cancel = inlay_editor::format::Cancel::default();
+    app.git.branch.started = 1;
+    app.git.branch.running = Some(t!("git-op-pull").to_owned());
+    app.git.branch.cancel = Some((1, cancel.clone()));
+    app.git.branch.notice_due = Some(now + OP_NOTICE_DELAY);
+
+    // 未到 1.5s 阈值前不弹出常驻通知，保持轻盈无打扰。
+    let remaining = app.git_op_tick(now + Duration::from_millis(500));
+    assert_eq!(remaining, Some(now + OP_NOTICE_DELAY));
+    assert!(!app.notices.shows(NoticeKey::GitOp));
+
+    // 超过阈值后自动升格为右上角可取消的进度通知。
+    assert_eq!(app.git_op_tick(now + OP_NOTICE_DELAY), None);
+    assert!(app.notices.shows(NoticeKey::GitOp));
+    let notice = app.notices.top().expect("expected pinned git op notice");
+    assert_eq!(notice.action, Some(NoticeAction::CancelGitOp));
+    assert!(notice.busy());
+    let notice_id = notice.id;
+
+    // 点击通知上的「取消」：触发 Cancel 令牌、标记 declined 并立即关闭通知。
+    app.run_notice_action(notice_id);
+    assert!(cancel.is_cancelled());
+    assert!(app.git.branch.declined);
+    assert!(app.git.branch.cancel.is_none());
+    assert!(!app.notices.shows(NoticeKey::GitOp));
+
+    // 后台操作收到取消退出并回传结果后，释放 `running` 槽位且不弹错误通知。
+    let _ = app.git.branch.results.0.send(Done {
+        id: 1,
+        root: app.git.root.clone(),
+        what: t!("git-op-pull").to_owned(),
+        result: Err("cancelled".to_owned()),
+    });
+    app.poll_branch_ops();
+    assert!(app.git.branch.running.is_none());
+    assert!(!app.git.branch.declined);
+    assert!(app.notices.top().is_none());
+
+    // 操作超时升格后正常完成：自动关闭常驻进度通知并释放 `running`。
+    let cancel2 = inlay_editor::format::Cancel::default();
+    app.git.branch.started = 2;
+    app.git.branch.running = Some(t!("git-op-fetch").to_owned());
+    app.git.branch.cancel = Some((2, cancel2));
+    app.git.branch.notice_due = Some(now + OP_NOTICE_DELAY);
+    app.git_op_tick(now + OP_NOTICE_DELAY);
+    assert!(app.notices.shows(NoticeKey::GitOp));
+    let _ = app.git.branch.results.0.send(Done {
+        id: 2,
+        root: app.git.root.clone(),
+        what: t!("git-op-fetch").to_owned(),
+        result: Ok((String::new(), Then::Nothing)),
+    });
+    app.poll_branch_ops();
+    assert!(app.git.branch.running.is_none());
+    assert!(app.git.branch.cancel.is_none());
+    assert!(app.git.branch.notice_due.is_none());
+    assert!(!app.notices.shows(NoticeKey::GitOp));
+}
+
+/// 高危破坏性确认弹窗的主按钮统一使用危险视觉标识（`destructive: true` 且绘制角色为
+/// `ButtonRole::Destructive`），与常规确认弹窗（`ButtonRole::Primary`）明确区分。
+#[test]
+fn destructive_git_confirmations_use_danger_button_role() {
+    use crate::view::{ButtonRole, alert_button_role as button_role};
+
+    let mut app = App::for_test(Default::default(), Default::default());
+    app.git.root = Some(PathBuf::from("/tmp/repo"));
+    app.git.branches = vec![branch("main", false, true, Some("origin/main"))];
+
+    // 强制推送确认：主按钮为危险操作。
+    app.confirm_force_push(2);
+    let alert = app.overlays.alert.take().unwrap();
+    assert!(alert.buttons[0].destructive);
+    assert_eq!(button_role(0, &alert.buttons[0]), ButtonRole::Destructive);
+    assert_eq!(button_role(1, &alert.buttons[1]), ButtonRole::Normal);
+
+    // 删除分支与强制删除分支确认：主按钮为危险操作。
+    app.confirm_delete_branch("feature".into());
+    let alert = app.overlays.alert.take().unwrap();
+    assert!(alert.buttons[0].destructive);
+    assert_eq!(button_role(0, &alert.buttons[0]), ButtonRole::Destructive);
+
+    app.confirm_force_delete_branch("feature".into());
+    let alert = app.overlays.alert.take().unwrap();
+    assert!(alert.buttons[0].destructive);
+    assert_eq!(button_role(0, &alert.buttons[0]), ButtonRole::Destructive);
+
+    // 删除全部储藏确认：主按钮为危险操作。
+    app.git.stashes.push(Stash {
+        name: "stash@{0}".into(),
+        oid: "1111111".into(),
+        parents: Vec::new(),
+        time: 0,
+        local: String::new(),
+        message: "WIP on main: test".into(),
+    });
+    app.confirm_drop_all_stashes();
+    let alert = app.overlays.alert.take().unwrap();
+    assert!(alert.buttons[0].destructive);
+    assert_eq!(button_role(0, &alert.buttons[0]), ButtonRole::Destructive);
+
+    // 常规撤销上次提交（不丢弃更改）：主按钮为普通 Primary，不是危险色。
+    app.confirm_undo_commit(&inlay_editor::git::LastCommit {
+        oid: "abcdef1234567".into(),
+        subject: "test".into(),
+        message: "test".into(),
+        time: 0,
+        local: String::new(),
+    });
+    let alert = app.overlays.alert.take().unwrap();
+    assert!(!alert.buttons[0].destructive);
+    assert_eq!(button_role(0, &alert.buttons[0]), ButtonRole::Primary);
+}
