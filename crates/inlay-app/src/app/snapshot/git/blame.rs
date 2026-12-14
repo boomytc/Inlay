@@ -408,7 +408,22 @@ fn wrapped_inline_blame_clears_trailing_inlay_hint_and_line_ending() {
         return;
     };
     let who = ("Alice Chen", "alice@example.com");
-    let long_line = "let value = compute_something_with_a_long_name_for_wrapping(a);\n";
+    // 先在当前平台字体度量下测出实际折行列宽，再构造刚好超出 1 行且末段仅落少数字符的
+    // 测试行，避免不同平台字体宽度导致末段过长、右侧剩余宽度不足 `INLINE_BLAME_MIN`。
+    app.settings_toggle(crate::layout::Setting::WordWrap);
+    app.settings_toggle(crate::layout::Setting::GitInlineBlame);
+    assert!(app.run_action(Action::NewFile));
+    let (wrap_cols, _) = app
+        .editor
+        .active()
+        .unwrap()
+        .wrap_width()
+        .expect("开启自动换行后应计算折行宽度");
+    assert!(app.run_action(Action::CloseTab));
+
+    let prefix = "let value = ";
+    let repeats = wrap_cols.saturating_sub(prefix.len()).div_ceil(4);
+    let long_line = format!("{prefix}{}y;\n", "x + ".repeat(repeats));
     dated_commit(
         &root,
         "src/wrap.rs",
@@ -419,11 +434,6 @@ fn wrapped_inline_blame_clears_trailing_inlay_hint_and_line_ending() {
     );
     app.git_refresh();
     app.open_path(&root.join("src/wrap.rs"));
-    let renderer = offscreen(&app, (760.0, 500.0), SCALE);
-    app.frame.renderer = Some(renderer);
-    app.relayout();
-    app.settings_toggle(crate::layout::Setting::WordWrap);
-    app.settings_toggle(crate::layout::Setting::GitInlineBlame);
     app.select(0, 0);
     paint(&mut app);
 
