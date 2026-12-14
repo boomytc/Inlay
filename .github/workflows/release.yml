@@ -221,7 +221,7 @@ jobs:
         include:
           - platform: linux-x64
             target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
+            os: ubuntu-24.04
     runs-on: ${{ matrix.os }}
     env:
       INLAY_UPDATE_CHANNELS: ${{ needs.prepare.outputs.update_channels }}
@@ -240,11 +240,13 @@ jobs:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install Linux packaging helpers
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends desktop-file-utils
-          node release/linux/download-tools.mjs
+      - name: Install Linux packaging packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: desktop-file-utils
+
+      - name: Download Linux packaging tools
+        run: node release/linux/download-tools.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

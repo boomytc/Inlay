@@ -1,0 +1,54 @@
+name: Install APT Packages
+description: Keep only official Ubuntu APT sources and install packages with retries
+
+inputs:
+  packages:
+    description: Whitespace-separated list of APT packages to install
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Clean third-party APT sources and install packages
+      shell: bash
+      env:
+        APT_PACKAGES: ${{ inputs.packages }}
+      run: |
+        set -euo pipefail
+
+        # Pre-installed third-party repositories (such as packages.microsoft.com)
+        # on GitHub-hosted Ubuntu runners can fail with 403/404 or expired keys.
+        # Keep only official Ubuntu archive sources (both DEB822 ubuntu.sources
+        # on Ubuntu 24.04+/26.04+ and legacy /etc/apt/sources.list).
+        if [[ -d /etc/apt/sources.list.d ]]; then
+          for src in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [[ -e "$src" || -L "$src" ]] || continue
+            case "$(basename "$src")" in
+              ubuntu.sources|ubuntu.list)
+                echo "Keeping official APT source: $src"
+                continue
+                ;;
+            esac
+            if grep -Eq '^[[:space:]]*(deb|deb-src|URIs:).*((/etc/apt/apt-mirrors\.txt)|(archive|security|ports)\.ubuntu\.com)' "$src" 2>/dev/null; then
+              echo "Keeping official APT source: $src"
+              continue
+            fi
+            echo "Removing third-party APT source: $src"
+            sudo rm -f "$src"
+          done
+        fi
+
+        read -r -a packages <<< "$(tr '\r\n' '  ' <<< "$APT_PACKAGES")" || true
+        if (( ${#packages[@]} == 0 )); then
+          echo "::error::apt-install requires at least one package name"
+          exit 1
+        fi
+
+        apt_opts=(
+          -o Acquire::Retries=3
+          -o Acquire::http::Timeout=30
+          -o Acquire::https::Timeout=30
+          -o DPkg::Lock::Timeout=60
+        )
+        sudo env DEBIAN_FRONTEND=noninteractive apt-get "${apt_opts[@]}" update
+        sudo env DEBIAN_FRONTEND=noninteractive apt-get "${apt_opts[@]}" install -y --no-install-recommends "${packages[@]}"
