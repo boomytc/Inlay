@@ -56,7 +56,9 @@ jobs:
           cargo xtask ui-icons --check
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy -p xtask --locked --no-default-features --bin xtask-server -- -D warnings
 
       - name: Documentation
         env:
@@ -93,9 +95,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Run xtask checks and tests (Unix)
-        if: runner.os != 'Windows'
+      # Keep the workspace layer, file size and Clippy configuration checks in the Linux job.
+      - name: Run xtask checks and tests (Linux)
+        if: runner.os == 'Linux'
         run: cargo xtask test --all
+
+      - name: Run workspace tests (macOS)
+        if: runner.os == 'macOS'
+        run: cargo test --workspace --locked --no-fail-fast
 
       - name: Run workspace tests (Windows)
         if: runner.os == 'Windows'

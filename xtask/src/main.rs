@@ -45,10 +45,13 @@ mod linux_baseline;
 mod samples;
 mod server;
 mod sparkle;
+mod support;
 mod syntax;
 mod trend;
 mod ui_icons;
 mod vim;
+
+use support::{root, run};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -159,14 +162,6 @@ fn appcast(platform: feed::Platform, args: &[String], package: &str) -> Result<b
     })
 }
 
-/// 返回 workspace 根目录。
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("xtask 在 workspace 根目录下")
-        .to_path_buf()
-}
-
 /// 构建 release 版的主程序 `inlay-app` 和终端模块的辅助进程 `inlay-pty`。
 ///
 /// `targets` 为空时构建本机架构，否则构建列出的各个目标（如 `aarch64-apple-darwin`）。构建带
@@ -192,22 +187,6 @@ fn build_release(targets: &[&str]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     if !status.success() {
         return Err("release 构建失败".into());
-    }
-    Ok(())
-}
-
-/// 执行命令并等待进程结束。
-///
-/// # Errors
-///
-/// 命令无法启动或退出状态非零时返回错误描述。
-fn run(command: &mut Command) -> Result<(), String> {
-    let name = command.get_program().to_string_lossy().into_owned();
-    let status = command
-        .status()
-        .map_err(|e| format!("无法运行 {name}：{e}"))?;
-    if !status.success() {
-        return Err(format!("{name} 失败（{status}）"));
     }
     Ok(())
 }

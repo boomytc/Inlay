@@ -18,7 +18,7 @@ foreach ($name in @('inlay.exe', 'inlay-pty.exe', 'conpty.dll', 'OpenConsole.exe
     if (-not (Test-Path "$release/$name")) { throw "missing $name" }
     Copy-Item "$release/$name" "$stage/$name" -Force
 }
-Copy-Item "$bundle/icons/inlay.ico" $stage -Force
+Copy-Item "$root/crates/inlay-app/assets/inlay.ico" $stage -Force
 # WSL runs bin/inlay with sh, which rejects CRLF line endings however the source was checked out.
 New-Item -ItemType Directory -Force "$stage/bin" | Out-Null
 $launcher = [IO.File]::ReadAllText("$PSScriptRoot/inlay").Replace("`r`n", "`n")

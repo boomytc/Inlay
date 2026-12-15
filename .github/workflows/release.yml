@@ -119,7 +119,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build remote server binaries
-        run: cargo xtask server ${{ matrix.filter }}
+        run: cargo run --locked -p xtask --no-default-features --bin xtask-server -- ${{ matrix.filter }}
 
       - uses: actions/upload-artifact@v7
         with:
@@ -190,6 +190,8 @@ jobs:
           toolchain: 1.99.1
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: inlay-release-macos-${{ matrix.target }}
 
       - name: Build app binaries
         run: cargo build --release --locked --target ${{ matrix.target }} -p inlay -p inlay-pty
@@ -355,14 +357,13 @@ jobs:
             throw "NSIS missing after install"
           }
 
-      - name: Build Windows binaries, WSL watch helper, and icons
+      - name: Build Windows binaries and WSL watch helper
         shell: pwsh
         run: |
           cargo build --release --locked --target ${{ matrix.target }} -p inlay -p inlay-pty
           $envName = "CARGO_TARGET_$('${{ matrix.watch_target }}'.ToUpper().Replace('-', '_'))_LINKER"
           [Environment]::SetEnvironmentVariable($envName, "rust-lld")
           cargo build --release --locked --target ${{ matrix.watch_target }} -p inlay-watch
-          cargo xtask icons target/${{ matrix.target }}/release/bundle/icons
           & release/windows/conpty.ps1 -Destination target/${{ matrix.target }}/release -Target ${{ matrix.target }}
 
       - name: Package NSIS installer and appcast

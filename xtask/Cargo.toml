@@ -7,22 +7,49 @@ publish.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+default-run = "xtask"
+
+[features]
+# 仅构建远程服务时无需加载图像、语法和编辑器相关的开发工具依赖。
+default = ["full"]
+full = [
+    "dep:inlay-config",
+    "dep:inlay-version",
+    "dep:inlay-preview",
+    "dep:png",
+    "dep:inlay-vim",
+    "dep:inlay-syntax",
+    "dep:roxmltree",
+    "dep:cpui-icons",
+    "dep:tempfile",
+]
+
+[[bin]]
+name = "xtask"
+path = "src/main.rs"
+required-features = ["full"]
+
+[[bin]]
+name = "xtask-server"
+path = "src/server_main.rs"
+test = false
+bench = false
 
 [dependencies]
-inlay-config.workspace = true
-inlay-version.workspace = true
+inlay-config = { workspace = true, optional = true }
+inlay-version = { workspace = true, optional = true }
 # 共用应用的图像处理代码，缩放应用图标并渲染文档图标。
-inlay-preview.workspace = true
-png.workspace = true
+inlay-preview = { workspace = true, optional = true }
+png = { workspace = true, optional = true }
 # 录制 Vim 模式的对照用例：按键记法与录制文件的格式。
-inlay-vim.workspace = true
+inlay-vim = { workspace = true, optional = true }
 # 读取语言定义，生成文件类型和编辑元数据。
-inlay-syntax.workspace = true
+inlay-syntax = { workspace = true, optional = true }
 # 解析 UI 图标 SVG 并生成静态矢量路径。
-roxmltree.workspace = true
+roxmltree = { workspace = true, optional = true }
 # 对比预览页中导出旧版线性图标参考。
-cpui-icons.workspace = true
-tempfile = "3"
+cpui-icons = { workspace = true, optional = true }
+tempfile = { version = "3", optional = true }
 
 [lints]
 workspace = true
