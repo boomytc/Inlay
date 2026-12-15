@@ -148,7 +148,8 @@ impl App {
             self.terminal.error = Some(inlay_i18n::t!("terminal-needs-conpty").into());
             return;
         }
-        let process = Bundled::current().and_then(|bundle| bundle.launch(TERMINAL));
+        let process = Bundled::current()
+            .and_then(|bundle| inlay_modules::ServiceProvider::provide(&bundle, TERMINAL));
         let proxy = self.link.proxy.clone();
         let wake = move || {
             if let Some(proxy) = &proxy {

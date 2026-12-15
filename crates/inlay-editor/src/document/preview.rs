@@ -43,7 +43,8 @@ impl Document {
     /// 编辑命令、粘贴、查找按它判断；只与编辑区的文本区有关的（折叠、粘滞滚动、逐行追溯）
     /// 仍按 [`Document::shows_text`]。
     pub fn edits_text(&self) -> bool {
-        self.shows_text() || (self.rendered && self.preview_kind() == Some(PreviewKind::Markdown))
+        self.shows_text()
+            || (self.rendered && self.preview_kind().is_some_and(|k| k.descriptor().editable))
     }
 
     /// 当前文档能否切换到预览。大文件只有可从磁盘分块加载的表格可用。
@@ -118,16 +119,13 @@ impl Document {
         }
         if mode == PreviewMode::Preview {
             self.readonly_before_preview = self.readonly;
-            if kind != PreviewKind::Markdown {
+            if !kind.descriptor().editable {
                 self.readonly = true;
             }
             match kind {
                 PreviewKind::Svg => self.picture = Some(PictureState::Loading),
-                PreviewKind::Markdown
-                | PreviewKind::Latex
-                | PreviewKind::Mermaid
-                | PreviewKind::Notebook => self.rendered = true,
                 PreviewKind::Table => self.table = Some(TableView::loading(self.revision)),
+                _ => self.rendered = true,
             }
         }
         true

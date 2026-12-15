@@ -46,14 +46,11 @@ impl Bundled {
             system,
         })
     }
+}
 
-    /// 在本机启动一个随应用交付的独立组件。环境变量 `INLAY_PTY` 仅供开发构建使用。
-    /// 终端继承标准错误，其他组件的标准错误由宿主管理。
-    ///
-    /// # Errors
-    ///
-    /// 缺少程序或签名、校验失败、组件类型不匹配或系统无法启动程序时返回错误。
-    pub fn launch(&self, component: Component) -> io::Result<Process> {
+impl inlay_modules::ServiceProvider<Component> for Bundled {
+    type Output = io::Result<Process>;
+    fn provide(&self, component: Component) -> Self::Output {
         let path = self.resolve(
             component,
             PUBLIC_KEY,
@@ -66,7 +63,9 @@ impl Bundled {
             Process::spawn(&mut command)
         }
     }
+}
 
+impl Bundled {
     /// 为使用通用协议的内置官方组件执行签名校验、启动和能力握手。
     /// 宿主在后台执行，由返回的会话持有进程。
     ///
@@ -81,7 +80,11 @@ impl Bundled {
         let Protocol::Framed(required) = component.protocol else {
             return Err(protocol::Error::Incompatible);
         };
-        protocol::Session::connect(self.launch(component)?, required, timeout)
+        protocol::Session::connect(
+            inlay_modules::ServiceProvider::provide(self, component)?,
+            required,
+            timeout,
+        )
     }
 
     fn resolve(

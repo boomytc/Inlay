@@ -30,6 +30,7 @@ struct Member {
 const LAYERS: &[(&str, &[&str])] = &[
     ("inlay", &["inlay-app"]),
     ("inlay-host", &["inlay-modules"]),
+    ("inlay-formats", &["inlay-modules"]),
     (
         "inlay-app",
         &[
@@ -56,7 +57,10 @@ const LAYERS: &[(&str, &[&str])] = &[
             "inlay-vim",
         ],
     ),
-    ("inlay-components", &["inlay-process", "inlay-version"]),
+    (
+        "inlay-components",
+        &["inlay-process", "inlay-version", "inlay-modules"],
+    ),
     (
         "inlay-platform",
         &[
@@ -135,7 +139,13 @@ const LAYERS: &[(&str, &[&str])] = &[
     ),
     (
         "inlay-preview",
-        &["inlay-backend", "inlay-i18n", "inlay-json", "inlay-formats"],
+        &[
+            "inlay-modules",
+            "inlay-backend",
+            "inlay-i18n",
+            "inlay-json",
+            "inlay-formats",
+        ],
     ),
     ("inlay-syntax", &["inlay-core"]),
     ("inlay-vim", &["inlay-core"]),

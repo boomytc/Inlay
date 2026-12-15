@@ -360,7 +360,7 @@ fn breadcrumb_visibility_matches_view_types_and_setting() {
     assert_eq!(app.layout.breadcrumb.h, 0.0);
     assert!(app.hits.crumbs.is_empty());
 
-    app.editor.show_panel::<inlay_git::log::LogView>("log");
+    app.editor.show_panel(&inlay_git::log::LogPanel, "log");
     app.relayout();
     paint(&mut app);
     assert_eq!(app.layout.breadcrumb.h, 0.0);

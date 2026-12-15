@@ -1420,6 +1420,7 @@ name = "inlay-components"
 version = "0.0.0"
 dependencies = [
  "ed25519-dalek",
+ "inlay-modules",
  "inlay-process",
  "inlay-version",
  "sha2",
@@ -1489,6 +1490,9 @@ dependencies = [
 [[package]]
 name = "inlay-formats"
 version = "0.0.0"
+dependencies = [
+ "inlay-modules",
+]
 
 [[package]]
 name = "inlay-git"
@@ -1575,6 +1579,7 @@ dependencies = [
  "inlay-formats",
  "inlay-i18n",
  "inlay-json",
+ "inlay-modules",
  "memchr",
  "miniz_oxide 0.8.9",
  "objc2-core-foundation",

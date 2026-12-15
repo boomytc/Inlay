@@ -1,3 +1,9 @@
+## 0.0.067 · 2026-12-16
+
+### Improvements
+
+- Route document views, reading conversions, command availability, log panels, and service startup through typed module interfaces.
+
 ## 0.0.066 · 2026-12-16
 
 ### Improvements

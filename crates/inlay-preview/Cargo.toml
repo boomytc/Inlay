@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+inlay-modules.workspace = true
 inlay-formats.workspace = true
 inlay-json.workspace = true
 memchr.workspace = true

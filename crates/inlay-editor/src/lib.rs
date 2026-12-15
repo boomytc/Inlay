@@ -529,8 +529,9 @@ impl Editor {
     /// 切换到标题为 `title`、类型为 `T` 的面板标签，没有时新建，返回标签序号与是否新建。
     ///
     /// 新面板使用默认状态，内容由模块填充。
-    pub fn show_panel<T: inlay_modules::PanelModel + Default>(
+    pub fn show_panel<T: inlay_modules::PanelModel>(
         &mut self,
+        provider: &impl inlay_modules::PanelProvider<(), Output = T>,
         title: &str,
     ) -> (usize, bool) {
         if let Some(index) = self
@@ -543,7 +544,7 @@ impl Editor {
             return (index, false);
         }
         let id = self.allocate_id();
-        let index = self.insert_tab(Document::panel(id, title, T::default()));
+        let index = self.insert_tab(Document::panel(id, title, provider.provide(())));
         self.active = Some(index);
         (index, true)
     }

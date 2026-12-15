@@ -21,20 +21,19 @@ pub struct PreviewResult {
     pub contents: Option<Arc<[epub::TocEntry]>>,
 }
 
-impl PreviewRequest<'_> {
-    /// 读取文档中的内容。
-    ///
-    /// # Errors
-    ///
-    /// 无法转换时返回本地化的原因。
-    pub fn convert(self) -> Result<PreviewResult, String> {
-        match self.kind {
-            ReadingKind::Docx => docx::convert(self.bytes).map(|doc| PreviewResult {
+/// 把受限快照转换为原生阅读内容，无文件访问或 UI 依赖。
+pub struct Reader;
+
+impl inlay_modules::PreviewProvider<PreviewRequest<'_>> for Reader {
+    type Output = Result<PreviewResult, String>;
+    fn provide(&self, request: PreviewRequest<'_>) -> Self::Output {
+        match request.kind {
+            ReadingKind::Docx => docx::convert(request.bytes).map(|doc| PreviewResult {
                 parsed: markdown::parse(&doc.markdown),
                 media: doc.media,
                 contents: None,
             }),
-            ReadingKind::Epub => epub::convert(self.bytes).map(|book| PreviewResult {
+            ReadingKind::Epub => epub::convert(request.bytes).map(|book| PreviewResult {
                 parsed: markdown::parse(&book.markdown),
                 media: book.media,
                 contents: Some(book.contents.into()),
@@ -64,9 +63,11 @@ pub fn load(kind: ReadingKind, path: &std::path::Path) -> Result<PreviewResult, 
     check(fs::metadata(path).map_err(|e| e.to_string())?.len)?;
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     check(bytes.len() as u64)?;
-    PreviewRequest {
-        kind,
-        bytes: &bytes,
-    }
-    .convert()
+    inlay_modules::PreviewProvider::provide(
+        &Reader,
+        PreviewRequest {
+            kind,
+            bytes: &bytes,
+        },
+    )
 }

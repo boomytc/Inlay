@@ -247,7 +247,7 @@ impl App {
     /// 标签。已打开时换到它。返回文档的编号和是否新建。
     pub(in crate::app) fn open_log_document(&mut self, title: &str) -> (DocumentId, bool) {
         if !self.git.panel.docked {
-            let (index, new) = self.editor.show_panel::<LogView>(title);
+            let (index, new) = self.editor.show_panel(&inlay_git::log::LogPanel, title);
             return (self.editor.documents[index].id, new);
         }
         let found = (self.git.panel.docs.iter())
@@ -257,7 +257,11 @@ impl App {
             (self.git.panel.docs[i].id, false)
         } else {
             let id = self.editor.allocate_id();
-            let doc = Document::panel(id, title, LogView::new());
+            let doc = Document::panel(
+                id,
+                title,
+                inlay_modules::PanelProvider::provide(&inlay_git::log::LogPanel, ()),
+            );
             let panel = &mut self.git.panel;
             panel.docs.push(doc);
             panel.at = panel.docs.len() - 1;

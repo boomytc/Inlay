@@ -801,6 +801,13 @@ impl App {
 
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
+        inlay_modules::CommandProvider::provide(self, action)
+    }
+}
+
+impl inlay_modules::CommandProvider<Action> for App {
+    type Output = bool;
+    fn provide(&self, action: Action) -> bool {
         if !self.module_enabled(action.module()) {
             return false;
         }
@@ -969,7 +976,9 @@ impl App {
         }
         true
     }
+}
 
+impl App {
     /// 模块 `module` 是否开着；不属于任何模块（`None`）时总是开着。
     pub(in crate::app) fn module_enabled(&self, module: Option<crate::keymap::Module>) -> bool {
         module.is_none_or(|id| self.settings_modules().enabled(id))

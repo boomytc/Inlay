@@ -1,4 +1,5 @@
 //! 文件识别、预览能力、持久化键和显示数据。与解析实现和编辑器均无关。
+use inlay_modules::{Builtin, DocumentProvider};
 use std::path::Path;
 pub mod image;
 pub mod media;
@@ -120,6 +121,10 @@ pub enum ResourcePolicy {
 /// 一种可切换到预览的文本格式的静态声明。
 #[derive(Debug)]
 pub struct PreviewDescriptor {
+    /// 持有派生数据的模块。
+    pub module: Builtin,
+    /// 视图可直接编辑原文。
+    pub editable: bool,
     /// 持久化首选模式的键。
     pub key: &'static str,
     /// 不指定偏好时采用的显示方式。
@@ -133,6 +138,8 @@ pub struct PreviewDescriptor {
 }
 
 const TEXT: PreviewDescriptor = PreviewDescriptor {
+    module: Builtin::Markdown,
+    editable: false,
     key: "",
     default_mode: PreviewMode::Source,
     modes: &[
@@ -158,27 +165,38 @@ impl PreviewKind {
     /// 各类文件的显示与资源策略。
     pub const fn descriptor(self) -> &'static PreviewDescriptor {
         match self {
-            Self::Svg => &PreviewDescriptor { key: "svg", ..TEXT },
+            Self::Svg => &PreviewDescriptor {
+                module: Builtin::Svg,
+                key: "svg",
+                ..TEXT
+            },
             Self::Markdown => &PreviewDescriptor {
+                module: Builtin::Markdown,
+                editable: true,
                 key: "markdown",
                 typeset: true,
                 ..TEXT
             },
             Self::Table => &PreviewDescriptor {
+                module: Builtin::Table,
                 key: "table",
                 ..TEXT
             },
             Self::Latex => &PreviewDescriptor {
+                module: Builtin::Latex,
                 key: "latex",
                 typeset: true,
                 ..TEXT
             },
             Self::Mermaid => &PreviewDescriptor {
+                module: Builtin::Mermaid,
                 key: "mermaid",
                 typeset: true,
                 ..TEXT
             },
             Self::Notebook => &PreviewDescriptor {
+                module: Builtin::Notebook,
+                editable: false,
                 key: "notebook",
                 typeset: true,
                 default_mode: PreviewMode::Preview,
@@ -236,18 +254,34 @@ pub enum ReadingKind {
 }
 
 impl FilePreview {
-    /// 选择当前平台支持的文件预览器。
-    pub fn detect(path: &Path) -> Option<Self> {
+    /// 只有可见视图持有解析器的使用权。
+    pub fn module(self) -> Builtin {
+        match self {
+            Self::Image => Builtin::Image,
+            Self::Workbook => Builtin::Table,
+            Self::Reading(ReadingKind::Docx) => Builtin::Docx,
+            Self::Reading(ReadingKind::Epub) => Builtin::Epub,
+            Self::Pdf => Builtin::Pdf,
+        }
+    }
+}
+
+/// 选择当前平台支持的专用文档视图，不读取文件。
+pub struct FileTypes;
+
+impl DocumentProvider<&Path> for FileTypes {
+    type Output = Option<FilePreview>;
+    fn provide(&self, path: &Path) -> Self::Output {
         if is_image(path) {
-            Some(Self::Image)
+            Some(FilePreview::Image)
         } else if is_workbook(path) {
-            Some(Self::Workbook)
+            Some(FilePreview::Workbook)
         } else if is_docx(path) {
-            Some(Self::Reading(ReadingKind::Docx))
+            Some(FilePreview::Reading(ReadingKind::Docx))
         } else if is_epub(path) {
-            Some(Self::Reading(ReadingKind::Epub))
+            Some(FilePreview::Reading(ReadingKind::Epub))
         } else if pdf_supported() && is_pdf(path) {
-            Some(Self::Pdf)
+            Some(FilePreview::Pdf)
         } else {
             None
         }
@@ -265,6 +299,15 @@ mod tests {
             let desc = kind.descriptor();
             assert_eq!(index, kind as usize);
             assert!(keys.insert(desc.key));
+            let spec = desc.module.spec();
+            assert!(
+                spec.capabilities
+                    .contains(&inlay_modules::Capability::Preview)
+            );
+            assert!(
+                spec.permissions
+                    .contains(&inlay_modules::Permission::Snapshot)
+            );
             assert!(desc.modes.contains(&desc.default_mode));
             assert!(desc.modes.contains(&PreviewMode::Source));
         }

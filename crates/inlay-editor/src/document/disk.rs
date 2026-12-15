@@ -877,7 +877,10 @@ impl Document {
                 .and_then(|m| m.modified)
         };
         let content = || {
-            if !as_text && let Some(kind) = FilePreview::detect(path) {
+            if !as_text
+                && let Some(kind) =
+                    inlay_modules::DocumentProvider::provide(&inlay_formats::FileTypes, path)
+            {
                 OpenedContent::Preview(kind, mtime())
             } else if !as_text && inlay_formats::media::is_media(path) {
                 let meta = inlay_backend::fs::metadata(path).ok();

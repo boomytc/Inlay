@@ -178,6 +178,16 @@ pub struct Details {
     pub branches: Option<Vec<String>>,
 }
 
+/// 日志的初始视图由 Git 模块构造，窗口可以把它停靠在侧面或放进标签。
+pub struct LogPanel;
+
+impl inlay_modules::PanelProvider<()> for LogPanel {
+    type Output = LogView;
+    fn provide(&self, (): ()) -> LogView {
+        LogView::new()
+    }
+}
+
 impl inlay_modules::PanelModel for LogView {
     fn row_count(&self) -> usize {
         LogView::row_count(self)
