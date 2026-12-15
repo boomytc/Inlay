@@ -92,6 +92,9 @@ impl App {
         {
             return false;
         }
+        if !self.active_edits_text() {
+            return false;
+        }
         let Some(doc) = self
             .editor
             .active
@@ -99,9 +102,6 @@ impl App {
         else {
             return false;
         };
-        if !doc.edits_text() {
-            return false;
-        }
         // 选区只使用前 `MAX_MATCHES` 处匹配，达到上限即可结束等待。
         self.bars.search.update(doc);
         self.bars.find.pending_jump = None;
@@ -224,9 +224,12 @@ impl App {
         }
     }
 
-    /// 返回显示文本的当前文档；没有或不显示文本（图片、差异等）时返回 `None`。
+    /// 返回显示可编辑文本的当前文档；没有或不处于文本编辑态时返回 `None`。
     fn text_document(&mut self) -> Option<&mut inlay_editor::Document> {
-        self.editor.active_mut().filter(|doc| doc.edits_text())
+        if !self.active_edits_text() {
+            return None;
+        }
+        self.editor.active_mut()
     }
 
     /// 选区变化后滚动到主光标，并使光标重新开始闪烁。

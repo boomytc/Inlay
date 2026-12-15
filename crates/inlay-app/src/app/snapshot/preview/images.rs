@@ -169,3 +169,263 @@ fn markdown_keeps_only_the_images_on_screen() {
     settle(&mut app);
     assert_eq!(held(&app).1, top);
 }
+
+/// Markdown 预览图片悬停时右上角提供只读放大入口，点击打开复用 Mermaid 查看层的图片查看器；
+/// 小图不强制放大，双击切换缩放，Esc 关闭后不改变文档内容、撤销栈、光标或阅读位置。
+#[test]
+fn markdown_image_opens_readonly_lightbox_without_editing() {
+    use crate::app::preview::markdown::{ViewerContent, laid::IMAGE_EXPAND};
+
+    let dir = sample_folder("md-image-lightbox");
+    let rgba = vec![120u8; 200 * 120 * 4];
+    let png = inlay_editor::paste::encode_png(200, 120, &rgba).unwrap();
+    let img_path = dir.join("shot.png");
+    std::fs::write(&img_path, &png).unwrap();
+    let md_path = dir.join("README.md");
+    let content = "# 截图\n\n![示例](shot.png)\n\n正文段落。\n";
+    std::fs::write(&md_path, content).unwrap();
+
+    let mut app = app_with(&md_path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Split);
+    settle(&mut app);
+
+    let before_scroll = app.preview.markdown.scroll();
+    let before_sel = app.editor.active().unwrap().selection;
+
+    // 悬停图片主体，右上角应出现只读放大按钮。
+    let img_rect = app
+        .hits
+        .markdown_pictures
+        .iter()
+        .find(|(_, p)| p.ends_with("shot.png"))
+        .map(|(r, _)| *r)
+        .expect("图片应出现在预览命中列表中");
+    app.on_mouse_move(img_rect.x + img_rect.w / 2.0, img_rect.y + img_rect.h / 2.0);
+    paint(&mut app);
+    let btn = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, url, _)| url == IMAGE_EXPAND)
+        .map(|(r, ..)| *r)
+        .expect("悬停图片时应绘制右上角放大按钮");
+
+    // 点击放大按钮打开只读查看层，覆盖分栏两侧且小图 fit <= 1.0。
+    click(&mut app, (btn.x + btn.w / 2.0, btn.y + btn.h / 2.0));
+    paint(&mut app);
+    let view = app
+        .preview
+        .markdown
+        .diagram
+        .as_ref()
+        .expect("点击放大按钮应打开查看层");
+    assert!(matches!(view.content, ViewerContent::Image(_)));
+    assert!(view.fit <= 1.0, "小图默认不应被强制放大：{}", view.fit);
+    assert!(view.area.w >= app.layout.editor.w + app.layout.split.w);
+
+    // 双击画布切换缩放倍率，Esc 关闭查看层。
+    let cx = view.area.x + view.area.w / 2.0;
+    let cy = view.area.y + view.area.h / 2.0;
+    double_click(&mut app, (cx, cy));
+    assert!(
+        app.preview
+            .markdown
+            .diagram
+            .as_ref()
+            .unwrap()
+            .zoom
+            .is_some()
+    );
+    assert!(app.diagram_view_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+        "",
+        false,
+    ));
+    assert!(app.preview.markdown.diagram.is_none());
+
+    // 查看前后文档内容、脏标记、光标和滚动位置均未发生任何变化。
+    let doc = app.editor.active().unwrap();
+    assert!(!doc.is_dirty());
+    assert_eq!(doc.selection, before_sel);
+    assert_eq!(doc.text().substring(0, doc.text().end_pos()), content);
+    assert_eq!(app.preview.markdown.scroll(), before_scroll);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 超大图片在只读查看层中适应窗口时不受 Mermaid 25% 最小缩放限制，完整适应可用区域且可继续平滑缩放。
+#[test]
+fn oversized_image_fits_viewport_below_mermaid_min_zoom() {
+    use crate::app::preview::markdown::{ImageSlot, MIN_ZOOM, ViewerContent, laid::IMAGE_EXPAND};
+
+    let dir = sample_folder("md-oversized-image-fit");
+    let img_path = dir.join("huge.png");
+    let rgba = vec![160u8; 4000 * 2000 * 4];
+    let png = inlay_editor::paste::encode_png(4000, 2000, &rgba).unwrap();
+    std::fs::write(&img_path, &png).unwrap();
+    let md_path = dir.join("README.md");
+    std::fs::write(&md_path, "![超大图](huge.png)\n").unwrap();
+
+    let mut app = app_with(&md_path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    let img_rect = app
+        .hits
+        .markdown_pictures
+        .iter()
+        .find(|(_, p)| p.ends_with("huge.png"))
+        .map(|(r, _)| *r)
+        .expect("超大图片应出现在预览命中列表中");
+    app.on_mouse_move(img_rect.x + img_rect.w / 2.0, img_rect.y + img_rect.h / 2.0);
+    paint(&mut app);
+    let btn = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, url, _)| url == IMAGE_EXPAND)
+        .map(|(r, ..)| *r)
+        .expect("悬停超大图片应出现放大按钮");
+    click(&mut app, (btn.x + btn.w / 2.0, btn.y + btn.h / 2.0));
+    paint(&mut app);
+
+    let view = app
+        .preview
+        .markdown
+        .diagram
+        .as_ref()
+        .expect("查看层应已打开");
+    let ViewerContent::Image(path) = &view.content else {
+        panic!("应打开图片查看层");
+    };
+    let Some(ImageSlot::Ready {
+        width,
+        height,
+        density,
+        ..
+    }) = app.preview.markdown.images.get(path)
+    else {
+        panic!("图片应处于就绪缓存状态");
+    };
+    let nat_w = *width as f32 / (*density).max(1) as f32;
+    let nat_h = *height as f32 / (*density).max(1) as f32;
+
+    assert!(
+        view.fit < MIN_ZOOM,
+        "4000x2000 图片在常规窗口中的适应比例应低于 Mermaid 的 25% 下限，实际为 {}",
+        view.fit
+    );
+    assert!(nat_w * view.scale() <= view.area.w);
+    assert!(nat_h * view.scale() <= view.area.h);
+
+    // 缩小操作不得把缩放比例反向弹回 25%。
+    let fit = view.fit;
+    app.zoom_diagram(0.8, None);
+    let after_out = app.preview.markdown.diagram.as_ref().unwrap().scale();
+    assert!(
+        (after_out - fit).abs() < 1e-4,
+        "缩小应停在适应比例 {fit} 而非回弹到 25%，实际 {after_out}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 点击图片放大按钮并关闭查看器（Esc 或工具栏关闭按钮）后，保留原预览焦点、文字选区和阅读位置。
+#[test]
+fn markdown_image_lightbox_preserves_preview_focus_selection_and_scroll() {
+    use crate::app::preview::markdown::{DiagramTool, laid::IMAGE_EXPAND};
+
+    let dir = sample_folder("md-image-preserve-preview");
+    let rgba = vec![140u8; 240 * 140 * 4];
+    let png = inlay_editor::paste::encode_png(240, 140, &rgba).unwrap();
+    std::fs::write(dir.join("pic.png"), &png).unwrap();
+    let mut content = String::from("# 文档顶部\n\n");
+    for i in 0..18 {
+        content.push_str(&format!(
+            "第 {i} 段前置正文，用于产生可滚动的阅读位置。\n\n"
+        ));
+    }
+    content.push_str("这里有一段用来建立选区的预览文字。\n\n![插图](pic.png)\n\n结尾段落。\n");
+    let md_path = dir.join("README.md");
+    std::fs::write(&md_path, &content).unwrap();
+
+    let mut app = app_with(&md_path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Split);
+    settle(&mut app);
+
+    // 滚动到图片附近，使预览获得焦点并建立非空文字选区。
+    let max_scroll = (app.preview.markdown.height - app.preview.markdown.area.h).max(0.0);
+    assert!(max_scroll > 40.0);
+    app.preview.markdown.scroll_to(max_scroll);
+    paint(&mut app);
+    let saved_scroll = app.preview.markdown.scroll();
+    app.preview.markdown.focused = true;
+    app.preview.markdown.selection = Some((10, 26));
+    paint(&mut app);
+
+    let img_rect = app
+        .hits
+        .markdown_pictures
+        .iter()
+        .find(|(_, p)| p.ends_with("pic.png"))
+        .map(|(r, _)| *r)
+        .expect("滚动后图片应可见");
+    let open_lightbox = |app: &mut App| {
+        app.on_mouse_move(img_rect.x + img_rect.w / 2.0, img_rect.y + img_rect.h / 2.0);
+        paint(app);
+        let btn = app
+            .hits
+            .markdown_links
+            .iter()
+            .find(|(_, url, _)| url == IMAGE_EXPAND)
+            .map(|(r, ..)| *r)
+            .expect("悬停图片应显示放大按钮");
+        click(app, (btn.x + btn.w / 2.0, btn.y + btn.h / 2.0));
+        paint(app);
+        assert!(app.preview.markdown.diagram.is_some());
+    };
+
+    // 路径 1：点击放大按钮打开，Esc 关闭。
+    open_lightbox(&mut app);
+    assert!(app.diagram_view_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+        "",
+        false,
+    ));
+    paint(&mut app);
+    assert!(app.preview.markdown.diagram.is_none());
+    assert!(app.markdown_focused(), "Esc 关闭查看器后应保留预览焦点");
+    assert_eq!(app.preview.markdown.selection, Some((10, 26)));
+    assert!((app.preview.markdown.scroll() - saved_scroll).abs() < 0.5);
+
+    // 路径 2：再次打开，点击右上角关闭按钮关闭。
+    open_lightbox(&mut app);
+    let close_rect = app
+        .preview
+        .markdown
+        .diagram
+        .as_ref()
+        .unwrap()
+        .buttons
+        .iter()
+        .find(|(_, t)| *t == DiagramTool::Close)
+        .map(|(r, _)| *r)
+        .expect("工具栏应有关闭按钮");
+    click(
+        &mut app,
+        (
+            close_rect.x + close_rect.w / 2.0,
+            close_rect.y + close_rect.h / 2.0,
+        ),
+    );
+    paint(&mut app);
+    assert!(app.preview.markdown.diagram.is_none());
+    assert!(app.markdown_focused(), "点击关闭按钮后应保留预览焦点");
+    assert_eq!(app.preview.markdown.selection, Some((10, 26)));
+    assert!((app.preview.markdown.scroll() - saved_scroll).abs() < 0.5);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

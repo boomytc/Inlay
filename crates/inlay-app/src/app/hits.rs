@@ -179,6 +179,8 @@ pub struct Hits {
     ///
     /// `links` 中的按钮只记录 `EXPAND`，点击时从这里取源码，绘制时不必复制源码。
     pub(crate) markdown_expand: Option<std::sync::Arc<str>>,
+    /// 上一帧绘制了只读放大按钮的图片路径，点击 `IMAGE_EXPAND` 时打开该图片的查看层。
+    pub(crate) markdown_image_expand: Option<std::path::PathBuf>,
     /// 上一帧绘制了滚动条的可横向滚动的表格；没有时为 `None`。
     ///
     /// 同一时刻只显示一个表格的滚动条：鼠标所在的表格，或最近一次横向滚动的表格。
@@ -280,6 +282,7 @@ impl Hits {
             sticky,
             markdown_copy,
             markdown_expand,
+            markdown_image_expand,
             markdown_table_bar,
             markdown_toc,
             markdown_toc_tops,
@@ -358,6 +361,7 @@ impl Hits {
         sticky.clear();
         *markdown_copy = None;
         *markdown_expand = None;
+        *markdown_image_expand = None;
         *markdown_table_bar = None;
         markdown_toc.clear();
         markdown_toc_tops.clear();

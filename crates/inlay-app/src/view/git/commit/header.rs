@@ -191,7 +191,7 @@ pub(super) fn draw_undo(
     let time = display_local(&last.local, last.time, now);
     let time_w = frame.measure(Font::ui(size), &time);
     let time_x = (undo.x - 6.0 - time_w).max(row.x);
-    ui_text_small(frame, app, time_x, row, &time, p.text_dim, clip);
+    ui_text_small(frame, app, time_x, row, &time, p.text_muted, clip);
     let room = Rect::new(row.x, row.y, (time_x - 8.0 - row.x).max(0.0), row.h);
     // 前面一个提交的记号：这一行写的是上一次提交，不是一条普通的说明。
     let mark = (row.x + 8.5, row.y + row.h / 2.0);

@@ -349,6 +349,7 @@ cmd-toggle-preview = 切换预览
 cmd-show-preview-source = 仅显示源代码
 cmd-show-preview-split = 分栏显示源代码与预览
 cmd-show-preview-only = 仅显示预览
+cmd-focus-preview-mode = 聚焦预览模式切换
 
 ## 执行命令时的提示
 

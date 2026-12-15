@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::sync::mpsc;
 
 use cpui_render::Rect;
-use inlay_editor::DocumentId;
+use inlay_editor::{DocumentId, PreviewMode};
 use inlay_preview::table::{self, Area, Table};
 use winit::keyboard::{Key, NamedKey};
 
@@ -107,14 +107,32 @@ impl App {
         }
     }
 
-    /// 当前标签是否显示着读好的表格，且 (`x`, `y`) 在表格上（编辑区，或分栏时的右边）。
+    /// 返回当前标签表格实际显示的区域：工作簿或仅预览/窄窗口分栏回退预览时为编辑区，
+    /// 正常分栏时为分栏区；未显示表格时返回 `None`。
+    pub(crate) fn shown_table_area(&self) -> Option<Rect> {
+        let doc = self.editor.active()?;
+        let _ = doc.table.as_deref()?;
+        if !doc.shows_text() {
+            return Some(self.layout.editor);
+        }
+        match self.effective_preview_mode() {
+            Some(PreviewMode::Split) if self.layout.split.w > 0.0 => Some(self.layout.split),
+            Some(PreviewMode::Preview) => Some(self.layout.editor),
+            _ => None,
+        }
+    }
+
+    /// 当前标签是否显示着读好的表格，且 (`x`, `y`) 在表格上（编辑区，或分栏时的预览一侧）。
     pub(crate) fn table_at(&self, x: f32, y: f32) -> bool {
-        let shown = self
+        let Some(area) = self.shown_table_area() else {
+            return false;
+        };
+        let ready = self
             .editor
             .active()
             .and_then(|d| d.table.as_deref())
             .is_some_and(|v| v.table().is_some());
-        shown && self.preview.table_layout.area.contains(x, y)
+        ready && area.contains(x, y) && self.preview.table_layout.area.contains(x, y)
     }
 
     /// 返回当前标签中表格的滚动位置（逻辑像素），已限制在可滚动的范围内；没有表格时为零。
@@ -192,15 +210,21 @@ impl App {
         (view.sheet < table.sheets.len()).then_some((table, view.sheet))
     }
 
-    /// 键盘作用于读好的表格（方向键、复制、全选）：焦点在编辑区，且编辑区只显示表格，或分栏时
-    /// 最近一次点击在表格上（见 `split.rs`）。
+    /// 键盘作用于读好的表格（方向键、复制、全选）：焦点在编辑区，表格实际可见，且占满编辑区或
+    /// 分栏时最近一次点击在表格上（见 `split.rs`）。
     pub(crate) fn table_focused(&self) -> bool {
-        let split_focus = self.preview.table_layout.focused;
-        self.focus == Focus::Editor
-            && self.editor.active().is_some_and(|d| {
-                (!d.shows_text() || split_focus)
-                    && d.table.as_deref().is_some_and(|v| v.table().is_some())
-            })
+        if self.focus != Focus::Editor {
+            return false;
+        }
+        let Some(area) = self.shown_table_area() else {
+            return false;
+        };
+        let ready = self
+            .editor
+            .active()
+            .and_then(|d| d.table.as_deref())
+            .is_some_and(|v| v.table().is_some());
+        ready && (area == self.layout.editor || self.preview.table_layout.focused)
     }
 
     /// 是否正在表格中拖着选单元格。
@@ -479,6 +503,17 @@ pub(crate) enum TableHit {
 pub(crate) type CardKey = (DocumentId, usize, usize, (usize, usize), u32, u32);
 
 impl TableLayout {
+    /// 清除上一帧绘制的几何命中区域（表格不显示时调用，防止旧坐标残留导致误命中）。
+    pub(crate) fn clear_geometry(&mut self) {
+        self.area = Rect::default();
+        self.body = Rect::default();
+        self.header = Rect::default();
+        self.numbers = Rect::default();
+        self.bar = Rect::default();
+        self.card = Rect::default();
+        self.sheets.clear();
+    }
+
     /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的单元格、行号或列名。
     ///
     /// `scroll` 是表格的滚动位置（逻辑像素）；点不在表格上时返回 `None`，`clamp` 时表格之外的

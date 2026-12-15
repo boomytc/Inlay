@@ -305,6 +305,7 @@ impl App {
                 .map(|f| &g.engine.results[f])
                 .map(|file| (file.path.clone(), file.matches.clone(), None))
                 .collect(),
+            ResultRow::More(_) => return,
         };
         let replacement = self.panels.global.replace.text().to_owned();
         for (path, matches, m) in targets {

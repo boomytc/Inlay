@@ -6,6 +6,8 @@ preview-mode-unsupported = Only SVG, Markdown, CSV, and TSV files can be preview
 preview-mode-source = Source
 preview-mode-split = Split
 preview-mode-preview = Preview
+preview-split-divider-tip = Drag to resize split, double-click to reset
+preview-split-narrow-tip = Not enough space for split view; restores automatically when widened
 
 ## Reasons an image can’t be opened or decoded
 

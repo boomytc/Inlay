@@ -16,6 +16,8 @@ use crate::app::workspace::watch::DiskBack;
 /// 状态栏右侧可点击的项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusItem {
+    /// 光标位于可视区域外时的方向箭头：点击滚回光标位置（不改变光标和选区）。
+    CursorOffscreen,
     /// 光标位置（十六进制视图中是偏移）：点击打开转到行（偏移）的输入条。
     Position,
     /// 缩进：空格还是制表符，以及缩进宽度。
@@ -96,6 +98,9 @@ impl App {
         if item == StatusItem::Settings {
             return self.open_settings();
         }
+        if item == StatusItem::CursorOffscreen {
+            return self.recenter_caret();
+        }
         if item == StatusItem::Position {
             return self.open_goto();
         }
@@ -127,7 +132,8 @@ impl App {
             (StatusItem::Lsp, Some(id)) => MenuTarget::Lsp(id),
             (StatusItem::ReadOnly, Some(id)) => MenuTarget::ReadOnly(id),
             (
-                StatusItem::Position
+                StatusItem::CursorOffscreen
+                | StatusItem::Position
                 | StatusItem::Branch
                 | StatusItem::GitSync
                 | StatusItem::Terminal
@@ -148,6 +154,34 @@ impl App {
         // 窗口内的菜单附在状态栏上方，不遮挡状态栏。
         let bar = self.layout.status;
         self.align_popup(rect.x, Some((bar.y, bar.bottom())));
+    }
+
+    /// 当前编辑区文本的光标位于可视区域之外时，返回 `(是否在视口上方, 1-based 逻辑行号)`。
+    ///
+    /// 按显示行计算，自动兼容自动换行、代码折叠及字号/行高变化；不在可编辑文本视图或光标已在
+    /// 视口内时返回 `None`。
+    pub(crate) fn caret_offscreen(&self) -> Option<(bool, usize)> {
+        if self.combined_active()
+            || self.effective_preview_mode() == Some(PreviewMode::Preview)
+            || self.layout.editor.h <= 0.0
+        {
+            return None;
+        }
+        let doc = self.editor.active()?;
+        if !doc.shows_text() || doc.diff.is_some() || doc.log.is_some() || doc.hex.is_some() {
+            return None;
+        }
+        let row = doc.row_at(doc.selection.head) as f64;
+        let top = doc.scroll_line;
+        let visible = f64::from((self.layout.editor.h / self.fonts.line_height).max(1.0));
+        let line = doc.text().pos_to_line_col(doc.selection.head).0 + 1;
+        if row + 0.5 < top {
+            Some((true, line))
+        } else if row >= top + visible - 0.25 {
+            Some((false, line))
+        } else {
+            None
+        }
     }
 
     /// 执行状态栏菜单中选中的 `command`；`id` 不再是当前文档时忽略。

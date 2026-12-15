@@ -163,6 +163,7 @@ workspace-search-summary-searching = { $total ->
         [one] { $files } file
        *[other] { $files } files
     }, searching…
+workspace-search-show-more = Show { $count } more
 workspace-search-no-results = No results found
 workspace-search-no-results-hint = Try different keywords, or adjust the match options and filters
 workspace-search-no-results-hint-ignored = Try other keywords or match options. Ignored files aren’t searched; turn them on next to Exclude.
@@ -493,6 +494,7 @@ workspace-status-words =
        *[other] { $count } words
     }
 workspace-status-words-selected = { $selected } / { $count } words
+workspace-status-return-cursor = Return to cursor (line { $line })
 workspace-status-selections = { $count ->
         [one] { $count } selection
        *[other] { $count } selections

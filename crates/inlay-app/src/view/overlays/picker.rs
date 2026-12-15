@@ -50,6 +50,9 @@ pub(super) fn draw_picker_selected_pill(app: &mut App, frame: &mut Frame<'_>, pa
     let pill = Rect::new(tracked.x, tracked.y - scroll, tracked.w, tracked.h);
     let fill = app.palette.selected_inactive;
     frame.rect_clipped(pill, RADIUS_ROW, fill, parts.list);
+    if app.focus == Focus::Picker && app.show_focus_ring() {
+        draw_focus_ring(frame, &app.palette, pill, RADIUS_ROW, parts.list);
+    }
 }
 
 /// 绘制「最近 / 全部」自然分组标题（无选区底色、不可点击，超出 `parts.list` 的部分裁剪）。

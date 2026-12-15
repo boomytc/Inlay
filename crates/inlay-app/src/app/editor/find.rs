@@ -38,7 +38,7 @@ impl App {
         let snapshot = self.readonly_diff().is_some() || self.combined_active();
         let replace = replace && !snapshot;
         let preview = self.markdown_focused();
-        if !snapshot && !preview && !self.editor.active().is_some_and(|d| d.edits_text()) {
+        if !snapshot && !preview && !self.active_edits_text() {
             return;
         }
         self.finish_name_input();
@@ -127,7 +127,7 @@ impl App {
             } else {
                 None
             }
-        } else if doc.shows_text() {
+        } else if self.active_shows_text() {
             highlight_seed(doc.text(), doc.selection)
         } else {
             None
@@ -212,7 +212,7 @@ impl App {
         };
         if !doc.can_fold() {
             // 图片和无法打开的文件没有可筛选的行（查找条也无法打开），不提示。
-            if doc.shows_text() {
+            if self.active_shows_text() {
                 self.flash(t!("editor-find-large-filter"));
             }
             return;

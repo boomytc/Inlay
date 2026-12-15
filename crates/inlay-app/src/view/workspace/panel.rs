@@ -453,7 +453,7 @@ fn draw_summary(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
     } else if g.query.text().is_empty() {
         (String::new(), p.text_dim)
     } else if searching && total == 0 {
-        (t!("workspace-search-searching").to_owned(), p.text_dim)
+        (t!("workspace-search-searching").to_owned(), p.text_muted)
     } else {
         // 截断了、有行因正则回溯过多而放弃查找，或远端没能搜完：计数是下限。
         let more = if engine.is_truncated() || engine.gave_up() || engine.remote_failed() {
@@ -625,9 +625,12 @@ fn draw_result_row(
     );
     let pill = Rect::new(row.x + 8.0, row.y + 1.0, row.w - 16.0, row.h - 2.0);
 
-    let background = row_color(p, is_selected, cx.focused, hovered);
+    let background = row_color(p, is_selected, cx.focused && app.window.focused, hovered);
     if let Some(color) = background {
         frame.rect_clipped(pill, RADIUS_ROW, color, area);
+    }
+    if is_selected && cx.focused && app.show_focus_ring() {
+        draw_focus_ring(frame, p, pill, RADIUS_ROW, area);
     }
 
     // 写全名的那一行：按钮跟在全名之后，随名字展开滑出；名字在按钮之前截断，不用遮盖。
@@ -654,12 +657,17 @@ fn draw_result_row(
         ResultRow::Match(f, m) => {
             draw_match_row(app, frame, content, area, (f, m), &end, cx.replacement);
         }
+        ResultRow::More(f) => {
+            tree::draw_more_row(app, frame, content, area, f, is_selected || hovered)
+        }
     }
 
     // 悬停或选中时，按钮浮现在右端匹配数、行号所在的位置：先用该行底色遮盖下方文本，
-    // 遮盖区左侧带一段渐隐，再绘制按钮。
+    // 遮盖区左侧带一段渐隐，再绘制按钮。「显示其余 N 处」行不显示替换/移除按钮。
     let (replace_rect, dismiss_rect) = moved.unwrap_or((replace_rect, dismiss_rect));
-    if let Some(background) = background {
+    if let Some(background) = background
+        && !matches!(kind, ResultRow::More(_))
+    {
         let left = replace_rect.map_or(dismiss_rect.x, |r| r.x) - 4.0;
         if moved.is_none() {
             let solid = over(p.sidebar_bg, background);
@@ -730,7 +738,7 @@ fn draw_file_row(
     };
     let angle = turned * FRAC_PI_2;
     let chevron = (row.x + PANEL_CHEVRON, cy);
-    icons::chevron_turned(frame, chevron, 6.0, angle, p.text_dim, clip);
+    icons::chevron_turned(frame, chevron, 6.0, angle, p.text_muted, clip);
 
     let Some(text) = file_text(app, f) else {
         return;
@@ -757,11 +765,10 @@ fn draw_file_row(
     let name = ellipsize(frame, text.name, app.fonts.ui, name_max);
     let mut end_x = ui_text(frame, app, x, row, &name, p.text, clip);
 
-    // 所在目录跟在文件名之后，放不下时从中间截短，仍放不下则不绘制。非 UTF-8 的文件不能替换，
-    // 此处改为显示说明。
+    // 所在目录跟在文件名之后，窄侧栏下优先保留末级区分目录（如 …/workflows），放不下则省略。
     let note_max = right - end_x - 8.0;
     if !text.note.is_empty() && note_max > 24.0 {
-        let note = ellipsize(frame, text.note, app.fonts.ui_small, note_max);
+        let note = tree::tail_ellipsize(frame, text.note, app.fonts.ui_small, note_max);
         end_x = ui_text_small(frame, app, end_x + 8.0, row, &note, text.color, clip);
     }
     sync_name(app, f, &text, false, end_x - x);
@@ -810,35 +817,39 @@ fn draw_match_row(
         &preview[highlight.end..],
     );
 
-    // 匹配位置离行首太远、整段放不下时，匹配之前的文本从左侧截去并换成「…」，使匹配的文本完整露出。
-    let room = right - x0;
+    // 优先保证匹配内容完整可见，将剩余空间在前后文之间平衡分配，空间不足时两侧分别省略。
+    let room = (right - x0).max(0.0);
     let before_w = frame.measure(Font::ui(app.fonts.ui), before);
     let matched_w = frame.measure(Font::ui(app.fonts.ui), matched);
+    let after_w = frame.measure(Font::ui(app.fonts.ui), after);
     // 展开替换时，替换后的文本也要露出来，因此计入宽度。
     let replaced_w = replaced
         .as_deref()
         .map_or(0.0, |r| frame.measure(Font::ui(app.fonts.ui), r) + 3.0);
-    let overflow = before_w + matched_w + replaced_w + 8.0 - room;
+    let core_w = matched_w + replaced_w;
     let mut x = x0;
     let mut before = before;
 
-    // 从前面按字符逐个去掉，直到放得下，使「…」之后不会出现半个字符。
-    if overflow > 0.0 && !before.is_empty() {
-        x = ui_text(frame, app, x0, row, "…", p.text_dim, clip) + 1.0;
-        let need = overflow + (x - x0);
-        let mut dropped = 0.0;
-
-        for (i, c) in before.char_indices() {
-            if dropped >= need {
-                before = &before[i..];
-                break;
+    if before_w + core_w + after_w > room && !before.is_empty() {
+        let spare = (room - core_w).max(0.0);
+        // 剩余空间按约 45% / 55% 分配给前文和后文；后文用不完的空间回补给前文。
+        let after_need = after_w.min(spare * 0.55);
+        let before_budget = (spare - after_need).min(before_w);
+        if before_w > before_budget {
+            let ell_w = frame.measure(Font::ui(app.fonts.ui), "…") + 1.0;
+            let keep_budget = (before_budget - ell_w).max(0.0);
+            x = ui_text(frame, app, x0, row, "…", p.text_dim, clip) + 1.0;
+            let mut keep = before.len();
+            let mut used = 0.0;
+            for (i, c) in before.char_indices().rev() {
+                let cw = frame.measure(Font::ui(app.fonts.ui), c.encode_utf8(&mut [0; 4]));
+                if used + cw > keep_budget {
+                    break;
+                }
+                used += cw;
+                keep = i;
             }
-
-            dropped += frame.measure(Font::ui(app.fonts.ui), c.encode_utf8(&mut [0; 4]));
-
-            if i + c.len_utf8() == before.len() {
-                before = "";
-            }
+            before = &before[keep..];
         }
     }
 
@@ -866,7 +877,11 @@ fn draw_match_row(
         x = end;
     }
 
-    ui_text(frame, app, x, row, after, p.text_muted, clip);
+    let after_room = (right - x).max(0.0);
+    if !after.is_empty() && after_room > 4.0 {
+        let shown_after = truncate_end(frame, after, app.fonts.ui, after_room);
+        ui_text(frame, app, x, row, &shown_after, p.text_muted, clip);
+    }
 }
 
 /// 返回 `fg` 叠在不透明的 `bg` 上得到的颜色，结果不透明。
@@ -881,6 +896,8 @@ pub(in crate::view) fn over(bg: Color, fg: Color) -> Color {
         a: 1.0,
     }
 }
+
+pub(in crate::view) use tree::keyboard_result_tooltip;
 
 /// 返回面板内按钮的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
 pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
@@ -965,6 +982,11 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 None => t!("workspace-start-remote").to_owned(),
             };
             Some((rect, with_key(&label, Some(Action::RemoteConnect))))
+        }
+        Hover::Status(item @ crate::app::StatusItem::CursorOffscreen) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            let (_, line) = app.caret_offscreen()?;
+            Some((rect, t!("workspace-status-return-cursor", line = line)))
         }
         Hover::Status(item @ crate::app::StatusItem::Position) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
@@ -1423,6 +1445,27 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 t!("workspace-search-filter-files")
             };
             Some((app.panel_parts().details, label.to_owned()))
+        }
+        Hover::Result(index) => {
+            let row = *app.panels.global.rows().get(index)?;
+            let rect = app
+                .result_row_rect(index)
+                .intersect(app.panel_parts().results);
+            if rect.h <= 0.0 {
+                return None;
+            }
+            match row {
+                ResultRow::File(f) => {
+                    let file = app.panels.global.engine.results.get(f)?;
+                    Some((rect, file.relative.clone()))
+                }
+                ResultRow::Match(f, m) => {
+                    let file = app.panels.global.engine.results.get(f)?;
+                    let line = file.matches.get(m)?.line + 1;
+                    Some((rect, format!("{}:{line}", file.relative)))
+                }
+                _ => None,
+            }
         }
         Hover::RowAction(index, action) => {
             let (replace, dismiss) = app.result_actions(index);

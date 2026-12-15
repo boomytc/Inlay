@@ -542,6 +542,8 @@ pub enum Focus {
     GitPanel,
     /// 功能对话框（新建工作树）里的输入框。
     Dialog,
+    /// 标签栏右端的「源代码 / 分栏 / 预览」模式切换组。
+    PreviewMode,
 }
 
 impl Focus {

@@ -111,7 +111,7 @@ fn draw_header(
         }
     });
     let turned = share * FRAC_PI_2;
-    icons::chevron_turned(frame, (band.x + ARROW, cy), 6.0, turned, p.text_dim, clip);
+    icons::chevron_turned(frame, (band.x + ARROW, cy), 6.0, turned, p.text_muted, clip);
     let title = t!("workspace-outline-title");
     let size = app.fonts.ui_small;
     label(
@@ -170,7 +170,7 @@ fn draw_rows(
     app.panels.outline.scroll = scroll;
     let scroll = drawn_scroll(scroll);
     let highlight = app.outline_highlight(&app.outline_rows());
-    let focused = app.focus == Focus::Outline;
+    let focused = app.focus == Focus::Outline && app.window.focused;
     let items = &app.panels.outline.items;
     let pages = matches!(app.panels.outline.kind, crate::app::OutlineKind::Pages(_));
     let first = (scroll / TREE_ROW).floor().max(0.0) as usize;
@@ -195,6 +195,9 @@ fn draw_rows(
         if let Some(color) = row_color(p, highlight == Some(i), focused, hovered) {
             frame.rect_clipped(pill, RADIUS_ROW, color, clip);
         }
+        if highlight == Some(i) && focused && app.show_focus_ring() {
+            draw_focus_ring(frame, p, pill, RADIUS_ROW, clip);
+        }
 
         let indent = row.x + INDENT;
         let cy = icon_center_y(app, row, app.fonts.ui);
@@ -213,7 +216,7 @@ fn draw_rows(
                 _ => 1.0,
             };
             let arrow_hovered = app.pointer.hover == Hover::Outline(OutlineTarget::Arrow(i));
-            let color = if arrow_hovered { p.text } else { p.text_dim };
+            let color = if arrow_hovered { p.text } else { p.text_muted };
             icons::chevron_turned(frame, (x + 4.0, cy), 6.0, open * FRAC_PI_2, color, clip);
             let arrow = Rect::new(x - 4.0, band.y, 16.0, band.h).intersect(band);
             hits.push((arrow, OutlineTarget::Arrow(i)));

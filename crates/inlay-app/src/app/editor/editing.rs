@@ -531,6 +531,9 @@ impl App {
     /// 剪切光标到行尾的文字，光标在行尾时剪切换行符；有选区时剪切选区。剪贴板里放的是主光标处
     /// 剪下的文字。
     pub(in crate::app) fn cut_to_line_end(&mut self) {
+        if !self.active_edits_text() {
+            return;
+        }
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -588,6 +591,9 @@ impl App {
         }
         if self.lsp_renaming() && self.editor.active().map(|d| d.id) == self.lsp_rename_doc() {
             self.copy_lsp_rename(cut);
+            return;
+        }
+        if !self.active_edits_text() {
             return;
         }
         let Some(doc) = self.editor.active() else {
@@ -773,15 +779,14 @@ impl App {
         let tab_width = self.editor.active_tab_width();
         let lines_before = self.line_count();
 
+        // 没有可编辑文本的文档（无法打开的文件、图片、SVG/表格/LaTeX/Mermaid 预览及窄窗口回退预览）
+        // 不处理编辑命令；Markdown 的预览可以直接编辑。
+        if !self.active_edits_text() {
+            return;
+        }
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-
-        // 没有可编辑文本的文档（无法打开的文件、图片、SVG 的预览）不处理编辑命令；Markdown 的
-        // 预览可以直接编辑。
-        if !doc.edits_text() {
-            return;
-        }
 
         if let Some(reason) = doc.edit_blocked(&command) {
             self.flash(reason);
@@ -844,7 +849,7 @@ impl App {
             return;
         };
         // 文档不可编辑时由 [`App::run`] 说明原因。
-        if doc.edits_text()
+        if self.active_edits_text()
             && doc.edit_blocked(&command).is_none()
             && let Some(problem) = doc.json_problem(layout)
         {

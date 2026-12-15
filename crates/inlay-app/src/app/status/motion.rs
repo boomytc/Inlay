@@ -40,6 +40,8 @@ pub enum StatusKey {
     PdfPage,
     /// Markdown 文档的字数，有选区时另有选中部分的字数。
     Words,
+    /// 光标位于可视区域外时的方向箭头（位于行列号左侧，点击滚回光标）。
+    CursorOffscreen,
     /// 光标位置、选中的字符数或多光标的选区个数。
     Position,
     /// 行尾。

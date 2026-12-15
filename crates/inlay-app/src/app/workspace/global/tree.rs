@@ -144,8 +144,12 @@ impl GlobalSearch {
                     self.rows.push(ResultRow::File(f));
                     let file = &self.engine.results[f];
                     if !self.collapsed.contains(&file.path) {
-                        let matches = (0..file.matches.len()).map(|m| ResultRow::Match(f, m));
+                        let shown = self.visible_match_count(f);
+                        let matches = (0..shown).map(|m| ResultRow::Match(f, m));
                         self.rows.extend(matches);
+                        if shown < file.matches.len() {
+                            self.rows.push(ResultRow::More(f));
+                        }
                     }
                 }
             }
@@ -166,13 +170,49 @@ impl GlobalSearch {
         self.tree.as_ref()?.dirs.get(d)
     }
 
+    /// 返回当前显示顺序下的全部文件序号：树形模式下按树中展示顺序，列表模式下按结果数组顺序。
+    pub(super) fn ordered_files(&self) -> Vec<usize> {
+        if let Some(tree) = &self.tree {
+            tree.order
+                .iter()
+                .filter_map(|&item| match item {
+                    TreeItem::File(f) => Some(f),
+                    TreeItem::Dir(_) => None,
+                })
+                .collect()
+        } else {
+            (0..self.engine.results.len()).collect()
+        }
+    }
+
+    /// 按目录绝对路径查找其在结果树中的条目。
+    pub(super) fn dir_by_path(&self, path: &Path) -> Option<&ResultDir> {
+        self.tree
+            .as_ref()?
+            .dirs
+            .iter()
+            .find(|d| d.path.as_path() == path)
+    }
+
+    /// 返回结果树中包含第 `f` 个文件的所有上级目录路径。
+    pub(super) fn ancestor_dirs_of_file(&self, f: usize) -> Vec<PathBuf> {
+        let Some(tree) = &self.tree else {
+            return Vec::new();
+        };
+        tree.dirs
+            .iter()
+            .filter(|d| d.files.contains(&f))
+            .map(|d| d.path.clone())
+            .collect()
+    }
+
     /// 结果行 `row` 缩进的层数：列表里文件为 0；匹配比所在的文件深一层。
     pub(crate) fn row_depth(&self, row: ResultRow) -> usize {
         let file = |f| self.tree.as_ref().map_or(0, |t| t.depth(f));
         match row {
             ResultRow::Dir(d) => self.dir(d).map_or(0, |d| d.depth),
             ResultRow::File(f) => file(f),
-            ResultRow::Match(f, _) => file(f) + 1,
+            ResultRow::Match(f, _) | ResultRow::More(f) => file(f) + 1,
         }
     }
 
@@ -180,7 +220,7 @@ impl GlobalSearch {
     pub(crate) fn row_path(&self, row: ResultRow) -> Option<&Path> {
         match row {
             ResultRow::Dir(d) => Some(self.dir(d)?.path.as_path()),
-            ResultRow::File(f) | ResultRow::Match(f, _) => {
+            ResultRow::File(f) | ResultRow::Match(f, _) | ResultRow::More(f) => {
                 Some(self.engine.results.get(f)?.path.as_path())
             }
         }
@@ -190,7 +230,7 @@ impl GlobalSearch {
     pub(crate) fn row_files(&self, row: ResultRow) -> Vec<usize> {
         match row {
             ResultRow::Dir(d) => self.dir(d).map_or_else(Vec::new, |d| d.files.clone()),
-            ResultRow::File(f) | ResultRow::Match(f, _) => vec![f],
+            ResultRow::File(f) | ResultRow::Match(f, _) | ResultRow::More(f) => vec![f],
         }
     }
 
@@ -326,6 +366,13 @@ impl App {
             .map(Path::to_path_buf);
         if g.all_collapsed() {
             g.collapsed.clear();
+            g.expanded_files.extend(
+                g.engine
+                    .results
+                    .iter()
+                    .filter(|f| f.matches.len() > super::FILE_MATCH_CAP_THRESHOLD)
+                    .map(|f| f.path.clone()),
+            );
         } else {
             g.collapsed = g.foldable_paths().cloned().collect();
             g.selected = top.map(|path| (path, None));

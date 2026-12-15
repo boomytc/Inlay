@@ -3,6 +3,7 @@
 //! 图覆盖整个编辑区：拖动或滚动平移；捏合，或按住 `⌘`（其他系统为 `Ctrl`）滚动，以鼠标处为
 //! 中心缩放；`Esc` 关闭。绘制见 `view::preview::markdown` 的 `draw_diagram_view`。
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use cpui_render::{Color, Rect};
@@ -17,6 +18,9 @@ use crate::app::App;
 /// 取自调参：倍数为 0.25 时图中的字号约 3.5 逻辑像素，文字已无法辨认，更小的倍数只能看到
 /// 连线的走向。
 pub(crate) const MIN_ZOOM: f32 = 0.25;
+/// 图片只读查看层的最小缩放下限（1%），不受 mermaid 图文字清晰度 25% 下限约束，确保超大图片
+/// 可以完整适应查看区域。
+pub(crate) const IMAGE_MIN_ZOOM: f32 = 0.01;
 /// 缩放倍数的上限（相对预览正文中图的默认字号）。
 ///
 /// 取自调参：倍数为 4 时图中的字号约 56 逻辑像素，单个节点已接近查看区域的宽度。
@@ -41,12 +45,21 @@ pub(crate) enum DiagramTool {
     Close,
 }
 
-/// 全屏查看中的 mermaid 图。
+/// 只读全屏查看层展示的内容：mermaid 图或 Markdown 预览中的图片。
+#[derive(Clone)]
+pub(crate) enum ViewerContent {
+    /// mermaid 图的源码。
+    Diagram(Arc<str>),
+    /// 复用 `MarkdownPreview::images` 缓存的图片路径。
+    Image(PathBuf),
+}
+
+/// 全屏查看中的 mermaid 图或预览图片。
 pub(crate) struct DiagramView {
     /// 图所在的文档；切换到其他标签或不再显示预览时关闭全屏查看。
     pub doc: DocumentId,
-    /// 图的源码。
-    pub source: Arc<str>,
+    /// 查看的内容（mermaid 图或只读图片）。
+    pub content: ViewerContent,
     /// 缩放倍数（相对预览正文中图的默认字号）。
     ///
     /// 为 `None` 时取适应查看区域的倍数 `fit`，窗口大小改变后随之更新。
@@ -73,6 +86,14 @@ impl DiagramView {
         self.zoom.unwrap_or(self.fit)
     }
 
+    /// 当前查看内容允许的最小缩放倍数：mermaid 图保持 25%，图片允许缩至其适应比例（下限 1%）。
+    pub(crate) fn min_zoom(&self) -> f32 {
+        match self.content {
+            ViewerContent::Diagram(_) => MIN_ZOOM,
+            ViewerContent::Image(_) => self.fit.clamp(IMAGE_MIN_ZOOM, MIN_ZOOM),
+        }
+    }
+
     /// 返回 `(x, y)`（窗口坐标）处的工具栏按钮。
     fn tool_at(&self, x: f32, y: f32) -> Option<DiagramTool> {
         self.buttons
@@ -83,7 +104,7 @@ impl DiagramView {
 }
 
 impl App {
-    /// 全屏查看上一帧绘制了全屏按钮的图（`MarkdownPreview::expand`）。
+    /// 全屏查看上一帧绘制了全屏按钮的图（`Hits::markdown_expand`）。
     pub(crate) fn open_diagram_view(&mut self) {
         let (Some(source), Some(doc)) = (
             self.hits.markdown_expand.clone(),
@@ -93,7 +114,37 @@ impl App {
         };
         self.preview.markdown.diagram = Some(DiagramView {
             doc,
-            source,
+            content: ViewerContent::Diagram(source),
+            zoom: None,
+            fit: 1.0,
+            pan: (0.0, 0.0),
+            area: Rect::default(),
+            buttons: Vec::new(),
+            hover: None,
+            grab: None,
+            laid: None,
+        });
+        self.request_redraw();
+    }
+
+    /// 以只读查看层打开上一帧绘制了放大按钮的图片（`Hits::markdown_image_expand`），
+    /// 复用已有图片缓存，不修改原文、撤销栈、光标或滚动位置。
+    pub(crate) fn open_image_view(&mut self) {
+        let (Some(path), Some(doc)) = (
+            self.hits.markdown_image_expand.clone(),
+            self.editor.active().map(|d| d.id),
+        ) else {
+            return;
+        };
+        if !matches!(
+            self.preview.markdown.images.get(&path),
+            Some(crate::app::preview::markdown::ImageSlot::Ready { .. })
+        ) {
+            return;
+        }
+        self.preview.markdown.diagram = Some(DiagramView {
+            doc,
+            content: ViewerContent::Image(path),
             zoom: None,
             fit: 1.0,
             pan: (0.0, 0.0),
@@ -122,7 +173,7 @@ impl App {
             return;
         };
         let from = view.scale();
-        let to = (from * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        let to = (from * factor).clamp(view.min_zoom(), MAX_ZOOM);
         let center = (
             view.area.x + view.area.w / 2.0,
             view.area.y + view.area.h / 2.0,
@@ -149,23 +200,43 @@ impl App {
     ///
     /// 返回是否已处理；按在查看区域以外（标签栏、侧栏）时返回 `false`，由调用方按常规处理。
     pub(crate) fn diagram_view_mouse_down(&mut self, x: f32, y: f32) -> bool {
-        let Some(view) = self.preview.markdown.diagram.as_mut() else {
+        let Some(view) = self.preview.markdown.diagram.as_ref() else {
             return false;
         };
         if !view.area.contains(x, y) {
             return false;
         }
-        match view.tool_at(x, y) {
+        let tool = view.tool_at(x, y);
+        match tool {
             Some(DiagramTool::ZoomOut) => self.zoom_diagram(1.0 / ZOOM_STEP, None),
             Some(DiagramTool::ZoomIn) => self.zoom_diagram(ZOOM_STEP, None),
             Some(DiagramTool::Fit) => self.fit_diagram(),
             Some(DiagramTool::Close) => self.close_diagram_view(),
             None => {
-                view.grab = Some(((x, y), view.pan));
-                self.update_cursor_icon();
+                if self.click_count(x, y) >= 2 {
+                    self.toggle_diagram_natural_zoom();
+                } else if let Some(view) = self.preview.markdown.diagram.as_mut() {
+                    view.grab = Some(((x, y), view.pan));
+                    self.update_cursor_icon();
+                }
             }
         }
         true
+    }
+
+    /// 双击查看层画布：在适应窗口倍数与原始尺寸（100%；若适应倍数已是 100% 则切 200%）之间切换。
+    fn toggle_diagram_natural_zoom(&mut self) {
+        let Some(view) = self.preview.markdown.diagram.as_mut() else {
+            return;
+        };
+        if view.zoom.is_some() {
+            view.zoom = None;
+        } else {
+            let target: f32 = if view.fit < 0.99 { 1.0 } else { 2.0 };
+            view.zoom = Some(target.clamp(view.min_zoom(), MAX_ZOOM));
+        }
+        view.pan = (0.0, 0.0);
+        self.request_redraw();
     }
 
     /// 处理全屏查看时鼠标移到 `(x, y)`（窗口坐标）：拖动中平移图，否则更新悬停的按钮。

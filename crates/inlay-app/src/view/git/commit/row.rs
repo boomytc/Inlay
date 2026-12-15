@@ -81,7 +81,7 @@ pub(super) fn draw_row(
             levels: 0,
             current: 0,
         },
-        focused: app.focus == Focus::CommitList,
+        focused: app.focus == Focus::CommitList && app.window.focused,
         base: app.commit_base_level(),
     };
     let row = &cx.rows[i];
@@ -251,13 +251,16 @@ fn draw_dir_row(
     if let Some(color) = color {
         r.fill(frame, color, retracting);
     }
+    if is_selected && focused && app.show_focus_ring() {
+        draw_focus_ring(frame, p, r.shade, RADIUS_ROW, list);
+    }
     let open = !app.git.commit.dir_collapsed(group, dir);
     chevron(
         app,
         frame,
         (r.arrow_x(level), cy),
         (i, open),
-        p.text_dim,
+        p.text_muted,
         list,
     );
     // 目录和文件的图标在同一列（宽 `FOLDER_WIDTH`）里居中，名字从同一处开始，
@@ -392,6 +395,9 @@ fn draw_file_row(
             color,
             retracting && text_x + view.width > text_clip.right(),
         );
+    }
+    if is_selected && focused && app.show_focus_ring() {
+        draw_focus_ring(frame, p, r.shade, RADIUS_ROW, list);
     }
     // 未跟踪的整个目录在 Git 的输出里只有一项，画目录图标。文件图标在图标那一列里居中。
     if entry.is_dir {

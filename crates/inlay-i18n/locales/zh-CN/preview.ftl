@@ -6,6 +6,8 @@ preview-mode-unsupported = 仅支持预览 SVG、Markdown、CSV 和 TSV 文件
 preview-mode-source = 代码
 preview-mode-split = 分栏
 preview-mode-preview = 预览
+preview-split-divider-tip = 拖动调整比例，双击恢复均分
+preview-split-narrow-tip = 空间不足，已暂切单栏，变宽后自动恢复分栏
 
 ## 图片无法打开或解码的原因
 

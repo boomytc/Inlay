@@ -51,7 +51,9 @@ mod targets;
 pub(crate) mod toolbar;
 mod viewer;
 mod writing;
-pub(crate) use viewer::{DiagramLaid, DiagramTool, DiagramView, MAX_ZOOM, MIN_ZOOM};
+pub(crate) use viewer::{
+    DiagramLaid, DiagramTool, DiagramView, IMAGE_MIN_ZOOM, MAX_ZOOM, MIN_ZOOM, ViewerContent,
+};
 pub(crate) use writing::paragraph_lines;
 
 /// docx、EPUB 包中的图片：Markdown 中引用的地址和图片文件的内容。
@@ -631,9 +633,9 @@ pub(crate) fn shown_area(app: &App) -> Option<cpui_render::Rect> {
     if !doc.preview_kind().is_some_and(PreviewKind::typeset) || compiled {
         return None;
     }
-    match doc.preview_mode() {
-        PreviewMode::Split if app.layout.split.w > 0.0 => Some(app.layout.split),
-        PreviewMode::Preview => Some(app.layout.editor),
+    match app.effective_preview_mode() {
+        Some(PreviewMode::Split) if app.layout.split.w > 0.0 => Some(app.layout.split),
+        Some(PreviewMode::Preview) => Some(app.layout.editor),
         _ => None,
     }
 }
@@ -1024,13 +1026,13 @@ impl App {
         self.config.markdown_line_numbers != Some(false)
     }
 
-    /// 当前标签是否为可直接编辑的 Markdown 预览（只看预览）。
+    /// 当前标签是否为可直接编辑的 Markdown 预览（只看预览或窄窗口分栏临时退回预览）。
     pub(crate) fn markdown_live(&self) -> bool {
         shown_area(self).is_some_and(|a| a == self.layout.editor)
-            && self
-                .editor
-                .active()
-                .is_some_and(|d| d.edits_text() && d.readonly_reason().is_none())
+            && self.active_edits_text()
+            && self.editor.active().is_some_and(|d| {
+                d.preview_kind() == Some(PreviewKind::Markdown) && d.readonly_reason().is_none()
+            })
     }
 
     /// 重排后开始过渡动画（见 [`BlockMotion`]）。
@@ -1178,13 +1180,23 @@ impl App {
     }
 
     /// 执行「在源代码中显示」：将光标放到右键点中的字在原文中的位置，键盘焦点回到文字；
-    /// 只看预览时改为分栏，预览保留在旁边。
+    /// 只看预览时改为分栏（空间不足时回退到源代码侧），分栏临时退回预览时切回源代码侧并保留
+    /// 分栏偏好，保证源代码实际可见且准确定位。
     pub(in crate::app) fn reveal_markdown_source(&mut self) {
         let Some(source) = self.preview.markdown.menu_source.take() else {
             return;
         };
-        if self.editor.active().map(|d| d.preview_mode()) == Some(PreviewMode::Preview) {
-            self.set_preview_mode(PreviewMode::Split);
+        self.record_split_side(PreviewMode::Source);
+        match self.editor.active().map(|d| d.preview_mode()) {
+            Some(PreviewMode::Preview) => {
+                self.set_active_split_fallback(None);
+                self.set_preview_mode(PreviewMode::Split);
+            }
+            Some(PreviewMode::Split) if self.split_collapsed_for_space() => {
+                self.set_active_split_fallback(Some(PreviewMode::Source));
+                self.relayout();
+            }
+            _ => {}
         }
         self.preview.markdown.focused = false;
         self.focus = crate::app::Focus::Editor;
@@ -1357,8 +1369,8 @@ impl App {
     pub(in crate::app) fn leave_markdown_mode(&mut self, mode: PreviewMode) -> Option<f32> {
         // 编辑区与预览的光标位置不能互相比较：换了显示方式时直接出现在新位置，不滑过去。
         self.caret_hidden();
+        let old = self.effective_preview_mode()?;
         let doc = self.editor.active()?;
-        let old = doc.preview_mode();
         self.preview.markdown.followed = None;
         self.preview.markdown.editing = None;
         if old == mode || !doc.preview_kind().is_some_and(PreviewKind::typeset) {

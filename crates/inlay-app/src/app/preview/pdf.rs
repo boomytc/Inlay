@@ -636,11 +636,9 @@ impl App {
     /// 处理 PDF 预览中的按键：上下方向键滚动一小段，`PageUp`、`PageDown`、空格滚动一屏，
     /// `Home`、`End` 到开头、结尾。返回是否处理；当前标签不是 PDF 时返回 `false`。
     pub(in crate::app) fn pdf_key(&mut self, key: &Key) -> bool {
-        // 分栏时键盘编辑左侧的源码。
-        let whole = (self.editor.active()).is_some_and(|d| {
-            d.unsupported == Some(Unsupported::Pdf)
-                || d.preview_mode() == inlay_editor::PreviewMode::Preview
-        });
+        // 分栏时键盘编辑左侧的源码；窄窗口临时退回预览时同样作用于 PDF。
+        let whole = (self.editor.active()).is_some_and(|d| d.unsupported == Some(Unsupported::Pdf))
+            || self.effective_preview_mode() == Some(inlay_editor::PreviewMode::Preview);
         if self.preview.pdf.doc.is_none() || !whole {
             return false;
         }
@@ -692,6 +690,14 @@ impl App {
         up: Option<bool>,
         anchor: Option<(f32, f32)>,
     ) -> bool {
+        let shown = self
+            .editor
+            .active()
+            .is_some_and(|d| d.unsupported == Some(Unsupported::Pdf))
+            || self.latex_pdf().is_some();
+        if !shown {
+            return false;
+        }
         let Some(Ok(pages)) = self.preview.pdf.pages.clone() else {
             return self.preview.pdf.doc.is_some();
         };

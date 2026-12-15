@@ -201,3 +201,23 @@ pub(in crate::view) fn draw_keycap(
     let w = measure_kbd(frame, app.fonts.ui_small, key);
     let _ = draw_kbd(app, frame, row.right() - w, row, key, clip);
 }
+
+/// 绘制键盘焦点外环：在 `rect` 内沿绘制 1 像素（按整数物理像素对齐）的强调色细轮廓。
+///
+/// 仅用于键盘焦点可见态（`App::show_focus_ring`），鼠标普通点击不绘制，避免视觉噪点。
+pub(in crate::view) fn draw_focus_ring(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    radius: f32,
+    clip: Rect,
+) {
+    if rect.w <= 2.0 || rect.h <= 2.0 {
+        return;
+    }
+    let scale = frame.scale();
+    let ring = scale.round().max(1.0) / scale;
+    let inset = ring * 0.5;
+    let stroke = Stroke::rounded_rect(rect.inset(inset, inset), (radius - inset).max(0.0));
+    frame.stroke(stroke.as_slice(), ring, p.accent, clip);
+}

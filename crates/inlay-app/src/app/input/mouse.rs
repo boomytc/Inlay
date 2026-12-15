@@ -248,7 +248,9 @@ impl App {
             Some(Zoomed::DiffImage)
         } else {
             match self.target_at(self.pointer.mouse.0, self.pointer.mouse.1) {
-                Target::Editor if self.on_pdf_body() => Some(Zoomed::Pdf),
+                Target::Pdf | Target::LatexSource | Target::Editor if self.on_pdf_body() => {
+                    Some(Zoomed::Pdf)
+                }
                 Target::Picture => Some(Zoomed::Picture),
                 Target::Editor | Target::Gutter => Some(Zoomed::Editor),
                 Target::Terminal | Target::TerminalBlock(_) => Some(Zoomed::Terminal),

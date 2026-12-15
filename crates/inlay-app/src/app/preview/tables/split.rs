@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use inlay_core::Lines;
-use inlay_editor::DocumentId;
+use inlay_editor::{DocumentId, PreviewMode};
 use inlay_preview::table::{Sheet, Table, field_at, field_start};
 use winit::keyboard::{Key, NamedKey};
 
@@ -18,9 +18,12 @@ use crate::app::preview::markdown::text_line;
 pub(crate) type Synced = (DocumentId, f64, usize, u64, usize);
 
 impl App {
-    /// 返回分栏显示的表格及当前工作表的序号；当前标签不是分栏的 csv、tsv，或表格还没读好时
-    /// 返回 `None`。
+    /// 返回分栏显示的表格及当前工作表的序号；当前标签不是正在双栏显示的 csv、tsv，或表格还没
+    /// 读好时返回 `None`。
     fn split_table(&self) -> Option<(Arc<Table>, usize)> {
+        if self.effective_preview_mode() != Some(PreviewMode::Split) || self.layout.split.w <= 0.0 {
+            return None;
+        }
         let doc = self.editor.active().filter(|d| d.shows_text())?;
         let view = doc.table.as_deref()?;
         let table = Arc::clone(view.table()?);
@@ -157,9 +160,12 @@ impl App {
         self.select(at, at);
     }
 
-    /// 分栏时表格持有键盘、按下的 `key` 是输入文字的键（字符、空格、退格、删除）：键盘交回左侧，
-    /// 返回 `true`，由左侧按输入处理。
+    /// 分栏时表格持有键盘、按下的 `key` 是输入文字的键（字符、空格、退格、删除）：仅当源代码
+    /// 实际可见时将键盘交回源代码，返回 `true`，由源代码按输入处理。
     pub(super) fn table_yields_typing(&mut self, key: &Key) -> bool {
+        if !self.active_shows_text() {
+            return false;
+        }
         let typing = matches!(key, Key::Character(_))
             || matches!(
                 key,
@@ -170,6 +176,7 @@ impl App {
             return false;
         }
         layout.focused = false;
+        self.record_split_side(PreviewMode::Source);
         self.request_redraw();
         true
     }

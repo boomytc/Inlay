@@ -12,8 +12,8 @@ fn the_line_height_scales_with_the_font_size() {
 
     app.settings_adjust(Setting::EditorLineHeight, true);
     assert_eq!(app.setting_value(Setting::EditorLineHeight).0, "1.6");
-    // 12 × 1.6 = 19.2，取整到整像素。
-    assert_eq!(app.fonts.line_height, 19.0);
+    // 13 × 1.6 = 20.8，取整到整像素。
+    assert_eq!(app.fonts.line_height, 21.0);
     app.config.editor_size = Some(20.0);
     app.apply_font_sizes();
     assert_eq!(app.fonts.line_height, 32.0);

@@ -349,6 +349,7 @@ cmd-toggle-preview = Toggle Preview
 cmd-show-preview-source = Show Source Only
 cmd-show-preview-split = Show Source and Preview
 cmd-show-preview-only = Show Preview Only
+cmd-focus-preview-mode = Focus Preview Mode Switcher
 
 ## Command feedback
 

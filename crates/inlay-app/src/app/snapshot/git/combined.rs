@@ -101,9 +101,10 @@ fn all_changes_line_up_file_by_file() {
         assert!(diff.contains(&want), "{want:?} {diff:?}");
     }
 
-    // 加几个长文件，标签比一屏长。F7 依次走过第一个文件的两处更改，再进到第二个文件。
+    // 加几个长文件，标签比一屏长。F7 依次走过各个文件的更改。
     add_big_files(&app.git.root.clone().unwrap());
     app.git_refresh();
+    app.set_active_scroll(0.0);
     let starts = app.combined_starts();
     let hunk = |app: &App, i: usize, h: usize| {
         starts[i] + app.combined_header_rows(i) + view(app, i).hunk_pos(h)

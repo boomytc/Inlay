@@ -79,6 +79,7 @@ impl App {
         if event.state != ElementState::Pressed {
             return;
         }
+        self.pointer.keyboard_focus = true;
         if self.lsp_tip_key(event) {
             return;
         }
@@ -211,6 +212,7 @@ impl App {
             | Focus::KeySearch
             | Focus::SettingsSearch
             | Focus::Dialog => {}
+            Focus::PreviewMode => self.on_key_preview_mode(&event.logical_key),
             Focus::Tree => self.on_key_tree(&event.logical_key),
             Focus::TreeFilter => self.on_key_tree_filter(event, &base, cmd),
             Focus::GlobalQuery
@@ -525,6 +527,9 @@ impl App {
         {
             return;
         }
+        if self.active_shows_text() && !self.markdown_focused() && !self.table_focused() {
+            self.record_split_side(inlay_editor::PreviewMode::Source);
+        }
         // 改动卡片开着时 `Esc` 先关卡片。
         if self.git.changes.popup.is_some() && *event.key == Key::Named(NamedKey::Escape) {
             self.git.changes.popup = None;
@@ -578,7 +583,9 @@ impl App {
             Key::Named(NamedKey::Escape) => {
                 if self.bars.find.open {
                     self.close_search();
-                } else if let Some(doc) = self.editor.active_mut() {
+                } else if self.active_edits_text()
+                    && let Some(doc) = self.editor.active_mut()
+                {
                     doc.selection = Selection::point(doc.selection.head);
                 }
                 return;
@@ -816,6 +823,7 @@ impl App {
                     self.step_result(1, false);
                     self.browse_result();
                 }
+                (Some(ResultRow::More(f)), Some(_)) => self.expand_file_matches(f),
                 _ => {}
             },
             Key::Named(NamedKey::Enter | NamedKey::Space) => match (row, selected) {
@@ -827,6 +835,7 @@ impl App {
                     let enter = matches!(key, Key::Named(NamedKey::Enter));
                     self.open_result(i, enter, enter);
                 }
+                (Some(ResultRow::More(f)), Some(_)) => self.expand_file_matches(f),
                 _ => {}
             },
             Key::Named(NamedKey::Backspace | NamedKey::Delete) => {

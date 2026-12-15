@@ -618,3 +618,109 @@ fn batch_respects_checks_and_rejects_late_external_or_editor_changes() {
             .contains("mine")
     );
 }
+
+/// 单文件超过 10 条命中时默认展示前 5 条与「显示其余 N 处」；点击展开、F4 跨隐藏命中自动
+/// 揭示以及跨文件替换均基于完整结果集，且不打乱其他文件的折叠与截断状态。
+#[test]
+fn large_file_matches_progressively_disclose_while_navigation_and_replace_use_full_set() {
+    let dir = sample_folder("search-progressive");
+    let big = dir.join("big.txt");
+    let small = dir.join("small.txt");
+    let big_body: String = (1..=14)
+        .map(|i| format!("line {i} needle value\n"))
+        .collect();
+    let small_body: String = (1..=6).map(|i| format!("small {i} needle ok\n")).collect();
+    std::fs::write(&big, &big_body).unwrap();
+    std::fs::write(&small, &small_body).unwrap();
+
+    let mut app = app_with(&small, true);
+    app.panels.sidebar.view = SidebarView::Search;
+    app.panels.global.query.set_text("needle");
+    app.run_global_search();
+    finish_search(&mut app);
+
+    let big_idx = app
+        .panels
+        .global
+        .engine
+        .results
+        .iter()
+        .position(|r| r.path.ends_with("big.txt"))
+        .unwrap();
+    let small_idx = app
+        .panels
+        .global
+        .engine
+        .results
+        .iter()
+        .position(|r| r.path.ends_with("small.txt"))
+        .unwrap();
+
+    // big.txt (14 条 > 10)：默认仅展示 5 条 + More 行；small.txt (6 条 <= 10)：完整展示 6 条。
+    let rows = app.panels.global.rows();
+    let big_shown = rows
+        .iter()
+        .filter(|r| matches!(r, ResultRow::Match(f, _) if *f == big_idx))
+        .count();
+    let small_shown = rows
+        .iter()
+        .filter(|r| matches!(r, ResultRow::Match(f, _) if *f == small_idx))
+        .count();
+    assert_eq!(big_shown, 5);
+    assert_eq!(small_shown, 6);
+    assert!(rows.contains(&ResultRow::More(big_idx)));
+    assert!(!rows.contains(&ResultRow::More(small_idx)));
+    assert_eq!(app.panels.global.engine.total(), 20);
+
+    // F4 连续跳到 big.txt 第 6 条（原本被截断隐藏），应自动揭示且准确落到第 6 条。
+    app.panels.global.selected = Some((big.canonicalize().unwrap_or(big.clone()), Some(4)));
+    app.next_result(false);
+    assert_eq!(
+        app.panels.global.selected.as_ref().and_then(|(_, m)| *m),
+        Some(5)
+    );
+    assert!(
+        !app.panels.global.rows().contains(&ResultRow::More(big_idx)),
+        "自动揭示隐藏命中后应展开该文件全部命中"
+    );
+
+    // 重新收起并验证点击 More 行展开。
+    app.panels.global.expanded_files.clear();
+    app.panels.global.rebuild_rows();
+    let more_row = app
+        .panels
+        .global
+        .rows()
+        .iter()
+        .position(|&r| r == ResultRow::More(big_idx))
+        .unwrap();
+    app.click_result(more_row, false);
+    assert_eq!(
+        app.panels.global.selected.as_ref().and_then(|(_, m)| *m),
+        Some(5)
+    );
+    assert!(!app.panels.global.rows().contains(&ResultRow::More(big_idx)));
+
+    // 截断状态下执行整文件替换，必须替换完整 14 处而非仅替换可见 5 处。
+    app.panels.global.expanded_files.clear();
+    app.panels.global.rebuild_rows();
+    app.panels.global.replace.set_text("FOUND");
+    let big_file_row = app
+        .panels
+        .global
+        .rows()
+        .iter()
+        .position(|&r| r == ResultRow::File(big_idx))
+        .unwrap();
+    app.press_row_action(big_file_row, RowAction::Replace);
+    let big_doc = app
+        .editor
+        .documents
+        .iter()
+        .find(|d| d.path.as_ref().is_some_and(|p| p.ends_with("big.txt")))
+        .expect("big.txt 已在预览标签中打开");
+    let body = big_doc.text().substring(0, big_doc.text().end_pos());
+    assert_eq!(body.matches("FOUND").count(), 14);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

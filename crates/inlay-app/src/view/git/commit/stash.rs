@@ -162,7 +162,7 @@ pub(super) fn draw_stashes(
             let room = (right - row.x - STASH_TITLE) / 2.0;
             let meta = fit(frame, &meta, size, room.max(0.0), false);
             let w = frame.measure(Font::ui(size), &meta);
-            ui_text_small(frame, app, right - w, row, &meta, p.text_dim, clip);
+            ui_text_small(frame, app, right - w, row, &meta, p.text_muted, clip);
             right -= w + 8.0;
         }
         let x = row.x + STASH_TITLE;
@@ -219,6 +219,6 @@ pub(super) fn draw_peek_file(
         let dir_x = text_x + name_w + 6.0;
         let dir_room = (text_x + room - dir_x).max(0.0);
         let dir = fit(frame, &dir, size, dir_room, false);
-        ui_text_small(frame, app, dir_x, row, &dir, p.text_dim, clip);
+        ui_text_small(frame, app, dir_x, row, &dir, p.text_muted, clip);
     }
 }

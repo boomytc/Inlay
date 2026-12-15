@@ -31,7 +31,7 @@ pub(super) fn file_text(app: &App, f: usize) -> Option<FileText<'_>> {
     let (note, color) = if file.lossy {
         (t!("workspace-search-not-utf8"), app.palette.error)
     } else {
-        (dir, app.palette.text_dim)
+        (dir, app.palette.text_muted)
     };
     Some(FileText { name, note, color })
 }

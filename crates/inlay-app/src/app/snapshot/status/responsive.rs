@@ -330,3 +330,74 @@ fn dividers_reset_on_double_click_and_empty_welcome_is_responsive() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 光标离屏时状态栏在行列号左侧显示独立方向箭头热区，点击滚回光标、点击行列号仍打开转到行。
+#[test]
+fn status_bar_shows_offscreen_cursor_indicator_and_returns_to_caret() {
+    let dir = sample_folder("status-offscreen-cursor");
+    let path = dir.join("long.toml");
+    let body: String = (1..=220).map(|i| format!("key_{i} = {i}\n")).collect();
+    std::fs::write(&path, &body).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+
+    // 光标在第 180 行，视口留在顶部：应提示光标在下方，并绘制独立热区位于行列号左侧。
+    {
+        let doc = app.editor.active_mut().unwrap();
+        let pos = doc.text().line_start(179);
+        doc.selection = Selection::point(pos);
+        doc.scroll_line = 0.0;
+    }
+    paint(&mut app);
+    assert_eq!(app.caret_offscreen(), Some((false, 180)));
+
+    let arrow = app
+        .hits
+        .status
+        .iter()
+        .find(|(_, i)| *i == StatusItem::CursorOffscreen)
+        .map(|(r, _)| *r)
+        .expect("光标离屏时应显示方向箭头热区");
+    let pos_rect = app
+        .hits
+        .status
+        .iter()
+        .find(|(_, i)| *i == StatusItem::Position)
+        .map(|(r, _)| *r)
+        .unwrap();
+    assert!(arrow.right() <= pos_rect.x);
+
+    // 悬停提示包含第 180 行。
+    app.pointer.hover = Hover::Status(StatusItem::CursorOffscreen);
+    let tip = crate::view::tooltip::current_tooltip(&app).expect("离屏箭头应有悬停提示");
+    assert!(tip.1.contains("180"), "{}", tip.1);
+
+    // 点击行列号本体仍打开转到行，不改变视口。
+    click(
+        &mut app,
+        (pos_rect.x + pos_rect.w / 2.0, pos_rect.y + pos_rect.h / 2.0),
+    );
+    assert_eq!(app.focus, Focus::Prompt);
+    app.focus = Focus::Editor;
+    app.close_prompt();
+
+    // 点击方向箭头滚回光标，保留光标位置、不修改文档，且离屏箭头自动隐藏。
+    click(&mut app, (arrow.x + arrow.w / 2.0, arrow.y + arrow.h / 2.0));
+    paint(&mut app);
+    assert_eq!(app.caret_offscreen(), None);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head).0, 179);
+    assert!(!doc.is_dirty());
+
+    // 光标回到第 5 行并把视口滚到下方：应提示光标在上方。
+    {
+        let doc = app.editor.active_mut().unwrap();
+        let pos = doc.text().line_start(4);
+        doc.selection = Selection::point(pos);
+        doc.scroll_line = 120.0;
+    }
+    paint(&mut app);
+    assert_eq!(app.caret_offscreen(), Some((true, 5)));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -179,7 +179,10 @@ fn keyboard_and_clicks_move_in_and_out_of_search() {
     assert_eq!(app.settings.selected, Setting::TerminalSize);
     // 结果就是该设置项本身，可以直接调整。
     app.settings_step(true);
-    assert_eq!(app.config.terminal_size, Some(CODE_FONT + 1.0));
+    assert_eq!(
+        app.config.terminal_size,
+        Some(crate::theme::TERMINAL_FONT_DEFAULT + 1.0)
+    );
 
     // 清空搜索框：回到选中项所在的页，仍选中它。
     app.settings_move(false);

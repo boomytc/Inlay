@@ -528,3 +528,105 @@ fn latex_focus_mode_applies_only_while_editing_the_source() {
     assert!(!app.action_available(Action::LatexFocusMode));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// LaTeX 编译出 PDF 后的分栏窄窗口回退：点击 PDF 记住预览侧、缩窄后占满编辑区并响应翻页键、
+/// 禁止误改不可见源码、跳转错误行时自动切回源码侧，变宽后恢复分栏。
+#[cfg(target_os = "macos")]
+#[test]
+fn latex_compiled_pdf_narrow_split_fallback_unifies_area_keys_and_source_jump() {
+    use crate::app::input::keyboard::EditorKey;
+    use winit::keyboard::{Key, NamedKey};
+
+    let dir = sample_folder("latex-narrow-split-pdf");
+    let main = dir.join("main.tex");
+    let text = format!(
+        "\\documentclass{{article}}\n\\begin{{document}}\n第一页\n\\oops\n第二页\n\
+         {}\\end{{document}}\n",
+        "\n".repeat(120)
+    );
+    std::fs::write(&main, &text).unwrap();
+
+    let mut app = app_with(&main, false);
+    app.config.latex_path = Some(fake_latexmk(&dir).display().to_string());
+    app.set_preview_mode(PreviewMode::Split);
+    wait_for_latex(&mut app);
+    assert!(app.latex_pdf().is_some());
+    assert_eq!(app.preview.pdf.area, app.layout.split);
+
+    // 点击 PDF 正文后，最后交互侧应记为 Preview。
+    let pdf_area = app.preview.pdf.area;
+    app.on_mouse_move(pdf_area.x + 40.0, pdf_area.y + 40.0);
+    app.on_mouse_down(winit::event::MouseButton::Left);
+    app.on_mouse_up(winit::event::MouseButton::Left);
+    assert_eq!(app.active_split_state().last_side, PreviewMode::Preview);
+
+    // 缩窄窗口：退回预览，PDF 占满编辑区，点击 PDF 仍保持 Preview 侧，方向键滚 PDF，键入不改源码。
+    let narrow = offscreen(&app, (460.0, 420.0), SCALE);
+    app.frame.renderer = Some(narrow);
+    app.relayout();
+    paint(&mut app);
+    assert!(app.split_collapsed_for_space());
+    assert_eq!(app.effective_preview_mode(), Some(PreviewMode::Preview));
+    assert!(!app.active_shows_text());
+    assert!(!app.active_edits_text());
+    assert!(app.latex_pdf().is_some());
+    assert_eq!(app.preview.pdf.area, app.layout.editor);
+    assert!(app.preview.pdf.max_scroll() > 0.0);
+
+    app.on_mouse_move(app.layout.editor.x + 40.0, app.layout.editor.y + 40.0);
+    app.on_mouse_down(winit::event::MouseButton::Left);
+    app.on_mouse_up(winit::event::MouseButton::Left);
+    assert_eq!(app.active_split_state().last_side, PreviewMode::Preview);
+
+    app.preview.pdf.scroll = 0.0;
+    let down = Key::Named(NamedKey::ArrowDown);
+    app.on_key_editor(
+        &EditorKey {
+            key: &down,
+            text: None,
+            repeat: false,
+        },
+        false,
+    );
+    assert!(app.preview.pdf.scroll > 0.0);
+
+    let rev = app.editor.active().unwrap().revision;
+    let ch = Key::Character("x".into());
+    app.on_key_editor(
+        &EditorKey {
+            key: &ch,
+            text: Some("x"),
+            repeat: false,
+        },
+        false,
+    );
+    assert_eq!(app.editor.active().unwrap().revision, rev);
+
+    // 点击编译错误跳转源码行：自动切回源码侧并定位到第 4 行，同时保留分栏偏好。
+    app.show_latex_problem(0);
+    app.advance_previews();
+    paint(&mut app);
+    assert_eq!(app.effective_preview_mode(), Some(PreviewMode::Source));
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Split
+    );
+    assert!(app.active_shows_text());
+    assert!(app.latex_pdf().is_none());
+    assert_eq!(app.preview.pdf.area, Rect::default());
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().pos_to_line_col(doc.selection.head).0, 3);
+
+    // 变宽后自动恢复分栏，PDF 回到分栏区。
+    let wide = offscreen(&app, (1000.0, 600.0), SCALE);
+    app.frame.renderer = Some(wide);
+    app.relayout();
+    app.advance_previews();
+    app.wait_for_pdf();
+    paint(&mut app);
+    assert_eq!(app.effective_preview_mode(), Some(PreviewMode::Split));
+    assert!(app.latex_pdf().is_some());
+    assert_eq!(app.preview.pdf.area, app.layout.split);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

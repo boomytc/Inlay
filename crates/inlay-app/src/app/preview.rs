@@ -3,9 +3,10 @@
 //!
 //! 各种预览都在后台线程完成解码、解析和绘制，界面只收结果；排版与绘制在 `view` 模块中完成。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use inlay_editor::{PreviewKind, PreviewMode};
+use inlay_editor::{DocumentId, PreviewKind, PreviewMode};
 use inlay_i18n::t;
 
 use crate::app::{App, NoticeKind, UserEvent};
@@ -27,6 +28,31 @@ fn line_text(rope: &ropey::Rope, line: usize) -> String {
     text.trim_end_matches(['\n', '\r']).to_owned()
 }
 
+/// 计算三段模式切换在带短标签展开模式下的等宽总宽度（逻辑像素），兼顾中英文标签宽度。
+pub(in crate::app) fn preview_labeled_group_width(font_size: f32) -> f32 {
+    let labels = [
+        t!("preview-mode-source"),
+        t!("preview-mode-split"),
+        t!("preview-mode-preview"),
+    ];
+    let max_text: f32 = labels
+        .into_iter()
+        .map(|s| {
+            s.chars()
+                .map(|c| {
+                    if c.is_ascii() {
+                        font_size * 0.62
+                    } else {
+                        font_size
+                    }
+                })
+                .sum::<f32>()
+        })
+        .fold(0.0_f32, f32::max);
+    let seg_w = (14.0_f32 + 5.0 + max_text + 14.0).ceil().max(58.0);
+    seg_w * 3.0 + crate::layout::PREVIEW_SEG_GAP * 2.0 + crate::layout::PREVIEW_TRACK_PAD * 2.0
+}
+
 impl App {
     /// 分栏时预览所在的位置（`markdown.splitPreviewPosition`），没有设置时在右侧。
     pub(crate) fn split_position(&self) -> inlay_config::SplitPosition {
@@ -39,8 +65,186 @@ impl App {
             d.preview_kind() == Some(kind)
                 && d.edits_text()
                 && d.readonly_reason().is_none()
-                && d.preview_mode() != PreviewMode::Preview
+                && self.effective_preview_mode() != Some(PreviewMode::Preview)
         })
+    }
+
+    /// 返回当前活动文档的分栏回退与最后交互侧状态（按文档隔离，不跨标签串扰）。
+    pub(crate) fn active_split_state(&self) -> SplitDocState {
+        let Some(id) = self.editor.active().map(|d| d.id) else {
+            return SplitDocState::default();
+        };
+        self.preview
+            .split_states
+            .get(&id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// 记录当前活动文档在分栏模式下最近一次主动交互的一侧（`Source` 或 `Preview`）。
+    pub(crate) fn record_split_side(&mut self, side: PreviewMode) {
+        if !matches!(side, PreviewMode::Source | PreviewMode::Preview) {
+            return;
+        }
+        let Some(id) = self.editor.active().map(|d| d.id) else {
+            return;
+        };
+        let entry = self.preview.split_states.entry(id).or_default();
+        entry.last_side = side;
+    }
+
+    /// 设置当前活动文档的窄窗口分栏临时回退模式。
+    pub(crate) fn set_active_split_fallback(&mut self, fallback: Option<PreviewMode>) {
+        let Some(id) = self.editor.active().map(|d| d.id) else {
+            return;
+        };
+        let entry = self.preview.split_states.entry(id).or_default();
+        entry.fallback = fallback;
+    }
+
+    /// 返回当前可预览文档实际正在显示的模式：当用户偏好为分栏但编辑区空间不足时，返回该文档
+    /// 临时退回的单栏模式（优先该文档最后操作的一侧，默认源代码）。
+    pub(crate) fn effective_preview_mode(&self) -> Option<PreviewMode> {
+        let doc = self.editor.active()?;
+        let mode = doc.preview_mode();
+        if mode == PreviewMode::Split
+            && let Some(fallback) = self.active_split_state().fallback
+        {
+            return Some(fallback);
+        }
+        Some(mode)
+    }
+
+    /// 当前标签的编辑区是否实际显示源代码文本（排除图片、工作簿、差异/日志/十六进制等非文本视图，
+    /// 以及处于仅预览或窄窗口分栏临时回退到预览的文档）。
+    pub(crate) fn active_shows_text(&self) -> bool {
+        self.editor.active().is_some_and(|d| d.shows_text())
+            && self.effective_preview_mode() != Some(PreviewMode::Preview)
+            && !self.combined_active()
+    }
+
+    /// 当前标签的编辑区是否允许直接编辑文档文本：显示着源代码，或者是可直接编辑的 Markdown
+    /// 预览（含分栏因空间不足临时退回 Markdown 预览时）。
+    ///
+    /// 表格（CSV/TSV）、SVG、LaTeX 与 Mermaid 在仅预览或窄窗口临时退回预览时均不可编辑源码。
+    pub(crate) fn active_edits_text(&self) -> bool {
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !doc.edits_text() || self.combined_active() {
+            return false;
+        }
+        if self.effective_preview_mode() == Some(PreviewMode::Preview) {
+            return doc.preview_kind() == Some(PreviewKind::Markdown);
+        }
+        true
+    }
+
+    /// 当前标签偏好分栏预览、但因空间不足暂时退回单栏显示。
+    pub(crate) fn split_collapsed_for_space(&self) -> bool {
+        self.editor
+            .active()
+            .is_some_and(|d| d.preview_mode() == PreviewMode::Split)
+            && self.active_split_state().fallback.is_some()
+    }
+
+    /// 分栏预览中间的分隔线是否可拖动且正被悬停或拖动。
+    pub(crate) fn split_divider_active(&self) -> bool {
+        self.preview.split_can_drag
+            && (self.pointer.hover == crate::app::Hover::SplitDivider
+                || matches!(self.pointer.drag, crate::app::Drag::SplitDivider { .. }))
+    }
+
+    /// 分栏预览中间的分隔线是否正在被拖动。
+    pub(crate) fn split_divider_dragging(&self) -> bool {
+        self.preview.split_can_drag
+            && matches!(self.pointer.drag, crate::app::Drag::SplitDivider { .. })
+    }
+
+    /// `(x, y)` 是否命中分栏分隔线或其中央短柄的加宽热区（13px）。
+    pub(crate) fn split_divider_contains(&self, x: f32, y: f32) -> bool {
+        let d = self.layout.split_divider;
+        if d.w <= 0.0 || d.h <= 0.0 {
+            return false;
+        }
+        if d.contains(x, y) {
+            return true;
+        }
+        if !self.preview.split_can_drag {
+            return false;
+        }
+        let cx = d.x + d.w / 2.0;
+        let cy = d.y + d.h / 2.0;
+        let handle_hit = if self.split_position().vertical() {
+            cpui_render::Rect::new(cx - 22.0, cy - 6.5, 44.0, 13.0)
+        } else {
+            cpui_render::Rect::new(cx - 6.5, cy - 22.0, 13.0, 44.0)
+        };
+        handle_hit.contains(x, y)
+    }
+
+    /// 处理标签栏右端「源代码 / 分栏 / 预览」模式切换组的键盘导航。
+    pub(crate) fn on_key_preview_mode(&mut self, key: &winit::keyboard::Key) {
+        use winit::keyboard::{Key, NamedKey};
+        let modes = [
+            PreviewMode::Source,
+            PreviewMode::Split,
+            PreviewMode::Preview,
+        ];
+        let current = self.preview.preview_focus_index.unwrap_or_else(|| {
+            match self.effective_preview_mode().unwrap_or(PreviewMode::Source) {
+                PreviewMode::Source => 0,
+                PreviewMode::Split => 1,
+                PreviewMode::Preview => 2,
+            }
+        });
+        match key {
+            Key::Named(NamedKey::ArrowLeft) => {
+                self.preview.preview_focus_index = Some(current.saturating_sub(1));
+                self.request_redraw();
+            }
+            Key::Named(NamedKey::ArrowRight) => {
+                self.preview.preview_focus_index = Some((current + 1).min(2));
+                self.request_redraw();
+            }
+            Key::Named(NamedKey::Home) => {
+                self.preview.preview_focus_index = Some(0);
+                self.request_redraw();
+            }
+            Key::Named(NamedKey::End) => {
+                self.preview.preview_focus_index = Some(2);
+                self.request_redraw();
+            }
+            Key::Named(NamedKey::Enter | NamedKey::Space) => {
+                self.choose_preview_mode(modes[current]);
+                self.preview.preview_focus_index = None;
+                self.focus = crate::app::Focus::Editor;
+                self.request_redraw();
+            }
+            Key::Named(NamedKey::Escape) => {
+                self.preview.preview_focus_index = None;
+                self.focus = crate::app::Focus::Editor;
+                self.request_redraw();
+            }
+            _ => {}
+        }
+    }
+
+    /// 键盘聚焦顶栏「源代码 / 分栏 / 预览」模式切换组（仅当前文档可预览且按钮组可见时生效）。
+    pub(crate) fn focus_preview_mode(&mut self) -> bool {
+        if !self.editor.active().is_some_and(|d| d.can_preview()) || self.layout.preview.w <= 0.0 {
+            return false;
+        }
+        let idx = match self.effective_preview_mode().unwrap_or(PreviewMode::Source) {
+            PreviewMode::Source => 0,
+            PreviewMode::Split => 1,
+            PreviewMode::Preview => 2,
+        };
+        self.preview.preview_focus_index = Some(idx);
+        self.focus = crate::app::Focus::PreviewMode;
+        self.pointer.keyboard_focus = true;
+        self.request_redraw();
+        true
     }
 
     /// 当前标签是本机磁盘上的网页文件时返回它的路径（标签栏右端显示「在浏览器中打开」）。
@@ -94,6 +298,24 @@ impl App {
     }
 }
 
+/// 单个文档在分栏模式下的交互记忆与窄窗口回退状态，按 `DocumentId` 隔离存储。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SplitDocState {
+    /// 该文档在分栏模式下最近一次主动交互的一侧（`Source` 或 `Preview`）。
+    pub(crate) last_side: PreviewMode,
+    /// 该文档偏好分栏但当前因空间不足临时退回的单栏模式；正常分栏或非分栏时为 `None`。
+    pub(crate) fallback: Option<PreviewMode>,
+}
+
+impl Default for SplitDocState {
+    fn default() -> Self {
+        Self {
+            last_side: PreviewMode::Source,
+            fallback: None,
+        }
+    }
+}
+
 /// 各类预览的状态：图片、表格、分栏、Markdown 与 PDF。
 pub(crate) struct PreviewState {
     /// 图片预览缩放后的图片缓存。
@@ -119,6 +341,16 @@ pub(crate) struct PreviewState {
     ///
     /// 拖动中间的分隔线时改变，所有分栏预览的标签共用该值。
     pub(in crate::app) split_share: Option<f32>,
+    /// 各文档独立的分栏最后操作侧与窄窗口临时回退状态，按 `DocumentId` 隔离，避免跨标签串扰。
+    pub(crate) split_states: HashMap<DocumentId, SplitDocState>,
+    /// 当前分栏中缝是否存在可调整空间（编辑区尺寸严格大于两侧最小尺寸之和）。
+    pub(crate) split_can_drag: bool,
+    /// 当前分栏生效的在前一侧比例（0..1）及是否触及最小尺寸边界，用于拖动时展示实际比例胶囊。
+    pub(crate) split_effective_share: Option<(f32, bool)>,
+    /// 标签栏右端的模式切换组当前是否展示短标签（带宽度缓冲，避免临界宽度反复跳变）。
+    pub(crate) preview_labels: bool,
+    /// 键盘聚焦模式切换组时的焦点项下标（0: 代码、1: 分栏、2: 预览）。
+    pub(crate) preview_focus_index: Option<usize>,
 }
 
 /// 随窗格走的预览状态：拆分后每个窗格各有一份，见 [`PreviewState::exchange`]。
@@ -130,6 +362,7 @@ pub(crate) struct PanePreview {
     split: images::SplitPreview,
     markdown: markdown::MarkdownPreview,
     pdf: pdf::PdfPreview,
+    split_states: HashMap<DocumentId, SplitDocState>,
 }
 
 impl std::fmt::Debug for PanePreview {
@@ -154,6 +387,7 @@ impl PreviewState {
         std::mem::swap(&mut self.split, &mut other.split);
         std::mem::swap(&mut self.markdown, &mut other.markdown);
         std::mem::swap(&mut self.pdf, &mut other.pdf);
+        std::mem::swap(&mut self.split_states, &mut other.split_states);
         self.markdown.trade_places(&mut other.markdown);
         self.pdf.trade_places(&mut other.pdf);
     }

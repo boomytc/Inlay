@@ -529,17 +529,15 @@ fn draw_tab_button(
     });
 }
 
-/// 绘制标签栏右端的「源代码 / 分栏 / 预览」三段切换，当前模式的按钮显示按下底色和正文色图标。
-///
-/// 在可预览与不可预览的文件之间切换时（`App::track_modules`），按钮按比例收窄或展开
-/// （`Layout::preview`），图标随之淡入淡出并缩放，只绘制在按钮内；收窄途中按下状态沿用
-/// 最后一帧的模式，且不响应点击。
+/// 绘制标签栏右端的「源代码 / 分栏 / 预览」三段切换：统一低对比度底槽，当前实际生效的
+/// 模式使用低饱和强调底色与清晰正文色；空间充足时三项等宽同时显示图标与短标签，空间不足时
+/// 整组退回纯图标；分栏因空间不足暂切单栏时，在分栏段底边显示细强调线提示偏好已保留。
 fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
     use inlay_editor::PreviewMode::*;
     let group = app.layout.preview;
     let present = app.editor.active().is_some_and(|d| d.can_preview());
     if present {
-        app.motion.module_fx.preview_mode = app.editor.active().map(|d| d.preview_mode());
+        app.motion.module_fx.preview_mode = app.effective_preview_mode();
     }
     let Some(current) = app.motion.module_fx.preview_mode.filter(|_| group.w > 0.0) else {
         return;
@@ -548,22 +546,88 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
     let share = app.motion.module_fx.preview.share(present);
     let opacity = app.motion.module_fx.preview.opacity(present);
     let segments = crate::layout::preview_segments(group);
-    // 分栏按钮的图标随分栏的方向画成左右或上下两半。
     let rows = app.split_position().vertical();
     let hover = app.pointer.hover;
-    // 按下底色与图标一同淡入淡出，宽度变化途中不显示随按钮移动的底色。
+    let show_labels = app.preview.preview_labels && share > 0.92;
+    let split_deferred = present && app.split_collapsed_for_space();
+    let focus_idx = (app.focus == crate::app::Focus::PreviewMode && app.show_focus_ring())
+        .then_some(app.preview.preview_focus_index)
+        .flatten();
+    let top_clip = app.layout.top_bar;
+    let labels = [
+        t!("preview-mode-source"),
+        t!("preview-mode-split"),
+        t!("preview-mode-preview"),
+    ];
+    // 底槽与三段内容一同淡入淡出，避免出现/消失途中出现漂移底色。
     frame.with_opacity(opacity, |frame| {
-        for (mode, button) in [Source, Split, Preview].into_iter().zip(segments) {
+        frame.rect_clipped(group, RADIUS_TAB, p.hover, top_clip);
+        let track_outline = Stroke::rounded_rect(group.inset(0.5, 0.5), RADIUS_TAB - 0.5);
+        frame.stroke(
+            track_outline.as_slice(),
+            1.0,
+            p.border.alpha(0.65),
+            top_clip,
+        );
+        for (idx, ((mode, button), text)) in [Source, Split, Preview]
+            .into_iter()
+            .zip(segments)
+            .zip(labels)
+            .enumerate()
+        {
             let hovered = present && hover == Hover::Preview(mode);
             let on = current == mode;
-            draw_button(frame, p, button, app.layout.top_bar, hovered, on);
+            let clip = button.intersect(top_clip);
+            if on {
+                frame.rect_clipped(button, RADIUS_ROW, p.tab_fill, top_clip);
+                let edge = Stroke::rounded_rect(button.inset(0.5, 0.5), RADIUS_ROW - 0.5);
+                frame.stroke(edge.as_slice(), 1.0, p.border, top_clip);
+            } else if hovered {
+                frame.rect_clipped(button, RADIUS_ROW, p.hover, top_clip);
+            }
             let color = if on || hovered { p.text } else { p.text_muted };
             let k = 0.6 + 0.4 * share;
-            let clip = button.intersect(app.layout.top_bar);
-            match mode {
-                Source => icons::code_scaled(frame, center(button), k, color, clip),
-                Split => icons::split_scaled(frame, center(button), k, rows, color, clip),
-                Preview => icons::eye(frame, center(button), k, color, clip),
+            if show_labels {
+                let size = app.fonts.ui_small;
+                let text_w = frame.measure(Font::ui(size), text);
+                let icon_w = 14.0;
+                let gap = 5.0;
+                let total_w = icon_w + gap + text_w;
+                let start_x = button.x + ((button.w - total_w) / 2.0).max(5.0);
+                let icon_center = (start_x + icon_w / 2.0, button.y + button.h / 2.0);
+                match mode {
+                    Source => icons::code_scaled(frame, icon_center, k, color, clip),
+                    Split => icons::split_scaled(frame, icon_center, k, rows, color, clip),
+                    Preview => icons::eye(frame, icon_center, k, color, clip),
+                }
+                ui_text_small(
+                    frame,
+                    app,
+                    start_x + icon_w + gap,
+                    button,
+                    text,
+                    color,
+                    clip,
+                );
+            } else {
+                match mode {
+                    Source => icons::code_scaled(frame, center(button), k, color, clip),
+                    Split => icons::split_scaled(frame, center(button), k, rows, color, clip),
+                    Preview => icons::eye(frame, center(button), k, color, clip),
+                }
+            }
+            if mode == Split && split_deferred {
+                let mark_w = (button.w * 0.36).clamp(8.0, 16.0);
+                let mark = Rect::new(
+                    button.x + (button.w - mark_w) / 2.0,
+                    button.bottom() - 2.5,
+                    mark_w,
+                    2.0,
+                );
+                frame.rect_clipped(mark, 1.0, p.accent, top_clip);
+            }
+            if focus_idx == Some(idx) {
+                draw_focus_ring(frame, p, button, RADIUS_ROW, top_clip);
             }
         }
     });

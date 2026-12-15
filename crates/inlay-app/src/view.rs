@@ -884,6 +884,8 @@ fn row_color(p: &Palette, selected: bool, focused: bool, hovered: bool) -> Optio
     }
 }
 
+use controls::draw_focus_ring;
+
 /// 绘制文件图标，垂直中心在 `cy`，返回图标右边缘的 x 坐标。
 fn draw_file_icon(
     frame: &mut Frame<'_>,

@@ -42,6 +42,108 @@ pub(in crate::view) fn draw_split(app: &mut App, frame: &mut Frame<'_>) {
         area.bottom().max(divider.bottom()) - y,
     );
     frame.within(clip, |frame| draw_split_content(app, frame, divider));
+    draw_split_handle(app, frame, divider);
+}
+
+/// 绘制分栏中缝的圆角短柄与拖动期间的临时比例胶囊（不越出编辑区与预览区的并集）。
+fn draw_split_handle(app: &App, frame: &mut Frame<'_>, divider: Rect) {
+    if !app.preview.split_can_drag {
+        return;
+    }
+    let p = &*app.palette;
+    let vertical = app.split_position().vertical();
+    let dragging = app.split_divider_dragging();
+    let active = app.split_divider_active();
+    let (share, at_edge) = app.preview.split_effective_share.unwrap_or((0.5, false));
+    let union = {
+        let (a, b) = (app.layout.editor, app.layout.split);
+        let x = a.x.min(b.x);
+        let y = a.y.min(b.y);
+        Rect::new(
+            x,
+            y,
+            a.right().max(b.right()) - x,
+            a.bottom().max(b.bottom()) - y,
+        )
+    };
+    let thickness = if dragging && at_edge {
+        5.0
+    } else if active {
+        4.0
+    } else {
+        3.0
+    };
+    let length = 28.0_f32
+        .min(if vertical { divider.w } else { divider.h } * 0.4)
+        .max(12.0);
+    let handle = if vertical {
+        Rect::new(
+            divider.x + (divider.w - length) / 2.0,
+            divider.y + 0.5 - thickness / 2.0,
+            length,
+            thickness,
+        )
+    } else {
+        Rect::new(
+            divider.x + 0.5 - thickness / 2.0,
+            divider.y + (divider.h - length) / 2.0,
+            thickness,
+            length,
+        )
+    };
+    let color = if active {
+        p.accent
+    } else {
+        p.text_dim.alpha(0.55)
+    };
+    frame.rect_clipped(handle, thickness / 2.0, color, union);
+    if dragging && at_edge {
+        let ring = Stroke::rounded_rect(handle.inset(-0.5, -0.5), thickness / 2.0 + 0.5);
+        frame.stroke(ring.as_slice(), 1.0, p.text_muted, union);
+    }
+
+    if !dragging {
+        return;
+    }
+    let first_pct = (share * 100.0).round().clamp(1.0, 99.0) as u32;
+    let second_pct = 100 - first_pct;
+    let label = format!("{first_pct} / {second_pct}");
+    let size = app.fonts.ui_small;
+    let tw = frame.measure(Font::ui(size), &label);
+    let pill_w = tw + 16.0;
+    let pill_h = 22.0;
+    let mouse = app.mouse_position();
+    // 比例胶囊尽量避开鼠标指针与边界：垂直分隔线放右侧（靠右时放左侧），水平分隔线放下方。
+    let pill = if vertical {
+        let px = if mouse.0 < union.x + union.w * 0.5 {
+            (mouse.0 + 20.0).min(union.right() - pill_w - 8.0)
+        } else {
+            (mouse.0 - pill_w - 20.0).max(union.x + 8.0)
+        };
+        let py = if divider.y + 10.0 + pill_h <= union.bottom() - 8.0 {
+            divider.y + 10.0
+        } else {
+            (divider.y - pill_h - 10.0).max(union.y + 8.0)
+        };
+        Rect::new(px, py, pill_w, pill_h)
+    } else {
+        let px = if divider.x + 12.0 + pill_w <= union.right() - 8.0 {
+            divider.x + 12.0
+        } else {
+            (divider.x - pill_w - 12.0).max(union.x + 8.0)
+        };
+        let py = if mouse.1 < union.y + union.h * 0.5 {
+            (mouse.1 + 18.0).min(union.bottom() - pill_h - 8.0)
+        } else {
+            (mouse.1 - pill_h - 18.0).max(union.y + 8.0)
+        };
+        Rect::new(px, py, pill_w, pill_h)
+    };
+    frame.rect_clipped(pill, RADIUS_ROW, p.popup_bg, union);
+    let border = if at_edge { p.accent } else { p.border };
+    let outline = Stroke::rounded_rect(pill.inset(0.5, 0.5), RADIUS_ROW - 0.5);
+    frame.stroke(outline.as_slice(), 1.0, border, union);
+    ui_text_small(frame, app, pill.x + 8.0, pill, &label, p.text, union);
 }
 
 fn draw_split_content(app: &mut App, frame: &mut Frame<'_>, divider: Rect) {
@@ -80,6 +182,11 @@ fn draw_split_content(app: &mut App, frame: &mut Frame<'_>, divider: Rect) {
     let Some(reason) = app.preview.split.error.clone() else {
         return;
     };
+    draw_split_error(app, frame, area, &reason);
+}
+
+/// 在 SVG 预览底部绘制最近一次解析失败的原因（有上一张有效图时叠加显示）。
+pub(super) fn draw_split_error(app: &App, frame: &mut Frame<'_>, area: Rect, reason: &str) {
     let message = t!("editor-preview-failed", reason = reason);
     let line = Rect::new(area.x + 16.0, area.bottom() - 32.0, area.w - 32.0, 20.0);
     let text = ellipsize(frame, &message, app.fonts.ui_small, line.w);

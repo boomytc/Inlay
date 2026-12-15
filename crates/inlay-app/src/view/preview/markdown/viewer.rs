@@ -10,7 +10,10 @@ use cpui_render::{Color, Font, Frame, Rect, Stroke};
 
 use super::body_size;
 use crate::app::App;
-use crate::app::preview::markdown::{DiagramLaid, DiagramTool, DiagramView, MAX_ZOOM, MIN_ZOOM};
+use crate::app::preview::markdown::{
+    DiagramLaid, DiagramTool, DiagramView, IMAGE_MIN_ZOOM, ImageSlot, MAX_ZOOM, MIN_ZOOM,
+    ViewerContent,
+};
 use crate::icons;
 use crate::theme::{PROSE_FONT, Palette, RADIUS_POPUP};
 use inlay_typeset::{Colors, Cx, Env, Item, Memo};
@@ -61,20 +64,96 @@ pub(in crate::view) fn draw_diagram_view(app: &mut App, frame: &mut Frame<'_>) {
     let p = &*palette;
     frame.surface(area, p.editor_bg);
 
-    let base = body_size(app);
-    let Some(view) = app.preview.markdown.diagram.take() else {
+    let Some(mut view) = app.preview.markdown.diagram.take() else {
         return;
     };
-    let mut view = lay_out(app, frame, view, base, area);
     view.area = area;
-    if let Some(laid) = &view.laid {
-        let (w, h) = laid.size;
-        let left = (area.x + (area.w - w) / 2.0 + view.pan.0).round();
-        let top = (area.y + (area.h - h) / 2.0 + view.pan.1).round();
-        draw_items(frame, &laid.items, (left, top), p.editor_bg, area);
+    match view.content.clone() {
+        ViewerContent::Diagram(source) => {
+            let base = body_size(app);
+            view = lay_out(app, frame, view, &source, base, area);
+            if let Some(laid) = &view.laid {
+                let (w, h) = laid.size;
+                let left = (area.x + (area.w - w) / 2.0 + view.pan.0).round();
+                let top = (area.y + (area.h - h) / 2.0 + view.pan.1).round();
+                draw_items(frame, &laid.items, (left, top), p.editor_bg, area);
+            }
+        }
+        ViewerContent::Image(path) => {
+            draw_image_content(app, frame, &mut view, &path, area);
+        }
     }
     draw_toolbar(app, frame, p, &mut view, area);
     app.preview.markdown.diagram = Some(view);
+}
+
+/// 在只读查看层中绘制 Markdown 预览图片：默认适应可用空间且不强制放大小图，复用已有图片缓存。
+fn draw_image_content(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    view: &mut DiagramView,
+    path: &std::path::Path,
+    area: Rect,
+) {
+    // 防止高倍放大超大图片时请求超出安全上限的位图尺寸（物理像素）。
+    const MAX_RASTER_EDGE: u32 = 4096;
+    let Some(ImageSlot::Ready {
+        width,
+        height,
+        density,
+        pixels,
+        ..
+    }) = app.preview.markdown.images.get(path)
+    else {
+        return;
+    };
+    let density = (*density).max(1) as f32;
+    let nat_w = (*width as f32 / density).max(1.0);
+    let nat_h = (*height as f32 / density).max(1.0);
+    let room = (
+        (area.w - MARGIN * 2.0).max(1.0),
+        (area.h - MARGIN * 2.0).max(1.0),
+    );
+    // 默认适应可用空间，小图不强制放大（上限 1.0），超大图片不受 mermaid 25% 下限约束。
+    view.fit = (room.0 / nat_w)
+        .min(room.1 / nat_h)
+        .clamp(IMAGE_MIN_ZOOM, 1.0);
+    let scale = view.scale();
+    let w = (nat_w * scale).round().max(1.0);
+    let h = (nat_h * scale).round().max(1.0);
+    let dst = Rect::new(
+        (area.x + (area.w - w) / 2.0 + view.pan.0).round(),
+        (area.y + (area.h - h) / 2.0 + view.pan.1).round(),
+        w,
+        h,
+    );
+    let frame_scale = frame.scale();
+    let raw_w = (w * frame_scale).round().max(1.0) as u32;
+    let raw_h = (h * frame_scale).round().max(1.0) as u32;
+    let target = if raw_w.max(raw_h) > MAX_RASTER_EDGE {
+        let ratio = MAX_RASTER_EDGE as f32 / raw_w.max(raw_h) as f32;
+        (
+            (raw_w as f32 * ratio).round().max(1.0) as u32,
+            (raw_h as f32 * ratio).round().max(1.0) as u32,
+        )
+    } else {
+        (raw_w, raw_h)
+    };
+    if let Some(exact) = pixels.iter().find(|px| (px.width, px.height) == target) {
+        if target == (raw_w, raw_h) {
+            frame.pixels((dst.x, dst.y), exact.width, exact.height, &exact.rgba, area);
+        } else {
+            frame.pixels_scaled(dst, exact.width, exact.height, &exact.rgba, area);
+        }
+        return;
+    }
+    if let Some(best) = pixels
+        .iter()
+        .max_by_key(|px| px.width.saturating_mul(px.height))
+    {
+        frame.pixels_scaled(dst, best.width, best.height, &best.rgba, area);
+    }
+    app.request_markdown_pixels(path, target);
 }
 
 /// 计算适应查看区域的倍数，并按当前倍数排版图；倍数、字号、配色和查看区域都未改变时沿用
@@ -83,6 +162,7 @@ fn lay_out(
     app: &mut App,
     frame: &mut Frame<'_>,
     mut view: DiagramView,
+    source: &str,
     base: f32,
     area: Rect,
 ) -> DiagramView {
@@ -103,9 +183,8 @@ fn lay_out(
         }
         _ => {
             // 两种折行各排版一次，取适应倍数较大的一种：较宽的图折窄后可以按更大的字号显示。
-            let mut size = |narrow| {
-                lay_diagram(app, frame, &view.source, 1.0, narrow, base).map(|(_, w, h)| (w, h))
-            };
+            let mut size =
+                |narrow| lay_diagram(app, frame, source, 1.0, narrow, base).map(|(_, w, h)| (w, h));
             let Some(wide) = size(false) else {
                 // 源码无法解析时不绘制图，仍绘制工具栏，以便关闭全屏查看。
                 view.laid = None;
@@ -125,15 +204,13 @@ fn lay_out(
         .is_none_or(|laid| laid.key != key || laid.room != room)
     {
         view.laid =
-            lay_diagram(app, frame, &view.source, key.0, narrow, base).map(|(items, w, h)| {
-                DiagramLaid {
-                    key,
-                    narrow,
-                    items,
-                    size: (w, h),
-                    natural,
-                    room,
-                }
+            lay_diagram(app, frame, source, key.0, narrow, base).map(|(items, w, h)| DiagramLaid {
+                key,
+                narrow,
+                items,
+                size: (w, h),
+                natural,
+                room,
             });
     }
     view

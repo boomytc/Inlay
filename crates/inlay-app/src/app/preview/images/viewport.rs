@@ -188,17 +188,23 @@ impl PictureView {
 }
 
 impl App {
-    /// 返回当前标签显示的图片及其预览区域：只看预览时为编辑区，SVG 分栏预览时为右侧一栏；
-    /// 没有显示图片时返回 `None`。
+    /// 返回当前标签显示的图片及其预览区域：只看预览或窄窗口分栏回退预览时为编辑区，
+    /// SVG 正常分栏预览时为分栏区；未显示图片时返回 `None`。
     pub(crate) fn shown_picture(&self) -> Option<(&Arc<Picture>, Rect)> {
         let doc = self.editor.active()?;
         if let Some(picture) = doc.picture() {
             return Some((picture, self.layout.editor));
         }
-        let split =
-            doc.preview_mode() == PreviewMode::Split && self.preview.split.doc == Some(doc.id);
-        let picture = self.preview.split.picture.as_ref().filter(|_| split)?;
-        Some((picture, self.layout.split))
+        if doc.preview_mode() == PreviewMode::Split && self.preview.split.doc == Some(doc.id) {
+            let area = match self.effective_preview_mode() {
+                Some(PreviewMode::Split) if self.layout.split.w > 0.0 => self.layout.split,
+                Some(PreviewMode::Preview) => self.layout.editor,
+                _ => return None,
+            };
+            let picture = self.preview.split.picture.as_ref()?;
+            return Some((picture, area));
+        }
+        None
     }
 
     /// 返回当前显示的图片适应预览区域时的大小（逻辑像素）和预览区域；没有显示图片或区域容不下
@@ -229,12 +235,14 @@ impl App {
     ///
     /// 同一文档的图片重新加载（文件被修改，或分栏预览随文字重绘）时保留缩放与滚动位置。
     pub(super) fn advance_picture_view(&mut self) {
+        let show_split = self.effective_preview_mode() != Some(PreviewMode::Source);
         let doc = self
             .editor
             .active()
             .filter(|d| {
                 d.picture.is_some()
                     || (d.preview_mode() == PreviewMode::Split
+                        && show_split
                         && self.preview.split.doc == Some(d.id))
             })
             .map(|d| d.id);

@@ -175,12 +175,12 @@ impl App {
     ///
     /// 粘贴文件和图片前先检查，避免文档改不了却已在磁盘上复制了文件。
     fn can_paste_into_document(&mut self) -> bool {
+        if !self.active_edits_text() {
+            return false;
+        }
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        if !doc.edits_text() {
-            return false;
-        }
         if let Some(reason) = doc.edit_blocked(&Command::Paste(String::new())) {
             self.flash(reason);
             return false;

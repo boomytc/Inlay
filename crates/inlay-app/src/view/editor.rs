@@ -70,11 +70,13 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 绘制编辑区中文字区以外的视图；当前标签显示文字时不绘制，返回它的下标。
 fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
-    // Markdown、PDF 预览绘制时重新填充；预览不显示时若仍保留，滚轮和点击事件会被预览接收。
+    // Markdown、PDF、表格预览绘制时重新填充；预览不显示时若仍保留，滚轮和点击事件会被旧坐标误收。
     app.preview.markdown.area = Rect::default();
     app.preview.pdf.area = Rect::default();
     app.preview.pdf.page = None;
     app.preview.pdf.strip = Rect::default();
+    app.preview.table_layout.clear_geometry();
+    app.hits.latex_status = Rect::default();
 
     if app.setup.open && app.setup.overlay {
         let area = app.layout.editor;
@@ -120,6 +122,31 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
             return None;
         }
         None => {}
+    }
+    // SVG 分栏在窄窗口下临时退回预览：复用分栏已渲染的图占满编辑区。
+    if app.editor.documents[index].preview_kind() == Some(inlay_editor::PreviewKind::Svg)
+        && app.effective_preview_mode() == Some(inlay_editor::PreviewMode::Preview)
+    {
+        let id = app.editor.documents[index].id;
+        let area = app.layout.editor;
+        if app.preview.split.doc == Some(id) {
+            if let Some(picture) = app.preview.split.picture.clone() {
+                draw_picture(app, frame, id, &picture, area);
+                if let Some(reason) = app.preview.split.error.clone() {
+                    draw_split_error(app, frame, area, &reason);
+                }
+            } else if let Some(reason) = app.preview.split.error.clone() {
+                app.preview.picture_cache = None;
+                let message = t!("editor-preview-failed", reason = reason);
+                draw_placeholder(
+                    app,
+                    frame,
+                    message,
+                    &[(PlaceholderAction::ShowSource, t!("editor-show-source"))],
+                );
+            }
+        }
+        return None;
     }
     // docx、EPUB：显示转换成 Markdown 后排版的阅读视图；读取或转换失败时说明原因。
     if (app.editor.documents[index].unsupported.as_ref())
@@ -191,7 +218,11 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         return None;
     }
     let doc = &app.editor.documents[index];
-    if let Some(view) = doc.table.as_deref().filter(|_| !doc.shows_text()) {
+    if let Some(view) = doc
+        .table
+        .as_deref()
+        .filter(|_| app.shown_table_area() == Some(app.layout.editor))
+    {
         let workbook = doc.unsupported.is_some();
         match &view.state {
             inlay_editor::TableState::Ready(_) => {
@@ -220,7 +251,7 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
     if doc
         .preview_kind()
         .is_some_and(inlay_editor::PreviewKind::typeset)
-        && doc.preview_mode() == inlay_editor::PreviewMode::Preview
+        && app.effective_preview_mode() == Some(inlay_editor::PreviewMode::Preview)
     {
         let area = app.layout.editor;
         if doc.preview_kind() == Some(inlay_editor::PreviewKind::Latex) {
@@ -230,8 +261,8 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         }
         return None;
     }
-    // 分栏时保留预览图片的缓存供 `draw_split` 使用。
-    if app.layout.split.w <= 0.0 {
+    // 分栏或窄窗口回退预览时保留预览图片的缓存。
+    if app.shown_picture().is_none() {
         app.preview.picture_cache = None;
     }
     if app.editor.documents[index].diff.is_some() {

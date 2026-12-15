@@ -53,12 +53,19 @@ pub(crate) struct Pointer {
     pub(in crate::app) text_drag_doc: Option<(DocumentId, u64)>,
     /// 鼠标是否在窗口内：移进来时置位，离开窗口时清除。
     pub(in crate::app) cursor_inside: bool,
+    /// 最近一次焦点的交互来源是否为键盘：按键时置位，鼠标按下时清除，用于按需显示键盘焦点环。
+    pub(crate) keyboard_focus: bool,
 }
 
 impl App {
     /// 当前鼠标位置（逻辑像素），供绘制按悬停区域延迟计算的控件。
     pub(crate) fn mouse_position(&self) -> (f32, f32) {
         self.pointer.mouse
+    }
+
+    /// 是否应显示键盘焦点外环：仅在最近经由键盘操作且窗口处于前台时显示。
+    pub(crate) fn show_focus_ring(&self) -> bool {
+        self.pointer.keyboard_focus && self.window.focused
     }
 }
 

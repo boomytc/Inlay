@@ -71,7 +71,12 @@ impl ResultMotion {
     }
 }
 
-/// 结果列表中的一行：目录（以树形显示时），文件，或文件中的一处匹配。
+/// 单个文件命中数超过该阈值时默认渐进截断，只先展示前 [`FILE_MATCH_INITIAL`] 条。
+pub(crate) const FILE_MATCH_CAP_THRESHOLD: usize = 10;
+/// 单文件默认截断展示的首批命中条数。
+pub(crate) const FILE_MATCH_INITIAL: usize = 5;
+
+/// 结果列表中的一行：目录（以树形显示时），文件，文件中的一处匹配，或展开其余命中的提示行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResultRow {
     /// 目录行，参数为目录在树中的序号（见 [`ResultTree::dirs`]）。
@@ -80,13 +85,15 @@ pub enum ResultRow {
     File(usize),
     /// 文件中的一处匹配，参数依次为文件序号和该文件内的匹配序号（均从 0 起）。
     Match(usize, usize),
+    /// 文件中折叠省略的其余命中提示行（「显示其余 N 处」），参数为文件序号。
+    More(usize),
 }
 
 impl ResultRow {
     /// 返回这一行所属文件在结果中的序号；目录行为 `None`。
     pub fn file(self) -> Option<usize> {
         match self {
-            ResultRow::File(f) | ResultRow::Match(f, _) => Some(f),
+            ResultRow::File(f) | ResultRow::Match(f, _) | ResultRow::More(f) => Some(f),
             ResultRow::Dir(_) => None,
         }
     }
@@ -166,6 +173,8 @@ pub struct GlobalSearch {
     pub motion: Option<ResultMotion>,
     /// 已折叠的目录和文件（绝对路径）。
     pub collapsed: HashSet<PathBuf>,
+    /// 当前查询中用户主动展开完整命中的大结果文件（绝对路径）；仅影响呈现截断，不影响底层结果集。
+    pub expanded_files: HashSet<PathBuf>,
     /// 结果的显示方式：列表或树形，每帧绘制前按状态文件和设置更新（`App::sync_result_rows`）。
     pub(crate) layout: ResultLayout,
     /// 以树形显示时结果排成的树；以列表显示时为 `None`。
@@ -276,10 +285,25 @@ impl GlobalSearch {
         self.replace_fx.moving() || self.details_fx.moving()
     }
 
+    /// 返回第 `f` 个文件当前在结果列表中应展示的匹配条数（大结果文件默认截断为前 5 条）。
+    pub(crate) fn visible_match_count(&self, f: usize) -> usize {
+        let Some(file) = self.engine.results.get(f) else {
+            return 0;
+        };
+        if file.matches.len() > FILE_MATCH_CAP_THRESHOLD
+            && !self.expanded_files.contains(&file.path)
+        {
+            FILE_MATCH_INITIAL
+        } else {
+            file.matches.len()
+        }
+    }
+
     /// 折叠状态变化后重新生成结果行。
     ///
     /// 进行中的折叠动画按旧的结果行绘制，因此重新生成结果行时同时取消该动画。
     pub fn rebuild_rows(&mut self) {
+        let old_selected = self.selected_row();
         self.motion = None;
         let key = (self.engine.version(), self.layout);
         // 树只在结果或显示方式变了时重排：折叠时目录的序号不变，动画沿用旧的结果行。
@@ -296,10 +320,21 @@ impl GlobalSearch {
                 self.rows.push(ResultRow::File(f));
 
                 if !self.collapsed.contains(&file.path) {
-                    self.rows
-                        .extend((0..file.matches.len()).map(|m| ResultRow::Match(f, m)));
+                    let shown = self.visible_match_count(f);
+                    self.rows.extend((0..shown).map(|m| ResultRow::Match(f, m)));
+                    if shown < file.matches.len() {
+                        self.rows.push(ResultRow::More(f));
+                    }
                 }
             }
+        }
+        // 异步流式返回结果插在当前选中行之前时，按行差补偿滚动量，避免视口与当前项跳动。
+        if let (Some(old_i), Some(new_i)) = (old_selected, self.selected_row())
+            && new_i != old_i
+            && self.scroll > 0.0
+        {
+            let delta = (new_i as f32 - old_i as f32) * TREE_ROW;
+            self.scroll = (self.scroll + delta).max(0.0);
         }
         // 结果大幅减少（清空、更换查找内容）后不保留上一次的容量；结果陆续送达、行数增长时
         // 不收缩。
@@ -313,6 +348,7 @@ impl GlobalSearch {
         let (path, m) = self.selected.as_ref()?;
         let row = match self.engine.results.iter().position(|r| &r.path == path) {
             Some(f) => match m {
+                Some(m) if *m == usize::MAX => ResultRow::More(f),
                 Some(m) => ResultRow::Match(f, *m),
                 None => ResultRow::File(f),
             },
@@ -330,6 +366,7 @@ impl GlobalSearch {
             let path = self.row_path(row)?.to_path_buf();
             Some(match row {
                 ResultRow::Match(_, m) => (path, Some(m)),
+                ResultRow::More(_) => (path, Some(usize::MAX)),
                 ResultRow::Dir(_) | ResultRow::File(_) => (path, None),
             })
         });
@@ -557,6 +594,9 @@ impl App {
 
         let root = self.editor.root().map(Path::to_path_buf);
         let query = self.panels.global.current_query();
+        if self.panels.global.engine.query() != Some(&query) {
+            self.panels.global.expanded_files.clear();
+        }
 
         // 有未保存修改的文档按内存中的内容搜索。
         let dirty = self.dirty_ropes();
@@ -690,6 +730,7 @@ impl App {
             PanelButton::Tool(PanelTool::Refresh) => self.run_global_search(),
             PanelButton::Tool(PanelTool::Clear) => {
                 g.engine.clear();
+                g.expanded_files.clear();
                 g.query.remember();
                 g.query.set_text("");
                 g.rebuild_rows();
@@ -758,6 +799,7 @@ impl App {
             match row {
                 ResultRow::Match(_, m) => g.engine.remove_match(&path, m),
                 ResultRow::Dir(_) | ResultRow::File(_) => g.engine.remove_file(&path),
+                ResultRow::More(_) => return,
             }
         }
 
@@ -827,9 +869,27 @@ impl App {
                 self.fold_result_row(index, collapse, deep);
             }
             Some(&ResultRow::Match(..)) => self.open_result(index, double, double),
+            Some(&ResultRow::More(f)) => self.expand_file_matches(f),
             None => {}
         }
 
+        self.request_redraw();
+    }
+
+    /// 展开第 `f` 个文件被渐进截断的其余命中，并选中新露出的第一条匹配。
+    pub(in crate::app) fn expand_file_matches(&mut self, f: usize) {
+        let Some(file) = self.panels.global.engine.results.get(f) else {
+            return;
+        };
+        let path = file.path.clone();
+        let next_match = FILE_MATCH_INITIAL.min(file.matches.len().saturating_sub(1));
+        self.panels.global.expanded_files.insert(path.clone());
+        self.panels.global.collapsed.remove(&path);
+        self.panels.global.rebuild_rows();
+        self.panels.global.selected = Some((path, Some(next_match)));
+        if let Some(index) = self.panels.global.selected_row() {
+            self.scroll_result_into_view(index);
+        }
         self.request_redraw();
     }
 
@@ -850,7 +910,7 @@ impl App {
         let path = file.path.clone();
         let target = match row {
             ResultRow::Match(_, m) => file.matches.get(m).map(|m| (m.line, m.cols.clone())),
-            ResultRow::Dir(_) | ResultRow::File(_) => None,
+            ResultRow::Dir(_) | ResultRow::File(_) | ResultRow::More(_) => None,
         };
 
         let then = move |app: &mut App| {
@@ -1000,31 +1060,113 @@ impl App {
 
     /// 跳到下一处匹配（`backwards` 为 `true` 时为上一处），跳过目录行和文件行（`F4` / `⇧F4`）。
     ///
-    /// 已折叠的目录和文件会先全部展开。
+    /// 按当前显示顺序（树形模式沿树展示顺序，列表模式沿文件顺序）遍历完整结果集：
+    /// 选中目录或文件行时，向前进入该分组的第一处匹配、向后回到该分组之前的上一处匹配；
+    /// 选中「显示其余 N 处」时，向前进入首批被截断的匹配、向后回到其上一条匹配。
+    /// 若目标位于折叠目录/文件或截断省略的命中中，仅自动揭示目标所在分组，不打乱其他分组状态。
     pub(in crate::app) fn next_result(&mut self, backwards: bool) {
-        if self.panels.global.engine.results.is_empty() {
-            return;
-        }
-
-        // 已折叠的目录、文件中的匹配也必须能跳到，因此先全部展开。
-        if !self.panels.global.collapsed.is_empty() {
-            self.panels.global.collapsed.clear();
+        let key = (
+            self.panels.global.engine.version(),
+            self.panels.global.layout,
+        );
+        if self.panels.global.rows_key != Some(key) {
             self.panels.global.rebuild_rows();
         }
+        let file_order = self.panels.global.ordered_files();
+        let results = &self.panels.global.engine.results;
+        let flat: Vec<(usize, usize)> = file_order
+            .into_iter()
+            .flat_map(|f| (0..results[f].matches.len()).map(move |m| (f, m)))
+            .collect();
+        if flat.is_empty() {
+            return;
+        }
+        let len = flat.len();
 
-        let delta = if backwards { -1 } else { 1 };
-        // 跳过目录行和文件行，停在下一处匹配上；结果里至少有一处匹配，最多绕一圈。
-        for _ in 0..self.panels.global.rows().len() {
-            self.step_result(delta, false);
-            let g = &self.panels.global;
-            if let Some(i) = g.selected_row()
-                && matches!(g.rows()[i], ResultRow::Match(..))
-            {
-                break;
+        let next_pos = match self.panels.global.selected.as_ref() {
+            Some((path, m)) => {
+                if let Some(f) = results.iter().position(|r| &r.path == path) {
+                    match *m {
+                        Some(idx) if idx != usize::MAX => flat
+                            .iter()
+                            .position(|&pair| pair == (f, idx))
+                            .map(|i| {
+                                if backwards {
+                                    (i + len - 1) % len
+                                } else {
+                                    (i + 1) % len
+                                }
+                            })
+                            .unwrap_or(if backwards { len - 1 } else { 0 }),
+                        Some(_) => {
+                            let pivot =
+                                FILE_MATCH_INITIAL.min(results[f].matches.len().saturating_sub(1));
+                            flat.iter()
+                                .position(|&pair| pair == (f, pivot))
+                                .map(|at| if backwards { (at + len - 1) % len } else { at })
+                                .unwrap_or(if backwards { len - 1 } else { 0 })
+                        }
+                        None => flat
+                            .iter()
+                            .position(|&(fi, _)| fi == f)
+                            .map(|first| {
+                                if backwards {
+                                    (first + len - 1) % len
+                                } else {
+                                    first
+                                }
+                            })
+                            .unwrap_or(if backwards { len - 1 } else { 0 }),
+                    }
+                } else if let Some(dir) = self.panels.global.dir_by_path(path) {
+                    dir.files
+                        .iter()
+                        .find_map(|&f| flat.iter().position(|&(fi, _)| fi == f))
+                        .map(|first| {
+                            if backwards {
+                                (first + len - 1) % len
+                            } else {
+                                first
+                            }
+                        })
+                        .unwrap_or(if backwards { len - 1 } else { 0 })
+                } else if backwards {
+                    len - 1
+                } else {
+                    0
+                }
+            }
+            None if backwards => len - 1,
+            None => 0,
+        };
+        let (target_f, target_m) = flat[next_pos];
+        let target_path = results[target_f].path.clone();
+
+        let mut need_rebuild = false;
+        if self.panels.global.collapsed.remove(&target_path) {
+            need_rebuild = true;
+        }
+        for dir in self.panels.global.ancestor_dirs_of_file(target_f) {
+            if self.panels.global.collapsed.remove(&dir) {
+                need_rebuild = true;
             }
         }
-
+        if target_m >= FILE_MATCH_INITIAL
+            && results[target_f].matches.len() > FILE_MATCH_CAP_THRESHOLD
+            && self
+                .panels
+                .global
+                .expanded_files
+                .insert(target_path.clone())
+        {
+            need_rebuild = true;
+        }
+        if need_rebuild {
+            self.panels.global.rebuild_rows();
+        }
+        self.panels.global.selected = Some((target_path, Some(target_m)));
         if let Some(index) = self.panels.global.selected_row() {
+            self.scroll_result_into_view(index);
             self.open_result(index, false, false);
         }
     }

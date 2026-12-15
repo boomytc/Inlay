@@ -17,9 +17,9 @@ use crate::app::{App, Focus};
 mod block;
 use block::{has_toggles, lay_block, live_raw, with_cx};
 
-/// 没有设置 `markdown.size` 时正文字号与编辑器字号之比：编辑器字号 13 逻辑像素时，正文为
-/// 16 逻辑像素。
-const BASE_RATIO: f32 = 16.0 / 13.0;
+/// 没有设置 `markdown.size` 时正文字号与编辑器字号之比：编辑器默认 13 逻辑像素时，正文保持
+/// 15 逻辑像素，避免提高代码默认字号时同步放大 Markdown 预览排版。
+const BASE_RATIO: f32 = 15.0 / 13.0;
 
 /// 返回没有设置 `markdown.size` 时预览正文的字号（逻辑像素）：按编辑区字号算出并取整。
 pub(crate) fn scaled_body_size(app: &App) -> f32 {
@@ -1355,6 +1355,9 @@ pub(crate) const COPY: &str = "\u{1}copy:";
 
 /// 图的全屏按钮的「链接」地址：点击后全屏查看 `MarkdownPreview::expand` 中的图。
 pub(crate) const EXPAND: &str = "\u{1}expand";
+
+/// 预览图片的只读放大按钮的「链接」地址：点击后以只读查看层打开 `Hits::markdown_image_expand`。
+pub(crate) const IMAGE_EXPAND: &str = "\u{1}img_expand";
 
 /// 代码块的「在终端中运行」按钮的「链接」地址：点击后把复制按钮所在代码块的代码送到终端执行
 /// （见 `App::run_in_terminal`）。

@@ -335,11 +335,11 @@ impl App {
             }
             return self.editor.active().map(|d| d.id);
         }
-        let pos = self.pos_at(x.max(l.text.x), y)?;
-        let doc = self.editor.active_mut()?;
-        if !doc.shows_text() {
+        if !self.active_shows_text() {
             return None;
         }
+        let pos = self.pos_at(x.max(l.text.x), y)?;
+        let doc = self.editor.active_mut()?;
         if !(doc.selection.from()..=doc.selection.to()).contains(&pos) {
             doc.selection = Selection::point(pos);
             doc.goal_cell = None;

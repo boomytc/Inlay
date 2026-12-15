@@ -185,9 +185,10 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
 
     // 左侧：拖选一段，⌘C 复制；右侧的光标关闭。
     let lh = app.fonts.line_height;
+    let cell = app.metrics.cell;
     let left = parts.panes[0].text;
-    let from = (left.x + 14.0, parts.body.y + lh * 1.5);
-    let to = (left.x + 60.0, parts.body.y + lh * 2.5);
+    let from = (left.x + 10.0 + cell * 0.9, parts.body.y + lh * 1.5);
+    let to = (left.x + 10.0 + cell * 6.5, parts.body.y + lh * 2.5);
     app.on_mouse_move(from.0, from.1);
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_move(to.0, to.1);

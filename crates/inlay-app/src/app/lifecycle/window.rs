@@ -275,7 +275,7 @@ impl App {
                 // 表格顶部有固定列标题栏，SVG 无纵向滚动，不绘制路径栏下沿阴影。
                 Some(PreviewKind::Table | PreviewKind::Svg) | None => false,
             };
-            return match doc.preview_mode() {
+            return match self.effective_preview_mode().unwrap_or(PreviewMode::Source) {
                 PreviewMode::Preview => preview_scrolled.then_some(full),
                 PreviewMode::Split => {
                     if self.layout.split.w <= 0.0 {
@@ -664,20 +664,31 @@ impl App {
         l.tabs.w -= BUTTON + TAB_GAP;
     }
 
-    /// 当前文件能预览（SVG）时，在标签栏右端留出「源代码 / 分栏 / 预览」三个按钮，标签栏
-    /// 让出这一块。
+    /// 当前文件能预览时，在标签栏右端留出「源代码 / 分栏 / 预览」三段切换，标签栏让出
+    /// 这一块。
     ///
-    /// 在可预览与不可预览的文件之间切换时，按钮组按比例从右侧展开或收起，标签栏随之让出或
-    /// 收回空间。
+    /// 标签栏空间充足时三项等宽同时显示图标与短标签，空间不足时整组退回纯图标，并带宽度
+    /// 缓冲避免临界宽度反复跳变。
     fn place_preview_button(&mut self) {
         let present = self.editor.active().is_some_and(|d| d.can_preview());
         let share = self.motion.module_fx.preview.share(present);
         let l = &mut self.layout;
         l.preview = Rect::default();
-        let full = crate::layout::PREVIEW_GROUP_W;
-        if share <= 0.0 || l.tabs.w < full * 2.0 {
+        let compact = crate::layout::PREVIEW_GROUP_W;
+        if share <= 0.0 || l.tabs.w < compact * 2.0 {
+            self.preview.preview_labels = false;
             return;
         }
+        let labeled = crate::app::preview::preview_labeled_group_width(self.fonts.ui_small);
+        let tab_count = self.editor.documents.len().max(1);
+        let tabs_min = (tab_count.min(4) as f32 * 116.0).max(160.0) + BUTTON + TAB_GAP * 2.0;
+        let show_labels = if self.preview.preview_labels {
+            l.tabs.w >= tabs_min + labeled
+        } else {
+            l.tabs.w >= tabs_min + labeled + 24.0
+        };
+        self.preview.preview_labels = show_labels;
+        let full = if show_labels { labeled } else { compact };
         let (tabs, w) = (l.tabs, full * share);
         l.preview = Rect::new(
             tabs.right() - w,
@@ -721,12 +732,6 @@ impl App {
         )
     }
 
-    /// 分栏预览中间的分隔线是否正被悬停或拖动。
-    pub(crate) fn split_divider_active(&self) -> bool {
-        self.pointer.hover == Hover::SplitDivider
-            || matches!(self.pointer.drag, Drag::SplitDivider { .. })
-    }
-
     fn place_minimap(&mut self) {
         // 编辑区窄于该宽度时不显示（逻辑像素）：优先留给代码。
         const MINIMAP_MIN: f32 = 480.0;
@@ -737,7 +742,7 @@ impl App {
             doc.shows_text()
                 && doc.diff.is_none()
                 && doc.log.is_none()
-                && doc.preview_mode() != inlay_editor::PreviewMode::Preview
+                && self.effective_preview_mode() != Some(inlay_editor::PreviewMode::Preview)
         }) && !self.combined_active();
         let l = &mut self.layout;
         if self.config.minimap != Some(true) || !shows_code || l.editor.w < MINIMAP_MIN {
@@ -760,23 +765,71 @@ impl App {
     fn place_split(&mut self) {
         // 分栏时每一边的最小宽度或高度（逻辑像素，取自调参）。
         const SPLIT_MIN: f32 = 240.0;
-        // 分隔线两侧各放宽的可拖动范围（逻辑像素，取自调参）。
-        const GRIP: f32 = 4.0;
+        // 空间不足退回单栏后，恢复分栏的缓冲宽度（逻辑像素），避免临界宽度附近反复切换。
+        const SPLIT_HYSTERESIS: f32 = 16.0;
+        // 分隔线两侧各放宽的可拖动热区（逻辑像素），中央短柄处另扩至 13px（见 `split_divider_contains`）。
+        const GRIP: f32 = 4.5;
         let share = self.preview.split_share.unwrap_or(0.5);
         let position = self.split_position();
         let l = &mut self.layout;
         l.split = Rect::default();
         l.split_divider = Rect::default();
-        let split = self.editor.active().map(|d| d.preview_mode());
+        let active = self.editor.active().map(|d| (d.id, d.preview_mode()));
+        if self.preview.split_states.len() > self.editor.documents.len() + 8 {
+            let live: std::collections::HashSet<_> =
+                self.editor.documents.iter().map(|d| d.id).collect();
+            self.preview.split_states.retain(|id, _| live.contains(id));
+        }
+        let Some((doc_id, inlay_editor::PreviewMode::Split)) = active else {
+            if let Some((doc_id, _)) = active
+                && let Some(state) = self.preview.split_states.get_mut(&doc_id)
+            {
+                state.fallback = None;
+            }
+            self.preview.split_can_drag = false;
+            self.preview.split_effective_share = None;
+            return;
+        };
         let total = if position.vertical() {
             l.editor.h
         } else {
             l.editor.w
         };
-        if split != Some(inlay_editor::PreviewMode::Split) || total < SPLIT_MIN * 2.0 {
+        let doc_state = self
+            .preview
+            .split_states
+            .get(&doc_id)
+            .copied()
+            .unwrap_or_default();
+        let collapsed = if doc_state.fallback.is_some() {
+            total < SPLIT_MIN * 2.0 + SPLIT_HYSTERESIS
+        } else {
+            total < SPLIT_MIN * 2.0
+        };
+        if collapsed {
+            if doc_state.fallback.is_none() {
+                let side = match doc_state.last_side {
+                    inlay_editor::PreviewMode::Preview => inlay_editor::PreviewMode::Preview,
+                    _ => inlay_editor::PreviewMode::Source,
+                };
+                self.preview
+                    .split_states
+                    .entry(doc_id)
+                    .or_default()
+                    .fallback = Some(side);
+            }
+            self.preview.split_can_drag = false;
+            self.preview.split_effective_share = None;
             return;
         }
+        if let Some(state) = self.preview.split_states.get_mut(&doc_id) {
+            state.fallback = None;
+        }
+        let can_drag = total > SPLIT_MIN * 2.0 + 1.0;
+        self.preview.split_can_drag = can_drag;
         let first = (total * share).round().clamp(SPLIT_MIN, total - SPLIT_MIN);
+        let at_edge = can_drag && (first <= SPLIT_MIN + 0.5 || first >= total - SPLIT_MIN - 0.5);
+        self.preview.split_effective_share = Some((first / total, at_edge));
         let e = l.editor;
         if position.vertical() {
             l.split_divider = Rect::new(e.x, e.y + first - GRIP, e.w, 2.0 * GRIP + 1.0);

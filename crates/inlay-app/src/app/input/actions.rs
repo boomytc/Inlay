@@ -543,6 +543,9 @@ impl App {
             ShowPreviewSource => self.choose_preview_mode(inlay_editor::PreviewMode::Source),
             ShowPreviewSplit => self.choose_preview_mode(inlay_editor::PreviewMode::Split),
             ShowPreviewOnly => self.choose_preview_mode(inlay_editor::PreviewMode::Preview),
+            FocusPreviewMode => {
+                self.focus_preview_mode();
+            }
             ToggleReadOnly => self.toggle_read_only(),
             ToggleReadOnlyAll => self.set_read_only_all(!self.editor.all_locked()),
             ToggleWordWrap => self.settings_toggle(crate::layout::Setting::WordWrap),
@@ -822,7 +825,10 @@ impl App {
                         .is_some_and(|ws| ws.current_path().is_some());
             }
             Action::RunCurrentFile if !self.may_run_active_file() => return false,
-            Action::ShowPreviewSource | Action::ShowPreviewSplit | Action::ShowPreviewOnly => {
+            Action::ShowPreviewSource
+            | Action::ShowPreviewSplit
+            | Action::ShowPreviewOnly
+            | Action::FocusPreviewMode => {
                 return self.editor.active().is_some_and(|doc| doc.can_preview());
             }
             Action::MoveTerminalToEditor

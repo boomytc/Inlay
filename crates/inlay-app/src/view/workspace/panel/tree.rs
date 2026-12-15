@@ -8,7 +8,7 @@ use super::*;
 pub(super) fn shift(app: &App, kind: ResultRow) -> f32 {
     let g = &app.panels.global;
     let depth = match kind {
-        ResultRow::Match(f, _) => g.row_depth(ResultRow::File(f)),
+        ResultRow::Match(f, _) | ResultRow::More(f) => g.row_depth(ResultRow::File(f)),
         _ => g.row_depth(kind),
     };
     depth as f32 * TREE_INDENT
@@ -57,7 +57,7 @@ pub(super) fn draw_dir_row(
         _ => f32::from(u8::from(!collapsed)),
     };
     let chevron = (row.x + PANEL_CHEVRON, cy);
-    icons::chevron_turned(frame, chevron, 6.0, turned * FRAC_PI_2, p.text_dim, clip);
+    icons::chevron_turned(frame, chevron, 6.0, turned * FRAC_PI_2, p.text_muted, clip);
     // 文件夹图标比文件图标宽：左边往外让 1.5，名字与图标的间距和文件行相近，同文件视图。
     let top = (cy - 6.0).round();
     icons::folder(
@@ -96,4 +96,92 @@ pub(super) fn draw_count(
         caps_label(frame, app, size, (x, badge), &count, p.text_muted, clip);
     }
     badge.x
+}
+
+/// 末级优先截断目录路径：空间足够时保留完整路径，空间不足时保留最右端可区分同名文件的末级路径
+/// （如 `…/workflows`）。
+pub(super) fn tail_ellipsize<'a>(
+    frame: &mut Frame<'_>,
+    text: &'a str,
+    size: f32,
+    max_w: f32,
+) -> std::borrow::Cow<'a, str> {
+    if frame.measure(Font::ui(size), text) <= max_w {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let ellipsis = "…";
+    let ell_w = frame.measure(Font::ui(size), ellipsis);
+    if ell_w >= max_w {
+        return std::borrow::Cow::Borrowed(ellipsis);
+    }
+    let budget = max_w - ell_w;
+    let mut best: Option<&str> = None;
+    for (idx, ch) in text.char_indices() {
+        if ch == '/' || ch == '\\' {
+            let suffix = &text[idx..];
+            if frame.measure(Font::ui(size), suffix) <= budget {
+                best = Some(suffix);
+                break;
+            }
+        }
+    }
+    if let Some(suffix) = best {
+        return std::borrow::Cow::Owned(format!("{ellipsis}{suffix}"));
+    }
+    let mut keep = text.len();
+    for (idx, _) in text.char_indices().rev() {
+        let suffix = &text[idx..];
+        if frame.measure(Font::ui(size), suffix) > budget {
+            break;
+        }
+        keep = idx;
+    }
+    std::borrow::Cow::Owned(format!("{ellipsis}{}", &text[keep..]))
+}
+
+/// 绘制大结果文件的「显示其余 N 处」展开行。
+pub(super) fn draw_more_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    clip: Rect,
+    f: usize,
+    active: bool,
+) {
+    let Some(file) = app.panels.global.engine.results.get(f) else {
+        return;
+    };
+    let shown = app.panels.global.visible_match_count(f);
+    let remaining = file.matches.len().saturating_sub(shown);
+    if remaining == 0 {
+        return;
+    }
+    let p = &*app.palette;
+    let label = t!("workspace-search-show-more", count = remaining);
+    let x = row.x + PANEL_TEXT;
+    let room = (row.right() - 12.0 - x).max(0.0);
+    let text = ellipsize(frame, &label, app.fonts.ui_small, room);
+    let color = if active { p.accent } else { p.text_muted };
+    ui_text_small(frame, app, x, row, &text, color, clip);
+}
+
+/// 当搜索结果列表处于键盘焦点态且当前选中的是带目录路径的文件行时，返回用于展示完整相对路径的提示。
+pub(in crate::view) fn keyboard_result_tooltip(app: &App) -> Option<(Rect, String)> {
+    if app.focus != Focus::Results || !app.show_focus_ring() || !app.panel_shown() {
+        return None;
+    }
+    let index = app.panels.global.selected_row()?;
+    let row = *app.panels.global.rows().get(index)?;
+    let f = match row {
+        ResultRow::File(f) => f,
+        _ => return None,
+    };
+    let file = app.panels.global.engine.results.get(f)?;
+    if !file.relative.contains('/') {
+        return None;
+    }
+    let rect = app
+        .result_row_rect(index)
+        .intersect(app.panel_parts().results);
+    (rect.h > 0.0).then(|| (rect, file.relative.clone()))
 }

@@ -97,12 +97,14 @@ fn the_default_shell_is_chosen_from_the_detected_shells_or_typed() {
 fn the_terminal_font_settings_are_separate_from_the_editor() {
     let (mut app, dir) = terminal_settings("settings-terminal-font");
 
-    // 字号：未设置时显示默认字号；调整后只改终端，编辑区不变。
+    // 字号：未设置时显示终端默认字号（与编辑区独立）；调整后只改终端，编辑区不变。
     let code = app.fonts.code;
-    assert_eq!(app.setting_value(Setting::TerminalSize).0, code.to_string());
+    let term = app.fonts.terminal;
+    assert_eq!(term, crate::theme::TERMINAL_FONT_DEFAULT);
+    assert_eq!(app.setting_value(Setting::TerminalSize).0, term.to_string());
     app.settings_adjust(Setting::TerminalSize, true);
-    assert_eq!(app.config.terminal_size, Some(code + 1.0));
-    assert_eq!((app.fonts.terminal, app.fonts.code), (code + 1.0, code));
+    assert_eq!(app.config.terminal_size, Some(term + 1.0));
+    assert_eq!((app.fonts.terminal, app.fonts.code), (term + 1.0, code));
     assert_eq!(app.config.editor_size, None);
 
     // 字重：调整前随编辑区字重，不随界面字重；调整后只改终端，调回与编辑区相同的值也不再随

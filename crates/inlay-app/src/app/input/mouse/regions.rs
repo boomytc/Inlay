@@ -69,6 +69,9 @@ impl App {
 
         if parts.results.contains(x, y) || (over_overflow && self.in_result_overflow(x, y)) {
             let index = self.result_row_at(y)?;
+            if matches!(g.rows().get(index), Some(crate::app::ResultRow::More(_))) {
+                return Some(Hover::Result(index));
+            }
             let (replace, dismiss) = self.result_actions(index);
 
             return Some(if dismiss.contains(x, y) {

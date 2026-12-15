@@ -104,7 +104,7 @@ impl App {
                 }
             }
             Focus::Editor => match self.editor.active() {
-                Some(doc) if doc.edits_text() && !doc.selection.is_empty() => Picked::Doc {
+                Some(doc) if self.active_edits_text() && !doc.selection.is_empty() => Picked::Doc {
                     id: doc.id,
                     revision: doc.revision,
                     from: doc.selection.from(),

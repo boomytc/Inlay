@@ -238,6 +238,11 @@ fn inlay_themes_are_comfortable_and_readable() {
         assert!(ratio(p.text) >= 7.0, "{id} text: {:.2}", ratio(p.text));
         assert!(ratio(p.syntax_text) >= 7.0, "{id} syntax text");
         assert!(ratio(p.text_muted) >= 4.5, "{id} muted");
+        assert!(
+            ratio(p.gutter_text) >= 3.5,
+            "{id} gutter: {:.2}",
+            ratio(p.gutter_text)
+        );
         assert!(ratio(p.syntax_comment) >= 4.5, "{id} comment");
         assert!(
             contrast(p.text_on_accent, p.accent_fill) >= 4.5,

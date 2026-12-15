@@ -48,7 +48,8 @@ impl App {
             | Focus::Settings
             | Focus::CommitList
             | Focus::Outline
-            | Focus::Terminal => None,
+            | Focus::Terminal
+            | Focus::PreviewMode => None,
         }
     }
 

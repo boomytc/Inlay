@@ -356,7 +356,7 @@ fn draw_commit_row(
     if right - text_x >= TIME_MIN_ROOM {
         let time = display_local(&commit.local, commit.time, now);
         let w = frame.measure(Font::ui(size), &time);
-        ui_text_small(frame, app, right - w, row, &time, p.text_dim, clip);
+        ui_text_small(frame, app, right - w, row, &time, p.text_muted, clip);
         right -= w + TIME_GAP;
     }
     let room = (right - text_x).max(0.0);

@@ -333,9 +333,11 @@ impl App {
             Target::ImageHandle => Hover::ImageHandle,
             Target::MarkdownHandle(_) => Hover::None,
             Target::MarkdownInsert(element, side) => Hover::MarkdownInsert(element, side),
-            Target::MarkdownText(None) | Target::PdfThumb(_) | Target::Picture | Target::Table => {
-                Hover::None
-            }
+            Target::MarkdownText(None)
+            | Target::Pdf
+            | Target::PdfThumb(_)
+            | Target::Picture
+            | Target::Table => Hover::None,
             Target::PdfTool(tool) => Hover::PdfTool(tool),
             Target::LatexStatus => Hover::LatexStatus,
             Target::LatexProblem(line) => Hover::LatexProblem(line),
@@ -666,7 +668,7 @@ impl App {
         if l.other_terminal_divider.contains(x, y) {
             return Target::TerminalDivider(crate::app::terminal::Dock::Other);
         }
-        if l.split_divider.contains(x, y) {
+        if self.split_divider_contains(x, y) {
             return Target::SplitDivider;
         }
         if let Some(index) = self.pane_divider_at(x, y) {
@@ -835,6 +837,9 @@ impl App {
                 .find(|(rect, _)| rect.contains(x, y));
             return thumb.map_or(Target::Blocked, |&(_, to)| Target::PdfThumb(to));
         }
+        if self.preview.pdf.area.contains(x, y) {
+            return Target::Pdf;
+        }
         // 在预览上按下时选择文字并获得焦点，以便用键盘滚动和复制。可编辑的预览中停在链接上时
         // 记下是哪个链接，用来提示地址。
         if self.preview.markdown.area.contains(x, y) {
@@ -843,7 +848,7 @@ impl App {
         if self.picture_at(x, y) {
             return Target::Picture;
         }
-        if self.active_shows_text() && self.table_at(x, y) {
+        if self.table_at(x, y) {
             return Target::Table;
         }
         if l.editor.contains(x, y) && self.editor.active.is_some() {
@@ -1248,9 +1253,11 @@ pub(super) enum Target {
     /// 日志详情中的文字。
     LogText,
     Editor,
+    /// PDF 或 LaTeX 编译出的 PDF 预览区域（不含顶部工具栏和缩略图栏）。
+    Pdf,
     /// 图片或 SVG 的预览区域。
     Picture,
-    /// 分栏时的表格：点击后键盘作用于表格。只看预览时表格位于编辑区，属于 [`Target::Editor`]。
+    /// 表格预览区域（工作簿、仅预览、窄窗口回退预览与分栏预览统一走此目标）。
     Table,
     /// 终端面板。
     Terminal,

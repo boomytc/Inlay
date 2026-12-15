@@ -101,15 +101,27 @@ impl App {
     /// 第 `index` 个链接是否为预览自身的控件（代码块的复制、运行按钮，图的全屏按钮、折叠块的
     /// 标题、勾选框），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
-        use crate::app::preview::markdown::laid::{COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK};
+        use crate::app::preview::markdown::laid::{
+            COPY, DETAILS, EXPAND, FOLD, IMAGE_EXPAND, RUN, TABLE, TASK,
+        };
         self.hits
             .markdown_links
             .get(index)
             .is_some_and(|(_, url, _)| {
-                [COPY, DETAILS, EXPAND, FOLD, RUN, TABLE, TASK]
+                [COPY, DETAILS, EXPAND, IMAGE_EXPAND, FOLD, RUN, TABLE, TASK]
                     .iter()
                     .any(|prefix| url.starts_with(prefix))
             })
+    }
+
+    /// 第 `index` 个链接是否为只读/非跳转预览控件（图片放大、mermaid 全屏、代码块复制）：
+    /// 点击这类控件时保留原预览的焦点与文字选区。
+    pub(crate) fn markdown_link_preserves_preview(&self, index: usize) -> bool {
+        use crate::app::preview::markdown::laid::{COPY, EXPAND, IMAGE_EXPAND};
+        self.hits
+            .markdown_links
+            .get(index)
+            .is_some_and(|(_, url, _)| matches!(url.as_str(), IMAGE_EXPAND | EXPAND | COPY))
     }
 
     /// 处理预览中链接的点击：网址交给浏览器，`#标题` 滚动到该标题，本地文件在编辑器中打开。
@@ -119,6 +131,10 @@ impl App {
         };
         if url == crate::app::preview::markdown::laid::EXPAND {
             self.open_diagram_view();
+            return;
+        }
+        if url == crate::app::preview::markdown::laid::IMAGE_EXPAND {
+            self.open_image_view();
             return;
         }
         if url == crate::app::preview::markdown::laid::COPY {

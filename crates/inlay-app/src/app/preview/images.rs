@@ -425,11 +425,13 @@ impl App {
     }
 
     /// 切换源代码与预览（SVG、Markdown）；当前文件不能预览时在状态栏提示。
+    ///
+    /// 按当前实际显示的模式切换：分栏因空间不足临时退回预览时，再次切换应直接回到源代码。
     pub(in crate::app) fn toggle_preview(&mut self) {
-        let Some(doc) = self.editor.active() else {
+        let Some(effective) = self.effective_preview_mode() else {
             return;
         };
-        let mode = match doc.preview_mode() {
+        let mode = match effective {
             PreviewMode::Preview => PreviewMode::Source,
             PreviewMode::Source | PreviewMode::Split => PreviewMode::Preview,
         };
@@ -439,6 +441,9 @@ impl App {
     /// 用户选择以 `mode` 显示当前标签（标签栏右端的三段切换、切换预览的命令）：切换成功时
     /// 为同类文件记住该方式，之后打开的同类文件按它显示，下次启动沿用。
     pub(in crate::app) fn choose_preview_mode(&mut self, mode: PreviewMode) {
+        if mode != PreviewMode::Split {
+            self.record_split_side(mode);
+        }
         self.set_preview_mode(mode);
         let Some(doc) = self.editor.active().filter(|d| d.preview_mode() == mode) else {
             return;
@@ -470,6 +475,9 @@ impl App {
         self.preview.markdown.focused = false;
         self.preview.table_layout.focused = false;
         let top = self.leave_markdown_mode(mode);
+        if mode != PreviewMode::Split {
+            self.set_active_split_fallback(None);
+        }
         let Some(doc) = self.editor.active_mut() else {
             return;
         };

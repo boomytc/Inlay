@@ -168,7 +168,8 @@ impl Hover {
                         | terminal::HeaderHit::Run(_),
                 )
                 | Hover::Status(
-                    StatusItem::Position
+                    StatusItem::CursorOffscreen
+                        | StatusItem::Position
                         | StatusItem::LineEnding
                         | StatusItem::Encoding
                         | StatusItem::Indent

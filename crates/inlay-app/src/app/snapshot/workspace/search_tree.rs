@@ -43,6 +43,7 @@ fn outline(app: &App) -> Vec<String> {
                     path.file_name().unwrap().to_string_lossy().into_owned()
                 }
                 ResultRow::Match(..) => "·".to_owned(),
+                ResultRow::More(_) => "…".to_owned(),
             };
             format!("{indent}{text}")
         })
@@ -98,5 +99,115 @@ fn directory_rows_dismiss_replace_and_offer_a_menu() {
         !text.contains("config") && text.contains("setting::load_setting"),
         "{text}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 树形结果中选中目录行后，F4 按树显示顺序进入该目录第一处匹配，Shift+F4 回到该目录之前的
+/// 上一处匹配；自动展开目标所需折叠与渐进截断，同时保留无关分组的折叠和截断状态。
+#[test]
+fn tree_f4_and_shift_f4_follow_display_order_from_dirs_through_folds_and_truncation() {
+    let dir = sample_folder("search-tree-f4");
+    std::fs::create_dir_all(dir.join("alpha")).unwrap();
+    std::fs::create_dir_all(dir.join("beta/sub")).unwrap();
+
+    let a1 = dir.join("alpha/a1.txt");
+    let a2 = dir.join("alpha/a2.txt");
+    let b1 = dir.join("beta/sub/b1.txt");
+    let root_file = dir.join("root.txt");
+
+    std::fs::write(&a1, "a1 needle 0\na1 needle 1\n").unwrap();
+    let a2_body: String = (0..12).map(|i| format!("a2 needle {i}\n")).collect();
+    std::fs::write(&a2, a2_body).unwrap();
+    std::fs::write(&b1, "b1 needle 0\nb1 needle 1\n").unwrap();
+    std::fs::write(&root_file, "root needle 0\n").unwrap();
+
+    let mut app = app_with(&root_file, true);
+    app.state.search_tree = true;
+    app.panels.sidebar.view = SidebarView::Search;
+    app.panels.global.query.set_text("needle");
+    app.run_global_search();
+    finish_search(&mut app);
+    paint(&mut app);
+    assert!(app.panels.global.tree.is_some());
+
+    let a2_canon = a2.canonicalize().unwrap_or(a2.clone());
+    let b1_canon = b1.canonicalize().unwrap_or(b1.clone());
+    let root_canon = root_file.canonicalize().unwrap_or(root_file.clone());
+    let a2_idx = app
+        .panels
+        .global
+        .engine
+        .results
+        .iter()
+        .position(|r| r.path == a2_canon)
+        .unwrap();
+
+    // 确认 a2.txt（12 条 > 10）处于渐进截断状态。
+    assert!(app.panels.global.rows().contains(&ResultRow::More(a2_idx)));
+
+    // 折叠 beta/sub 目录并选中该目录行，按 F4 应按显示顺序进入 beta/sub/b1.txt 第 0 处匹配，
+    // 且不意外展开 alpha/a2.txt 的渐进截断。
+    let beta_row = row_named(&app, "beta/sub/");
+    app.fold_result_row(beta_row, true, true);
+    app.panels.global.select_row(beta_row);
+    app.next_result(false);
+    assert_eq!(
+        app.panels.global.selected,
+        Some((b1_canon.clone(), Some(0)))
+    );
+    assert!(
+        app.panels.global.rows().contains(&ResultRow::More(a2_idx)),
+        "进入 beta 目录不应展开无关的 alpha/a2.txt"
+    );
+
+    // 重新折叠 beta/sub 并选中它，按 Shift+F4 应退到显示顺序中它前面的 alpha/a2.txt 最后一处
+    // 匹配（第 11 条），自动展开 a2 截断，同时保持 beta/sub 折叠。
+    let beta_row = row_named(&app, "beta/sub/");
+    app.fold_result_row(beta_row, true, true);
+    app.panels.global.select_row(beta_row);
+    app.next_result(true);
+    assert_eq!(
+        app.panels.global.selected,
+        Some((a2_canon.clone(), Some(11)))
+    );
+    assert!(!app.panels.global.rows().contains(&ResultRow::More(a2_idx)));
+    assert!(app.result_row_collapsed(row_named(&app, "beta/sub/")));
+
+    // 重新截断 a2，验证选中 More 行时 F4 进入第 5 条并展开，Shift+F4 回到第 4 条且不展开。
+    app.panels.global.expanded_files.clear();
+    app.panels.global.rebuild_rows();
+    let more_idx = app
+        .panels
+        .global
+        .rows()
+        .iter()
+        .position(|&r| r == ResultRow::More(a2_idx))
+        .unwrap();
+    app.panels.global.select_row(more_idx);
+    app.next_result(true);
+    assert_eq!(
+        app.panels.global.selected,
+        Some((a2_canon.clone(), Some(4)))
+    );
+    assert!(app.panels.global.rows().contains(&ResultRow::More(a2_idx)));
+
+    let more_idx = app
+        .panels
+        .global
+        .rows()
+        .iter()
+        .position(|&r| r == ResultRow::More(a2_idx))
+        .unwrap();
+    app.panels.global.select_row(more_idx);
+    app.next_result(false);
+    assert_eq!(app.panels.global.selected, Some((a2_canon, Some(5))));
+    assert!(!app.panels.global.rows().contains(&ResultRow::More(a2_idx)));
+
+    // 选中树中第一个目录 alpha/ 后按 Shift+F4，应按显示顺序绕回到最后的 root.txt 第 0 处匹配。
+    let alpha_row = row_named(&app, "alpha/");
+    app.panels.global.select_row(alpha_row);
+    app.next_result(true);
+    assert_eq!(app.panels.global.selected, Some((root_canon, Some(0))));
+
     let _ = std::fs::remove_dir_all(&dir);
 }

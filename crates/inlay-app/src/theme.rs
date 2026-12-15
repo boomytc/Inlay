@@ -578,14 +578,16 @@ impl Palette {
 // 字号与行高（逻辑像素，下同）。上方的常量是默认值；运行时以 `ViewFonts` 为准，
 // 字号可以在配置中修改。
 /// 界面字体的默认字号。
-pub const UI_FONT: f32 = 13.0;
+pub const UI_FONT: f32 = 14.0;
 /// 界面次要文字的默认字号。
-pub const UI_FONT_SMALL: f32 = 12.0;
+pub const UI_FONT_SMALL: f32 = 13.0;
 /// 编辑区代码的默认字号。
 ///
-/// 比界面字号小 1 像素：代码的行距由 [`LINE_HEIGHT_RATIO`] 决定，字号放小后一屏多出几行，
-/// 代码也不显得拥挤。
-pub const CODE_FONT: f32 = 12.0;
+/// 比界面字号小 1 像素：配合 [`LINE_HEIGHT_RATIO`] 算出 20 像素行高，在窄窗口与深色主题下
+/// 保持清晰易读。
+pub const CODE_FONT: f32 = 13.0;
+/// 终端的默认字号：与编辑区代码字号独立，避免调整代码默认字号时意外改变终端行列密度。
+pub const TERMINAL_FONT_DEFAULT: f32 = 12.0;
 
 /// 行高与字号的比值：13 号字配 20 的行高。
 ///
@@ -639,12 +641,16 @@ impl ViewFonts {
 
     /// 按 `config` 中的字号和行高算出整套度量，未设置的用默认值。
     ///
-    /// 终端字号与编辑区字号互不影响：终端未设置时用编辑区的默认字号 [`CODE_FONT`]，不随编辑区
+    /// 终端字号与编辑区字号互不影响：终端未设置时用 [`TERMINAL_FONT_DEFAULT`]，不随编辑区
     /// 字号变化。`editor.lineHeight` 只改变编辑区行高与字号的比值，终端仍按 [`LINE_HEIGHT_RATIO`]。
     pub fn of(config: &inlay_config::Config) -> ViewFonts {
         let code = config.editor_size.unwrap_or(CODE_FONT);
         let ui = config.ui_size.unwrap_or(UI_FONT);
-        let mut fonts = ViewFonts::new(code, ui, config.terminal_size.unwrap_or(CODE_FONT));
+        let mut fonts = ViewFonts::new(
+            code,
+            ui,
+            config.terminal_size.unwrap_or(TERMINAL_FONT_DEFAULT),
+        );
         if let Some(ratio) = config.editor_line_height {
             fonts.line_height = line_height(code, ratio);
         }
@@ -659,7 +665,7 @@ fn line_height(size: f32, ratio: f32) -> f32 {
 
 impl Default for ViewFonts {
     fn default() -> Self {
-        ViewFonts::new(CODE_FONT, UI_FONT, CODE_FONT)
+        ViewFonts::new(CODE_FONT, UI_FONT, TERMINAL_FONT_DEFAULT)
     }
 }
 
@@ -673,7 +679,7 @@ pub const ISLAND_GAP: f32 = 6.0;
 /// 顶栏下边缘的纵坐标：卡片上方的留白加顶栏高度。
 pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
 /// 编辑区顶部路径导航栏（面包屑）的高度。
-pub const BREADCRUMB_HEIGHT: f32 = 24.0;
+pub const BREADCRUMB_HEIGHT: f32 = 26.0;
 /// 状态栏高度。
 pub const STATUS_HEIGHT: f32 = 26.0;
 /// 侧栏第二行（项目、分支和当前视图的工具）的高度。
@@ -700,7 +706,7 @@ pub const MIN_PANEL_WIDTH: f32 = 230.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
 pub const FOCUS_DIM: f32 = 0.35;
 /// 文件树一行的高度。
-pub const TREE_ROW: f32 = 24.0;
+pub const TREE_ROW: f32 = 26.0;
 /// 文件树每一级缩进的宽度。
 pub const TREE_INDENT: f32 = 16.0;
 /// 标签的高度（编辑区和终端面板的标签同高），与侧栏「文件 / 搜索 / 提交」分段控件的底槽

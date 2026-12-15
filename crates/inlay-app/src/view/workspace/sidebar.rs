@@ -559,7 +559,7 @@ fn draw_tree_entry(
     let overflows = label_overflows(tree, label_end);
     let pill = tree_row_pill(row, overflows);
 
-    let focused = app.focus == Focus::Tree;
+    let focused = app.focus == Focus::Tree && app.window.focused;
     let retracting = !hovered && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
     let background = if retracting {
         retracting_color(p, selected, focused, view.progress)
@@ -571,6 +571,9 @@ fn draw_tree_entry(
     }
     if let Some(color) = background {
         frame.rect_corners(pill.0, pill.1, color, clip);
+    }
+    if selected && focused && app.show_focus_ring() {
+        draw_focus_ring(frame, p, pill.0, RADIUS_ROW, clip);
     }
 
     let indent = row.x + 14.0 + shift;
@@ -586,7 +589,7 @@ fn draw_tree_entry(
 
     if entry.kind == EntryKind::Dir {
         let angle = open * FRAC_PI_2;
-        icons::chevron_turned(frame, (x + 4.0, cy), 6.0, angle, p.text_dim, clip);
+        icons::chevron_turned(frame, (x + 4.0, cy), 6.0, angle, p.text_muted, clip);
     }
 
     x += 14.0;
@@ -787,7 +790,7 @@ fn draw_name_input(
             if kind == EntryKind::Dir {
                 let angle = if expanded { FRAC_PI_2 } else { 0.0 };
                 let arrow = (x - 14.0 + 4.0, cy);
-                icons::chevron_turned(frame, arrow, 6.0, angle, p.text_dim, row_clip);
+                icons::chevron_turned(frame, arrow, 6.0, angle, p.text_muted, row_clip);
             }
             expanded
         }

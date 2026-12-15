@@ -290,12 +290,15 @@ impl App {
     /// 当前焦点与文档是否适用 Vim 模式：焦点在编辑区，文档以文本显示或以可编辑的 Markdown
     /// 预览显示，或者光标在差异中只读的一侧。
     fn vim_applies(&self) -> bool {
+        let shows_target = if self.vim_target() == self.editor.active {
+            self.active_shows_text()
+        } else {
+            self.vim_document().is_some_and(Document::shows_text)
+        };
         // 就地重命名期间按键照常输入名称，Vim 层暂不作用。
         self.focus == Focus::Editor
             && !self.lsp_renaming()
-            && (self.vim_document().is_some_and(Document::shows_text)
-                || self.vim_in_preview()
-                || self.vim_side().is_some())
+            && (shows_target || self.vim_in_preview() || self.vim_side().is_some())
     }
 
     /// Vim 层是否作用于可编辑的 Markdown 预览：预览占满编辑区、可以编辑且已经排版。
@@ -384,8 +387,8 @@ impl App {
     /// `None`。
     pub(crate) fn vim_caret(&self) -> Option<(usize, CaretShape)> {
         let state = self.vim.as_ref().filter(|_| !self.lsp_renaming())?;
-        let shown = |doc: &&Document| doc.shows_text() || self.vim_in_preview();
-        let doc = self.editor.active().filter(shown)?;
+        let shown = self.active_shows_text() || self.vim_in_preview();
+        let doc = self.editor.active().filter(|_| shown)?;
         if state.doc != Some(doc.id) || state.side.is_some() {
             return None;
         }

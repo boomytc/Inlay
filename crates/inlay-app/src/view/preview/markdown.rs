@@ -567,11 +567,52 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             }
                             _ => None,
                         };
+                        let ready = matches!(md.images.get(path), Some(ImageSlot::Ready { .. }));
                         match drawn {
                             Some(px) => {
                                 frame.pixels((r.x, r.y), px.width, px.height, &px.rgba, area)
                             }
                             None => wanted.push((path.clone(), size)),
+                        }
+                        // 图片加载就绪且悬停或键盘聚焦时，在右上角提供只读放大入口（与右侧尺寸
+                        // 拖拽手柄和图片主体点击源码定位/链接打开清晰隔离）。
+                        let caret_on_image = (app.pointer.keyboard_focus && app.window.focused)
+                            && spot.is_some_and(|(_, src)| {
+                                app.editor
+                                    .active()
+                                    .and_then(|doc| {
+                                        let head = doc.selection.head;
+                                        let start = laid.ranges.get(i).map_or(0, |rg| rg.start);
+                                        let byte = start.saturating_add(src as usize);
+                                        let rope = doc.text().rope()?;
+                                        let pos = rope.byte_to_char(byte.min(rope.len_bytes()));
+                                        Some(head.abs_diff(pos) <= 4)
+                                    })
+                                    .unwrap_or(false)
+                            });
+                        let hovered_image =
+                            r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1);
+                        if ready && (hovered_image || caret_on_image) && r.w >= 28.0 && r.h >= 28.0
+                        {
+                            let btn_size = 28.0;
+                            let right_inset = if resizable { 10.0 } else { 6.0 };
+                            let bx = (r.right() - btn_size - right_inset).max(r.x + 2.0);
+                            let by = (r.y + 6.0).min((r.bottom() - btn_size).max(r.y));
+                            let zoom_btn = Rect::new(bx, by, btn_size, btn_size);
+                            code_button(frame, p, zoom_btn, area, icons::expand);
+                            let hit = zoom_btn.intersect(area);
+                            if hit.w > 0.0 && hit.h > 0.0 {
+                                app.hits.markdown_links.insert(
+                                    0,
+                                    (
+                                        hit,
+                                        crate::app::preview::markdown::laid::IMAGE_EXPAND
+                                            .to_owned(),
+                                        None,
+                                    ),
+                                );
+                                app.hits.markdown_image_expand = Some(path.clone());
+                            }
                         }
                         images.push(path.clone());
                         // 本地图片可从右键菜单在新标签中打开。

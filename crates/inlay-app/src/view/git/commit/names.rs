@@ -177,7 +177,7 @@ pub(super) fn draw_file_parts<S: AsRef<str>>(
         let (size, ink, start) = if k == 0 {
             (app.fonts.ui, color, x)
         } else {
-            (app.fonts.ui_small, p.text_dim, x + DIR_GAP)
+            (app.fonts.ui_small, p.text_muted, x + DIR_GAP)
         };
         let a = alpha(k);
         let ink = ink.alpha(ink.a * a);

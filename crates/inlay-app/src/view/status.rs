@@ -58,6 +58,7 @@ const DOCUMENT_DROP_ORDER: [StatusKey; 4] = [
 /// 文档组的项，按从左到右的顺序。
 const DOCUMENT: &[StatusKey] = &[
     StatusKey::Words,
+    StatusKey::CursorOffscreen,
     StatusKey::Position,
     StatusKey::LineEnding,
     StatusKey::Encoding,
@@ -123,6 +124,9 @@ fn measure_entry_width(
     text: &str,
     item: Option<StatusItem>,
 ) -> (f32, f32) {
+    if key == StatusKey::CursorOffscreen {
+        return (12.0, 12.0);
+    }
     let extra = match item {
         Some(StatusItem::Branch | StatusItem::Worktree) => BRANCH_ICON + BRANCH_ARROW,
         Some(StatusItem::Update) => UPDATE_ICON,
@@ -142,20 +146,45 @@ fn measure_entry_width(
     )
 }
 
+/// 把 `text` 中的 ASCII 数字替换为 `widest` 后按状态栏标记规则测宽（与 [`measure_entry_width`] 一致）。
+fn measure_stable(frame: &mut Frame<'_>, size: f32, widest: char, text: &str) -> f32 {
+    let stable: String = text
+        .chars()
+        .map(|c| if c.is_ascii_digit() { widest } else { c })
+        .collect();
+    measure_marked(frame, size, &stable)
+}
+
 /// 把分支文字截短到最多 `max_w` 逻辑像素：优先截短分支名，保留领先/落后提交数。
-fn fit_branch_label(frame: &mut Frame<'_>, size: f32, label: &str, max_w: f32) -> String {
+fn fit_branch_label(
+    frame: &mut Frame<'_>,
+    size: f32,
+    widest: char,
+    label: &str,
+    max_w: f32,
+) -> String {
     if max_w <= 0.0 {
         return String::new();
     }
-    if frame.measure(Font::ui(size), label) <= max_w {
+    if measure_stable(frame, size, widest, label) <= max_w {
         return label.to_owned();
     }
     let (name, _, _) = branch_parts(label);
     let suffix = &label[name.len()..];
-    let suffix_w = frame.measure(Font::ui(size), suffix);
+    let suffix_w = measure_stable(frame, size, widest, suffix);
     let name_room = max_w - suffix_w;
     if name_room >= 36.0 && !suffix.is_empty() {
-        let short = ellipsize(frame, name, size, name_room);
+        let mut short = ellipsize(frame, name, size, name_room).into_owned();
+        while !short.is_empty()
+            && measure_stable(frame, size, widest, &format!("{short}{suffix}")) > max_w
+        {
+            let trimmed = short.trim_end_matches('…');
+            let Some((last, _)) = trimmed.char_indices().next_back() else {
+                short.clear();
+                break;
+            };
+            short = format!("{}…", &trimmed[..last]);
+        }
         format!("{short}{suffix}")
     } else {
         ellipsize(frame, label, size, max_w).into_owned()
@@ -330,6 +359,18 @@ fn draw_content(
     }
     let p = &*app.palette;
     let fade = |c: Color| c.alpha(c.a * alpha);
+    if key == StatusKey::CursorOffscreen {
+        let cy = icon_center_y(app, bar, app.fonts.ui_small);
+        let dir = if text == "up" {
+            Direction::Up
+        } else {
+            Direction::Down
+        };
+        let hovered = app.pointer.hover == Hover::Status(StatusItem::CursorOffscreen);
+        let color = if hovered { p.text } else { p.accent };
+        icons::chevron(frame, (x + 6.0, cy), 6.5, dir, fade(color), clip);
+        return;
+    }
     let hovered = app.pointer.hover == Hover::Status(StatusItem::Update);
     let ink = match update_button(app).filter(|_| key == StatusKey::Update) {
         Some(button) => button.colors(p, hovered).1,
@@ -523,8 +564,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let doc = app.editor.active();
     // 无法显示文本的文件没有光标、编码等信息；仍在读取中的文件这些信息也尚不可用。
     // 「未提交的更改」标签下面是一个空文档，没有光标、编码和语言可说。
-    let combined = app.combined_active();
-    let shown = doc.filter(|d| d.shows_text() && !d.is_pending() && !combined);
+    let shown = doc.filter(|d| app.active_shows_text() && !d.is_pending());
     let mut right = bar.right() - 14.0;
     let mut status_hits = Vec::new();
 
@@ -656,7 +696,12 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     // 图片、SVG 预览：依次显示图片大小（像素）、文件大小、格式，以及 SVG 中未能绘制的特性。
     // 切换源代码与预览的按钮在标签栏右端（`Layout::preview`）。
     let mut items = Vec::new();
-    if let Some(picture) = doc.and_then(|d| d.picture()) {
+    let picture = doc.and_then(|d| d.picture()).or_else(|| {
+        (app.effective_preview_mode() == Some(inlay_editor::PreviewMode::Preview))
+            .then(|| app.shown_picture().map(|(picture, _)| picture))
+            .flatten()
+    });
+    if let Some(picture) = picture {
         if !picture.missing().is_empty() {
             let features = picture.missing().join(t!("workspace-list-separator"));
             let text = t!("workspace-status-not-shown", features = features);
@@ -740,6 +785,16 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         let clickable = |item| doc.title.is_none().then_some(item);
 
         items = vec![(StatusKey::Position, position, Some(StatusItem::Position))];
+        if let Some((above, _)) = app.caret_offscreen() {
+            items.insert(
+                0,
+                (
+                    StatusKey::CursorOffscreen,
+                    if above { "up" } else { "down" }.to_owned(),
+                    Some(StatusItem::CursorOffscreen),
+                ),
+            );
+        }
         if let Some((total, selected)) = app.word_count() {
             let words = match selected {
                 0 => t!("workspace-status-words", count = total),
@@ -847,7 +902,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             return 0.0;
         };
         let text_cap = (cap - branch_chrome).max(0.0);
-        let fitted_branch = fit_branch_label(frame, size, branch, text_cap);
+        let fitted_branch = fit_branch_label(frame, size, widest, branch, text_cap);
         let mut total = git_sync_w
             + measure_entry_width(
                 frame,
@@ -945,7 +1000,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             let shown = ellipsize(frame, &name, size, text_cap).into_owned();
             git_items.push((StatusKey::Worktree, shown, Some(StatusItem::Worktree)));
         }
-        let shown = fit_branch_label(frame, size, &label, text_cap);
+        let shown = fit_branch_label(frame, size, widest, &label, text_cap);
         git_items.push((StatusKey::Branch, shown, Some(StatusItem::Branch)));
         draw_group(
             frame,

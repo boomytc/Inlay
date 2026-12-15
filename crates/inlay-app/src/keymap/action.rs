@@ -383,6 +383,7 @@ define_actions! {
     ShowPreviewSource => (Group::View, t!("cmd-show-preview-source"), "Show Source Only"),
     ShowPreviewSplit => (Group::View, t!("cmd-show-preview-split"), "Show Source and Preview"),
     ShowPreviewOnly => (Group::View, t!("cmd-show-preview-only"), "Show Preview Only"),
+    FocusPreviewMode => (Group::View, t!("cmd-focus-preview-mode"), "Focus Preview Mode Switcher"),
     /// 把当前标签设为只读或恢复为可以编辑。
     ToggleReadOnly => (Group::View, t!("cmd-toggle-read-only"), "Toggle Read-Only"),
     /// 把窗口里的全部标签设为只读或恢复。

@@ -105,7 +105,7 @@ fn draw_search_bar(
         }
     };
     let failed = search.error().is_some() || (!query.is_empty() && matches == 0 && !searching);
-    let count_color = if failed { p.error } else { p.text_dim };
+    let count_color = if failed { p.error } else { p.text_muted };
 
     // 匹配计数夹紧在输入区内部右端，为输入框保底保留至少 `SEARCH_FIELD_MIN`（90px）可用宽度，
     // 防止「无结果」「正则表达式无效」等长文案压盖左侧展开箭头或挤灭输入框。
@@ -456,7 +456,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         } else {
             let hint_w = frame.measure(Font::ui(app_mut.fonts.ui_small), &total);
             let hint_x = bar.right() - 14.0 - hint_w;
-            ui_text_small(frame, app_mut, hint_x, bar, &total, p.text_dim, bar);
+            ui_text_small(frame, app_mut, hint_x, bar, &total, p.text_muted, bar);
             hint_x - 12.0
         }
     };
@@ -651,7 +651,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         if i == 0 && app.overlays.picker.recent > 0 && parts.group_split.is_none() {
             let label = t!("workspace-picker-recently-opened");
             right -= frame.measure(Font::ui(app.fonts.ui_small), label);
-            ui_text_small(frame, app, right, row, label, p.text_dim, clip);
+            ui_text_small(frame, app, right, row, label, p.text_muted, clip);
             right -= 12.0;
         }
 
@@ -694,7 +694,16 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
                 };
                 let at = (x + 8.0, row);
                 let size = app.fonts.ui_small;
-                marked_label(frame, app, size, at, &shown, &in_dir, p.text_dim, text_clip);
+                marked_label(
+                    frame,
+                    app,
+                    size,
+                    at,
+                    &shown,
+                    &in_dir,
+                    p.text_muted,
+                    text_clip,
+                );
             }
         }
     }
@@ -897,7 +906,7 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         if i == 0 && app.overlays.picker.recent > 0 && parts.group_split.is_none() {
             let label = t!("workspace-picker-recently-used");
             right -= frame.measure(Font::ui(app.fonts.ui_small), label);
-            ui_text_small(frame, app, right, row, label, p.text_dim, clip);
+            ui_text_small(frame, app, right, row, label, p.text_muted, clip);
             right -= 16.0;
         }
 
@@ -937,7 +946,16 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
                 Vec::new()
             };
             let (at, size) = ((x + 8.0, row), app.fonts.ui_small);
-            marked_label(frame, app, size, at, &text, &marked, p.text_dim, text_clip);
+            marked_label(
+                frame,
+                app,
+                size,
+                at,
+                &text,
+                &marked,
+                p.text_muted,
+                text_clip,
+            );
         }
     }
 }
@@ -986,7 +1004,7 @@ fn draw_language_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         let extensions = language.extensions();
         if !extensions.is_empty() {
             right -= frame.measure(Font::ui(app.fonts.ui_small), &extensions);
-            ui_text_small(frame, app, right, row, &extensions, p.text_dim, clip);
+            ui_text_small(frame, app, right, row, &extensions, p.text_muted, clip);
             right -= 16.0;
         }
         let title = language.title();
@@ -1049,7 +1067,7 @@ fn draw_python_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         let size = app.fonts.ui_small;
         let detail = crate::view::ellipsize(frame, &detail, size, row.w / 2.0);
         right -= frame.measure(Font::ui(size), &detail);
-        ui_text_small(frame, app, right, row, &detail, p.text_dim, clip);
+        ui_text_small(frame, app, right, row, &detail, p.text_muted, clip);
         right -= 16.0;
         let title = python.title(item);
         let marked = app.python_matched(i);
@@ -1096,7 +1114,7 @@ fn draw_notice_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         draw_kind_icon(app, frame, logged.kind, icon, clip);
         let ago = logged.ago(now);
         let right = row.right() - 14.0 - frame.measure(Font::ui(app.fonts.ui_small), &ago);
-        ui_text_small(frame, app, right, row, &ago, p.text_dim, clip);
+        ui_text_small(frame, app, right, row, &ago, p.text_muted, clip);
         let room = (right - 16.0 - row.x - PICKER_TEXT_X).max(0.0);
         let text = ellipsize(frame, &logged.text, app.fonts.ui, room);
         let marked = match text.len() == logged.text.len() {
@@ -1180,7 +1198,7 @@ fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
 
         let label = symbol.kind.label();
         let right = row.right() - 14.0 - frame.measure(Font::ui(app.fonts.ui_small), label);
-        ui_text_small(frame, app, right, row, label, p.text_dim, clip);
+        ui_text_small(frame, app, right, row, label, p.text_muted, clip);
 
         let name_x = row.x + PICKER_TEXT_X + indent;
         let room = (right - name_x - 16.0).max(0.0);
@@ -1192,7 +1210,7 @@ fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
             && room > 20.0
         {
             let container = ellipsize(frame, container, app.fonts.ui_small, room);
-            ui_text_small(frame, app, x + 8.0, row, &container, p.text_dim, clip);
+            ui_text_small(frame, app, x + 8.0, row, &container, p.text_muted, clip);
         }
     }
 }
@@ -1327,7 +1345,7 @@ fn draw_folder_rows(
                 Vec::new()
             };
             let (at, size) = ((x + 8.0, row), app.fonts.ui_small);
-            marked_label(frame, app, size, at, &shown, &marks, p.text_dim, clip);
+            marked_label(frame, app, size, at, &shown, &marks, p.text_muted, clip);
         }
     }
     hits

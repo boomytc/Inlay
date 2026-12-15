@@ -173,7 +173,7 @@ impl App {
     pub(crate) fn latex_pdf(&self) -> Option<(DocumentId, PathBuf, u64)> {
         let doc = self.editor.active()?;
         let shown = doc.preview_kind() == Some(PreviewKind::Latex)
-            && doc.preview_mode() != PreviewMode::Source;
+            && self.effective_preview_mode() != Some(PreviewMode::Source);
         let (path, serial) = self.preview.latex.builds.get(&doc.id)?.pdf.clone()?;
         shown.then_some((doc.id, path, serial))
     }
@@ -188,7 +188,7 @@ impl App {
         let Some((id, _)) = self.latex_doc() else {
             return;
         };
-        if self.editor.active().map(|d| d.preview_mode()) == Some(PreviewMode::Source) {
+        if self.effective_preview_mode() == Some(PreviewMode::Source) {
             return;
         }
         let build = self.preview.latex.builds.get(&id);
@@ -208,7 +208,7 @@ impl App {
         }
         if let Some((active, _)) = self.latex_doc()
             && self.preview.latex.builds.contains_key(&active)
-            && self.editor.active().map(|d| d.preview_mode()) != Some(PreviewMode::Source)
+            && self.effective_preview_mode() != Some(PreviewMode::Source)
         {
             self.build_latex(active);
         }
@@ -448,7 +448,7 @@ impl App {
     /// 返回当前标签的编译状态和它是否是错误。
     pub(crate) fn latex_status(&self) -> Option<(String, bool)> {
         let (id, _) = self.latex_doc()?;
-        if self.editor.active()?.preview_mode() == PreviewMode::Source {
+        if self.effective_preview_mode() == Some(PreviewMode::Source) {
             return None;
         }
         let build = self.preview.latex.builds.get(&id)?;
@@ -504,7 +504,7 @@ impl App {
         let Some((id, _)) = self.latex_doc() else {
             return false;
         };
-        let shown = self.editor.active().map(|d| d.preview_mode()) != Some(PreviewMode::Source);
+        let shown = self.effective_preview_mode() != Some(PreviewMode::Source);
         let latex = &self.preview.latex;
         shown
             && !latex.missing
@@ -693,7 +693,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        if doc.preview_mode() != PreviewMode::Split {
+        if self.effective_preview_mode() != Some(PreviewMode::Split) {
             return;
         }
         let key = (id, serial, doc.scroll_line.to_bits());
@@ -758,6 +758,14 @@ impl App {
         let line = line.saturating_sub(1);
         let here = self.editor.active().and_then(|d| d.path.as_deref()) == Some(file);
         let go = move |app: &mut App| {
+            // 窄窗口分栏临时退回预览时，跳转源码必须先切回源码侧再滚动定位。
+            if app.split_collapsed_for_space()
+                && app.effective_preview_mode() == Some(PreviewMode::Preview)
+            {
+                app.record_split_side(PreviewMode::Source);
+                app.set_active_split_fallback(Some(PreviewMode::Source));
+                app.relayout();
+            }
             let Some(doc) = app.editor.active_mut() else {
                 return;
             };

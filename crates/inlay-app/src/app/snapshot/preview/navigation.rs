@@ -62,6 +62,7 @@ fn preview_and_source_point_at_each_other() {
 
     let (mut app, dir) = readme("md-locate", false, PreviewMode::Split);
     assert!(press(&mut app, &["cmd"], Char('a')));
+    paint(&mut app);
     let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
     // 样式标记、嵌套列表、代码块、表格、引用中的软换行和脚注都能对应到原文；点击链接会打开
     // 链接，不在此列。

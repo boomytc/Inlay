@@ -289,17 +289,31 @@ pub fn scroll_to_show(scroll: f32, top: f32, bottom: f32, view: f32) -> f32 {
     }
 }
 
-/// 三段切换的总宽度（逻辑像素）：三个按钮之间相隔 `TAB_GAP`，
-/// 与左侧新建按钮到三段切换的间距相同。
-pub const PREVIEW_GROUP_W: f32 = BUTTON * 3.0 + TAB_GAP * 2.0;
+/// 三段切换底槽左右、上下的内边距（逻辑像素）。
+pub const PREVIEW_TRACK_PAD: f32 = 2.0;
 
-/// 返回三段切换 `group` 中的三个按钮，依次为源代码、分栏、预览，彼此相隔 `TAB_GAP`。
+/// 三段切换相邻段之间的间距（逻辑像素）。
+pub const PREVIEW_SEG_GAP: f32 = 2.0;
+
+/// 三段切换在纯图标紧凑模式下的总宽度（逻辑像素）。
+pub const PREVIEW_GROUP_W: f32 = BUTTON * 3.0 + PREVIEW_SEG_GAP * 2.0 + PREVIEW_TRACK_PAD * 2.0;
+
+/// 返回三段切换 `group` 中的三个等宽按钮，依次为源代码、分栏、预览。
 ///
-/// 出现、消失的动画中 `group` 比 [`PREVIEW_GROUP_W`] 窄，按钮宽度和间隔按同一比例缩小。
+/// 无论 `group` 处于纯图标紧凑宽度、带短标签展开宽度，还是出现/消失的过渡宽度，三段始终
+/// 等宽排布在底槽内，切换模式时按钮位置不漂移。
 pub fn preview_segments(group: Rect) -> [Rect; 3] {
-    let k = group.w / PREVIEW_GROUP_W;
-    let (w, gap) = (BUTTON * k, TAB_GAP * k);
-    [0.0, 1.0, 2.0].map(|i| Rect::new(group.x + (w + gap) * i, group.y, w, group.h))
+    if group.w <= 0.0 {
+        return [Rect::default(); 3];
+    }
+    let scale = (group.w / PREVIEW_GROUP_W).min(1.0);
+    let pad = PREVIEW_TRACK_PAD * scale;
+    let gap = PREVIEW_SEG_GAP * scale;
+    let inner_w = (group.w - pad * 2.0 - gap * 2.0).max(0.0);
+    let w = inner_w / 3.0;
+    let h = (group.h - pad * 2.0).max(0.0);
+    let y = group.y + pad;
+    [0.0, 1.0, 2.0].map(|i| Rect::new(group.x + pad + (w + gap) * i, y, w, h))
 }
 
 /// 绘制用的滚动位置（逻辑像素）：取整到整像素，使按整像素取整的文字与底色、选区一起移动。

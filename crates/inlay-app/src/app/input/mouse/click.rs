@@ -13,6 +13,10 @@ impl App {
 
     /// [`Self::on_mouse_down`] 中按下本身的处理。
     fn mouse_pressed(&mut self, button: MouseButton) {
+        if self.pointer.keyboard_focus {
+            self.pointer.keyboard_focus = false;
+            self.request_redraw();
+        }
         // 同一个键上一次按下没有收到松开：它保持的布局和待切换的展开在命中测试之前结束。
         if button == MouseButton::Left {
             self.pointer.expand_tab = None;
@@ -264,6 +268,9 @@ impl App {
                 | Target::MarkdownHandle(_)
                 | Target::MarkdownInsert(..)
                 | Target::Scrollbar(Scrollbar::Markdown | Scrollbar::MarkdownTable, _)
+        ) || matches!(
+            target,
+            Target::MarkdownLink(i) if self.markdown_link_preserves_preview(i)
         );
         if !keeps_preview && self.preview.markdown.focused {
             self.preview.markdown.focused = false;
@@ -276,6 +283,35 @@ impl App {
         );
         if !keeps_table {
             self.preview.table_layout.focused = false;
+        }
+        if keeps_preview
+            || keeps_table
+            || matches!(
+                target,
+                Target::MarkdownLink(_)
+                    | Target::ImageHandle
+                    | Target::MarkdownToc(_)
+                    | Target::Picture
+                    | Target::Pdf
+                    | Target::PdfThumb(_)
+                    | Target::PdfTool(_)
+                    | Target::Scrollbar(Scrollbar::Pdf | Scrollbar::PdfStrip, _)
+            )
+            || (self.layout.split.contains(x, y)
+                && !matches!(
+                    target,
+                    Target::SplitDivider | Target::LatexSource | Target::LatexStatus
+                ))
+        {
+            self.record_split_side(inlay_editor::PreviewMode::Preview);
+        } else if matches!(
+            target,
+            Target::Gutter
+                | Target::Minimap
+                | Target::Scrollbar(Scrollbar::Editor | Scrollbar::EditorHorizontal, _)
+        ) || (matches!(target, Target::Editor) && self.active_shows_text())
+        {
+            self.record_split_side(inlay_editor::PreviewMode::Source);
         }
 
         // 点击的目标由 `target_at` 决定（与悬停同一个顺序）；只有点击才有的规则写成前面的
@@ -544,9 +580,14 @@ impl App {
                 }
             }
             Target::Editor => self.click_editor(x, y),
+            Target::Pdf => {
+                self.focus = Focus::Editor;
+                self.ime.preedit.clear();
+            }
             Target::Picture => self.click_picture(x, y),
             Target::Table => {
                 self.focus = Focus::Editor;
+                self.ime.preedit.clear();
                 self.preview.table_layout.focused = true;
                 self.click_table(x, y);
             }
@@ -644,7 +685,8 @@ impl App {
             Target::PaneDivider(index) => {
                 self.pointer.drag = Drag::PaneDivider { index };
             }
-            // 双击分隔线恢复为两边各占一半，单击按住开始拖动。
+            // 双击分隔线恢复为两边各占一半，单击按住开始拖动（仅在存在可调空间时响应）。
+            Target::SplitDivider if !self.preview.split_can_drag => {}
             Target::SplitDivider if self.click_count(x, y) >= 2 => {
                 self.preview.split_share = None;
                 self.relayout();

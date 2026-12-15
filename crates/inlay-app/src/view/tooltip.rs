@@ -64,6 +64,14 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
         draw_tip(app, frame, (*button, label, *place), clock.fade_out());
     }
     if !rested {
+        if let Some((button, label)) = workspace::panel::keyboard_result_tooltip(app) {
+            draw_tip(
+                app,
+                frame,
+                (button, &label, crate::app::animation::TipPlace::Below),
+                1.0,
+            );
+        }
         return;
     }
 
@@ -161,19 +169,38 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
         Hover::Preview(mode) => {
             use inlay_editor::PreviewMode::*;
             let [source, split, preview] = crate::layout::preview_segments(app.layout.preview);
-            // 「预览」对应 ⇧⌘V（在源代码与预览之间切换）。
             match mode {
-                Source => (source, t!("preview-mode-source").to_owned()),
-                Split => (split, t!("preview-mode-split").to_owned()),
+                Source => (
+                    source,
+                    crate::layout::with_key(
+                        t!("preview-mode-source"),
+                        Some(Action::ShowPreviewSource),
+                    ),
+                ),
+                Split => {
+                    let mut tip = crate::layout::with_key(
+                        t!("preview-mode-split"),
+                        Some(Action::ShowPreviewSplit),
+                    );
+                    if app.split_collapsed_for_space() {
+                        tip.push('\n');
+                        tip.push_str(t!("preview-split-narrow-tip"));
+                    }
+                    (split, tip)
+                }
                 Preview => (
                     preview,
                     crate::layout::with_key(
                         t!("preview-mode-preview"),
-                        Some(Action::TogglePreview),
+                        Some(Action::ShowPreviewOnly),
                     ),
                 ),
             }
         }
+        Hover::SplitDivider if app.preview.split_can_drag => (
+            app.layout.split_divider,
+            t!("preview-split-divider-tip").to_owned(),
+        ),
         // 格式工具栏的按钮：名字和快捷键。
         Hover::SelectionTool(tool) => {
             let &(rect, _) = app.hits.selection_tools.iter().find(|(_, t)| *t == tool)?;
