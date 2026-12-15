@@ -763,7 +763,9 @@ fn a_press_without_its_release_does_not_hold_the_layout() {
 #[test]
 fn a_press_handed_to_the_window_manager_ends_the_hold() {
     let dir = sample_folder("panes-expand-title-bar");
-    let mut app = app_with(&dir.join("short.rs"), false);
+    let short = dir.join("a");
+    std::fs::write(&short, "x\n").unwrap();
+    let mut app = app_with(&short, false);
     let left = app.editor.panes.focused;
     app.run_action(Action::SplitRight);
     let right = app.editor.panes.focused;

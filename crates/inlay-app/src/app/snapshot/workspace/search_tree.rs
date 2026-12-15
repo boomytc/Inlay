@@ -130,17 +130,33 @@ fn tree_f4_and_shift_f4_follow_display_order_from_dirs_through_folds_and_truncat
     paint(&mut app);
     assert!(app.panels.global.tree.is_some());
 
-    let a2_canon = a2.canonicalize().unwrap_or(a2.clone());
-    let b1_canon = b1.canonicalize().unwrap_or(b1.clone());
-    let root_canon = root_file.canonicalize().unwrap_or(root_file.clone());
     let a2_idx = app
         .panels
         .global
         .engine
         .results
         .iter()
-        .position(|r| r.path == a2_canon)
+        .position(|r| r.path.ends_with("a2.txt"))
         .unwrap();
+    let b1_idx = app
+        .panels
+        .global
+        .engine
+        .results
+        .iter()
+        .position(|r| r.path.ends_with("b1.txt"))
+        .unwrap();
+    let root_idx = app
+        .panels
+        .global
+        .engine
+        .results
+        .iter()
+        .position(|r| r.path.ends_with("root.txt"))
+        .unwrap();
+    let a2_canon = app.panels.global.engine.results[a2_idx].path.clone();
+    let b1_canon = app.panels.global.engine.results[b1_idx].path.clone();
+    let root_canon = app.panels.global.engine.results[root_idx].path.clone();
 
     // 确认 a2.txt（12 条 > 10）处于渐进截断状态。
     assert!(app.panels.global.rows().contains(&ResultRow::More(a2_idx)));

@@ -673,7 +673,8 @@ fn large_file_matches_progressively_disclose_while_navigation_and_replace_use_fu
     assert_eq!(app.panels.global.engine.total(), 20);
 
     // F4 连续跳到 big.txt 第 6 条（原本被截断隐藏），应自动揭示且准确落到第 6 条。
-    app.panels.global.selected = Some((big.canonicalize().unwrap_or(big.clone()), Some(4)));
+    let big_path = app.panels.global.engine.results[big_idx].path.clone();
+    app.panels.global.selected = Some((big_path, Some(4)));
     app.next_result(false);
     assert_eq!(
         app.panels.global.selected.as_ref().and_then(|(_, m)| *m),
