@@ -57,6 +57,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build remote server binaries
+        env:
+          # Keep timestamps and CodeView IDs stable across builds of the same servers.
+          _LINK_: ${{ runner.os == 'Windows' && '/Brepro' || '' }}
         run: cargo run --locked -p xtask --no-default-features --bin xtask-server -- ${{ matrix.filter }}
 
       - uses: actions/upload-artifact@v7
