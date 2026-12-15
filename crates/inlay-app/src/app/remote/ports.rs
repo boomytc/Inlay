@@ -106,7 +106,7 @@ impl App {
                     command
                         .env("SSH_ASKPASS", &askpass.program)
                         .env("SSH_ASKPASS_REQUIRE", "force")
-                        .env(inlay_editor::git::ASKPASS_ENDPOINT, &askpass.endpoint);
+                        .env(inlay_git::ASKPASS_ENDPOINT, &askpass.endpoint);
                 }
             };
             let local = remote::forward_port(&target, &url.host, url.port, options, &prepare);

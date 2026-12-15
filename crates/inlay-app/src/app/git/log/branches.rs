@@ -5,6 +5,7 @@
 use super::*;
 pub(crate) use crate::app::git::branch::picker::BranchRow;
 use crate::app::git::branch::picker::{BranchList, branch_rows, locals_key, without_recent};
+use inlay_git::log::LogView;
 
 /// 日志里一个列表（分支面板、改动的文件）展开、收起一行时的一帧（与提交视图里组、目录的动画
 /// 相同）。
@@ -50,7 +51,7 @@ impl App {
         let Some(root) = self.log_root(id) else {
             return;
         };
-        let view = self.log_document(id).and_then(|d| d.log.as_deref());
+        let view = self.log_document(id).and_then(|d| d.panel_ref::<LogView>());
         let Some(details) = view.and_then(|v| v.details.as_ref()) else {
             return;
         };
@@ -80,7 +81,7 @@ impl App {
             .git
             .panel
             .doc(&self.editor, id)
-            .and_then(|d| d.log.as_deref());
+            .and_then(|d| d.panel_ref::<LogView>());
         if let Some(oid) = view.and_then(|v| v.details.as_ref()).map(|d| &d.oid) {
             self.git.log.branches_failed.remove(oid);
         }
@@ -133,7 +134,7 @@ impl App {
     }
 
     /// 分支面板第 `i` 行的分支（`GitState::branches` 里的）；不是分支的行为 `None`。
-    fn log_branch_at(&self, i: usize) -> Option<&inlay_editor::git::Branch> {
+    fn log_branch_at(&self, i: usize) -> Option<&inlay_git::Branch> {
         match self.log_branch_rows().into_iter().nth(i)? {
             BranchRow::Branch { index, .. } => self.git.branches.get(index),
             _ => None,

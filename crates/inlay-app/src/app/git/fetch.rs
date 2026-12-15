@@ -51,8 +51,8 @@ impl App {
         }
         self.git.auto_fetch.running = true;
         let done = Arc::clone(&self.git.auto_fetch.done);
-        let remember = self.config.git_remember_credentials != Some(false)
-            && inlay_editor::git::runs_here(&root);
+        let remember =
+            self.config.git_remember_credentials != Some(false) && inlay_git::runs_here(&root);
         self.spawn_git(UserEvent::GitStatus, move |tool| {
             if let Ok(git) = tool {
                 // 端点只提供已保存的凭据，在获取结束时关闭。

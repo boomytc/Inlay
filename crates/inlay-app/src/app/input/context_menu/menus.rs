@@ -484,7 +484,7 @@ pub fn log_file_menu(exists: bool, in_workspace: bool, reveal: bool) -> Vec<Menu
 /// 返回「加入 .gitignore」「加入 .git/info/exclude」两个子菜单，各列出范围 `kinds`；`kinds`
 /// 为空（不是未跟踪的文件或目录）时返回空。
 pub fn ignore_menus(kinds: &[crate::app::git::commit::IgnoreKind]) -> Vec<MenuEntry> {
-    use inlay_editor::git::IgnoreFile;
+    use inlay_git::IgnoreFile;
     if kinds.is_empty() {
         return Vec::new();
     }

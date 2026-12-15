@@ -460,7 +460,7 @@ impl App {
     }
 
     /// 返回差异标签在提交视图中对应的条目；不在提交视图中（没有改动、模块关闭）时为 `None`。
-    pub(crate) fn diff_entry(&self, view: &DiffView) -> Option<&inlay_editor::git::Entry> {
+    pub(crate) fn diff_entry(&self, view: &DiffView) -> Option<&inlay_git::Entry> {
         let path = view.repo_path.as_deref()?;
         self.git
             .status

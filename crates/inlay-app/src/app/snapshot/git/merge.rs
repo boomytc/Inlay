@@ -1,6 +1,7 @@
 //! 合并冲突的测试：标记行上的按钮、「采用对方」与「两者都保留」、标记为已解决并完成合并。
 
-use inlay_editor::git::merge::{Pick, SideAlign};
+use inlay_git::log::LogView;
+use inlay_git::merge::{Pick, SideAlign};
 use inlay_i18n::t;
 
 use crate::app::git::merge::MergeTarget;
@@ -62,7 +63,7 @@ fn conflicts_resolve_in_the_file_and_finish_the_merge() {
         return;
     }
     let status = app.git.status.clone().unwrap();
-    assert_eq!(status.operation, Some(inlay_editor::git::Operation::Merge));
+    assert_eq!(status.operation, Some(inlay_git::Operation::Merge));
     let index = app.editor.active.unwrap();
     assert_eq!(app.conflicts(index).len(), 1);
     // 合并的提交信息草稿已经填入。
@@ -71,7 +72,7 @@ fn conflicts_resolve_in_the_file_and_finish_the_merge() {
     // 标记行上有按钮；右上角的卡片显示还剩一处。
     paint(&mut app);
     use crate::app::git::merge::MergeTarget;
-    use inlay_editor::git::merge::Pick;
+    use inlay_git::merge::Pick;
     assert!(
         app.hits
             .merge
@@ -122,7 +123,7 @@ fn conflicts_resolve_in_the_file_and_finish_the_merge() {
         status
             .entries
             .iter()
-            .all(|e| e.shown() != inlay_editor::git::Change::Conflicted)
+            .all(|e| e.shown() != inlay_git::Change::Conflicted)
     );
 
     app.git_commit();
@@ -167,12 +168,12 @@ fn files_with_conflict_markers_are_not_committed() {
     app.git_refresh();
     assert_eq!(
         app.git.status.as_ref().unwrap().operation,
-        Some(inlay_editor::git::Operation::Merge)
+        Some(inlay_git::Operation::Merge)
     );
 
     // 在编辑器中选定一侧但尚未保存时，按下按钮先保存；标记已移除，因此正常提交。
     use crate::app::git::merge::MergeTarget;
-    use inlay_editor::git::merge::Pick;
+    use inlay_git::merge::Pick;
     paint(&mut app);
     app.press_merge(MergeTarget::Pick(0, Pick::Theirs));
     app.git_commit();
@@ -629,7 +630,7 @@ fn an_older_alignment_never_replaces_a_newer_one() {
 #[test]
 fn a_stopped_rebase_shows_its_progress_and_can_skip_the_commit() {
     use crate::app::input::context_menu::{MenuCommand, MenuEntry};
-    use inlay_editor::git::Operation;
+    use inlay_git::Operation;
     let dir = search_folder("git-rebase-skip");
     if !conflicted_repo(&dir) {
         return;
@@ -854,7 +855,7 @@ pub(in crate::app::snapshot) fn merge_review_app(name: &str, dark: bool) -> Opti
     paint(&mut app);
     // 最新的提交就是刚完成的合并。
     {
-        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         assert_eq!(view.commits[0].parents.len(), 2);
     }
     app.press_log(LogTarget::Row(0));
@@ -1014,7 +1015,7 @@ fn files_changed_by_one_parent_stay_two_column_diffs() {
     app.press_log(LogTarget::Row(0));
     paint(&mut app);
     let files = {
-        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         assert_eq!(view.commits[0].parents.len(), 2);
         view.details.as_ref().unwrap().files.clone().unwrap()
     };

@@ -1,6 +1,6 @@
 //! 弹出菜单：右键点中的是什么、各项的文字和勾选、交给系统菜单显示。
 
-use inlay_editor::git::Ref;
+use inlay_git::Ref;
 use inlay_i18n::t;
 
 use crate::app::preview::images::is_picture_file;

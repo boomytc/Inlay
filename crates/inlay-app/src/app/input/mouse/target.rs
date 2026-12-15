@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::diff::DIFF_HSCROLL;
 use crate::app::lsp::tip::TipCard;
+use inlay_git::log::LogView;
 
 impl App {
     /// 把顶栏当前的命中测试区域同步给窗口过程。
@@ -610,7 +611,10 @@ impl App {
             return Target::TerminalHeader(crate::app::terminal::HeaderHit::Panel);
         }
         if l.terminal_return.contains(x, y)
-            && self.editor.active().is_some_and(|doc| doc.log.is_some())
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.panel_ref::<LogView>().is_some())
         {
             return Target::GitPanel(crate::app::git::panel::PanelHit::ToPanel);
         }

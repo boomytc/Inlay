@@ -1,6 +1,7 @@
 //! 日志中提交的右键菜单及其命令的测试。
 
 use super::*;
+use inlay_git::log::LogView;
 
 #[test]
 fn log_commit_menu_checks_out_branches_picks_reverts_and_resets() {
@@ -13,14 +14,14 @@ fn log_commit_menu_checks_out_branches_picks_reverts_and_resets() {
     show_all_log(&mut app);
     paint(&mut app);
     let row_of = |app: &App, subject: &str| {
-        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         view.commits
             .iter()
             .position(|c| c.subject == subject)
             .unwrap()
     };
     let oid_of = |app: &App, subject: &str| {
-        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         view.commits[row_of(app, subject)].oid.clone()
     };
     let head = |root: &Path| {
@@ -56,7 +57,7 @@ fn log_commit_menu_checks_out_branches_picks_reverts_and_resets() {
         app.overlays.context_menu.as_ref().map(|m| m.target.clone()),
         Some(MenuTarget::LogCommit(readme.clone()))
     );
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     assert_eq!(view.selected_oid(), Some(readme.as_str()));
     let menu = &app.overlays.context_menu.as_ref().unwrap().entries;
     assert!(
@@ -71,7 +72,7 @@ fn log_commit_menu_checks_out_branches_picks_reverts_and_resets() {
     assert!(head(&root).contains("Revert"), "{}", head(&root));
     assert!(!root.join("README.md").exists());
     refresh(&mut app);
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     assert!(view.commits[0].subject.starts_with("Revert"));
 
     // 拣选 `dev` 上的提交到 `main`。
@@ -131,7 +132,7 @@ fn log_compares_two_commits_or_a_branch_and_the_branch_menu_stashes() {
     use crate::app::git::branch::StashOp;
     use crate::app::git::log::LogTarget;
     use crate::app::input::context_menu::MenuCommand;
-    use inlay_editor::git::Change;
+    use inlay_git::Change;
 
     let Some((mut app, root)) = history_app("git-compare", 10, false) else {
         return;
@@ -139,7 +140,7 @@ fn log_compares_two_commits_or_a_branch_and_the_branch_menu_stashes() {
     app.run_action(Action::GitShowLog);
     paint(&mut app);
     let row_of = |app: &App, subject: &str| {
-        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         view.commits
             .iter()
             .position(|c| c.subject == subject)
@@ -149,8 +150,7 @@ fn log_compares_two_commits_or_a_branch_and_the_branch_menu_stashes() {
         app.editor
             .active()
             .unwrap()
-            .log
-            .as_deref()
+            .panel_ref::<LogView>()
             .unwrap()
             .compare
             .clone()
@@ -164,7 +164,7 @@ fn log_compares_two_commits_or_a_branch_and_the_branch_menu_stashes() {
     app.press_log(LogTarget::Row(login));
     app.pointer.modifiers = ModifiersState::empty();
     let c = compare(&app).expect("在比较");
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     assert_eq!(c.from, view.commits[login].oid);
     assert_eq!(c.to, view.commits[readme].oid);
     let files = c.files.unwrap();
@@ -258,13 +258,13 @@ fn arrows_walk_to_parent_and_child_commits() {
     show_all_log(&mut app);
     paint(&mut app);
     let row_of = |app: &App, subject: &str| {
-        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         (view.commits.iter())
             .position(|c| c.subject == subject)
             .unwrap()
     };
     let selected = |app: &App| {
-        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         view.commits[view.selected.unwrap()].subject.clone()
     };
     let stroke = |action| keymap::single_stroke(action, Context::Editor).unwrap();
@@ -296,7 +296,7 @@ fn arrows_walk_to_parent_and_child_commits() {
     assert!(app.on_shortcut(parent));
     assert_eq!(selected(&app), "first");
     let oid = {
-        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         view.commits[first].oid.clone()
     };
     app.open_context_menu(MenuTarget::LogCommit(oid), (0.0, 0.0));

@@ -388,7 +388,7 @@ impl CommitScope {
 
 /// 文件 `entry` 是否可以按段、按行暂存：冲突中的文件、被删除的文件和目录只能整个暂存。
 pub(crate) fn stages_by_hunk(entry: &Entry) -> bool {
-    use inlay_editor::git::Change::Deleted;
+    use inlay_git::Change::Deleted;
     !entry.conflicted()
         && !entry.is_dir
         && entry.staged != Some(Deleted)

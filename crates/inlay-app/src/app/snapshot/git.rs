@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use inlay_editor::diff_view::{RIGHT, SideRow};
-use inlay_editor::git::{Change, Head};
+use inlay_git::{Change, Head};
 
 use winit::keyboard::{Key, NamedKey};
 

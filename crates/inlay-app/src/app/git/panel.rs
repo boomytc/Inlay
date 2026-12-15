@@ -7,8 +7,8 @@
 
 use cpui_render::Rect;
 use inlay_config::LogPlacement;
-use inlay_editor::git::log::LogView;
 use inlay_editor::{Document, DocumentId, Editor};
+use inlay_git::log::LogView;
 
 use crate::app::scroll::set_scroll_line;
 use crate::app::{App, Focus};
@@ -132,7 +132,9 @@ impl GitPanel {
         if self.docked {
             return self.docs.get_mut(self.at);
         }
-        editor.active_mut().filter(|d| d.log.is_some())
+        editor
+            .active_mut()
+            .filter(|d| d.panel_ref::<LogView>().is_some())
     }
 }
 
@@ -166,7 +168,9 @@ impl App {
         if self.git.panel.docked {
             return self.git.panel.current();
         }
-        self.editor.active().filter(|d| d.log.is_some())
+        self.editor
+            .active()
+            .filter(|d| d.panel_ref::<LogView>().is_some())
     }
 
     /// 同 [`Self::log_doc`]，可修改。
@@ -176,12 +180,12 @@ impl App {
 
     /// 正在显示的日志（见 [`Self::log_doc`]）。
     pub(crate) fn log_view(&self) -> Option<&LogView> {
-        self.log_doc()?.log.as_deref()
+        self.log_doc()?.panel_ref::<LogView>()
     }
 
     /// 同 [`Self::log_view`]，可修改。
     pub(in crate::app) fn log_view_mut(&mut self) -> Option<&mut LogView> {
-        self.log_doc_mut()?.log.as_deref_mut()
+        self.log_doc_mut()?.panel_mut::<LogView>()
     }
 
     /// 编号为 `id` 的日志文档，在面板或编辑区中查找。
@@ -197,7 +201,7 @@ impl App {
     /// 全部日志文档：面板中的和编辑区的标签。
     pub(in crate::app) fn log_documents(&self) -> impl Iterator<Item = &Document> {
         let docs = self.git.panel.docs.iter().chain(&self.editor.documents);
-        docs.filter(|d| d.log.is_some())
+        docs.filter(|d| d.panel_ref::<LogView>().is_some())
     }
 
     /// 日志所在的区域：面板模式下是面板中标题行以下的部分，编辑区模式下是编辑区。
@@ -243,17 +247,17 @@ impl App {
     /// 标签。已打开时换到它。返回文档的编号和是否新建。
     pub(in crate::app) fn open_log_document(&mut self, title: &str) -> (DocumentId, bool) {
         if !self.git.panel.docked {
-            let (index, new) = self.editor.show_log(title);
+            let (index, new) = self.editor.show_panel::<LogView>(title);
             return (self.editor.documents[index].id, new);
         }
         let found = (self.git.panel.docs.iter())
-            .position(|d| d.log.is_some() && d.title.as_deref() == Some(title));
+            .position(|d| d.panel_ref::<LogView>().is_some() && d.title.as_deref() == Some(title));
         let (id, new) = if let Some(i) = found {
             self.git.panel.at = i;
             (self.git.panel.docs[i].id, false)
         } else {
             let id = self.editor.allocate_id();
-            let doc = Document::log(id, title, LogView::new());
+            let doc = Document::panel(id, title, LogView::new());
             let panel = &mut self.git.panel;
             panel.docs.push(doc);
             panel.at = panel.docs.len() - 1;
@@ -446,10 +450,10 @@ impl App {
         let active = self
             .editor
             .active()
-            .filter(|d| d.log.is_some())
+            .filter(|d| d.panel_ref::<LogView>().is_some())
             .map(|d| d.id);
         let ids: Vec<DocumentId> = (self.editor.documents.iter())
-            .filter(|d| d.log.is_some())
+            .filter(|d| d.panel_ref::<LogView>().is_some())
             .map(|d| d.id)
             .collect();
         for id in ids {

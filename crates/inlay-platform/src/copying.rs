@@ -1,5 +1,31 @@
 //! 复制文件和目录的过程：逐项复制，以及供界面读取的进度和取消的入口。
 
+/// 把 `from` 复制为 `to`：目录逐项递归复制，符号链接复制链接本身。
+///
+/// # Errors
+/// 无法读取源项或写入目标时返回文件系统错误。
+pub fn copy_entry(from: &Path, to: &Path) -> io::Result<()> {
+    copy_item(from, to, copy_symlink, &Copying::default())
+}
+
+/// 把符号链接 `from` 复制为指向同一目标的符号链接 `to`。
+#[cfg(unix)]
+///
+/// # Errors
+/// 无法创建目标文件或链接时返回文件系统错误。
+pub fn copy_symlink(from: &Path, to: &Path) -> io::Result<()> {
+    inlay_backend::fs::copy_symlink(from, to)
+}
+
+/// 其他平台上创建符号链接需要额外权限，复制链接指向的内容。
+#[cfg(not(unix))]
+///
+/// # Errors
+/// 无法创建目标文件或链接时返回文件系统错误。
+pub fn copy_symlink(from: &Path, to: &Path) -> io::Result<()> {
+    inlay_backend::fs::copy(from, to).map(drop)
+}
+
 #[cfg(test)]
 mod tests;
 

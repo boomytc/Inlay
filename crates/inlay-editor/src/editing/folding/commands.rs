@@ -27,7 +27,7 @@ impl Document {
 
     /// 返回文档的显示行数；差异标签是对齐以后的行数，日志标签是提交数。
     pub fn row_count(&self) -> usize {
-        if let Some(view) = &self.log {
+        if let Some(view) = &self.panel {
             return view.row_count();
         }
         if let Some(view) = &self.hex {

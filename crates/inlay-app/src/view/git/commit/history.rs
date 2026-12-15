@@ -1,6 +1,6 @@
 //! 提交历史一组的绘制：提交图、说明、引用徽章、时间，以及尚未推送、尚未拉取的标记。
 
-use inlay_editor::git::recent::{Recent, RecentScope, Side};
+use inlay_git::recent::{Recent, RecentScope, Side};
 
 use super::*;
 use crate::app::{HistoryLine, HistoryTarget};

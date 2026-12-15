@@ -1368,6 +1368,7 @@ dependencies = [
  "inlay-core",
  "inlay-editor",
  "inlay-emoji",
+ "inlay-git",
  "inlay-host",
  "inlay-i18n",
  "inlay-lsp",
@@ -1444,12 +1445,11 @@ dependencies = [
  "inlay-core",
  "inlay-i18n",
  "inlay-lsp",
+ "inlay-modules",
  "inlay-platform",
  "inlay-preview",
- "inlay-process",
  "inlay-search",
  "inlay-syntax",
- "inlay-tools",
  "libc",
  "memchr",
  "notify",
@@ -1461,6 +1461,23 @@ dependencies = [
 [[package]]
 name = "inlay-emoji"
 version = "0.0.0"
+
+[[package]]
+name = "inlay-git"
+version = "0.0.0"
+dependencies = [
+ "ignore",
+ "inlay-backend",
+ "inlay-config",
+ "inlay-core",
+ "inlay-i18n",
+ "inlay-modules",
+ "inlay-platform",
+ "inlay-process",
+ "inlay-tools",
+ "memchr",
+ "ropey",
+]
 
 [[package]]
 name = "inlay-host"

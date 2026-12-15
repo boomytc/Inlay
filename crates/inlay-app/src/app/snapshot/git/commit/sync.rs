@@ -166,7 +166,7 @@ fn a_deleted_upstream_keeps_its_commits_and_its_remote() {
     let branch = (app.git.branches.iter()).find(|b| b.current).unwrap();
     assert!(branch.upstream.is_none() && branch.gone);
     let oid = app.git.status.as_ref().unwrap().oid.clone().unwrap();
-    app.git.commit.last = Some(inlay_editor::git::LastCommit {
+    app.git.commit.last = Some(inlay_git::LastCommit {
         oid,
         subject: "two".to_owned(),
         message: String::new(),

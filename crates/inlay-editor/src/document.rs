@@ -523,10 +523,10 @@ pub struct Document {
     ///
     /// 此类文档只读，没有对应的文件。
     pub diff: Option<Box<DiffView>>,
-    /// 编辑区显示 Git 日志而不是文本，日志由 `LogView` 管理。
+    /// 模块提供的只读行视图，其数据随标签移动。
     ///
     /// 只读、没有对应的文件。
-    pub log: Option<Box<crate::git::log::LogView>>,
+    pub(crate) panel: Option<Box<dyn inlay_modules::PanelModel>>,
     /// 编辑区按十六进制显示文件的字节，而不是文本；只读，文本为空。
     pub hex: Option<Box<crate::hex::HexView>>,
     /// 编辑区显示终端而不是文本；会话由界面层管理，没有对应的文件。
@@ -675,7 +675,7 @@ impl Document {
             picture: None,
             table: None,
             diff: None,
-            log: None,
+            panel: None,
             hex: None,
             terminal: false,
             readonly_before_preview: false,
@@ -781,7 +781,7 @@ impl Document {
     ///
     /// 当前内容作为保存基线：不修改时关闭不询问是否保存。不是输出标签时不做处理。
     pub fn make_untitled(&mut self) {
-        if self.reading.is_some() || self.diff.is_some() || self.log.is_some() || self.terminal {
+        if self.reading.is_some() || self.diff.is_some() || self.panel.is_some() || self.terminal {
             return;
         }
         if let Some(title) = self.title.take() {
@@ -829,14 +829,14 @@ impl Document {
         document
     }
 
-    /// 创建 Git 日志的标签，标签上显示 `title`。
+    /// 创建模块提供的只读标签，标签上显示 `title`。
     ///
     /// 没有文本，只读。
-    pub fn log(id: DocumentId, title: &str, view: crate::git::log::LogView) -> Self {
+    pub fn panel(id: DocumentId, title: &str, view: impl inlay_modules::PanelModel) -> Self {
         let mut document = Document::from_text(id, "");
         document.title = Some(title.to_owned());
         document.readonly = true;
-        document.log = Some(Box::new(view));
+        document.panel = Some(Box::new(view));
         document
     }
 

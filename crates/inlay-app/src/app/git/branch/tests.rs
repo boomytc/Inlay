@@ -252,7 +252,7 @@ fn destructive_git_confirmations_use_danger_button_role() {
     assert_eq!(button_role(0, &alert.buttons[0]), ButtonRole::Destructive);
 
     // 常规撤销上次提交（不丢弃更改）：主按钮为普通 Primary，不是危险色。
-    app.confirm_undo_commit(&inlay_editor::git::LastCommit {
+    app.confirm_undo_commit(&inlay_git::LastCommit {
         oid: "abcdef1234567".into(),
         subject: "test".into(),
         message: "test".into(),

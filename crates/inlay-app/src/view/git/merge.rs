@@ -5,7 +5,7 @@
 //! 「两者都要」「对比」，右端是冲突序号；`|||||||` 行显示「共同祖先」，`=======` 行显示
 //! 「对方 · 分支名」，`>>>>>>>` 行只绘制一道收尾的细线。
 
-use inlay_editor::git::merge::{AlignSegment, Conflict, Pick};
+use inlay_git::merge::{AlignSegment, Conflict, Pick};
 use inlay_i18n::t;
 
 use crate::app::git::merge::{MergePanes, MergeTarget, PANE_HEADER, PanesKind};

@@ -1,25 +1,23 @@
-//! 无界面编辑器：管理打开的文档与工作区，并提供编辑命令、查找、格式化、Git 操作和跳转。
+//! 无界面编辑器：管理打开的文档与工作区，并提供编辑命令、查找、格式化和跳转。
 //!
 //! 核心类型是 [`Editor`]（打开的 [`Document`] 与可选的 [`Workspace`]），界面层通过它的方法读写
 //! 状态，本 crate 不做绘制。所有位置都是 `char` 偏移（从 0 起），行号、列号从 0 起。
 //!
-//! 模块分工见各模块的 `//!`：`document`、`editing`、`workspace`、`navigation`、`git`、`tools`。
+//! 模块分工见各模块的 `//!`：`document`、`editing`、`workspace`、`navigation`、`formatted`。
 
 // 测试直接在本机的临时目录中准备和检查文件。
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+use inlay_platform::wsl;
 pub use inlay_platform::{background, display_name, file_name, respell};
-use inlay_platform::{host, wsl};
 pub mod backup;
 pub mod diff_view;
 mod document;
 mod editing;
-pub mod git;
+mod formatted;
 pub mod hex;
 mod navigation;
 pub mod panes;
-use inlay_tools::proxy;
-mod formatted;
 mod workspace;
 
 #[cfg(test)]
@@ -356,7 +354,7 @@ impl Editor {
         let Some(path) = doc
             .path
             .clone()
-            .filter(|_| doc.log.is_none() && doc.diff.is_none())
+            .filter(|_| doc.panel.is_none() && doc.diff.is_none())
         else {
             return false;
         };
@@ -527,21 +525,24 @@ impl Editor {
         index
     }
 
-    /// 切换到标题为 `title` 的日志标签，没有时新建，返回标签序号与是否新建。
+    /// 切换到标题为 `title`、类型为 `T` 的面板标签，没有时新建，返回标签序号与是否新建。
     ///
-    /// 新建的日志标签内容为空（`LogView::new()`），提交记录由调用方读取。
-    pub fn show_log(&mut self, title: &str) -> (usize, bool) {
+    /// 新面板使用默认状态，内容由模块填充。
+    pub fn show_panel<T: inlay_modules::PanelModel + Default>(
+        &mut self,
+        title: &str,
+    ) -> (usize, bool) {
         if let Some(index) = self
             .documents
             .iter()
-            .position(|d| d.log.is_some() && d.title.as_deref() == Some(title))
+            .position(|d| d.panel_ref::<T>().is_some() && d.title.as_deref() == Some(title))
         {
             let index = self.bring(index);
             self.active = Some(index);
             return (index, false);
         }
         let id = self.allocate_id();
-        let index = self.insert_tab(Document::log(id, title, git::log::LogView::new()));
+        let index = self.insert_tab(Document::panel(id, title, T::default()));
         self.active = Some(index);
         (index, true)
     }

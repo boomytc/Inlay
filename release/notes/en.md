@@ -1,3 +1,9 @@
+## 0.0.060 · 2026-12-16
+
+### Improvements
+
+- Git now owns repository operations and log views. The current history view moves with its tab.
+
 ## 0.0.059 · 2026-12-16
 
 ### Improvements

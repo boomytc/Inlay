@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::git::commit::{NaturalName, only_subdir};
+use inlay_git::log::LogView;
 use std::collections::BTreeMap;
 
 /// 文件 `file` 的完整路径（相对仓库根目录 `root`），改过名时写成「原来的 → 现在的」：截短的
@@ -682,11 +683,7 @@ impl App {
     /// 返回已读取的提交中以 `oid` 为父提交的提交号，按日志中的顺序。
     ///
     /// 结果缓存到日志重新读取、读到新的一批或改查其他提交为止：每帧绘制详情时都会调用。
-    pub(crate) fn log_child_oids(
-        &self,
-        view: &inlay_editor::git::log::LogView,
-        oid: &str,
-    ) -> Rc<[String]> {
+    pub(crate) fn log_child_oids(&self, view: &inlay_git::log::LogView, oid: &str) -> Rc<[String]> {
         let (generation, loaded) = (view.generation(), view.commits.len());
         let mut cache = self.git.log.children.borrow_mut();
         if let Some(c) = cache.as_ref()
@@ -710,7 +707,7 @@ impl App {
     /// 点击详情中的第 `i` 个子提交链接，跳转到该子提交。
     pub(super) fn press_log_child(&mut self, i: usize) {
         let row = self.log_doc().and_then(|d| {
-            let view = d.log.as_deref()?;
+            let view = d.panel_ref::<LogView>()?;
             let oid = view.selected_oid()?;
             let children = self.log_child_oids(view, oid);
             let child = children.get(i)?;
@@ -723,10 +720,12 @@ impl App {
 
     /// 双击了第 `row` 个提交：打开它第一个有差异的文件；文件还没取回来就等取回来再开。
     pub(in crate::app) fn open_log_row_first_file(&mut self, row: usize) {
-        let Some(oid) = self
-            .log_doc()
-            .and_then(|d| d.log.as_deref()?.commits.get(row).map(|c| c.oid.clone()))
-        else {
+        let Some(oid) = self.log_doc().and_then(|d| {
+            d.panel_ref::<LogView>()?
+                .commits
+                .get(row)
+                .map(|c| c.oid.clone())
+        }) else {
             return;
         };
         if let Some(first) = self.log_first_file() {
@@ -739,7 +738,7 @@ impl App {
 
 /// 在日志视图 `view` 中查找从第 `row` 行的连线 `line` 向下走到的目标提交下标。
 pub(super) fn log_line_target_in(
-    view: &inlay_editor::git::log::LogView,
+    view: &inlay_git::log::LogView,
     row: usize,
     line: u32,
 ) -> Option<usize> {

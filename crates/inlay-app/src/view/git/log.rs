@@ -25,8 +25,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use cpui_render::{Font, Stroke};
 use inlay_core::graph::GraphRow;
-use inlay_editor::git::log::LogView;
-use inlay_editor::git::{BranchScope, Change, Commit, Ref};
+use inlay_git::log::LogView;
+use inlay_git::{BranchScope, Change, Commit, Ref};
 use inlay_i18n::t;
 
 use crate::app::Focus;
@@ -41,7 +41,7 @@ use crate::layout::editor_content_height;
 use crate::view::workspace::sidebar::git_color;
 use crate::view::*;
 use inlay_editor::DocumentId;
-use inlay_editor::git::LogQuery;
+use inlay_git::LogQuery;
 
 /// 提交图中相邻两条车道的间距（逻辑像素）。
 pub(in crate::view::git) const LANE: f32 = 12.0;
@@ -104,7 +104,7 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
     let details_bottom;
     let branches_max;
     let shown = (app.log_document(id))
-        .and_then(|d| d.log.as_deref())
+        .and_then(|d| d.panel_ref::<LogView>())
         .and_then(|view| shown_oid(app, view));
     app.note_log_details_shown(shown);
     {
@@ -119,7 +119,7 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
     if branch_search.w > 0.0 {
         hits.push((branch_search, LogTarget::BranchSearch));
     }
-    let pills = match app.log_document(id).and_then(|d| d.log.as_deref()) {
+    let pills = match app.log_document(id).and_then(|d| d.panel_ref::<LogView>()) {
         Some(view) => {
             // 优先保留「清除筛选」按钮与已激活筛选值，空间紧张时先压缩或让出未激活下拉。
             // `file_chip` 绘制前后各占一个 `PILL_GAP`，并预留微小浮点余量防止完整「清除筛选」误降级。
@@ -140,7 +140,7 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
     app.git.log.branch_names.begin_frame(names);
     {
         let app = &*app;
-        let Some(view) = app.log_document(id).and_then(|d| d.log.as_deref()) else {
+        let Some(view) = app.log_document(id).and_then(|d| d.panel_ref::<LogView>()) else {
             return;
         };
         draw_header(app, frame, view, &parts, (search, &pills), &mut hits);
@@ -171,7 +171,7 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
     // 最后一行内容。
     let details = parts.details;
     if let Some(view) =
-        (app.git.panel.doc_mut(&mut app.editor, id)).and_then(|d| d.log.as_deref_mut())
+        (app.git.panel.doc_mut(&mut app.editor, id)).and_then(|d| d.panel_mut::<LogView>())
     {
         let content = details_bottom + view.details_scroll - details.y + 16.0;
         let max = (content - (details.h - 30.0)).max(0.0);
@@ -204,7 +204,7 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
 
     // 列表的滚动条紧贴列表右边缘。
     let top = {
-        let view = app.log_document(id).and_then(|d| d.log.as_deref());
+        let view = app.log_document(id).and_then(|d| d.panel_ref::<LogView>());
         let extra = view.is_some_and(|v| app.log_uncommitted(v) > 0);
         LOG_LIST_PAD + if extra { lh } else { 0.0 }
     };
@@ -1201,7 +1201,7 @@ fn fit_log_author(app: &mut App, frame: &mut Frame<'_>, id: DocumentId) {
     let Some(doc) = app.log_document(id) else {
         return;
     };
-    let Some(view) = doc.log.as_deref() else {
+    let Some(view) = doc.panel_ref::<LogView>() else {
         return;
     };
     let size = app.fonts.ui_small;

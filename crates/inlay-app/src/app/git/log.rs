@@ -25,6 +25,7 @@ pub(in crate::app) use file_diff::{
     Prepared, commit_diff, commit_diffs, local_diff, prepare_log_file, revision_text, worktree_text,
 };
 pub(crate) use frame::LogFrame;
+use inlay_git::log::LogView;
 pub(crate) use tree::FILES_TITLE;
 
 pub(crate) use branches::{BRANCH_ROW, BranchRow, PanelFold};
@@ -48,9 +49,9 @@ use std::time::{Duration, Instant};
 use cpui_render::Rect;
 use inlay_editor::diff_view::{BlameSource, DiffSide, DiffView};
 use inlay_editor::encoding::decode_unknown;
-use inlay_editor::git::log::{Arrival, Compare, Details};
-use inlay_editor::git::{BranchScope, Commit, CommitFile, Git, LogQuery, LogStream, Ref};
 use inlay_editor::{DocumentId, LARGE_FILE, looks_binary};
+use inlay_git::log::{Arrival, Compare, Details};
+use inlay_git::{BranchScope, Commit, CommitFile, Git, LogQuery, LogStream, Ref};
 use inlay_i18n::t;
 use inlay_tools::format::Cancel;
 use winit::keyboard::{Key, NamedKey};
@@ -208,20 +209,20 @@ pub enum LogConfirmed {
     ResetMixed(String, bool),
     /// 将当前分支硬重置到该提交。
     ResetHard(String),
-    /// 删除一条储藏；执行时按提交号查找（[`inlay_editor::git::Git::stash`]）。
+    /// 删除一条储藏；执行时按提交号查找（[`inlay_git::Git::stash`]）。
     ///
     /// 使用 `Box`：储藏包含父提交、时间和说明，直接内联会增大发往事件循环的每个事件的大小。
-    DropStash(Box<inlay_editor::git::Stash>),
+    DropStash(Box<inlay_git::Stash>),
     /// 删除指定仓库中已确认的储藏提交。
     DropStashes(Box<(PathBuf, Vec<String>)>),
     /// 删除一个本地分支；第二项为真时连同未合并的提交一并删除（[`App::run_delete_branch`]）。
     DeleteBranch(String, bool),
     /// 删除一个标签。
-    DeleteTag(String, inlay_editor::git::TagTarget),
+    DeleteTag(String, inlay_git::TagTarget),
     /// 移除一个远程仓库。
     RemoveRemote(String),
     /// 删除范围里的第一个提交，之后的提交重新应用（[`App::drop_commit`]）。
-    DropCommit(Box<inlay_editor::git::RebasePlan>),
+    DropCommit(Box<inlay_git::RebasePlan>),
 }
 
 impl LogConfirmed {
@@ -261,7 +262,7 @@ enum Loaded {
     /// 一批提交，以及用于继续读取的 `git log`（未出错时）。
     Commits {
         doc: DocumentId,
-        /// 发出请求时日志的版本号（[`inlay_editor::git::log::LogView`]）；不一致时丢弃。
+        /// 发出请求时日志的版本号（[`inlay_git::log::LogView`]）；不一致时丢弃。
         generation: u64,
         result: Result<Vec<Commit>, String>,
         stream: Option<LogStream>,
@@ -438,7 +439,7 @@ pub(crate) struct LogState {
     pub(super) branch_rows: std::cell::RefCell<
         Option<(
             (
-                Vec<inlay_editor::git::Branch>,
+                Vec<inlay_git::Branch>,
                 Vec<String>,
                 HashSet<(bool, String)>,
                 Vec<String>,
@@ -626,7 +627,10 @@ impl App {
         if new {
             // 新打开的日志默认只显示当前分支的提交，分离 `HEAD` 时显示全部分支。
             let (root, branches) = (self.git.root.clone(), self.current_branches());
-            if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
+            if let Some(view) = self
+                .log_document_mut(id)
+                .and_then(|d| d.panel_mut::<LogView>())
+            {
                 view.restart(root, branches);
             }
             if wait_for_branches {
@@ -665,14 +669,17 @@ impl App {
         self.focus = self.log_focus();
         self.clear_log_compare();
         let row = (self.log_document(id))
-            .and_then(|d| d.log.as_deref())
+            .and_then(|d| d.panel_ref::<LogView>())
             .filter(|view| !view.stale)
             .and_then(|v| v.commits.iter().position(|c| c.oid == oid));
         match row {
             Some(row) if !new => self.select_log_row(row),
             _ => {
                 let root = self.git.root.clone();
-                if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
+                if let Some(view) = self
+                    .log_document_mut(id)
+                    .and_then(|d| d.panel_mut::<LogView>())
+                {
                     view.root = root;
                     view.query = LogQuery {
                         pin: pin.then(|| oid.to_owned()),
@@ -749,7 +756,7 @@ impl App {
             .git
             .panel
             .doc_mut(&mut self.editor, id)
-            .and_then(|d| d.log.as_deref_mut())
+            .and_then(|d| d.panel_mut::<LogView>())
         else {
             return;
         };
@@ -816,7 +823,10 @@ impl App {
         {
             self.git.log.seek = None;
         }
-        if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
+        if let Some(view) = self
+            .log_document_mut(id)
+            .and_then(|d| d.panel_mut::<LogView>())
+        {
             view.reset();
             self.load_log(id);
         }
@@ -827,7 +837,7 @@ impl App {
         let root = self.git.root.clone();
         let ids: Vec<DocumentId> = self
             .log_documents()
-            .filter(|d| d.log.as_deref().is_some_and(|v| v.root == root))
+            .filter(|d| d.panel_ref::<LogView>().is_some_and(|v| v.root == root))
             .map(|d| d.id)
             .collect();
         for id in ids {
@@ -839,7 +849,7 @@ impl App {
     pub(crate) fn log_near_end(&mut self, id: DocumentId, last_visible: usize) {
         let near = self
             .log_document(id)
-            .and_then(|d| d.log.as_deref())
+            .and_then(|d| d.panel_ref::<LogView>())
             .is_some_and(|v| !v.complete && !v.stale && last_visible + PREFETCH >= v.commits.len());
         if near {
             self.load_log(id);
@@ -850,7 +860,7 @@ impl App {
     ///
     /// 工作区有改动时在 `HEAD` 上方增加一行，使未提交的改动在历史中有明确的位置；
     /// 筛选或查看文件历史时不显示。
-    pub(crate) fn log_uncommitted(&self, view: &inlay_editor::git::log::LogView) -> usize {
+    pub(crate) fn log_uncommitted(&self, view: &inlay_git::log::LogView) -> usize {
         if view.query.filtered() || view.query.path.is_some() {
             return 0;
         }
@@ -863,7 +873,7 @@ impl App {
     pub(crate) fn log_list_top(&self) -> f32 {
         let extra = self
             .log_doc()
-            .and_then(|d| d.log.as_deref())
+            .and_then(|d| d.panel_ref::<LogView>())
             .is_some_and(|v| self.log_uncommitted(v) > 0);
         LOG_LIST_PAD + if extra { self.fonts.line_height } else { 0.0 }
     }
@@ -877,7 +887,7 @@ impl App {
             return;
         };
         let id = doc.id;
-        let Some(view) = doc.log.as_deref_mut() else {
+        let Some(view) = doc.panel_mut::<LogView>() else {
             return;
         };
         let Some(commit) = view.commits.get(row) else {
@@ -932,7 +942,7 @@ impl App {
     ///
     /// 键盘上下移动到这些提交时详情即可立即显示，不会先出现空白。
     fn prefetch_log_neighbours(&mut self, id: DocumentId, row: usize) {
-        let Some(view) = self.log_document(id).and_then(|d| d.log.as_deref()) else {
+        let Some(view) = self.log_document(id).and_then(|d| d.panel_ref::<LogView>()) else {
             return;
         };
         let wanted: Vec<(String, Option<String>)> = [row.checked_sub(1), Some(row + 1)]
@@ -955,7 +965,7 @@ impl App {
             return;
         }
         // 按路径筛选时列表上的父提交是改写过的：改动的文件要和真正的第一个父提交比。
-        let view = self.log_document(id).and_then(|d| d.log.as_deref());
+        let view = self.log_document(id).and_then(|d| d.panel_ref::<LogView>());
         let rewritten = view.is_some_and(|v| v.query.rewrites_parents());
         let sender = self.git.log.results.0.clone();
         self.spawn_git(UserEvent::GitLog, move |tool| {
@@ -995,7 +1005,9 @@ impl App {
                 self.focus = self.log_focus();
                 // `⌘` 点击另一个提交时，比较选中的提交与被点击的提交；`Shift` 点击时选中两者之间
                 // 的一段提交。
-                let selected = self.log_doc().and_then(|d| d.log.as_deref()?.selected);
+                let selected = self
+                    .log_doc()
+                    .and_then(|d| d.panel_ref::<LogView>()?.selected);
                 match selected {
                     Some(at) if self.command_held() && at != row => {
                         self.compare_log_rows(at, row);
@@ -1025,7 +1037,7 @@ impl App {
             }
             LogTarget::Parent(i) => {
                 let target = self.log_doc().and_then(|d| {
-                    let view = d.log.as_deref()?;
+                    let view = d.panel_ref::<LogView>()?;
                     let parent = view.commits.get(view.selected?)?.parents.get(i)?.clone();
                     let row = view.commits.iter().position(|c| c.oid == parent);
                     Some((parent, row))
@@ -1042,7 +1054,7 @@ impl App {
             LogTarget::CopyOid => {
                 let oid = self
                     .log_doc()
-                    .and_then(|d| d.log.as_deref()?.selected_oid().map(str::to_owned));
+                    .and_then(|d| d.panel_ref::<LogView>()?.selected_oid().map(str::to_owned));
                 if let Some(oid) = oid {
                     self.flash(t!("git-log-copied-oid", commit = short(&oid)));
                     self.set_clipboard(oid, false);
@@ -1133,7 +1145,10 @@ impl App {
 
     /// 打开选中提交中第 `i` 个改动文件的差异：左侧为第一个父提交中的版本，右侧为该提交中的版本。
     fn open_log_file(&mut self, i: usize) {
-        if let Some(log) = self.log_doc().filter(|d| d.log.is_some()) {
+        if let Some(log) = self
+            .log_doc()
+            .filter(|d| d.panel_ref::<LogView>().is_some())
+        {
             self.open_log_file_of(log.id, i);
         }
     }
@@ -1145,7 +1160,7 @@ impl App {
         };
         // 比较两个版本时左侧为旧版本、右侧为新版本；否则左侧为第一个父提交（根提交没有父提交）。
         let Some(source) = self.log_document(log).and_then(|d| {
-            let view = d.log.as_deref()?;
+            let view = d.panel_ref::<LogView>()?;
             if let Some(compare) = &view.compare {
                 return Some(LogDiffSource {
                     root: root.clone(),

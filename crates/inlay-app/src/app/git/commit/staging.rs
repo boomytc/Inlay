@@ -3,7 +3,7 @@
 //! 界面先按操作的结果更新，命令在后台按顺序逐个执行；全部写完后重新读取状态。
 
 use inlay_core::diff::{LineHunk, StageLine, drop_hunk, line_hunks, stage, take_hunk, unstage};
-use inlay_editor::git::Change;
+use inlay_git::Change;
 use inlay_tools::format::Cancel;
 
 use super::*;

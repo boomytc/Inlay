@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use inlay_backend::Target;
 use inlay_backend::remote::{self, ConnectError, Connection, Deploy, Exec, Stage};
-use inlay_editor::git::ASKPASS_ENDPOINT;
+use inlay_git::ASKPASS_ENDPOINT;
 use inlay_i18n::t;
 
 use crate::app::NoticeKind;

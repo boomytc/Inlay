@@ -11,7 +11,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 /// 可在测试间复用的仓库初始状态。
 #[derive(Clone, PartialEq, Eq, Hash)]
-pub(in crate::git) enum Template {
+pub(crate) enum Template {
     Empty,
     Bare,
     Rebase(Vec<&'static str>),
@@ -87,7 +87,7 @@ impl Drop for BuildDir {
 /// # Panics
 ///
 /// 无法构建或复制模板时 panic。
-pub(in crate::git) fn copy_template(root: &Path, template: Template, build: impl FnOnce(&Path)) {
+pub(crate) fn copy_template(root: &Path, template: Template, build: impl FnOnce(&Path)) {
     type Templates = HashMap<Template, Arc<OnceLock<Tree>>>;
     static TEMPLATES: LazyLock<Mutex<Templates>> = LazyLock::new(Mutex::default);
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -108,7 +108,7 @@ pub(in crate::git) fn copy_template(root: &Path, template: Template, build: impl
 }
 
 /// 构造模板用的本地 Git 命令。关闭自动维护，使子进程退出后仓库不再被后台任务改写。
-pub(in crate::git) fn fixture_command(root: &Path) -> Command {
+pub(crate) fn fixture_command(root: &Path) -> Command {
     static PROGRAM: LazyLock<(PathBuf, bool)> = LazyLock::new(|| {
         super::real_git().map_or_else(
             || (PathBuf::from("git"), false),
@@ -134,7 +134,7 @@ pub(in crate::git) fn fixture_command(root: &Path) -> Command {
 /// # Panics
 ///
 /// 无法初始化或复制仓库时 panic。
-pub(in crate::git) fn init_repo(root: &Path) {
+pub(crate) fn init_repo(root: &Path) {
     copy_template(root, Template::Empty, |dir| {
         let out = fixture_command(dir)
             .args(["init", "-q", "-b", "main"])
@@ -149,7 +149,7 @@ pub(in crate::git) fn init_repo(root: &Path) {
 /// # Panics
 ///
 /// 无法写入仓库的配置文件时 panic。
-pub(in crate::git) fn append_config(root: &Path, contents: &str) {
+pub(crate) fn append_config(root: &Path, contents: &str) {
     OpenOptions::new()
         .append(true)
         .open(root.join(".git/config"))
@@ -163,7 +163,7 @@ pub(in crate::git) fn append_config(root: &Path, contents: &str) {
 /// # Panics
 ///
 /// 无法写入仓库的配置文件时 panic。
-pub(in crate::git) fn set_identity(root: &Path, name: &str, email: &str) {
+pub(crate) fn set_identity(root: &Path, name: &str, email: &str) {
     append_config(
         root,
         &format!("[user]\n\tname = {name}\n\temail = {email}\n[commit]\n\tgpgsign = false\n"),
@@ -175,7 +175,7 @@ pub(in crate::git) fn set_identity(root: &Path, name: &str, email: &str) {
 /// # Errors
 ///
 /// 无法读取目录、修改权限或删除条目时返回错误。
-pub(in crate::git) fn remove_repo(root: &Path) -> io::Result<()> {
+pub(crate) fn remove_repo(root: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         for entry in fs::read_dir(root)? {

@@ -63,7 +63,7 @@ use std::time::{Duration, Instant};
 
 use cpui_render::Rect;
 use inlay_editor::DocumentId;
-use inlay_editor::git::{Entry, Git, Head, LastCommit, Operation, Status};
+use inlay_git::{Entry, Git, Head, LastCommit, Operation, Status};
 use inlay_i18n::t;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, NamedKey};

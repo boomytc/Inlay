@@ -1,6 +1,7 @@
 //! Git 日志详情的测试：选中提交与改动文件、键盘走动、文件菜单、选中复制与滚动。
 
 use super::*;
+use inlay_git::log::LogView;
 
 #[test]
 fn refreshing_the_log_keeps_the_selection_and_its_details() {
@@ -13,13 +14,13 @@ fn refreshing_the_log_keeps_the_selection_and_its_details() {
     paint(&mut app);
     app.select_log_row(4);
     let view = |app: &App| -> (Option<usize>, Option<String>, usize) {
-        let v = app.editor.active().unwrap().log.as_deref().unwrap();
+        let v = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         let message = v.details.as_ref().and_then(|d| d.message.clone());
         (v.selected, message, v.commits.len())
     };
     // 选着的提交上下两个已经预取进了缓存：键盘走过去不用等。
     {
-        let v = app.editor.active().unwrap().log.as_deref().unwrap();
+        let v = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         assert!(v.cached(&v.commits[3].oid).is_some());
         assert!(v.cached(&v.commits[5].oid).is_some());
     }
@@ -28,8 +29,7 @@ fn refreshing_the_log_keeps_the_selection_and_its_details() {
         .editor
         .active_mut()
         .unwrap()
-        .log
-        .as_deref_mut()
+        .panel_mut::<LogView>()
         .unwrap()
         .details
         .as_mut()
@@ -45,17 +45,29 @@ fn refreshing_the_log_keeps_the_selection_and_its_details() {
     assert_eq!(first.key.0, "记号");
     paint(&mut app);
     assert!(std::rc::Rc::ptr_eq(&first, &wrapped(&app)));
-    assert!(!app.editor.active().unwrap().log.as_deref().unwrap().stale);
+    assert!(
+        !app.editor
+            .active()
+            .unwrap()
+            .panel_ref::<LogView>()
+            .unwrap()
+            .stale
+    );
 
     // 换选一个详情还没取回来的提交：短时间内详情一栏继续显示上一条详情（此时点击旧提交号不生效），
     // 取回来一次换掉；超过等待时长还没返回才换成新的提交、显示「正在读取」。
     let copy = |app: &App| app.hits.log.iter().any(|(_, t)| *t == LogTarget::CopyOid);
     {
-        let v = app.editor.active_mut().unwrap().log.as_deref_mut().unwrap();
+        let v = app
+            .editor
+            .active_mut()
+            .unwrap()
+            .panel_mut::<LogView>()
+            .unwrap();
         v.previous = v.details.clone();
         let oid = v.commits[1].oid.clone();
         v.selected = Some(1);
-        v.details = Some(inlay_editor::git::log::Details {
+        v.details = Some(inlay_git::log::Details {
             oid,
             ..Default::default()
         });
@@ -69,7 +81,7 @@ fn refreshing_the_log_keeps_the_selection_and_its_details() {
 
     // 筛选时选中的提交还在结果里就继续选中该提交。
     let oid = |app: &App| {
-        let v = app.editor.active().unwrap().log.as_deref().unwrap();
+        let v = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         v.selected_oid().map(str::to_owned)
     };
     app.select_log_row(0);
@@ -111,7 +123,7 @@ fn the_log_shows_who_wrote_each_commit_and_copies_its_hash() {
     // 点头像和点这一行一样：选中该提交。
     click(&mut app, (avatar.x + 4.0, avatar.y + avatar.h / 2.0));
     let oid = {
-        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         assert_eq!(view.selected, Some(0));
         view.commits[0].oid.clone()
     };
@@ -205,7 +217,7 @@ fn text_in_the_log_details_can_be_selected_and_copied() {
     app.run_action(Action::GitShowLog);
     paint(&mut app);
     let row = {
-        let v = app.editor.active().unwrap().log.as_deref().unwrap();
+        let v = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         v.commits
             .iter()
             .position(|c| c.subject == "登录：失败三次后锁定")
@@ -252,7 +264,7 @@ fn text_in_the_log_details_can_be_selected_and_copied() {
     assert_eq!(app.log_selected_text(), None);
     app.run_action(Action::Copy);
     let oid = {
-        let v = app.editor.active().unwrap().log.as_deref().unwrap();
+        let v = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         v.commits[row].oid.clone()
     };
     assert_eq!(app.clipboard.copied.as_deref(), Some(oid.as_str()));
@@ -276,7 +288,7 @@ fn refreshing_the_log_updates_the_repository_state_and_reports_it() {
     git(&["branch", "made-elsewhere"]);
     std::fs::write(root.join("made-elsewhere.txt"), "x").unwrap();
     let uncommitted = |app: &App| {
-        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         app.log_uncommitted(view)
     };
     let has_branch = |app: &App| (app.git.branches.iter()).any(|b| b.name == "made-elsewhere");
@@ -299,7 +311,7 @@ fn refreshing_the_log_updates_the_repository_state_and_reports_it() {
 #[test]
 fn unloaded_parent_and_graph_line_auto_load_history_with_bound() {
     use crate::app::git::log::LogTarget;
-    use inlay_editor::git::log::BATCH;
+    use inlay_git::log::BATCH;
     use std::fmt::Write as _;
     use std::io::Write as _;
     use std::process::{Command, Stdio};

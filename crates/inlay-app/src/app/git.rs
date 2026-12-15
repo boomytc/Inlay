@@ -31,6 +31,7 @@ pub(crate) mod worktree;
 
 use crate::app::NoticeAction;
 use crate::app::scroll::set_scroll_line;
+use inlay_git::log::LogView;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -39,8 +40,8 @@ use std::time::{Duration, Instant};
 
 use inlay_editor::diff_view::{BlameSource, DiffSide, DiffView};
 use inlay_editor::encoding::{decode_known, decode_unknown};
-use inlay_editor::git::{self, Branch, Change, Git, Stash, Status, Unavailable, Worktree};
 use inlay_editor::{DocumentId, Encoding, LARGE_FILE, looks_binary};
+use inlay_git::{self as git, Branch, Change, Git, Stash, Status, Unavailable, Worktree};
 use inlay_i18n::t;
 use inlay_tools::format::Cancel;
 use inlay_tools::shell::Shell;
@@ -127,11 +128,11 @@ struct Refs {
     /// 仓库配置的远程名。
     remotes: Vec<String>,
     /// 仓库配置的远程仓库和地址。
-    remote_list: Vec<inlay_editor::git::Remote>,
-    /// 发布当前分支时使用的远程（[`inlay_editor::git::Git::publish_target`]）；没有远程时为
+    remote_list: Vec<inlay_git::Remote>,
+    /// 发布当前分支时使用的远程（[`inlay_git::Git::publish_target`]）；没有远程时为
     /// `None`。
     publish_remote: Option<String>,
-    /// 拉取当前分支时是否配置为变基（[`inlay_editor::git::Git::pull_rebases`]）。
+    /// 拉取当前分支时是否配置为变基（[`inlay_git::Git::pull_rebases`]）。
     pull_rebase: bool,
     /// 仓库的公共 Git 目录；取不到时为 `None`。
     common_dir: Option<PathBuf>,
@@ -147,7 +148,7 @@ struct Refs {
     /// 仓库所在系统中 `git` 的主、次版本号；读不出时为 `None`。
     version: Option<(u32, u32)>,
     /// 最近提交的作者和自己写的提交信息（见 [`Git::recent_history`]）；这次没有读时为 `None`。
-    history: Option<inlay_editor::git::RecentHistory>,
+    history: Option<inlay_git::RecentHistory>,
 }
 
 /// 读取分支和改动数的位置数上限（个）。
@@ -190,12 +191,12 @@ impl PushPreview {
     ///
     /// 读不出会送出的提交时返回 `git` 给出的原因。
     pub fn read(
-        git: &inlay_editor::git::Git,
+        git: &inlay_git::Git,
         root: &Path,
         intent: commit::PushIntent,
         source: commit::PushSource,
     ) -> Result<Self, String> {
-        use inlay_editor::git::Outgoing;
+        use inlay_git::Outgoing;
         let (target, publish) = match &intent {
             commit::PushIntent::Publish(remote) => (Outgoing::Publish, Some(remote.as_str())),
             _ => (Outgoing::Upstream, None),
@@ -218,12 +219,12 @@ impl PushPreview {
     ///
     /// 选不出目标或读不出会送出的提交时返回原因。
     pub fn read_branch(
-        git: &inlay_editor::git::Git,
+        git: &inlay_git::Git,
         root: &Path,
         name: &str,
         publish: bool,
     ) -> Result<Self, String> {
-        use inlay_editor::git::Outgoing;
+        use inlay_git::Outgoing;
         let (remote, target) = git.branch_destination(root, name, publish)?;
         let target = (target.strip_prefix("refs/heads/").map(str::to_owned)).unwrap_or(target);
         let (intent, outgoing) = match publish {
@@ -269,9 +270,9 @@ pub(crate) struct GitState {
     /// 最近一次开始的增删行数统计的代数，只采用这一次的结果。
     line_counts_serial: u64,
     /// 后台统计完成的增删行数：（代数，结果）。
-    line_counts_done: Arc<Mutex<Option<(u64, inlay_editor::git::LineCounts)>>>,
+    line_counts_done: Arc<Mutex<Option<(u64, inlay_git::LineCounts)>>>,
     /// 各仓库未跟踪文件的行数缓存：统计增删行数时只重新读取有变化的未跟踪文件。
-    untracked_lines: Arc<inlay_editor::git::UntrackedLines>,
+    untracked_lines: Arc<inlay_git::UntrackedLines>,
     /// 上次查找嵌套仓库时的（状态的代数，各仓库状态的版本），见
     /// [`App::adopt_nested_repositories`]。
     nested_seen: (u64, u64),
@@ -310,7 +311,7 @@ pub(crate) struct GitState {
     /// 仓库配置的远程名，与状态一起刷新。
     pub remotes: Vec<String>,
     /// 仓库配置的远程仓库和地址，与状态一起刷新。
-    pub remote_list: Vec<inlay_editor::git::Remote>,
+    pub remote_list: Vec<inlay_git::Remote>,
     /// 发布当前分支时使用的远程，与状态一起刷新；没有远程时为 `None`。
     pub publish_remote: Option<String>,
     /// 拉取当前分支时是否配置为变基，与状态一起刷新；「拉取自…」的「变基」默认按它勾选。
@@ -402,14 +403,14 @@ pub(crate) struct GitState {
     /// 当前仓库里自己最近写的提交信息，最近的在前：在别处（终端、其他工具）提交的也在其中，
     /// 补在本程序记住的提交信息后面。
     pub(crate) own_messages: Vec<String>,
-    /// 仓库配置的当前用户的邮箱（见 [`inlay_editor::git::RecentHistory::me`]）；日志的作者筛选里
+    /// 仓库配置的当前用户的邮箱（见 [`inlay_git::RecentHistory::me`]）；日志的作者筛选里
     /// 「我」按它筛选。没有读到时为空。
     pub(crate) my_email: String,
     /// 读作者时的仓库和它的 `HEAD`：换了仓库或 `HEAD` 动过（提交、拉取、切换）时重读。
     authors_for: Option<(PathBuf, Option<String>)>,
     /// 已经读过 `git` 版本的仓库：每个仓库每次运行只读一次，不随每次刷新多运行一条命令。
     version_read: HashSet<PathBuf>,
-    /// 开着的 Git 输出标签已经显示到记录的第几个字节（见 `inlay_editor::git::output_snapshot`）；
+    /// 开着的 Git 输出标签已经显示到记录的第几个字节（见 `inlay_git::output_snapshot`）；
     /// 标签里是「暂无输出」的说明时为 0。
     pub output_shown: u64,
     /// 分支选择器里改变过默认展开状态的目录：（是否远程，目录路径）。
@@ -793,7 +794,9 @@ impl App {
         }
         self.git.followed = Some(doc.id);
         // 文件历史跟随它所在的仓库。
-        let history = doc.log.as_deref().filter(|v| v.query.path.is_some());
+        let history = doc
+            .panel_ref::<LogView>()
+            .filter(|v| v.query.path.is_some());
         let dir = match history {
             Some(view) => view.root.as_deref(),
             None => doc.path.as_deref().and_then(Path::parent),
@@ -1118,10 +1121,10 @@ impl App {
         });
     }
 
-    /// `version` 低于 [`inlay_editor::git::MINIMUM_VERSION`] 时提示一次：部分命令在旧版本上
+    /// `version` 低于 [`inlay_git::MINIMUM_VERSION`] 时提示一次：部分命令在旧版本上
     /// 会因不认识的选项而失败。读不出版本时不提示。
     pub(in crate::app) fn warn_old_git(&mut self, version: Option<(u32, u32)>) {
-        let minimum = inlay_editor::git::MINIMUM_VERSION;
+        let minimum = inlay_git::MINIMUM_VERSION;
         let Some(found) = version.filter(|v| *v < minimum && !self.git.old_git_warned) else {
             return;
         };
@@ -1213,7 +1216,7 @@ impl App {
                     // 有变化的文件数超过上限时，只在首次超过时提示，之后的刷新不再重复提示。
                     let was_truncated = self.git.status.as_ref().is_some_and(|s| s.truncated);
                     if status.truncated && !was_truncated {
-                        let count = inlay_editor::git::STATUS_LIMIT;
+                        let count = inlay_git::STATUS_LIMIT;
                         self.notify(
                             NoticeKind::Warning,
                             t!("git-status-truncated", count = count),
@@ -1350,7 +1353,7 @@ impl App {
     /// 询问用户是否信任仓库 `root` 检查出的配置 `risks`，返回是否显示了提示框。
     ///
     /// 窗口已有其他提示框时不显示。回答见 [`App::answer_git_trust`]。
-    fn ask_git_trust(&mut self, root: &Path, risks: &inlay_editor::git::Risks) -> bool {
+    fn ask_git_trust(&mut self, root: &Path, risks: &inlay_git::Risks) -> bool {
         use crate::app::AlertButton;
 
         let name = inlay_editor::display_name(root).into_owned();
@@ -1427,7 +1430,7 @@ impl App {
     ///
     /// 每次中断只填入一次；提交信息框已有内容时不修改。
     fn prefill_merge_message(&mut self) {
-        use inlay_editor::git::Operation;
+        use inlay_git::Operation;
         let operation = self.git.status.as_ref().and_then(|s| s.operation);
         if !matches!(
             operation,

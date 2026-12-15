@@ -3,7 +3,8 @@
 use super::*;
 use crate::app::git::commit::{HISTORY_LIST_KEEP, HISTORY_MIN};
 use crate::app::{CardState, HistoryTarget};
-use inlay_editor::git::recent::Side;
+use inlay_git::log::LogView;
+use inlay_git::recent::Side;
 
 /// 先建立带上游引用的提交历史，再打开 Git 模块。
 fn commit_history_app(name: &str, dark: bool) -> Option<(App, PathBuf)> {
@@ -176,7 +177,7 @@ fn history_lists_the_branch_and_its_upstream_below_the_changes() {
         last.at = std::time::Instant::now();
     }
     app.press_commit(target);
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     assert_eq!(view.selected_oid(), Some(oid.as_str()));
     // 自动模式下日志标签打开时会隐藏提交历史，关闭该日志标签以继续测试提交历史卡片和工具栏。
     app.run_action(Action::CloseTab);
@@ -212,7 +213,13 @@ fn history_lists_the_branch_and_its_upstream_below_the_changes() {
         );
     }
     app.press_commit(CommitTarget::Log);
-    assert!(app.editor.active().unwrap().log.is_some());
+    assert!(
+        app.editor
+            .active()
+            .unwrap()
+            .panel_ref::<LogView>()
+            .is_some()
+    );
     app.run_action(Action::ShowCommit);
     app.settle_animations();
     paint(&mut app);
@@ -307,7 +314,7 @@ fn history_commits_offer_the_commit_menu() {
     right_click_on(&mut app, "Run the app on start");
     app.run_menu_command(MenuCommand::LogShowInLog);
     paint(&mut app);
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     assert_eq!(view.selected_oid(), Some(oid.as_str()));
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -349,7 +356,7 @@ fn history_follows_new_commits_and_hides_without_any() {
     assert!(
         recent.commits[0]
             .refs
-            .contains(&inlay_editor::git::Ref::Tag("v1".into()))
+            .contains(&inlay_git::Ref::Tag("v1".into()))
     );
 
     let empty = search_folder("git-commit-history-empty");
@@ -530,7 +537,7 @@ fn short_history_drag_does_not_jump_upward() {
 /// 提交历史标题行的分支范围筛选、持久化与定位 HEAD，以及顶部树形/列表切换。
 #[test]
 fn history_scope_filter_persists_and_locate_head_scrolls_to_head() {
-    use inlay_editor::git::recent::RecentScope;
+    use inlay_git::recent::RecentScope;
 
     let Some((mut app, root)) = commit_history_app("git-commit-history-scope", false) else {
         return;
@@ -623,7 +630,7 @@ fn history_scope_filter_persists_and_locate_head_scrolls_to_head() {
 /// 同时校验筛选按钮与定位 HEAD 按钮的悬停提示及去重。
 #[test]
 fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
-    use inlay_editor::git::recent::RecentScope;
+    use inlay_git::recent::RecentScope;
 
     let Some((mut app, root)) = git_app("git-commit-history-edge", false) else {
         return;
@@ -756,7 +763,7 @@ fn empty_filtered_history_stays_accessible_and_tooltips_reflect_state() {
 #[test]
 fn history_scope_disambiguates_refs_reopens_nested_groups_and_survives_narrow_widths() {
     use crate::app::git::branch::picker::BranchRow;
-    use inlay_editor::git::recent::RecentScope;
+    use inlay_git::recent::RecentScope;
 
     let Some((mut app, root)) = commit_history_app("git-commit-history-disambiguate", false) else {
         return;
@@ -1197,7 +1204,12 @@ fn history_handles_short_window_log_moves_split_panes_and_hidden_sidebar() {
     let readme = root.join("README.md");
     app.open_path(&readme);
     paint(&mut app);
-    assert!(app.editor.active().and_then(|d| d.log.as_ref()).is_none());
+    assert!(
+        app.editor
+            .active()
+            .and_then(|d| d.panel_ref::<LogView>())
+            .is_none()
+    );
     assert!(app.repo_log_visible());
     assert!(app.history_suppressed());
     assert!(app.commit_parts().history.is_none());

@@ -16,7 +16,7 @@ use crate::theme::TREE_INDENT;
 use crate::view::git::commit::{dir_parts, draw_name, file_parts, parts_width, shown_width};
 use crate::view::workspace::panel::over;
 use crate::view::workspace::sidebar::{FADE_FROM, NAME_FADE};
-use inlay_editor::git::CommitFile;
+use inlay_git::CommitFile;
 
 /// 文件行的底色比内容左右各宽该值（逻辑像素）。
 pub(in crate::view) const ROW_PAD: f32 = 6.0;

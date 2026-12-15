@@ -7,7 +7,7 @@
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use inlay_editor::git::Entry;
+use inlay_git::Entry;
 
 use super::diffs::{Target, prepare};
 use super::*;
@@ -19,7 +19,7 @@ use crate::app::git::commit::CommitGroup;
 use cpui_render::Rect;
 use inlay_core::Selection;
 use inlay_editor::diff_view::{LEFT, RIGHT};
-use inlay_editor::git::BlameCommit;
+use inlay_git::BlameCommit;
 use winit::event::MouseButton;
 
 mod blame;

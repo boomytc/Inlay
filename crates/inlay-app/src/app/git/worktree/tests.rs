@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use inlay_editor::git::Head;
+use inlay_git::Head;
 
 use super::*;
 

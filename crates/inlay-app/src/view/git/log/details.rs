@@ -305,7 +305,7 @@ const BRANCH_LINES: usize = 3;
 fn draw_branches(
     app: &App,
     frame: &mut Frame<'_>,
-    details: Option<&inlay_editor::git::log::Details>,
+    details: Option<&inlay_git::log::Details>,
     (x, mut y, width): (f32, f32, f32),
     area: Rect,
 ) -> f32 {
@@ -362,7 +362,7 @@ fn draw_compare_versions(
     app: &App,
     frame: &mut Frame<'_>,
     view: &LogView,
-    compare: &inlay_editor::git::log::Compare,
+    compare: &inlay_git::log::Compare,
     (x, mut y, width): (f32, f32, f32),
     area: Rect,
 ) -> f32 {
@@ -406,7 +406,7 @@ fn draw_compare_versions(
 fn draw_branch_sides(
     app: &App,
     frame: &mut Frame<'_>,
-    sides: &inlay_editor::git::log::BranchSides,
+    sides: &inlay_git::log::BranchSides,
     (x, y, width): (f32, f32, f32),
     area: Rect,
     hits: &mut Vec<(Rect, LogTarget)>,
@@ -456,7 +456,7 @@ fn draw_compare(
     app: &App,
     frame: &mut Frame<'_>,
     view: &LogView,
-    compare: &inlay_editor::git::log::Compare,
+    compare: &inlay_git::log::Compare,
     area: Rect,
     (hits, long_files): (&mut Vec<(Rect, LogTarget)>, &mut Vec<usize>),
 ) -> f32 {
@@ -658,7 +658,7 @@ fn held_details<'a>(
     app: &App,
     view: &'a LogView,
     selected: &Commit,
-) -> Option<(&'a Commit, &'a inlay_editor::git::log::Details)> {
+) -> Option<(&'a Commit, &'a inlay_git::log::Details)> {
     let current = view.details.as_ref().filter(|d| d.oid == selected.oid);
     let ready = current.is_some_and(|d| d.files.is_some() || d.error.is_some());
     view.previous

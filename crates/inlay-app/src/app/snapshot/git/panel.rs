@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::git::log::LogTarget;
 use crate::app::git::panel::PanelHit;
+use inlay_git::log::LogView;
 
 /// 打开一个有历史的仓库，切到面板模式（测试默认是编辑区模式），按 ⌘9 显示面板。
 fn panel_app(name: &str, dark: bool) -> Option<(App, PathBuf)> {
@@ -42,7 +43,12 @@ fn the_log_opens_in_a_panel_below_the_editor() {
     assert!(panel.h > 0.0 && editor.bottom() < panel.y && sidebar.bottom() < panel.y);
     assert_eq!((panel.x, panel.right()), (sidebar.x, editor.right()));
     assert_eq!(panel.bottom(), app.layout.status.y);
-    assert!(!app.editor.documents.iter().any(|d| d.log.is_some()));
+    assert!(
+        !app.editor
+            .documents
+            .iter()
+            .any(|d| d.panel_ref::<LogView>().is_some())
+    );
     let view = app.log_view().unwrap();
     assert!(view.commits.len() > 3);
     // 日志画在面板里：提交的行在面板中，点击、按键都作用于面板里的日志。
@@ -80,14 +86,19 @@ fn the_log_moves_between_the_panel_and_an_editor_tab() {
     assert!(!app.git.panel.docked && !app.git_panel_shown());
     assert_eq!(app.layout.git_panel.h, 0.0);
     let doc = app.editor.active().unwrap();
-    assert!(doc.log.is_some());
+    assert!(doc.panel_ref::<LogView>().is_some());
     assert_eq!(app.log_view().unwrap().selected, Some(1));
     paint(&mut app);
     assert!(app.layout.terminal_return.w > 0.0);
 
     app.press_git_panel(PanelHit::ToPanel);
     assert!(app.git.panel.docked && app.git_panel_shown());
-    assert!(!app.editor.documents.iter().any(|d| d.log.is_some()));
+    assert!(
+        !app.editor
+            .documents
+            .iter()
+            .any(|d| d.panel_ref::<LogView>().is_some())
+    );
     assert_eq!(app.log_view().unwrap().selected, Some(1));
 
     app.press_git_panel(PanelHit::ToEditor);
@@ -152,7 +163,13 @@ fn the_log_placement_setting_moves_the_logs_and_is_remembered() {
     };
     app.set_log_placement(LogPlacement::Editor);
     assert!(!app.git.panel.docked && !app.git_panel_shown());
-    assert!(app.editor.active().unwrap().log.is_some());
+    assert!(
+        app.editor
+            .active()
+            .unwrap()
+            .panel_ref::<LogView>()
+            .is_some()
+    );
     app.set_log_placement(LogPlacement::Panel);
     assert!(app.git_panel_shown());
     // 另一个窗口改了配置文件：本窗口随之移动日志。
@@ -168,7 +185,13 @@ fn the_log_placement_setting_moves_the_logs_and_is_remembered() {
     assert!(app.git_panel_shown());
     assert_eq!(app.focus, Focus::Editor);
     app.set_log_placement(LogPlacement::Editor);
-    assert!(app.editor.active().unwrap().log.is_some());
+    assert!(
+        app.editor
+            .active()
+            .unwrap()
+            .panel_ref::<LogView>()
+            .is_some()
+    );
 
     let config = Config {
         git_log_placement: Some(LogPlacement::Editor),

@@ -6,6 +6,7 @@ use crate::app::diff::DIFF_BLAME_W;
 use crate::app::git::blame::BlameKey;
 use crate::app::input::context_menu::MenuCommand;
 use inlay_editor::diff_view::{LEFT, RIGHT};
+use inlay_git::log::LogView;
 
 /// 当前差异标签的几何。
 fn parts(app: &App) -> crate::app::DiffParts {
@@ -151,7 +152,7 @@ fn a_history_diff_keeps_blame_across_its_files() {
         paint(&mut app);
         app.poll_log();
     }
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     let files = view.details.as_ref().unwrap().files.clone().unwrap();
     let server = files
         .iter()

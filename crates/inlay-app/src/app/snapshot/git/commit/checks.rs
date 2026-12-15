@@ -4,7 +4,7 @@ use super::*;
 /// 文件都可以单独储藏。
 #[test]
 fn a_changed_file_can_be_ignored_or_stashed_from_its_menu() {
-    use inlay_editor::git::IgnoreFile;
+    use inlay_git::IgnoreFile;
 
     use crate::app::git::commit::IgnoreKind;
     use crate::app::input::context_menu::MenuCommand::{GitIgnore, GitStashFiles};
@@ -64,7 +64,7 @@ fn a_changed_file_can_be_ignored_or_stashed_from_its_menu() {
 /// `.gitignore` 不变。
 #[test]
 fn the_tree_and_tab_menus_ignore_untracked_files_and_folders() {
-    use inlay_editor::git::IgnoreFile;
+    use inlay_git::IgnoreFile;
 
     use crate::app::git::commit::IgnoreKind;
     use crate::app::input::context_menu::MenuCommand::GitIgnore;

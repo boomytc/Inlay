@@ -471,10 +471,7 @@ pub enum MenuCommand {
     GitStashFiles,
     /// 提交视图、文件树：把未跟踪的文件或目录按给定的范围加入 `.gitignore` 或
     /// `.git/info/exclude`。
-    GitIgnore(
-        inlay_editor::git::IgnoreFile,
-        crate::app::git::commit::IgnoreKind,
-    ),
+    GitIgnore(inlay_git::IgnoreFile, crate::app::git::commit::IgnoreKind),
     /// 提交视图里多选时：勾上（`true`）或勾掉选中的各个文件。
     CommitCheck(bool),
     /// 两个文件的比较：把光标处的一段改动复制到左侧的文件。
@@ -540,7 +537,7 @@ pub enum MenuCommand {
     /// 日志里的提交：转到它的父提交。
     LogGoToParent,
     /// 交互式变基列表一行的处理方式。
-    RebaseAction(inlay_editor::git::RebaseAction),
+    RebaseAction(inlay_git::RebaseAction),
     /// 对提交上第几个标签做的事。
     LogTag(crate::app::git::branch::TagOp, usize),
     /// 日志里的提交：复制完整的提交号。
@@ -1424,9 +1421,9 @@ pub struct ContextMenu {
     ///
     /// 菜单打开期间 Git 状态可能刷新，最新的列表与菜单项不再对应。只有分支、日志的分支筛选和
     /// 「基于」菜单记录此列表，其余菜单为空。
-    pub branches: Vec<inlay_editor::git::Branch>,
+    pub branches: Vec<inlay_git::Branch>,
     /// 弹出菜单时的储藏列表：菜单项中的储藏下标按此列表解释，记录规则同 `branches`。
-    pub stashes: Vec<inlay_editor::git::Stash>,
+    pub stashes: Vec<inlay_git::Stash>,
     /// 没有系统菜单时在窗口里画出来的菜单；用系统菜单时为 `None`。
     pub popup: Option<PopupMenu>,
 }

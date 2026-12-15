@@ -1,6 +1,7 @@
 //! 窗口：标题栏、前后台、显示和隐藏，各区域的排布，以及每帧的绘制。
 
 use super::*;
+use inlay_git::log::LogView;
 
 use crate::app::scroll::set_scroll_line;
 
@@ -223,7 +224,7 @@ impl App {
     /// 合并审查以及无文件路径的阅读/输出页不显示。
     pub(in crate::app) fn doc_shows_breadcrumbs(&self, doc: &inlay_editor::Document) -> bool {
         !(doc.terminal
-            || doc.log.is_some()
+            || doc.panel_ref::<LogView>().is_some()
             || doc.diff.is_some()
             || doc.reading.is_some()
             || (doc.path.is_none() && doc.title.is_some())
@@ -649,7 +650,7 @@ impl App {
         let movable = self
             .editor
             .active()
-            .is_some_and(|doc| doc.terminal || doc.log.is_some());
+            .is_some_and(|doc| doc.terminal || doc.panel_ref::<LogView>().is_some());
         if !movable || l.tabs.w < BUTTON * 3.0 {
             return;
         }
@@ -740,7 +741,7 @@ impl App {
         let shows_code = self.editor.active().is_some_and(|doc| {
             doc.shows_text()
                 && doc.diff.is_none()
-                && doc.log.is_none()
+                && doc.panel_ref::<LogView>().is_none()
                 && self.effective_preview_mode() != Some(inlay_editor::PreviewMode::Preview)
         }) && !self.combined_active();
         let l = &mut self.layout;

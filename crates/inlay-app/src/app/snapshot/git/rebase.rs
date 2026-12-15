@@ -1,6 +1,6 @@
 //! 交互式变基对话框的测试：从日志发起、调整顺序和处理方式、按键、开始变基。
 
-use inlay_editor::git::RebaseAction;
+use inlay_git::RebaseAction;
 
 use crate::app::git::form::FormKind;
 

@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, PoisonError};
 
-use inlay_editor::git::{ASKPASS_ENDPOINT, Askpass, CREDENTIAL_HELPER_ARG};
+use inlay_git::{ASKPASS_ENDPOINT, Askpass, CREDENTIAL_HELPER_ARG};
 
 use crate::credentials::{self, Credential};
 

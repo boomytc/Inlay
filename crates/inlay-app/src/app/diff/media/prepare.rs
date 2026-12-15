@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use inlay_editor::diff_view::{
     AUTO_MEDIA_LIMIT, DiffSide, DiffView, MediaDiff, MediaDiffKind, MediaSideState, MediaSource,
 };
-use inlay_editor::git::{
+use inlay_git::{
     BlobMeta, CommitFile, Git, LFS_POINTER_MAX, VersionContent, lfs_object_path, parse_lfs_pointer,
 };
 use inlay_i18n::t;

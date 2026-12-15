@@ -23,9 +23,8 @@ fn hit(app: &App, target: CommitTarget) -> Option<Rect> {
 
 /// 第 `repo` 个仓库中路径为 `path` 的文件在其状态各项中的下标。
 fn other_entry(app: &App, repo: usize, path: &Path) -> usize {
-    let find = |_: &Path, status: &inlay_editor::git::Status| {
-        status.entries.iter().position(|e| e.path == path)
-    };
+    let find =
+        |_: &Path, status: &inlay_git::Status| status.entries.iter().position(|e| e.path == path);
     app.other_status(repo, find).flatten().unwrap()
 }
 

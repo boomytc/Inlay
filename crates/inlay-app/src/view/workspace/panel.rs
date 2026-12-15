@@ -1077,7 +1077,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         // 提交按钮：无法提交时显示原因，可以提交时显示提交目标和快捷键；按住 ⌥ 时是提交并推送。
         Hover::Commit(CommitTarget::Commit) => {
-            use inlay_editor::git::{Head, Operation};
+            use inlay_git::{Head, Operation};
             let parts = app.commit_parts();
             let status = app.git.status.as_ref()?;
             if app.git.commit.busy {

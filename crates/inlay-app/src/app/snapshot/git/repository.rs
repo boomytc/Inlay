@@ -1,6 +1,7 @@
 //! 仓库和远程管理的测试：分支重命名、变基拉取、标签的推送和删除、初始化、克隆和远程仓库。
 
-use inlay_editor::git::Remote;
+use inlay_git::Remote;
+use inlay_git::log::LogView;
 
 use crate::app::git::branch::{BranchOp, RemoteOp};
 use crate::app::git::form::FormKind;
@@ -147,7 +148,7 @@ fn a_branch_on_a_commit_merges_from_the_commit_menu() {
     app.git_refresh();
     assert!(show_all_log(&mut app));
     paint(&mut app);
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     let dev_tip = view
         .commits
         .iter()

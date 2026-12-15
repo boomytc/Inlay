@@ -4,6 +4,15 @@
 use super::*;
 
 impl Document {
+    /// 只有声明该视图的模块才能取得其具体模型。
+    pub fn panel_ref<T: inlay_modules::PanelModel>(&self) -> Option<&T> {
+        (self.panel.as_deref()? as &dyn std::any::Any).downcast_ref()
+    }
+    /// 取得与当前面板类型相符的可变模型。
+    pub fn panel_mut<T: inlay_modules::PanelModel>(&mut self) -> Option<&mut T> {
+        (self.panel.as_deref_mut()? as &mut dyn std::any::Any).downcast_mut()
+    }
+
     /// 返回编辑区显示的图；尚未解码完成或没有图时返回 `None`。
     pub fn picture(&self) -> Option<&Arc<Picture>> {
         match &self.picture {
@@ -22,7 +31,7 @@ impl Document {
             && (self.table.is_none() || self.split)
             && !self.rendered
             && self.diff.is_none()
-            && self.log.is_none()
+            && self.panel.is_none()
             && self.hex.is_none()
             && self.reading.is_none()
             && !self.terminal

@@ -19,6 +19,7 @@ pub(in crate::view) use area::{blame_ages, draw_blame_cell};
 use area::draw_text_area;
 pub(super) use caret::*;
 pub(super) use glyphs::*;
+use inlay_git::log::LogView;
 pub(crate) use minimap::MinimapCache;
 pub(in crate::view) use picture::*;
 pub(in crate::view) use placeholder::draw_waiting;
@@ -269,7 +270,7 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         diff::draw_diff(app, frame, index);
         return None;
     }
-    if app.editor.documents[index].log.is_some() {
+    if app.editor.documents[index].panel_ref::<LogView>().is_some() {
         let id = app.editor.documents[index].id;
         super::git::log::draw_log(app, frame, id);
         return None;

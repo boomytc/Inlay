@@ -71,10 +71,7 @@ impl App {
     /// 关闭，或显示的不是这次提交（比较）的文件时为 `None`。
     ///
     /// 在差异标签中换看别的文件（文件栏、上一个或下一个文件）时随之改变。
-    pub(crate) fn log_details_shown_file(
-        &self,
-        view: &inlay_editor::git::log::LogView,
-    ) -> Option<usize> {
+    pub(crate) fn log_details_shown_file(&self, view: &inlay_git::log::LogView) -> Option<usize> {
         let tree = self.git.log.tree.as_ref()?;
         self.editor.document(self.git.log.preview?)?;
         let source = &tree.source;

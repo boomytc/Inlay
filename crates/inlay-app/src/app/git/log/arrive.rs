@@ -2,10 +2,11 @@
 
 use super::*;
 use crate::app::NoticeKind;
+use inlay_git::log::LogView;
 
 /// 点击尚未读取到的父提交或提交图连线时，最多再读取的提交数（个）。
 ///
-/// 有约束：每批取已读取的条数（见 [`inlay_editor::git::log::BATCH`]），从第一批起再读约五批即达到
+/// 有约束：每批取已读取的条数（见 [`inlay_git::log::BATCH`]），从第一批起再读约五批即达到
 /// 上限；更远的提交用「转到修订版」直接定位。
 pub(super) const LOG_SEEK_LIMIT: usize = 10_000;
 
@@ -29,7 +30,7 @@ pub(in crate::app) enum SeekGoal {
 
 impl SeekGoal {
     /// 目标在 `view` 中的行号；尚未读取到时为 `None`。
-    fn row_in(&self, view: &inlay_editor::git::log::LogView) -> Option<usize> {
+    fn row_in(&self, view: &inlay_git::log::LogView) -> Option<usize> {
         match self {
             SeekGoal::Parent(oid) => view.commits.iter().position(|c| c.oid == *oid),
             SeekGoal::Line { row, line } => details::log_line_target_in(view, *row, *line),
@@ -64,7 +65,7 @@ impl App {
     /// 读取更多历史，直到找到 `goal` 后跳转过去，或再读取 `max_extra` 个提交仍未找到时放弃。
     pub(in crate::app) fn seek_log(&mut self, goal: SeekGoal, max_extra: usize) {
         let Some((id, count, complete)) = self.log_doc().and_then(|d| {
-            let v = d.log.as_deref()?;
+            let v = d.panel_ref::<LogView>()?;
             Some((d.id, v.commits.len(), v.complete))
         }) else {
             return;
@@ -108,7 +109,7 @@ impl App {
                     self.git.log.fetching.remove(&oid);
                     let Some(view) = self
                         .log_document_mut(doc)
-                        .and_then(|d| d.log.as_deref_mut())
+                        .and_then(|d| d.panel_mut::<LogView>())
                     else {
                         continue;
                     };
@@ -174,7 +175,7 @@ impl App {
                 Loaded::Branches { doc, oid, result } => {
                     self.git.log.branches_fetching.remove(&oid);
                     let view = self.log_document_mut(doc);
-                    let Some(view) = view.and_then(|d| d.log.as_deref_mut()) else {
+                    let Some(view) = view.and_then(|d| d.panel_mut::<LogView>()) else {
                         continue;
                     };
                     // 查不出来（超时等）时写「不在任何分支上」会误导：这一行不画，下次选中时再查。
@@ -193,7 +194,7 @@ impl App {
                         .git
                         .panel
                         .doc_mut(&mut self.editor, doc)
-                        .and_then(|d| d.log.as_deref_mut()?.compare.as_mut())
+                        .and_then(|d| d.panel_mut::<LogView>()?.compare.as_mut())
                         .filter(|c| c.from == from && c.to == to)
                     else {
                         continue;
@@ -215,7 +216,7 @@ impl App {
                 } => {
                     let Some(view) = self
                         .log_document_mut(doc)
-                        .and_then(|d| d.log.as_deref_mut())
+                        .and_then(|d| d.panel_mut::<LogView>())
                         .filter(|view| view.compare_request == request)
                     else {
                         continue;
@@ -296,7 +297,7 @@ impl App {
             .git
             .panel
             .doc_mut(&mut self.editor, doc)
-            .and_then(|d| d.log.as_deref_mut())
+            .and_then(|d| d.panel_mut::<LogView>())
         else {
             return;
         };

@@ -6,7 +6,7 @@
 //! 编辑提交说明用同一个对话框：只有信息框，改写范围内的第一个提交，其余保留。压缩日志里选中的
 //! 一段提交也是：第一个改写为编辑后的说明，其后选中的提交修正到它，再往后的保留。
 
-use inlay_editor::git::{RebaseAction, RebaseCommit, RebasePlan, RebaseStep};
+use inlay_git::{RebaseAction, RebaseCommit, RebasePlan, RebaseStep};
 use inlay_i18n::t;
 
 use super::branch::Then;

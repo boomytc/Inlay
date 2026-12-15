@@ -1,0 +1,29 @@
+[package]
+name = "inlay-git"
+description = "仓库发现、信任、操作和历史视图。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+inlay-backend.workspace = true
+inlay-config.workspace = true
+inlay-core.workspace = true
+inlay-i18n.workspace = true
+inlay-platform.workspace = true
+inlay-process = { workspace = true, features = ["commands"] }
+inlay-tools.workspace = true
+inlay-modules.workspace = true
+ignore.workspace = true
+ropey.workspace = true
+memchr.workspace = true
+
+[dev-dependencies]
+inlay-backend = { workspace = true, features = ["test-support"] }
+inlay-platform = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

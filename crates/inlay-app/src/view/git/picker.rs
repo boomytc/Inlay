@@ -10,8 +10,8 @@
 use std::f32::consts::FRAC_PI_2;
 use std::ops::Range;
 
-use inlay_editor::git::BranchScope;
-use inlay_editor::git::recent::RecentScope;
+use inlay_git::BranchScope;
+use inlay_git::recent::RecentScope;
 use inlay_i18n::t;
 
 use super::super::popup_menu::band_ink;

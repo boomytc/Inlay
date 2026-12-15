@@ -626,14 +626,14 @@ fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         } else if hover == Some(DialogPart::RebaseRow(i)) {
             frame.rect_clipped(band, RADIUS_ROW, p.hover, list);
         }
-        let dropped = row.action == inlay_editor::git::RebaseAction::Drop;
+        let dropped = row.action == inlay_git::RebaseAction::Drop;
         let color = if dropped { p.text_dim } else { p.text };
         let pill = Rect::new(band.x, band.y, REBASE_PILL_W, band.h);
         if hover == Some(DialogPart::RebaseAction(i)) {
             frame.rect_clipped(pill, RADIUS_ROW, p.hover, list);
         }
         let label = crate::app::git::rebase::action_label(row.action);
-        let accent = row.action != inlay_editor::git::RebaseAction::Pick && !dropped;
+        let accent = row.action != inlay_git::RebaseAction::Pick && !dropped;
         let label_color = if accent { p.accent } else { color };
         ui_text(frame, app, pill.x + 8.0, pill, label, label_color, list);
         let arrow = (pill.right() - 12.0, pill.y + pill.h / 2.0);
@@ -643,7 +643,7 @@ fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         let end = super::git::log::mono(app, frame, (oid_x, band), &oid, p.text_muted, list);
         let text_x = end + 10.0;
         let subject = match (&row.message, row.action) {
-            (Some(message), inlay_editor::git::RebaseAction::Reword) => {
+            (Some(message), inlay_git::RebaseAction::Reword) => {
                 message.lines().next().unwrap_or_default()
             }
             _ => row.commit.subject.as_str(),
@@ -653,7 +653,7 @@ fn draw_rebase(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         // 压缩、修正的提交并入上一行，说明的颜色淡一层；丢弃的提交加删除线。
         let merged = matches!(
             row.action,
-            inlay_editor::git::RebaseAction::Squash | inlay_editor::git::RebaseAction::Fixup
+            inlay_git::RebaseAction::Squash | inlay_git::RebaseAction::Fixup
         );
         let subject_color = if merged { p.text_muted } else { color };
         let end = ui_text(frame, app, text_x, band, &subject, subject_color, list);

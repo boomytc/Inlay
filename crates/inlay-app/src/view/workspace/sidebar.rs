@@ -7,8 +7,8 @@ use std::borrow::Cow;
 use std::f32::consts::FRAC_PI_2;
 use std::path::{Path, PathBuf};
 
-use inlay_editor::git::Change;
 use inlay_editor::{Entry, EntryKind};
+use inlay_git::Change;
 use inlay_i18n::t;
 
 use super::*;

@@ -1,6 +1,6 @@
 //! 逐行追溯的测试：改动前后的行沿袭，改过的行记为未提交。
 
-use inlay_editor::git::{Blame, BlameCommit};
+use inlay_git::{Blame, BlameCommit};
 use ropey::Rope;
 
 use super::shifted;

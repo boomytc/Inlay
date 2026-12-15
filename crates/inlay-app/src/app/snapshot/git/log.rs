@@ -1,6 +1,7 @@
 //! Git 日志标签的测试：提交图、长说明的悬停、筛选、提交菜单、比较、标签与点选提交图。
 
 use super::*;
+use inlay_git::log::LogView;
 
 mod menu;
 
@@ -26,7 +27,7 @@ fn long_subject_row(app: &mut App, root: &Path) -> usize {
     app.git_refresh();
     app.run_action(Action::GitShowLog);
     paint(app);
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     view.commits
         .iter()
         .position(|c| c.subject == LONG_SUBJECT)
@@ -59,8 +60,7 @@ fn log_lists_commits_with_their_graph_and_opens_a_files_diff() {
         app.editor
             .active()
             .unwrap()
-            .log
-            .as_deref()
+            .panel_ref::<LogView>()
             .map(|v| (v.commits.len(), v.graph.len(), v.selected, v.complete))
     };
     let doc = app.editor.active().unwrap();
@@ -70,7 +70,7 @@ fn log_lists_commits_with_their_graph_and_opens_a_files_diff() {
     assert_eq!((count, graph), (9, 9));
     assert!(complete);
     // 打开时选中 `HEAD`（`main` 上最新的一次：「启动日志写到文件里」），`dev` 在其后。
-    let log = app.editor.active().unwrap().log.as_deref().unwrap();
+    let log = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     assert_eq!(log.commits[selected.unwrap()].subject, "启动日志写到文件里");
     assert_eq!(log.commits[0].subject, "配置：加入调试开关");
     // 合并提交绘制在两条车道上方。
@@ -250,7 +250,7 @@ fn a_history_diff_lists_its_files_beside_the_diff_and_keeps_the_sidebar() {
     let log_index = app.editor.active.unwrap();
     let row = app.log_view().unwrap().selected.unwrap();
     let shown = |app: &App| {
-        let log = app.editor.documents[log_index].log.as_deref();
+        let log = app.editor.documents[log_index].panel_ref::<LogView>();
         app.log_details_shown_file(log.unwrap())
     };
     app.set_sidebar_view(SidebarView::Commit);
@@ -328,8 +328,7 @@ fn shoot_git_log() {
             .editor
             .active()
             .unwrap()
-            .log
-            .as_deref()
+            .panel_ref::<LogView>()
             .unwrap()
             .commits
             .iter()
@@ -351,8 +350,7 @@ fn shoot_git_log() {
             .editor
             .active()
             .unwrap()
-            .log
-            .as_deref()
+            .panel_ref::<LogView>()
             .unwrap()
             .commits
             .iter()
@@ -419,7 +417,7 @@ fn shoot_log_graph() {
 
         // 指针位于合并提交分出的那段线上：这条线高亮并显示手形指针，提示点击后跳转到的提交。
         let (merge, line) = {
-            let v = app.editor.active().unwrap().log.as_deref().unwrap();
+            let v = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
             let merge = v.commits.iter().position(|c| c.parents.len() == 2).unwrap();
             let tip = v
                 .commits
@@ -471,7 +469,7 @@ fn log_filters_by_text_branch_and_author_and_shows_a_files_history() {
     show_all_log(&mut app);
     paint(&mut app);
     let subjects = |app: &App| -> Vec<String> {
-        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         view.commits.iter().map(|c| c.subject.clone()).collect()
     };
     assert_eq!(subjects(&app).len(), 9);
@@ -489,7 +487,7 @@ fn log_filters_by_text_branch_and_author_and_shows_a_files_history() {
         subjects(&app),
         ["登录：失败三次后锁定", "登录：账号密码表单"]
     );
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     assert!(view.query.graphless());
     app.edit_field(|f| {
         f.set_text("");
@@ -556,8 +554,7 @@ fn log_filters_by_text_branch_and_author_and_shows_a_files_history() {
         !app.editor
             .active()
             .unwrap()
-            .log
-            .as_deref()
+            .panel_ref::<LogView>()
             .unwrap()
             .query
             .graphless()
@@ -605,7 +602,13 @@ fn a_tag_can_be_created_on_a_commit_from_the_log() {
     };
     app.run_action(Action::GitShowLog);
     paint(&mut app);
-    let oid = app.editor.active().unwrap().log.as_deref().unwrap().commits[2]
+    let oid = app
+        .editor
+        .active()
+        .unwrap()
+        .panel_ref::<LogView>()
+        .unwrap()
+        .commits[2]
         .oid
         .clone();
     // 右键菜单里有「新建标签…」和「复制短提交号」。
@@ -646,11 +649,15 @@ fn a_tag_can_be_created_on_a_commit_from_the_log() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), oid);
     // 打开着的日志随之重新读取：该提交上出现这个标签。
-    let mut logs = app.editor.documents.iter().filter_map(|d| d.log.as_deref());
+    let mut logs = app
+        .editor
+        .documents
+        .iter()
+        .filter_map(|d| d.panel_ref::<LogView>());
     let commit = logs.next().unwrap().commits.iter().find(|c| c.oid == oid);
     let refs = &commit.unwrap().refs;
     assert!(
-        refs.contains(&inlay_editor::git::Ref::Tag("v9.0".into())),
+        refs.contains(&inlay_git::Ref::Tag("v9.0".into())),
         "{refs:?}"
     );
     let _ = std::fs::remove_dir_all(&root);
@@ -674,7 +681,7 @@ fn log_rows_left_behind_do_not_swallow_editor_clicks() {
 
 #[test]
 fn an_open_log_follows_new_commits_and_moved_remote_branches() {
-    use inlay_editor::git::Ref;
+    use inlay_git::Ref;
 
     let Some((mut app, root)) = history_app("git-log-follow", 10, false) else {
         return;
@@ -682,13 +689,13 @@ fn an_open_log_follows_new_commits_and_moved_remote_branches() {
     app.run_action(Action::GitShowLog);
     paint(&mut app);
     let first = |app: &App| {
-        let log = app.editor.active().unwrap().log.as_deref().unwrap();
+        let log = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         log.commits.first().cloned().unwrap()
     };
 
     // 新打开的日志只显示当前分支：仅在 `dev` 上领先的提交不在列表中，最上方是 `main` 上最新的
     // 提交。
-    let log = app.editor.active().unwrap().log.as_deref().unwrap();
+    let log = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     assert_eq!(log.query.branches, ["main"]);
     assert_eq!(first(&app).subject, "启动日志写到文件里");
     assert!(
@@ -745,8 +752,8 @@ fn going_to_an_amended_away_commit_pins_it_for_comparison() {
     app.git_refresh();
     app.run_action(Action::GitShowLog);
     paint(&mut app);
-    fn log(app: &App) -> &inlay_editor::git::log::LogView {
-        app.editor.active().unwrap().log.as_deref().unwrap()
+    fn log(app: &App) -> &inlay_git::log::LogView {
+        app.editor.active().unwrap().panel_ref::<LogView>().unwrap()
     }
     assert!(log(&app).commits.iter().all(|c| c.oid != old));
 
@@ -835,7 +842,7 @@ fn branches_are_compared_from_the_fork_point() {
     app.git_refresh();
 
     let compared = |app: &App| {
-        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         let compare = view.compare.as_ref().expect("在比较分支");
         let sides = compare.branches.as_ref().unwrap();
         let files: Vec<_> = (compare.files.iter().flatten())
@@ -898,8 +905,8 @@ fn log_compares_with_a_revision_missing_from_the_list() {
     app.git_refresh();
     app.run_action(Action::GitShowLog);
     paint(&mut app);
-    fn log(app: &App) -> &inlay_editor::git::log::LogView {
-        app.editor.active().unwrap().log.as_deref().unwrap()
+    fn log(app: &App) -> &inlay_git::log::LogView {
+        app.editor.active().unwrap().panel_ref::<LogView>().unwrap()
     }
     assert!(
         log(&app)

@@ -1,6 +1,7 @@
 //! 菜单项左边的图标：各命令使用的图标种类、图标位的尺寸，以及绘制为菜单使用的图像。
 
 use cpui_render::Color;
+use inlay_git::log::LogView;
 use inlay_lsp::Severity;
 
 #[cfg(target_os = "macos")]
@@ -190,7 +191,7 @@ impl App {
                 let Some(doc) = self.editor.documents.get(i) else {
                     return;
                 };
-                if doc.log.is_some() {
+                if doc.panel_ref::<LogView>().is_some() {
                     icons::git(
                         frame,
                         (x + w / 2.0, y + h / 2.0),

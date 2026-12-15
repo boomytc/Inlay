@@ -776,7 +776,7 @@ fn combined_header_buttons_take_pointer_priority_and_open_their_targets() {
 /// 没有当前段时提示先选择文件。
 #[test]
 fn copy_path_follows_the_current_section() {
-    use inlay_editor::git::{Entry, Status};
+    use inlay_git::{Entry, Status};
 
     let folder = sample_folder("combined-copy-path");
     let mut app = app_with(&folder, false);

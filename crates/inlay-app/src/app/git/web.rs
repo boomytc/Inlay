@@ -1,6 +1,6 @@
 //! 在浏览器中打开远程仓库里的提交、分支，或复制其网页链接。
 
-use inlay_editor::git::{Branch, Forge, WebRepo};
+use inlay_git::{Branch, Forge, WebRepo};
 use inlay_i18n::t;
 
 use super::branch::split_upstream;

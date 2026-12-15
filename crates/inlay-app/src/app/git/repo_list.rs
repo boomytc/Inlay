@@ -8,7 +8,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::PoisonError;
 
-use inlay_editor::git;
+use inlay_git as git;
 use inlay_i18n::t;
 
 use super::*;

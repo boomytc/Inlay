@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
-use inlay_editor::git::{repository_dir_name, valid_dir_name};
+use inlay_git::{repository_dir_name, valid_dir_name};
 use inlay_i18n::t;
 
 use super::branch::Then;

@@ -16,24 +16,24 @@ fn narrow_status_bar_reserves_left_room_truncates_branch_and_exposes_tooltips() 
 
     // 模拟超长分支名与多工作树场景，验证截断与完整 Tooltip。
     let long_branch = "feature/very-long-branch-name-for-status-bar-overflow-protection";
-    app.git.status = Some(inlay_editor::git::Status {
-        head: Some(inlay_editor::git::Head::Branch(long_branch.to_owned())),
+    app.git.status = Some(inlay_git::Status {
+        head: Some(inlay_git::Head::Branch(long_branch.to_owned())),
         ahead: 2,
         behind: 1,
         ..Default::default()
     });
     app.git.root = Some(root.clone());
     app.git.worktrees = vec![
-        inlay_editor::git::Worktree {
+        inlay_git::Worktree {
             path: root.clone(),
-            head: Some(inlay_editor::git::Head::Branch(long_branch.to_owned())),
+            head: Some(inlay_git::Head::Branch(long_branch.to_owned())),
             oid: None,
             locked: false,
             prunable: false,
         },
-        inlay_editor::git::Worktree {
+        inlay_git::Worktree {
             path: root.join("wt-extra-long-worktree-name"),
-            head: Some(inlay_editor::git::Head::Branch("other".to_owned())),
+            head: Some(inlay_git::Head::Branch("other".to_owned())),
             oid: None,
             locked: false,
             prunable: false,

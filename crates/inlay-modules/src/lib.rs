@@ -253,3 +253,9 @@ macro_rules! providers {
     )+}
 }
 providers!(PreviewProvider:Preview, LanguageProvider:Language, CommandProvider:Command, ToolProvider:Tool,ServiceProvider:Service,ThemeProvider:Theme,IconProvider:Icon,KeymapProvider:Keymap,PanelProvider:Panel,DocumentProvider:Document);
+
+/// 可在标签之间移动的模块行视图，宿主不需要知道其内部结构。
+pub trait PanelModel: std::any::Any + Send {
+    /// 供通用滚动计算使用的行数。
+    fn row_count(&self) -> usize;
+}

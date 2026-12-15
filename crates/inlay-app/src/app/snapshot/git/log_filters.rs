@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::git::log::{BranchRow, LogTarget};
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+use inlay_git::log::LogView;
 
 /// 在仓库 `root` 里数 `git log --all` 加上 `args` 列出的提交。
 fn count(root: &Path, args: &[&str]) -> usize {
@@ -27,8 +28,7 @@ fn log_filters_by_date_and_path_and_lists_the_containing_branches() {
         app.editor
             .active()
             .unwrap()
-            .log
-            .as_deref()
+            .panel_ref::<LogView>()
             .unwrap()
             .commits
             .len()
@@ -64,13 +64,12 @@ fn log_filters_by_date_and_path_and_lists_the_containing_branches() {
         .editor
         .active()
         .unwrap()
-        .log
-        .as_deref()
+        .panel_ref::<LogView>()
         .unwrap()
         .head_row();
     app.select_log_row(head.unwrap());
     let branches = |app: &App| {
-        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         view.details.as_ref().and_then(|d| d.branches.clone())
     };
     assert!(branches(&app).is_none());
@@ -112,8 +111,7 @@ fn log_menus_filter_by_me_copy_a_patch_and_compare_a_file_with_local() {
         app.editor
             .active()
             .unwrap()
-            .log
-            .as_deref()
+            .panel_ref::<LogView>()
             .unwrap()
             .commits
             .clone()
@@ -181,8 +179,7 @@ fn log_filters_pick_several_branches_and_authors() {
         app.editor
             .active()
             .unwrap()
-            .log
-            .as_deref()
+            .panel_ref::<LogView>()
             .unwrap()
             .query
             .clone()
@@ -191,8 +188,7 @@ fn log_filters_pick_several_branches_and_authors() {
         app.editor
             .active()
             .unwrap()
-            .log
-            .as_deref()
+            .panel_ref::<LogView>()
             .unwrap()
             .commits
             .len()
@@ -231,7 +227,7 @@ fn log_filters_pick_several_branches_and_authors() {
     app.press_log(LogTarget::Author);
     app.run_menu_command(MenuCommand::LogAuthor(2));
     assert_eq!(query(&app).authors, authors[..2]);
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     assert!(
         view.commits
             .iter()
@@ -250,7 +246,7 @@ fn a_path_filtered_log_keeps_its_graph_and_real_parents() {
     show_all_log(&mut app);
     app.toggle_log_path("src/login.rs".into());
     paint(&mut app);
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     // 按路径筛选仍然画提交图：父提交改写成往下最近一个也改过这个文件的提交，都在列表里。
     assert!(!view.query.graphless());
     let oids: Vec<String> = view.commits.iter().map(|c| c.oid.clone()).collect();
@@ -266,7 +262,7 @@ fn a_path_filtered_log_keeps_its_graph_and_real_parents() {
         .output()
         .unwrap();
     let real = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     let details = view.details.as_ref().unwrap();
     assert_eq!(details.base.as_deref(), Some(real.as_str()));
     let files = details.files.as_ref().unwrap();
@@ -291,8 +287,7 @@ fn log_tabs_in_two_panes_keep_their_own_filter_bars() {
         app.editor
             .active()
             .unwrap()
-            .log
-            .as_deref()
+            .panel_ref::<LogView>()
             .unwrap()
             .query
             .path
@@ -313,7 +308,7 @@ fn log_tabs_in_two_panes_keep_their_own_filter_bars() {
 /// 日志的分支筛选支持全部分支、仅本地分支与仅远程分支三种模式，分支面板与标题栏分支选择器同步生效。
 #[test]
 fn log_branch_filter_supports_local_remote_and_all_modes() {
-    use inlay_editor::git::BranchScope;
+    use inlay_git::BranchScope;
 
     let Some((mut app, root)) = git_app("git-log-branch-scope", false) else {
         return;

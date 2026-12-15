@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, PoisonError};
 
-use inlay_editor::git::{Branch, Head, LastCommit, Stash, Status, Worktree};
+use inlay_git::{Branch, Head, LastCommit, Stash, Status, Worktree};
 use inlay_i18n::t;
 
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, MenuTarget};

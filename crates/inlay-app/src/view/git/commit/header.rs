@@ -111,10 +111,7 @@ pub(super) fn draw_banner(
     let p = &*app.palette;
     let clip = app.layout.sidebar.intersect(rect);
     let unresolved = status.unresolved.len();
-    let conflicted = status
-        .entries
-        .iter()
-        .any(inlay_editor::git::Entry::conflicted);
+    let conflicted = status.entries.iter().any(inlay_git::Entry::conflicted);
     let tint = if unresolved > 0 {
         p.git_conflict
     } else {

@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use inlay_editor::git::{Branch, BranchDeleted, Carried, Git, Operation, Remote, Stash};
+use inlay_git::{Branch, BranchDeleted, Carried, Git, Operation, Remote, Stash};
 use inlay_i18n::t;
 
 use super::commit::{COMMITTED_SHOWN, PushIntent};
@@ -194,7 +194,7 @@ pub(super) enum Then {
     /// 当前目录成为了仓库：重新查找仓库。
     Rescan,
     /// 读取好了交互式变基的范围：打开对话框，不说做完了。
-    RebasePlan(Box<inlay_editor::git::RebasePlan>),
+    RebasePlan(Box<inlay_git::RebasePlan>),
     /// 读取好了改写历史要用的内容：打开对话框或确认（[`App::history_loaded`]），不说做完了。
     History(Box<super::rewrite::Loaded>),
     /// 检查完要移除的工作树：确认以后移除（[`App::confirm_remove_worktree`]），不说做完了。
@@ -907,8 +907,8 @@ impl App {
         let wake = self.link.proxy.clone();
         let questions = self.git.branch.questions.0.clone();
         // 凭据只为本机运行的 `git` 保存：远端主机和发行版中的 `git` 访问不到本机的凭据存储。
-        let remember = self.config.git_remember_credentials != Some(false)
-            && inlay_editor::git::runs_here(&dir);
+        let remember =
+            self.config.git_remember_credentials != Some(false) && inlay_git::runs_here(&dir);
         self.spawn_git(UserEvent::GitOperated, move |tool| {
             let result = match tool {
                 Ok(git) => {

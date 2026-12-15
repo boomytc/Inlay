@@ -1,7 +1,7 @@
 //! Git 更改列表的跨平台显示模式测试，不依赖外部 Git 进程。
 
 use super::*;
-use inlay_editor::git::{Change, Entry, Status};
+use inlay_git::{Change, Entry, Status};
 
 /// 暂存区视图按暂存区和工作区分组；切换视图只改变分组，不改变仓库状态。
 #[test]

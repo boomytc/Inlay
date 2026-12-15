@@ -19,9 +19,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use cpui_render::Rect;
 use inlay_core::Lines;
 use inlay_editor::diff_view::{BlameSource, DiffSide, DiffView};
-use inlay_editor::git::Change;
-use inlay_editor::git::merge::{self, Conflict, Pick, SideAlign};
 use inlay_editor::{Document, DocumentId};
+use inlay_git::Change;
+use inlay_git::merge::{self, Conflict, Pick, SideAlign};
 use inlay_i18n::t;
 
 use super::changes::replace_lines;

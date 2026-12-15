@@ -5,8 +5,9 @@
 //! 默认），内容超出可见高度时在组内滚动；更早的提交在日志中查看。提交在后台读取，`HEAD`、上游
 //! 或引用变化后重新读取，提交视图不可见时推迟到下次显示。
 
-use inlay_editor::git::Commit;
-use inlay_editor::git::recent::{Recent, RecentScope, Side};
+use inlay_git::Commit;
+use inlay_git::log::LogView;
+use inlay_git::recent::{Recent, RecentScope, Side};
 
 use std::collections::HashMap;
 
@@ -264,8 +265,7 @@ impl App {
     /// 编辑区模式下检查所有可见窗格的当前标签，任一窗格显示着仓库日志即返回 `true`。
     pub(crate) fn repo_log_visible(&self) -> bool {
         let is_repo_log = |doc: &inlay_editor::Document| {
-            doc.log
-                .as_deref()
+            doc.panel_ref::<LogView>()
                 .is_some_and(|view| view.query.path.is_none())
         };
         if self.git.panel.docked {
@@ -717,12 +717,10 @@ impl App {
     pub(crate) fn history_head_index(&self) -> Option<usize> {
         let recent = self.git.commit.history.recent.as_ref()?;
         recent.commits.iter().position(|commit| {
-            commit.refs.iter().any(|r| {
-                matches!(
-                    r,
-                    inlay_editor::git::Ref::Head(_) | inlay_editor::git::Ref::Detached
-                )
-            })
+            commit
+                .refs
+                .iter()
+                .any(|r| matches!(r, inlay_git::Ref::Head(_) | inlay_git::Ref::Detached))
         })
     }
 
@@ -979,7 +977,7 @@ mod tests {
         //    任务返回时仍为 Off：清空 asked/running 且不写回 recent、不改写 scope。
         let mut app = App::for_test(Default::default(), Default::default());
         app.git.root = Some(PathBuf::from("/tmp/repo"));
-        app.git.status = Some(inlay_editor::git::Status {
+        app.git.status = Some(inlay_git::Status {
             oid: Some("deadbeef".into()),
             ..Default::default()
         });

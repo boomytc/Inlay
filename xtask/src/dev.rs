@@ -33,6 +33,7 @@ const LAYERS: &[(&str, &[&str])] = &[
     (
         "inlay-app",
         &[
+            "inlay-git",
             "inlay-platform",
             "inlay-tools",
             "inlay-host",
@@ -77,14 +78,26 @@ const LAYERS: &[(&str, &[&str])] = &[
             "inlay-lsp",
         ],
     ),
+    (
+        "inlay-git",
+        &[
+            "inlay-modules",
+            "inlay-process",
+            "inlay-tools",
+            "inlay-platform",
+            "inlay-core",
+            "inlay-backend",
+            "inlay-config",
+            "inlay-i18n",
+        ],
+    ),
     ("inlay-process", &["inlay-backend", "inlay-i18n"]),
     ("inlay-lsp", &["inlay-process"]),
     (
         "inlay-editor",
         &[
             "inlay-platform",
-            "inlay-tools",
-            "inlay-process",
+            "inlay-modules",
             "inlay-backend",
             "inlay-config",
             "inlay-core",

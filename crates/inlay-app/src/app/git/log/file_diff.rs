@@ -2,7 +2,7 @@
 //!
 //! 这些函数运行 `git` 或读取磁盘，都在后台线程调用。
 
-use inlay_editor::git::VersionContent;
+use inlay_git::VersionContent;
 
 use super::*;
 use crate::app::git::merge::MergeReview;
@@ -149,7 +149,7 @@ pub(in crate::app) fn commit_diffs(
         attach_svg_media_with_absent, classify_pair, classify_path, prepare_commit_media,
     };
     use inlay_editor::diff_view::MediaDiffKind;
-    use inlay_editor::git::parse_lfs_pointer;
+    use inlay_git::parse_lfs_pointer;
 
     let old_path = |file: &CommitFile| file.from.clone().unwrap_or_else(|| file.path.clone());
     let paths: Vec<(PathBuf, PathBuf)> = (files.iter())

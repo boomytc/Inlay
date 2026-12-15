@@ -2,7 +2,7 @@
 
 use super::fixtures::{Template, copy_template};
 use super::*;
-use crate::git::pathspec::{PATHS_PER_CALL, merge_folders, relative_all};
+use crate::pathspec::{PATHS_PER_CALL, merge_folders, relative_all};
 
 /// 新建仓库：`.gitignore` 忽略 `ignored/`，此外有 `count` 个名字很长的源文件、名字含 `[` 的
 /// `[ab].rs`，以及按通配符会被 `[ab].rs` 匹配上的 `a.rs`。都未跟踪，返回仓库目录和各源文件。

@@ -7,7 +7,7 @@
 //! 在这一行下面列出它改动的文件并预览第一个（见 [`PeekView`]），储藏时一起收进去的未跟踪文件排在
 //! 后面。直接列出的条数有上限，再多时最后一行是「还有 N 条」，点击后弹出全部储藏的菜单。
 
-use inlay_editor::git::Stash;
+use inlay_git::Stash;
 
 use super::*;
 use crate::app::git::log::LogConfirmed;
@@ -167,7 +167,7 @@ impl App {
 ///
 /// 已跟踪的文件比较储藏时的 `HEAD`（第一个父提交）和储藏本身；一起收进去的未跟踪文件在第三个父
 /// 提交里，左边为空。
-fn stash_files(git: &inlay_editor::git::Git, root: &std::path::Path, stash: &Stash) -> PeekFiles {
+fn stash_files(git: &inlay_git::Git, root: &std::path::Path, stash: &Stash) -> PeekFiles {
     let cancel = inlay_tools::format::Cancel::default();
     let base = stash.parents.first().cloned();
     let tracked = git.commit_files(root, base.as_deref(), &stash.oid, &cancel)?;

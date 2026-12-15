@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use inlay_editor::git::{Remote, TagTarget};
+use inlay_git::{Remote, TagTarget};
 use inlay_i18n::t;
 
 use super::branch::{TagOp, Then};

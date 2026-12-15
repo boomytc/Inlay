@@ -9,6 +9,7 @@
 //! [`App::tab_drop_at`]），按着 `⌥` 松开时原窗格保留这些标签。未命名文档的标签拖到文件树中的
 //! 目录上松开，在该目录中输入名字另存（见 [`App::start_save_entry`]）。
 
+use inlay_git::log::LogView;
 use std::time::Instant;
 
 use super::*;
@@ -472,7 +473,7 @@ impl App {
             width: widths[index],
             name,
             icon,
-            log: doc.log.is_some(),
+            log: doc.panel_ref::<LogView>().is_some(),
             terminal: doc.terminal,
             active: self.editor.active == Some(index),
             fade,

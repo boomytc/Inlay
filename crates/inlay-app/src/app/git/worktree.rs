@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use inlay_editor::git::{Branch, Worktree, WorktreeCheck};
+use inlay_git::{Branch, Worktree, WorktreeCheck};
 use inlay_i18n::t;
 
 use super::GitState;
@@ -27,7 +27,7 @@ pub(crate) fn worktree_display_path(path: &Path, root: Option<&Path>) -> String 
 
 /// 返回工作树位置中分支名称占位符之前的目录。
 pub(crate) fn worktree_location_prefix(path: &Path) -> String {
-    let separator = if inlay_editor::git::runs_here(path) {
+    let separator = if inlay_git::runs_here(path) {
         std::path::MAIN_SEPARATOR
     } else {
         '/'
@@ -132,7 +132,7 @@ impl GitState {
 
 /// 工作树的名字：目录名；裸仓库的目录去掉 `.git`（`inlay.git` → `inlay`）。
 pub(crate) fn worktree_name(worktree: &Worktree) -> String {
-    inlay_editor::git::repo_name(&worktree.path)
+    inlay_git::repo_name(&worktree.path)
 }
 
 impl App {
@@ -191,7 +191,7 @@ impl App {
         }
         let choice = self.config.git_open_worktree.unwrap_or_default();
         if choice == WorktreeOpen::Ask && self.window.handle.is_some() {
-            let name = inlay_editor::git::repo_name(&path);
+            let name = inlay_git::repo_name(&path);
             let message = t!("git-worktree-open-ask", name = name.as_str());
             let detail = t!("git-worktree-open-ask-detail");
             let buttons = vec![
@@ -257,14 +257,14 @@ impl App {
         }
     }
 
-    /// 给分支 `branch` 新建的工作树放在哪里（[`inlay_editor::git::worktree_dir`]）；不在仓库里时
+    /// 给分支 `branch` 新建的工作树放在哪里（[`inlay_git::worktree_dir`]）；不在仓库里时
     /// 为 `None`。
     pub(crate) fn new_worktree_dir(&self, branch: &str) -> Option<PathBuf> {
         let main =
             (self.git.worktrees.first().map(|w| w.path.as_path())).or(self.git.root.as_deref())?;
         let folder = self.config.git_worktree_root.as_deref();
         let home = self.git.home.as_deref();
-        Some(inlay_editor::git::worktree_dir(main, folder, home, branch))
+        Some(inlay_git::worktree_dir(main, folder, home, branch))
     }
 
     /// 分支操作菜单、日志菜单的悬停提示里写的新工作树的位置：默认位置写相对于仓库（子模块是最外层的
@@ -279,7 +279,7 @@ impl App {
         };
         let main =
             (self.git.worktrees.first().map(|w| w.path.as_path())).or(self.git.root.as_deref());
-        let anchor = main.map(inlay_editor::git::worktree_anchor);
+        let anchor = main.map(inlay_git::worktree_anchor);
         match anchor.as_deref().and_then(Path::parent) {
             Some(parent) if self.config.git_worktree_root.is_none() => {
                 worktree_display_path(&dir, Some(parent))
@@ -414,7 +414,7 @@ impl App {
         dir: PathBuf,
         globs: Vec<String>,
         new_window: bool,
-        add: impl FnOnce(&inlay_editor::git::Git, &Path) -> Result<String, String> + Send + 'static,
+        add: impl FnOnce(&inlay_git::Git, &Path) -> Result<String, String> + Send + 'static,
     ) {
         self.git_operate_then(what, move |git, root| {
             add(git, root)?;
@@ -526,7 +526,7 @@ impl App {
             check,
         } = remove;
         let deletable = branch.filter(|_| check.merged);
-        let name = inlay_editor::git::repo_name(&path);
+        let name = inlay_git::repo_name(&path);
         let message = t!("git-worktree-remove-confirm", name = name.as_str());
         if self.window.handle.is_some() {
             // 远端主机上没有废纸篓：目录由 `git worktree remove` 直接删除。

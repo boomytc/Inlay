@@ -1,6 +1,7 @@
 //! 日志标签的键盘操作：在提交列表与改动文件列表之间移动，以及后退、前进。
 
 use super::*;
+use inlay_git::log::LogView;
 
 use crate::app::scroll::set_scroll_line;
 
@@ -107,7 +108,7 @@ impl App {
         let view = self.log_view();
         let anchor = view.and_then(|v| v.anchor.or(v.selected));
         self.select_log_row(row);
-        if let Some(view) = self.log_doc_mut().and_then(|d| d.log.as_deref_mut()) {
+        if let Some(view) = self.log_doc_mut().and_then(|d| d.panel_mut::<LogView>()) {
             view.anchor = anchor.filter(|&anchor| anchor != row);
         }
         self.request_redraw();
@@ -202,7 +203,7 @@ impl App {
             .floor()
             .max(1.0) as f64;
         let Some((from, shown)) = self.log_doc().and_then(|d| {
-            let view = d.log.as_deref()?;
+            let view = d.panel_ref::<LogView>()?;
             let r = row as f64;
             let shown = r >= d.scroll_line && r + 1.0 <= d.scroll_line + visible;
             Some((view.selected_oid().map(str::to_owned), shown))
@@ -212,7 +213,7 @@ impl App {
         self.select_log_row(row);
         let to = self
             .log_doc()
-            .and_then(|d| d.log.as_deref()?.selected_oid().map(str::to_owned));
+            .and_then(|d| d.panel_ref::<LogView>()?.selected_oid().map(str::to_owned));
         if let Some(from) = from
             && to.as_deref() != Some(from.as_str())
         {
@@ -247,7 +248,7 @@ impl App {
                 return false;
             };
             let Some((row, current)) = self.log_doc().and_then(|d| {
-                let view = d.log.as_deref()?;
+                let view = d.panel_ref::<LogView>()?;
                 let row = view.commits.iter().position(|c| c.oid == oid)?;
                 Some((row, view.selected_oid().map(str::to_owned)))
             }) else {

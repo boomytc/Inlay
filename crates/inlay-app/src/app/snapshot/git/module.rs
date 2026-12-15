@@ -1,6 +1,7 @@
 //! Git 模块整体的测试：开关、文件树装饰、上下文栏、视图切换、切换目录与损坏的仓库。
 
 use super::*;
+use inlay_git::log::LogView;
 
 #[test]
 fn a_folder_of_repositories_can_switch_between_them() {
@@ -103,9 +104,9 @@ fn a_folder_of_repositories_can_switch_between_them() {
 }
 
 /// 唯一的日志标签（`path` 为真时是文件历史）。
-fn log(app: &App, path: bool) -> &inlay_editor::git::log::LogView {
+fn log(app: &App, path: bool) -> &inlay_git::log::LogView {
     let docs = app.editor.documents.iter();
-    let mut views = docs.filter_map(|d| d.log.as_deref());
+    let mut views = docs.filter_map(|d| d.panel_ref::<LogView>());
     views.find(|v| v.query.path.is_some() == path).unwrap()
 }
 
@@ -150,7 +151,11 @@ fn the_log_follows_the_repository_and_file_histories_stay() {
     settle(&mut app, &|app| top(app, false).is_some());
     assert_eq!(top(&app, false).as_deref(), Some("in a"));
     app.git.log.filter.set_text("in");
-    if let Some(view) = app.editor.active_mut().and_then(|d| d.log.as_deref_mut()) {
+    if let Some(view) = app
+        .editor
+        .active_mut()
+        .and_then(|d| d.panel_mut::<LogView>())
+    {
         view.query.text = "in".into();
     }
 
@@ -170,7 +175,10 @@ fn the_log_follows_the_repository_and_file_histories_stay() {
     // 文件历史仍是 a 的，切到它时当前仓库跟回 a，日志也跟着换回来。
     assert_eq!(log(&app, true).root.as_ref(), Some(&a));
     let mut docs = app.editor.documents.iter();
-    let history = docs.position(|d| d.log.as_deref().is_some_and(|v| v.query.path.is_some()));
+    let history = docs.position(|d| {
+        d.panel_ref::<LogView>()
+            .is_some_and(|v| v.query.path.is_some())
+    });
     app.editor.active = history;
     app.git_follow_active();
     assert_eq!(app.git.root.as_ref(), Some(&a));
@@ -187,7 +195,7 @@ fn the_log_follows_the_repository_and_file_histories_stay() {
         .editor
         .documents
         .iter()
-        .filter(|d| d.log.is_some())
+        .filter(|d| d.panel_ref::<LogView>().is_some())
         .count();
     assert_eq!(count, 2);
 

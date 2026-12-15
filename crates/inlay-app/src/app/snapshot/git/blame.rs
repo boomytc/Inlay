@@ -1,6 +1,7 @@
 //! 逐行追溯的测试：行号栏标注、未提交的行、悬停提示与跳到日志中的提交。
 
 use super::*;
+use inlay_git::log::LogView;
 
 mod diff;
 
@@ -95,7 +96,7 @@ fn blame_annotates_lines_and_jumps_to_the_commit_in_the_log() {
     assert!(tip.contains("服务器：对外网开放"), "{tip}");
     click(&mut app, (x, y));
     assert!(app.log_active());
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     let selected = view.selected.map(|i| view.commits[i].subject.clone());
     assert_eq!(selected.as_deref(), Some("服务器：对外网开放"));
     // 日志显示完整的历史，不按该提交筛选。
@@ -112,7 +113,7 @@ fn blame_annotates_lines_and_jumps_to_the_commit_in_the_log() {
 
 #[test]
 fn blame_click_finds_a_commit_older_than_the_first_log_batch() {
-    use inlay_editor::git::log::BATCH;
+    use inlay_git::log::BATCH;
     use std::fmt::Write as _;
     use std::io::Write as _;
     use std::process::Stdio;
@@ -166,7 +167,7 @@ fn blame_click_finds_a_commit_older_than_the_first_log_batch() {
     assert_eq!(target.summary, "服务器：监听 8080 端口");
 
     assert!(app.run_action(Action::GitShowLog));
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     assert_eq!(view.commits.len(), BATCH);
     assert!(view.commits.iter().all(|c| c.oid != target.oid));
 
@@ -178,7 +179,7 @@ fn blame_click_finds_a_commit_older_than_the_first_log_batch() {
     click(&mut app, (x, y));
 
     // 逐批读取到该提交后选中；日志仍是完整的历史，不按该提交筛选。
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     assert_eq!(view.selected_oid(), Some(target.oid.as_str()));
     assert!(view.query.text.is_empty() && app.git.log.filter.text().is_empty());
     assert!(view.commits.len() > BATCH);
@@ -259,7 +260,7 @@ fn the_history_of_selected_lines_lists_only_their_commits() {
     let action = Action::GitSelectionHistory;
     app.run_menu_command(crate::app::MenuCommand::GitAction(action));
     assert!(app.log_active());
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     assert_eq!(view.query.lines, Some((4, 4)));
     let subjects: Vec<&str> = view.commits.iter().map(|c| c.subject.as_str()).collect();
     assert_eq!(subjects, ["服务器：对外网开放", "服务器：监听 8080 端口"]);
@@ -336,7 +337,7 @@ fn inline_blame_hover_shows_full_commit_and_click_opens_log() {
     // 点击标注跳转到日志并选中该提交。
     click(&mut app, (cx, cy));
     assert!(app.log_active());
-    let view = app.editor.active().unwrap().log.as_deref().unwrap();
+    let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     assert_eq!(view.selected_oid(), Some(commit.oid.as_str()));
 
     // 回到文件并编辑为未提交的行：不显示标注的点击区域和提示。

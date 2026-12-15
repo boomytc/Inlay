@@ -1,7 +1,7 @@
 //! 分支选择器的行操作与切换逻辑：选中确认、切换提示、目录折叠与右键菜单。
 
-use inlay_editor::git::recent::RecentScope;
-use inlay_editor::git::{Branch, BranchScope};
+use inlay_git::recent::RecentScope;
+use inlay_git::{Branch, BranchScope};
 use inlay_i18n::t;
 
 use super::super::{TagOp, local_name};

@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::OtherRow;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+use inlay_git::log::LogView;
 
 /// 建一个放着两个仓库 `a`、`b` 的目录并打开，各有一个改过的文件和一个未跟踪的文件。
 pub(super) fn two_repositories(name: &str, dark: bool) -> Option<(App, PathBuf, PathBuf)> {
@@ -158,7 +159,7 @@ fn inline_blame_follows_the_repository_of_the_file() {
     let oid = blame.commits[blame.lines[line] as usize].oid.clone();
     app.click_blame(line);
     assert_eq!(app.git.root.as_ref(), Some(&b));
-    let log = app.editor.active().unwrap().log.as_deref().unwrap();
+    let log = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
     assert_eq!(
         log.details.as_ref().map(|d| d.oid.as_str()),
         Some(oid.as_str())

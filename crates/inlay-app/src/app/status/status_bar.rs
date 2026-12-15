@@ -6,6 +6,7 @@
 use inlay_core::{Indent, LineEnding};
 use inlay_editor::encoding::CHOICES;
 use inlay_editor::{DocumentId, Encoding, EncodingRead, PreviewMode};
+use inlay_git::log::LogView;
 use inlay_i18n::t;
 
 use super::*;
@@ -174,7 +175,11 @@ impl App {
             return None;
         }
         let doc = self.editor.active()?;
-        if !doc.shows_text() || doc.diff.is_some() || doc.log.is_some() || doc.hex.is_some() {
+        if !doc.shows_text()
+            || doc.diff.is_some()
+            || doc.panel_ref::<LogView>().is_some()
+            || doc.hex.is_some()
+        {
             return None;
         }
         let row = doc.row_at(doc.selection.head) as f64;

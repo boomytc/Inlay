@@ -5,6 +5,11 @@
 //! 要运行的命令：用户信任该仓库（[`Git::trust`]）之前不运行 fsmonitor 和过滤器，会改动仓库的操作一
 //! 律拒绝，依据见 [`Risks`]。
 
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+#[cfg(test)]
+use inlay_platform::test_util;
+use inlay_platform::{background, display_name, host, respell, wsl};
+use inlay_tools::proxy;
 pub mod log;
 pub mod merge;
 pub mod recent;
@@ -1167,7 +1172,7 @@ impl Git {
     ///
     /// 环境中的 [`REPOSITORY_ENV`] 不传给 `git`：仓库由 `root` 决定，调用方需要时（例如临时暂存区）
     /// 在返回的命令上另行设置。
-    pub(super) fn at(&self, root: &Path) -> Command {
+    pub(crate) fn at(&self, root: &Path) -> Command {
         // 远端主机上的仓库：以仓库为工作目录运行远端的 `git`，按名字在远端的 `PATH` 中查找
         // （本机 `git` 的路径和本机 shell 的环境在远端没有意义）。命令经 `process::run` 在该
         // 目录所在的主机上运行。

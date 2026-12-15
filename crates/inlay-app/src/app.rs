@@ -317,7 +317,7 @@ pub enum UserEvent {
     /// 确认框里选了跳过：跳过变基、拣选等操作停着的这个提交。
     GitSkip,
     /// 提示框中选择切换到参数中的分支；为 `true` 时先储藏未提交的更改，否则把更改带到新分支。
-    GitSwitchBranch(inlay_editor::git::Branch, bool),
+    GitSwitchBranch(inlay_git::Branch, bool),
     /// 确认框中确认强制推送当前分支。
     GitForcePush,
     /// 新增 TODO 的确认框：仍然提交（`true`）或取消。

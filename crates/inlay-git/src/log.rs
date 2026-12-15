@@ -1,6 +1,6 @@
 //! Git 日志标签的数据：取回来的提交、每一行的提交图、选中的提交和它的详情。
 //!
-//! 日志与并排差异都是只读文档（[`crate::Document::log`]），滚动、标签栏都走文档的通用逻辑：
+//! 日志与并排差异都是只读文档（`Document::panel`），滚动、标签栏都走文档的通用逻辑：
 //! 一个提交一行，`scroll_line` 就是滚到第几个提交。提交分批取回（[`LogView::begin`] 要一批，
 //! [`LogView::finish`] 接上交回来的），提交图从上一批继续往下算。取提交、取详情都在后台线程
 //! 里完成，本模块只保存结果和取提交的进度。
@@ -9,12 +9,12 @@ use std::path::PathBuf;
 
 use inlay_core::graph::{Graph, GraphRow};
 
-use crate::git::{Commit, CommitFile, LogQuery, Ref};
+use crate::{Commit, CommitFile, LogQuery, Ref};
 
 /// 第一批取回的提交数（个）。
 ///
 /// 之后每批取已经取回的条数（最多 [`MAX_BATCH`] 个），各批从同一个开着的 `git log` 继续读
-/// （[`crate::git::Git::log_stream`]）；批量随之翻倍，翻很深的历史时后台往返次数更少。
+/// （[`crate::Git::log_stream`]）；批量随之翻倍，翻很深的历史时后台往返次数更少。
 pub const BATCH: usize = 500;
 /// 一批最多取的提交数（个）。
 ///
@@ -169,13 +169,19 @@ pub struct Details {
     /// 改动的文件（和 `base` 比）。
     pub files: Option<Vec<CommitFile>>,
     /// 改动的文件对照的版本：第一个父提交，根提交为 `None`。按路径筛选的日志里列表上的父提交
-    /// 是改写过的（[`crate::git::LogQuery::rewrites_parents`]），这里是真正的父提交。
+    /// 是改写过的（[`crate::LogQuery::rewrites_parents`]），这里是真正的父提交。
     pub base: Option<String>,
     /// 取详情失败的原因。
     pub error: Option<String>,
-    /// 包含该提交的本地分支和远程分支（[`crate::git::Git::containing_branches`]），本地的在前；
+    /// 包含该提交的本地分支和远程分支（[`crate::Git::containing_branches`]），本地的在前；
     /// 取回来之前为 `None`。分支随时会变，重取日志时作废。
     pub branches: Option<Vec<String>>,
+}
+
+impl inlay_modules::PanelModel for LogView {
+    fn row_count(&self) -> usize {
+        LogView::row_count(self)
+    }
 }
 
 impl LogView {

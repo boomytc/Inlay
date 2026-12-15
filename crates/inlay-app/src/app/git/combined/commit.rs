@@ -3,7 +3,7 @@
 //! 与「未提交的更改」共用预览标签和全部绘制、折叠、查找：改动的文件在后台读取，各段按批比较，
 //! 不随工作区和 Git 状态的变化刷新。
 
-use inlay_editor::git::CommitFile;
+use inlay_git::CommitFile;
 
 use super::*;
 

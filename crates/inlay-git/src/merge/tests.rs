@@ -184,7 +184,7 @@ fn segments_connect_conflicts_and_merged_changes_to_the_file() {
 /// 冲突标记，能被 [`find_conflicts`] 认出。
 #[test]
 fn three_files_merge_with_marked_conflicts() {
-    let Some(git) = crate::git::tests::real_git() else {
+    let Some(git) = crate::tests::real_git() else {
         return;
     };
     let dir = crate::test_util::scratch("merge-file");

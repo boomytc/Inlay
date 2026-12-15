@@ -811,7 +811,7 @@ fn standalone_image_mouse_drags_overlay_stage_and_side_by_side_anchor_work() {
 
 #[test]
 fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation() {
-    use inlay_editor::git::{Change, CommitFile};
+    use inlay_git::{Change, CommitFile};
 
     let dir = sample_folder("media-diff-lifecycle-split");
     init_repo(&dir);
@@ -844,7 +844,7 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
     let new_oid = git(&dir, &["rev-parse", "HEAD"]);
     let old_oid = git(&dir, &["rev-parse", "HEAD~1"]);
 
-    let git_tool = inlay_editor::git::Git::find(&inlay_tools::shell::Shell::default()).unwrap();
+    let git_tool = inlay_git::Git::find(&inlay_tools::shell::Shell::default()).unwrap();
     let renamed = CommitFile {
         path: logo_svg.clone(),
         from: Some(logo_png.clone()),

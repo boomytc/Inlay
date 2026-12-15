@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 use std::path::Path;
 
-use inlay_editor::git::{Change, Entry, Head, Operation, Status};
+use inlay_git::{Change, Entry, Head, Operation, Status};
 use inlay_i18n::t;
 
 use crate::app::animation::stage;

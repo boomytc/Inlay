@@ -1,5 +1,6 @@
 //! 补查 Git 状态：`.git` 不在可靠的监视范围内时，Git 视图可见期间定时重读工作区状态。
 
+use inlay_git::log::LogView;
 use std::time::Instant;
 
 use super::STATUS_RECHECK;
@@ -16,7 +17,7 @@ impl App {
             || self
                 .editor
                 .active()
-                .is_some_and(|d| d.log.is_some() || d.diff.is_some());
+                .is_some_and(|d| d.panel_ref::<LogView>().is_some() || d.diff.is_some());
         let local = self
             .git
             .root

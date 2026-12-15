@@ -1,7 +1,7 @@
 //! 按提交选择只读收集差异。后台任务拿到不可变的选择，交付时再核对界面与剪贴板。
 use super::*;
 use crate::app::NoticeKind;
-use inlay_editor::git::{FilePatch, PatchLimits};
+use inlay_git::{FilePatch, PatchLimits};
 use inlay_tools::shell::Cancel;
 use std::fmt::Write;
 use std::sync::PoisonError;

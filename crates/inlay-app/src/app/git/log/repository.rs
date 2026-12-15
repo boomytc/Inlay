@@ -1,11 +1,12 @@
 //! 日志标签所在的仓库：日志跟着当前仓库换，文件历史留在打开时的仓库。
 
 use super::*;
+use inlay_git::log::LogView;
 
 impl App {
     /// 日志标签 `id` 所在仓库的根目录。
     pub(in crate::app) fn log_root(&self, id: DocumentId) -> Option<PathBuf> {
-        self.log_document(id)?.log.as_deref()?.root.clone()
+        self.log_document(id)?.panel_ref::<LogView>()?.root.clone()
     }
 
     /// 当前日志标签所在仓库的根目录。
@@ -15,7 +16,9 @@ impl App {
 
     /// 是否有日志标签在仓库 `root` 里。
     pub(super) fn log_open_in(&self, root: &Path) -> bool {
-        let mut views = self.log_documents().filter_map(|d| d.log.as_deref());
+        let mut views = self
+            .log_documents()
+            .filter_map(|d| d.panel_ref::<LogView>());
         views.any(|v| v.root.as_deref() == Some(root))
     }
 
@@ -26,7 +29,7 @@ impl App {
         let ids: Vec<DocumentId> = self
             .log_documents()
             .filter(|d| {
-                (d.log.as_deref()).is_some_and(|v| v.query.path.is_none() && v.root != root)
+                (d.panel_ref::<LogView>()).is_some_and(|v| v.query.path.is_none() && v.root != root)
             })
             .map(|d| d.id)
             .collect();
@@ -41,7 +44,7 @@ impl App {
                 continue;
             };
             set_scroll_line(doc, 0.0);
-            let Some(view) = doc.log.as_deref_mut() else {
+            let Some(view) = doc.panel_mut::<LogView>() else {
                 continue;
             };
             view.restart(root.clone(), branches.clone());
@@ -76,12 +79,15 @@ impl App {
         let ids: Vec<DocumentId> = self
             .log_documents()
             .filter(|d| {
-                (d.log.as_deref()).is_some_and(|v| v.query.path.is_none() && v.root == root)
+                (d.panel_ref::<LogView>()).is_some_and(|v| v.query.path.is_none() && v.root == root)
             })
             .map(|d| d.id)
             .collect();
         for id in ids {
-            if let Some(view) = self.log_document_mut(id).and_then(|d| d.log.as_deref_mut()) {
+            if let Some(view) = self
+                .log_document_mut(id)
+                .and_then(|d| d.panel_mut::<LogView>())
+            {
                 view.query.branches = branches.clone();
             }
             self.reload_log(id);
@@ -90,7 +96,7 @@ impl App {
     }
 
     /// 日志 `view` 是否正在读取提交，或在等新仓库的分支。
-    pub(crate) fn log_loading(&self, view: &inlay_editor::git::log::LogView) -> bool {
+    pub(crate) fn log_loading(&self, view: &inlay_git::log::LogView) -> bool {
         view.is_loading() || (self.git.log.waiting_branches && view.query.path.is_none())
     }
 

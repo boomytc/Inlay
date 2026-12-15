@@ -1,6 +1,7 @@
 //! 筛选：按文字、分支、作者、日期、路径，以及一个文件的历史。
 
 use inlay_core::Lines;
+use inlay_git::log::LogView;
 
 use super::*;
 use crate::app::input::context_menu::MenuEntry;
@@ -108,7 +109,9 @@ impl App {
 
     /// 日期、路径菜单里的一项是否打勾（是当前日志的筛选条件）；不是这两种菜单项时为 `None`。
     pub(in crate::app) fn log_filter_checked(&self, command: MenuCommand) -> Option<bool> {
-        let query = self.log_doc().and_then(|d| Some(&d.log.as_deref()?.query));
+        let query = self
+            .log_doc()
+            .and_then(|d| Some(&d.panel_ref::<LogView>()?.query));
         match command {
             MenuCommand::LogSince(days) => {
                 Some(query.is_some_and(|q| q.since_days.unwrap_or(0) == days))
@@ -174,7 +177,13 @@ impl App {
 
     /// 当前日志只按一个分支筛选时的那个分支；没按分支筛选、或选了几个分支时为 `None`。
     pub(crate) fn log_branch_filter(&self) -> Option<&str> {
-        match self.log_doc()?.log.as_ref()?.query.branches.as_slice() {
+        match self
+            .log_doc()?
+            .panel_ref::<LogView>()?
+            .query
+            .branches
+            .as_slice()
+        {
             [one] => Some(one.as_str()),
             _ => None,
         }
@@ -182,7 +191,7 @@ impl App {
 
     /// 当前日志未指定具体分支时的筛选范围（全部分支、仅本地分支或仅远程分支）。
     pub(crate) fn log_branch_scope(&self) -> Option<BranchScope> {
-        let query = &self.log_doc()?.log.as_deref()?.query;
+        let query = &self.log_doc()?.panel_ref::<LogView>()?.query;
         query.branches.is_empty().then_some(query.branch_scope)
     }
 
@@ -247,7 +256,7 @@ impl App {
             return;
         };
         // 同名的另一个文件的历史占着这个标签时换成这个文件的。
-        if let Some(view) = doc.log.as_deref_mut()
+        if let Some(view) = doc.panel_mut::<LogView>()
             && (view.root.as_ref() != Some(&root) || view.query.path.as_ref() != Some(&path))
         {
             view.restart(Some(root), Vec::new());
@@ -290,7 +299,7 @@ impl App {
             return;
         };
         let id = doc.id;
-        let Some(view) = doc.log.as_deref_mut() else {
+        let Some(view) = doc.panel_mut::<LogView>() else {
             return;
         };
         let before = view.query.clone();
@@ -314,7 +323,7 @@ impl App {
         }
         let text = self
             .log_doc()
-            .and_then(|d| d.log.as_deref())
+            .and_then(|d| d.panel_ref::<LogView>())
             .map(|v| v.query.text.clone());
         if let Some(text) = text
             && self.git.log.filter.text() != text
@@ -356,7 +365,7 @@ impl App {
         let Some(doc) = self.log_doc() else {
             return Vec::new();
         };
-        let Some(view) = doc.log.as_deref() else {
+        let Some(view) = doc.panel_ref::<LogView>() else {
             return Vec::new();
         };
         let same = self.git.log.authors_of == Some(doc.id);

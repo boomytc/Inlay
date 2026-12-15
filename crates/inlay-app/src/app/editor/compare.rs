@@ -4,6 +4,7 @@
 //! 文档，可以直接编辑，随编辑重新比较（见 [`App::sync_diff_source`]）；比较选中部分或未命名的
 //! 文档时右侧是发起比较时的快照，只读。读取和比较在后台进行。
 
+use inlay_git::log::LogView;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -77,7 +78,7 @@ pub(in crate::app) fn comparable(doc: &Document) -> bool {
         && doc.picture.is_none()
         && !workbook
         && doc.diff.is_none()
-        && doc.log.is_none()
+        && doc.panel_ref::<LogView>().is_none()
         && doc.reading.is_none()
         && !doc.terminal
 }
@@ -87,7 +88,11 @@ pub(in crate::app) fn tab_comparable(doc: &Document) -> bool {
     if comparable(doc) {
         return true;
     }
-    if doc.diff.is_some() || doc.log.is_some() || doc.reading.is_some() || doc.terminal {
+    if doc.diff.is_some()
+        || doc.panel_ref::<LogView>().is_some()
+        || doc.reading.is_some()
+        || doc.terminal
+    {
         return false;
     }
     doc.path
@@ -387,7 +392,7 @@ fn compare(
 
 /// 在后台读取文件在指定分支中的内容并与当前内容构造并排差异。
 fn compare_branch(
-    git: &inlay_editor::git::Git,
+    git: &inlay_git::Git,
     root: &Path,
     path: &Path,
     (rev, label): (&str, &str),

@@ -3,6 +3,7 @@
 use super::sidebar::git_color;
 use super::*;
 use crate::app::TabHit;
+use inlay_git::log::LogView;
 
 /// 绘制顶栏：底色与编辑区相同，与下方的代码区之间不绘制分隔线。
 ///
@@ -459,7 +460,11 @@ fn draw_terminal_return(app: &App, frame: &mut Frame<'_>) {
         return;
     }
     let p = &*app.palette;
-    if app.editor.active().is_some_and(|doc| doc.log.is_some()) {
+    if app
+        .editor
+        .active()
+        .is_some_and(|doc| doc.panel_ref::<LogView>().is_some())
+    {
         let hit = crate::app::git::panel::PanelHit::ToPanel;
         let hover = app.pointer.hover == Hover::GitPanel(hit);
         draw_button(frame, p, button, app.layout.top_bar, hover, false);
@@ -660,7 +665,7 @@ fn draw_tab(
 
     // 图标按 `tab_icon_name` 取；日志标签绘制 Git 的图标。
     let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
-    let cx = if doc.log.is_some() {
+    let cx = if doc.panel_ref::<LogView>().is_some() {
         let c = (icon.0 + icons::FILE_WIDTH / 2.0, icon.1);
         // 实色的强调色，与文件标签的彩色图标同样醒目。
         icons::git(frame, c, 1.0, p.accent, view);

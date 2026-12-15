@@ -1,6 +1,6 @@
 //! 把未跟踪的文件或目录加入 `.gitignore` 或 `.git/info/exclude`，以及储藏选中的文件。
 
-use inlay_editor::git::{Change, IgnoreFile};
+use inlay_git::{Change, IgnoreFile};
 
 use super::*;
 
@@ -97,7 +97,7 @@ impl App {
             {
                 return Err(t!("git-ignore-tracked-folder").to_owned());
             }
-            inlay_editor::git::add_ignore_rule(root, file, &line).map(|()| String::new())
+            inlay_git::add_ignore_rule(root, file, &line).map(|()| String::new())
         });
     }
 

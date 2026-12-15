@@ -17,7 +17,7 @@ fn a_missing_configured_program_is_reported_by_name() {
 /// 凭据助手的取值交给 shell 执行：路径加单引号，其中的单引号转义，反斜杠换成斜杠。
 #[test]
 fn the_credential_helper_value_quotes_the_program_for_the_shell() {
-    use crate::git::locate::credential_helper_value;
+    use crate::locate::credential_helper_value;
     assert_eq!(
         credential_helper_value("/Applications/Inlay.app/Contents/MacOS/inlay"),
         "!'/Applications/Inlay.app/Contents/MacOS/inlay' git-credential"
@@ -35,7 +35,7 @@ fn the_credential_helper_value_quotes_the_program_for_the_shell() {
 /// 凭据助手排在环境中已有的配置条目之后，不覆盖它们。
 #[test]
 fn the_credential_helper_is_appended_to_the_command_environment() {
-    use crate::git::locate::add_credential_helper;
+    use crate::locate::add_credential_helper;
     let mut command = std::process::Command::new("git");
     add_credential_helper(&mut command, Path::new("/opt/inlay"));
     let envs: Vec<(String, String)> = command

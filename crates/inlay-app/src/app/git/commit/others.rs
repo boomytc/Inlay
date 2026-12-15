@@ -767,8 +767,7 @@ impl App {
                 continue;
             };
             for e in &status.entries {
-                let gone =
-                    [e.staged, e.unstaged].contains(&Some(inlay_editor::git::Change::Deleted));
+                let gone = [e.staged, e.unstaged].contains(&Some(inlay_git::Change::Deleted));
                 if gone || e.is_dir || e.conflicted() {
                     continue;
                 }

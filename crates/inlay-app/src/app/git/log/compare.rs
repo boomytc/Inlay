@@ -1,7 +1,8 @@
 //! 比较两个提交，或者一个分支和当前分支。
 
 use super::*;
-use inlay_editor::git::log::BranchSides;
+use inlay_git::log::BranchSides;
+use inlay_git::log::LogView;
 
 impl App {
     /// 比较当前日志里第 `a`、`b` 两行的提交：旧的（下面那行）在左，新的在右。
@@ -32,7 +33,7 @@ impl App {
     pub(super) fn start_log_compare(&mut self, from: String, to: String) {
         self.git.log.file = None;
         // 比较两个版本时不再选中一段提交。
-        if let Some(view) = self.log_doc_mut().and_then(|d| d.log.as_deref_mut()) {
+        if let Some(view) = self.log_doc_mut().and_then(|d| d.panel_mut::<LogView>()) {
             view.anchor = None;
         }
         let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
@@ -42,7 +43,7 @@ impl App {
             return;
         };
         let id = doc.id;
-        let Some(view) = doc.log.as_deref_mut() else {
+        let Some(view) = doc.panel_mut::<LogView>() else {
             return;
         };
         view.compare_request += 1;
@@ -93,7 +94,7 @@ impl App {
             return;
         };
         let Some((id, request)) = self.log_doc().and_then(|doc| {
-            let view = doc.log.as_deref()?;
+            let view = doc.panel_ref::<LogView>()?;
             Some((doc.id, view.compare_request))
         }) else {
             return;
@@ -168,9 +169,10 @@ impl App {
         };
         // 尚未返回的比较作废：连续换对象或交换两方时以最后一次为准。
         let Some((id, request)) = self.log_doc_mut().and_then(|doc| {
-            let view = doc.log.as_deref_mut()?;
+            let id = doc.id;
+            let view = doc.panel_mut::<LogView>()?;
             view.compare_request += 1;
-            Some((doc.id, view.compare_request))
+            Some((id, view.compare_request))
         }) else {
             return;
         };

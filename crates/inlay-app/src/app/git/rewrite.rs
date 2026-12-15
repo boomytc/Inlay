@@ -5,7 +5,7 @@
 
 use crate::app::git::PushPreview;
 use crate::app::git::commit::PushSource;
-use inlay_editor::git::{RebaseAction, RebasePlan, RebaseStep};
+use inlay_git::{RebaseAction, RebasePlan, RebaseStep};
 use inlay_i18n::t;
 
 use super::branch::Then;

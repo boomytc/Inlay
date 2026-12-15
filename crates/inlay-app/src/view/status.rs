@@ -1074,8 +1074,8 @@ fn draw_command_line(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 状态栏上的分支：分支名（分离头指针时是提交号），和上游有差异时加上落后的 `↓N`、领先的
 /// `↑M`。
-fn branch_label(status: &inlay_editor::git::Status) -> Option<String> {
-    use inlay_editor::git::Head;
+fn branch_label(status: &inlay_git::Status) -> Option<String> {
+    use inlay_git::Head;
     let mut label = match status.head.as_ref()? {
         Head::Branch(name) => name.clone(),
         Head::Detached(oid) => format!("({oid})"),

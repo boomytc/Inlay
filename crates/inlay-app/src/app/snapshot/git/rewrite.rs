@@ -4,13 +4,19 @@ use crate::app::git::form::{FormKind, PushSource};
 use crate::app::git::rebase::RebaseMode;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
 use crate::layout::DialogPart;
+use inlay_git::log::LogView;
 
 use super::rebase::{four_commits, rev, subjects};
 use super::*;
 
 /// 打开日志，在提交 `oid` 上弹出右键菜单，返回菜单里的命令及是否可用。
 fn commit_menu(app: &mut App, oid: &str) -> Vec<(MenuCommand, bool)> {
-    if app.editor.active().and_then(|d| d.log.as_deref()).is_none() {
+    if app
+        .editor
+        .active()
+        .and_then(|d| d.panel_ref::<LogView>())
+        .is_none()
+    {
         app.run_action(Action::GitShowLog);
     }
     paint(app);
@@ -101,7 +107,7 @@ fn dropping_a_commit_keeps_the_ones_after_it() {
 /// 删除提交的确认写明之后有几个提交重新应用，已推送时说明要强制推送。
 #[test]
 fn the_drop_prompt_counts_later_and_pushed_commits() {
-    use inlay_editor::git::{RebaseCommit, RebasePlan};
+    use inlay_git::{RebaseCommit, RebasePlan};
     let commit = |subject: &str| RebaseCommit {
         oid: format!("{subject}000000"),
         subject: subject.to_owned(),
@@ -316,7 +322,7 @@ fn squashing_selected_commits_folds_them_into_one() {
     app.run_action(Action::GitShowLog);
     paint(&mut app);
     let row = |app: &App, subject: &str| {
-        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
         view.commits
             .iter()
             .position(|c| c.subject == subject)

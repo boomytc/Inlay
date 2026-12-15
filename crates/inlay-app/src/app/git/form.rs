@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
 
 use crate::app::git::PushPreview;
-use inlay_editor::git::unique_dir;
+use inlay_git::unique_dir;
 use inlay_i18n::t;
 
 use super::branch::{local_name, split_upstream};
@@ -1076,7 +1076,7 @@ impl App {
     /// 推送或拉取对话框的目标（远程、分支）改了以后，在后台重读会送出或带来的提交，读到时由
     /// [`App::take_transfer_commits`] 换上；目标没变或分支名无效时不读。
     pub(in crate::app) fn refresh_transfer_list(&mut self) {
-        use inlay_editor::git::Outgoing;
+        use inlay_git::Outgoing;
         let Some(dialog) = &mut self.overlays.form_dialog else {
             return;
         };

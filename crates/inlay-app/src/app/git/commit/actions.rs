@@ -3,14 +3,14 @@
 use std::sync::{Arc, PoisonError};
 
 use crate::app::git::PushPreview;
-use inlay_editor::git::Synced;
+use inlay_git::Synced;
 use inlay_i18n::t;
 
 use super::*;
 use crate::app::NoticeKind;
 use crate::app::git::branch::{Then, keep_changes, split_upstream};
 use crate::app::lifecycle::notice::NoticeAction;
-use inlay_editor::git::{Branch, Git};
+use inlay_git::{Branch, Git};
 
 /// 回滚的目标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,7 +130,7 @@ impl App {
         }
     }
 
-    /// 在后台同步（[`inlay_editor::git::Git::sync`]）；需要强制推送而 `force` 为假时转为询问。
+    /// 在后台同步（[`inlay_git::Git::sync`]）；需要强制推送而 `force` 为假时转为询问。
     /// 确认强制推送以后，询问前一并提交了的其他仓库仍然推送出去。
     pub(in crate::app) fn run_git_sync(&mut self, force: bool) {
         let others = match force {
@@ -626,7 +626,7 @@ impl App {
         // 仍有冲突标记的文件不能提交，否则 `git add` 将其视为已解决，标记和两侧内容会一并进入
         // 提交；这里读取刚保存的磁盘内容，使编辑器刚移除标记、状态尚未刷新时的结果也正确。
         let unresolved = (conflicted.iter())
-            .filter(|path| inlay_editor::git::merge::file_has_conflicts(path))
+            .filter(|path| inlay_git::merge::file_has_conflicts(path))
             .count();
         if unresolved > 0 {
             self.flash(t!("git-commit-unresolved-conflicts", count = unresolved));
@@ -642,7 +642,7 @@ impl App {
             });
             return;
         }
-        let options = inlay_editor::git::CommitOptions {
+        let options = inlay_git::CommitOptions {
             amend,
             sign_off: self.commit_signs_off(),
             no_verify: self.git.commit.no_verify,
@@ -663,7 +663,7 @@ impl App {
                     done.add(root, git.commit_with(root, &message, options)?);
                 }
                 for (other, sign_off) in &others {
-                    let options = inlay_editor::git::CommitOptions {
+                    let options = inlay_git::CommitOptions {
                         amend: false,
                         sign_off: *sign_off,
                         ..options
@@ -845,7 +845,7 @@ impl App {
                     trash.push(entry.path.clone());
                 } else if to == RollbackTo::Index {
                     restore.push(entry.path.clone());
-                } else if entry.staged == Some(inlay_editor::git::Change::Added) {
+                } else if entry.staged == Some(inlay_git::Change::Added) {
                     added.push(entry.path.clone());
                     trash.push(entry.path.clone());
                 } else {
@@ -1113,9 +1113,8 @@ impl App {
             motion: None,
             ..old.worktrees
         };
-        let fallback = inlay_editor::git::recent::RecentScope::from_persist_key(
-            &self.state.commit_history_scope,
-        );
+        let fallback =
+            inlay_git::recent::RecentScope::from_persist_key(&self.state.commit_history_scope);
         self.git.commit.history = old.history.switched(fallback);
         self.git.commit.undo = old.undo;
         self.git.commit.undo_drawn = old.undo_drawn;

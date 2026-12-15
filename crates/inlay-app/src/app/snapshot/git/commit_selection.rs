@@ -291,7 +291,7 @@ fn arrow_keys_fold_the_selected_changes_folders_and_backspace_reverts_it() {
 #[test]
 fn file_shortcuts_follow_the_changes_list_selection() {
     use crate::keymap::{self, Context, Preset};
-    use inlay_editor::git::{Entry, Status};
+    use inlay_git::{Entry, Status};
 
     let folder = sample_folder("git-changes-copy-paths");
     let mut app = app_with(&folder, false);

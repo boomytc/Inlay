@@ -13,8 +13,8 @@ use inlay_core::diff::LineHunk;
 use inlay_core::text::Columns;
 use inlay_core::wrap::Breaks;
 use inlay_editor::Document;
-use inlay_editor::git::Blame;
-use inlay_editor::git::merge::Conflict;
+use inlay_git::Blame;
+use inlay_git::merge::Conflict;
 use inlay_syntax::Token;
 
 use super::*;

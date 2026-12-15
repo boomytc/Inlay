@@ -4,7 +4,7 @@
 //! 储藏和提交历史共用一个预览标签，同一时刻只查看一条储藏或一个提交。
 
 use inlay_editor::DocumentId;
-use inlay_editor::git::CommitFile;
+use inlay_git::CommitFile;
 
 use super::*;
 

@@ -1,6 +1,6 @@
 use super::*;
-use crate::git::tests::fixtures::{init_repo, remove_repo};
-use crate::git::tests::real_git;
+use crate::tests::fixtures::{init_repo, remove_repo};
+use crate::tests::real_git;
 
 /// 一个提交：提交号 `oid`、父提交 `parents`、引用 `refs`。
 fn commit(oid: &str, parents: &[&str], refs: Vec<Ref>) -> Commit {

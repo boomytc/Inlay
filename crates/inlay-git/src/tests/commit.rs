@@ -14,10 +14,10 @@ fn parents_are_read_from_the_commit_header() {
     let (a, b) = ("a".repeat(40), "b".repeat(40));
     let merge =
         format!("tree {a}\nparent {a}\nparent {b}\nauthor t <t@t> 1 +0000\n\nparent of nothing\n");
-    assert_eq!(crate::git::commit::commit_parents(&merge), [a.clone(), b]);
+    assert_eq!(crate::commit::commit_parents(&merge), [a.clone(), b]);
     // 提交信息里以 `parent ` 开头的行不是父提交。
     let root = format!("tree {a}\nauthor t <t@t> 1 +0000\n\nparent {a}\n");
-    assert!(crate::git::commit::commit_parents(&root).is_empty());
+    assert!(crate::commit::commit_parents(&root).is_empty());
 }
 
 /// 浅克隆边界上的提交有父提交而仓库里没有它：撤销失败，分支的引用不动。

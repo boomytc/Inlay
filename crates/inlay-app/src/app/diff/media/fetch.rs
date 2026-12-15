@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use inlay_editor::DocumentId;
 use inlay_editor::diff_view::{LEFT, MediaDiffKind, MediaSideState, MediaSource, RIGHT};
-use inlay_editor::git::parse_lfs_pointer;
+use inlay_git::parse_lfs_pointer;
 use inlay_preview::image::Picture;
 use inlay_preview::svg;
 

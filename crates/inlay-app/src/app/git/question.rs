@@ -550,7 +550,7 @@ impl App {
 
     /// 在只读标签中显示 Git 的输出记录；标签开着时内容实时更新（[`App::refresh_git_output`]）。
     pub(in crate::app) fn show_git_output(&mut self) {
-        let (text, written) = inlay_editor::git::output_snapshot();
+        let (text, written) = inlay_git::output_snapshot();
         let shown = if text.is_empty() {
             t!("git-output-empty").to_owned()
         } else {
@@ -569,7 +569,7 @@ impl App {
     /// 测试中没有事件循环，不登记；测试直接调用 [`App::refresh_git_output`]。
     pub(crate) fn watch_git_output(&self) {
         if let Some(proxy) = self.link.proxy.clone() {
-            inlay_editor::git::on_output(move || proxy.send_event(UserEvent::GitOutput).is_ok());
+            inlay_git::on_output(move || proxy.send_event(UserEvent::GitOutput).is_ok());
         }
     }
 
@@ -580,10 +580,10 @@ impl App {
     pub(in crate::app) fn refresh_git_output(&mut self) {
         let title = t!("git-output-title");
         // 标签里是「暂无输出」的说明，或者接不上（最早的内容已被丢弃）：整篇换掉。
-        let (more, text, written) = match inlay_editor::git::output_since(self.git.output_shown) {
+        let (more, text, written) = match inlay_git::output_since(self.git.output_shown) {
             Some((more, written)) => (Some(more), String::new(), written),
             None => {
-                let (text, written) = inlay_editor::git::output_snapshot();
+                let (text, written) = inlay_git::output_snapshot();
                 (None, text, written)
             }
         };

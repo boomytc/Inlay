@@ -1,5 +1,6 @@
 //! 文件树的「复制为提示词」：在后台收集选中的文件及目录内容，整理成 Markdown 并写入剪贴板。
 
+use inlay_git::log::LogView;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -164,7 +165,7 @@ impl App {
             && self.editor.active().is_some_and(|doc| {
                 (!doc.selection.is_empty() || doc.extra_selected_chars() > 0)
                     && doc.diff.is_none()
-                    && doc.log.is_none()
+                    && doc.panel_ref::<LogView>().is_none()
                     && doc.hex.is_none()
                     && doc.reading.is_none()
                     && doc.picture.is_none()

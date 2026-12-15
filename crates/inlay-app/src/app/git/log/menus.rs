@@ -1,7 +1,8 @@
 //! 提交和改动文件的菜单（含复制补丁、与本地版本比较），以及执行前要确认的操作。
 
-use inlay_editor::git::TagTarget;
-use inlay_editor::git::recent::Side;
+use inlay_git::TagTarget;
+use inlay_git::log::LogView;
+use inlay_git::recent::Side;
 use inlay_i18n::t;
 
 use super::*;
@@ -312,7 +313,7 @@ impl App {
             MenuCommand::LogCopyMessage => {
                 let message = self
                     .log_doc()
-                    .and_then(|d| d.log.as_deref()?.details.clone())
+                    .and_then(|d| d.panel_ref::<LogView>()?.details.clone())
                     .filter(|d| d.oid == oid)
                     .and_then(|d| d.message)
                     .unwrap_or(commit.subject);

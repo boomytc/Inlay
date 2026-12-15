@@ -277,7 +277,7 @@ impl App {
                 }
             }
             MenuCommand::GitContinue | MenuCommand::GitAbort => {
-                use inlay_editor::git::Operation;
+                use inlay_git::Operation;
                 let operation = self.git.status.as_ref().and_then(|s| s.operation);
                 let label = operation.map_or("", Operation::label);
                 match (command, operation) {

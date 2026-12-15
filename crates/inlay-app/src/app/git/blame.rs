@@ -18,7 +18,7 @@ use cpui_render::Rect;
 use inlay_core::Lines;
 use inlay_editor::DocumentId;
 use inlay_editor::diff_view::{BlameSource, LEFT, RIGHT};
-use inlay_editor::git::{Blame, BlameCommit};
+use inlay_git::{Blame, BlameCommit};
 use inlay_i18n::t;
 use inlay_tools::format::Cancel;
 
@@ -371,7 +371,7 @@ impl App {
     /// 仓库 `root` 里的文件 `path` 是否未跟踪或被忽略：`git blame` 对它总是失败。仓库的状态还
     /// 没读到时按已跟踪算。
     fn blame_untracked(&self, root: &Path, path: &Path) -> bool {
-        let check = |status: &inlay_editor::git::Status| {
+        let check = |status: &inlay_git::Status| {
             let untracked = status.entries.iter();
             let mut untracked = untracked.filter(|e| e.untracked());
             untracked.any(|e| path.starts_with(&e.path))

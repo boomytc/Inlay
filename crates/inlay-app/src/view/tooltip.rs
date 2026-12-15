@@ -395,7 +395,7 @@ fn git_tip(app: &App) -> Option<(Rect, String)> {
             Some((rect, label))
         }
         Hover::Commit(target @ CommitTarget::History(HistoryTarget::Scope)) => {
-            use inlay_editor::git::recent::RecentScope;
+            use inlay_git::recent::RecentScope;
             let current = match &app.git.commit.history.scope {
                 RecentScope::Auto => t!("git-history-scope-auto-option"),
                 RecentScope::All => t!("menu-log-all-branches"),
