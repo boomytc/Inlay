@@ -92,9 +92,7 @@ pub use workspace::file_drop::DropZone;
 pub use workspace::files::{Pick, PlaceholderAction, TabBar, TabHit};
 pub(crate) use workspace::global::ResultOverflow;
 pub use workspace::global::{GlobalSearch, ResultRow};
-pub(crate) use workspace::outline::{
-    OUTLINE_GAP, OUTLINE_TOP, has_children as outline_has_children,
-};
+pub(crate) use workspace::outline::has_children as outline_has_children;
 pub use workspace::outline::{OutlineEmpty, OutlineKind, OutlineState, OutlineTarget};
 pub use workspace::picker::{
     PICKER_FOOTER, PICKER_GROUP_ROW, PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW,
@@ -670,17 +668,12 @@ pub(crate) enum Drag {
         start: f32,
         size: f32,
     },
-    /// 按住辅助标签（或文件树下方大纲的标题行）准备拖到另一个辅助栏：按下时的位置；拖出一段
-    /// 距离后 `moving` 为真，松开时放进鼠标下的辅助栏（见 [`App::aux_drop_at`]）。
+    /// 按住辅助标签准备拖到另一个辅助栏：按下时的位置；拖出一段距离后 `moving` 为真，松开时
+    /// 放进鼠标下的辅助栏（见 [`App::aux_drop_at`]）。
     AuxTab {
         tab: AuxTab,
         from: (f32, f32),
         moving: bool,
-    },
-    /// 拖动大纲标题行的上沿：按下时的纵坐标、符号列表当时的高度（逻辑像素）。
-    OutlineDivider {
-        start: f32,
-        size: f32,
     },
     /// 拖动提交历史标题行的上沿：按下时的纵坐标、各行区域当时的高度（逻辑像素）。
     HistoryDivider {

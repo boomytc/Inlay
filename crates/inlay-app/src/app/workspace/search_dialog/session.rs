@@ -3,11 +3,21 @@
 
 use std::path::PathBuf;
 
-use inlay_config::{AuxKind, AuxSearch, AuxSession};
+use inlay_config::{AuxKind, AuxPanel, AuxSearch, AuxSession};
 
 use super::*;
 
 impl App {
+    /// 查找对话框还开着时，保存关掉对话框后应恢复的面板。
+    pub(in crate::app::workspace) fn suspended_panel(&self, dock: Dock) -> Option<AuxPanel> {
+        let pin = self.restorable_pin().filter(|pin| pin.dock == dock)?;
+        Some(AuxPanel {
+            open: pin.open,
+            maximized: pin.maximized,
+            shown: Some(self.saved_result_kind(Some(pin.kind))?),
+        })
+    }
+
     /// 结果标签 `tab` 在现场中的种类；不保存的（用法、定义）为 `None`。
     pub(crate) fn saved_result_kind(&self, tab: ResultTab) -> Option<AuxKind> {
         match tab {
@@ -59,6 +69,7 @@ impl App {
             .map(|doc| doc.id);
         let d = &mut self.search_dialog;
         d.in_panel = false;
+        d.suspended_pin = None;
         d.pins.clear();
         d.sides.clear();
         d.docked = false;

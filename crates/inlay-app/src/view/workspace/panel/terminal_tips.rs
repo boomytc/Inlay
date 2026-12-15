@@ -114,7 +114,7 @@ pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
         }
         hit @ HeaderHit::AuxClose(crate::app::AuxTab::Outline) => {
             let rect = app.terminal_hovered_hit(hit)?;
-            Some((rect, t!("workspace-outline-move-sidebar").to_owned()))
+            Some((rect, t!("workspace-tip-outline-close").to_owned()))
         }
         hit @ HeaderHit::SearchDialog => {
             let rect = app.terminal_hovered_hit(hit)?;

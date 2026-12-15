@@ -5,11 +5,11 @@ use std::path::PathBuf;
 
 use crate::json::Json;
 
-/// 现场里的辅助栏。终端标签记在 [`crate::TerminalSession`] 中，大纲的位置记在配置中；用法和
-/// 定义的标签不记。
+/// 现场里的辅助栏。终端标签记在 [`crate::TerminalSession`] 中，大纲的停靠位置记在配置中，
+/// 大纲标签是否打开记在 [`Self::tabs`] 中；用法和定义的标签不记。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AuxSession {
-    /// 结果标签，按标签栏上的顺序：种类（不会是大纲），是否在右侧的辅助栏。
+    /// 辅助标签，按标签栏上的顺序：种类（含大纲和结果标签），是否在右侧的辅助栏。
     pub tabs: Vec<(AuxKind, bool)>,
     /// 「搜索」标签的查询和选项；没有这个标签时为 `None`。
     pub search: Option<AuxSearch>,
@@ -172,6 +172,7 @@ pub(super) fn read_aux(s: &BTreeMap<String, Json>) -> Option<AuxSession> {
     let bookmarks = a.get("bookmarks").and_then(Json::as_str);
     let bookmarks = bookmarks.filter(|p| !p.is_empty()).map(PathBuf::from);
     let items = a.get("tabs").and_then(Json::as_array).into_iter().flatten();
+    let mut seen_outline = false;
     let tabs = items
         .filter_map(Json::as_object)
         .filter_map(|t| {
@@ -179,7 +180,11 @@ pub(super) fn read_aux(s: &BTreeMap<String, Json>) -> Option<AuxSession> {
             Some((AuxKind::from_key(kind)?, flag(t, "right")))
         })
         .filter(|&(kind, _)| match kind {
-            AuxKind::Outline => false,
+            AuxKind::Outline => {
+                let first = !seen_outline;
+                seen_outline = true;
+                first
+            }
             AuxKind::Search => search.is_some(),
             AuxKind::Bookmarks => bookmarks.is_some(),
         })

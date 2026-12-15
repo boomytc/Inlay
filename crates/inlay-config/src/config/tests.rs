@@ -1357,3 +1357,32 @@ fn retired_preferences_and_commands_are_filtered_before_import() {
             .is_empty()
     );
 }
+
+#[test]
+fn outline_position_defaults_to_right_and_migrates_legacy_sidebar() {
+    assert_eq!(OutlinePosition::default(), OutlinePosition::Right);
+
+    let (legacy, problems) = Config::parse(r#"{"editor":{"outlinePosition":"sidebar"}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(legacy.outline_position, Some(OutlinePosition::Right));
+    assert!(legacy.to_json().contains(r#""outlinePosition": "right""#));
+
+    for (raw, expected) in [
+        ("right", OutlinePosition::Right),
+        ("bottom", OutlinePosition::Bottom),
+    ] {
+        let json = format!(r#"{{"editor":{{"outlinePosition":"{raw}"}}}}"#);
+        let (config, problems) = Config::parse(&json);
+        assert!(problems.is_empty(), "{raw}: {problems:?}");
+        assert_eq!(config.outline_position, Some(expected));
+        assert_eq!(Config::parse(&config.to_json()), (config, Vec::new()));
+    }
+
+    let (invalid, problems) = Config::parse(r#"{"editor":{"outlinePosition":"left"}}"#);
+    assert_eq!(invalid.outline_position, None);
+    assert_eq!(problems.len(), 1);
+    assert!(
+        problems[0].contains("editor.outlinePosition"),
+        "{problems:?}"
+    );
+}

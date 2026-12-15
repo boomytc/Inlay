@@ -594,7 +594,6 @@ impl App {
             self.layout.picker.y = bottom - self.layout.picker.h;
         }
 
-        self.place_outline();
         self.place_tree_filter();
         // 搜索有自己的列表，不能命中工作区文件树原来的区域。
         if self.panels.sidebar.view == SidebarView::Search {
@@ -855,7 +854,9 @@ impl App {
             l.top_bar.w,
             l.editor.bottom() - l.top_bar.y,
         );
-        self.layout.column = Rect::default();
+        // 始终记录扣除侧栏后编辑区与停靠面板共用的总区域，使 `terminal_dock_fits` 在动画首帧也与
+        // `place_terminal_dock` 保持完全一致的空间判断口径。
+        self.layout.column = column;
         let right = if self.terminal_right() {
             Dock::Primary
         } else {
@@ -865,7 +866,6 @@ impl App {
             let (shown, on_right) = self.dock_shown(dock);
             let full = self.terminal.fullscreen_dock();
             let (card, divider) = if shown > 0.0 && full.is_none_or(|full| full == dock) {
-                self.layout.column = column;
                 self.place_terminal_dock(column, shown, on_right, self.terminal.dock(dock).fill())
             } else {
                 (Rect::default(), Rect::default())

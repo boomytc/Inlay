@@ -161,10 +161,10 @@ pub struct Config {
     pub cursor_style: Option<CursorStyle>,
     /// 编辑区和输入框的光标是否闪烁，默认为是；终端光标由 `terminal_cursor_blinking` 决定。
     pub cursor_blinking: Option<bool>,
-    /// 显示大纲（当前文件的函数、类型、标题），默认为是。
+    /// 启用辅助栏中的大纲面板（列出符号、PDF 书签与电子书目录），默认为是。
     pub outline: Option<bool>,
-    /// 大纲的位置：侧栏文件树的下方（默认），或编辑区下方、右侧的辅助栏中的一个标签。配置中
-    /// 写作 `editor.outlinePosition`，取值为 `sidebar`、`bottom` 或 `right`。
+    /// 大纲面板的停靠位置：编辑区右侧（默认）或下方的辅助栏中的一个标签。配置中写作
+    /// `editor.outlinePosition`，取值为 `right` 或 `bottom`（旧值 `sidebar` 自动映射到 `right`）。
     pub outline_position: Option<OutlinePosition>,
     /// 何时显示空格和制表符，默认为选中时。
     pub render_whitespace: Option<RenderWhitespace>,
@@ -585,29 +585,25 @@ impl FolderDrop {
     pub const ALL: [Self; 3] = [Self::Ask, Self::Add, Self::Open];
 }
 
-/// 大纲的位置（`editor.outlinePosition`）。
+/// 大纲面板的位置（`editor.outlinePosition`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OutlinePosition {
-    /// 侧栏文件树的下方。
+    /// 编辑区右侧的辅助栏中的一个标签。
     #[default]
-    Sidebar,
+    Right,
     /// 编辑区下方的辅助栏中的一个标签。
     Bottom,
-    /// 编辑区右侧的辅助栏中的一个标签。早先的版本中这个取值是编辑区右侧单独的一栏，现在由
-    /// 右侧的辅助栏代替。
-    Right,
 }
 
 impl OutlinePosition {
     /// 全部取值，按设置菜单中的顺序排列。
-    pub const ALL: [Self; 3] = [Self::Sidebar, Self::Bottom, Self::Right];
+    pub const ALL: [Self; 2] = [Self::Right, Self::Bottom];
 
     /// 配置中的写法。
     pub fn key(self) -> &'static str {
         match self {
-            Self::Sidebar => "sidebar",
-            Self::Bottom => "bottom",
             Self::Right => "right",
+            Self::Bottom => "bottom",
         }
     }
 }

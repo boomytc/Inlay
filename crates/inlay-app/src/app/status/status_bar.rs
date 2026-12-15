@@ -36,6 +36,8 @@ pub enum StatusItem {
     Branch,
     /// 状态栏上分支旁的一键同步按钮：同步、发布或获取。
     GitSync,
+    /// 大纲面板的开关（启用大纲面板时位于状态栏右侧面板开关区）：点击打开或关闭大纲标签。
+    Outline,
     /// 终端面板的开关（终端模块开着时在设置按钮左边）。
     Terminal,
     /// 另一侧终端面板的开关（该面板中有终端时在终端面板的开关左边）。
@@ -70,6 +72,9 @@ impl App {
     /// 分支名弹出的是提交视图里同一个分支选择器（往上展开），不另做一套菜单：切换、新建、同步都
     /// 在一处。
     pub(in crate::app) fn open_status_menu(&mut self, item: StatusItem) {
+        if item == StatusItem::Outline {
+            return self.toggle_outline_button();
+        }
         if item == StatusItem::Terminal {
             return self.click_terminal_button();
         }
@@ -136,6 +141,7 @@ impl App {
                 | StatusItem::Position
                 | StatusItem::Branch
                 | StatusItem::GitSync
+                | StatusItem::Outline
                 | StatusItem::Terminal
                 | StatusItem::OtherTerminal
                 | StatusItem::GitPanel

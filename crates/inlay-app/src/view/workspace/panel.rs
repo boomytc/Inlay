@@ -6,7 +6,7 @@ use cpui_render::{Font, Frame, Rect};
 use inlay_i18n::t;
 
 use super::*;
-use crate::app::{Focus, OutlineTarget, ResultRow, SyncState};
+use crate::app::{Focus, ResultRow, SyncState};
 use crate::layout::{
     PANEL_CHEVRON, PANEL_LEFT, PANEL_TEXT, PanelButton, PanelParts, PanelTool, RowAction,
     SearchButton, SidebarView, row_actions,
@@ -917,6 +917,20 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Start(_) | Hover::PickerRow(_) => super::start::recent_tooltip(app),
         // 状态栏中被截短的消息：提示全文。
         Hover::StatusMessage => Some((app.hits.status_message?, app.status_text()?.into_owned())),
+        Hover::Status(item @ crate::app::StatusItem::Outline) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            let label = if !app.outline_shown() {
+                with_key(t!("workspace-tip-outline-open"), Some(Action::ShowOutline))
+            } else if app.focus == Focus::Outline {
+                with_key(t!("workspace-tip-outline-close"), Some(Action::ShowOutline))
+            } else {
+                match crate::keymap::shortcut(Action::ShowOutline) {
+                    Some(key) => t!("workspace-tip-outline-close-or-focus", key = key),
+                    None => t!("workspace-tip-outline-close").to_owned(),
+                }
+            };
+            Some((rect, label))
+        }
         Hover::Status(item @ crate::app::StatusItem::Terminal) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             let dock = crate::app::terminal::Dock::Primary;
@@ -1164,15 +1178,6 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let label = match app.state.markdown_toc_pinned {
                 true => t!("preview-markdown-toc-unpin"),
                 false => t!("preview-markdown-toc-pin"),
-            };
-            Some((rect, label.to_owned()))
-        }
-        Hover::Outline(target @ OutlineTarget::FoldAll) => {
-            let rect = app.hits.outline.iter().find(|(_, t)| *t == target)?.0;
-            let label = if app.outline_any_expanded() {
-                t!("workspace-outline-tool-collapse-all")
-            } else {
-                t!("workspace-outline-tool-expand-all")
             };
             Some((rect, label.to_owned()))
         }

@@ -42,9 +42,9 @@ pub struct Layout {
     pub sidebar: Rect,
     /// 侧栏第二行：左边项目和分支，右端当前视图的工具。
     pub sidebar_header: Rect,
-    /// 侧栏中的文件树区域，位于项目名所在行之下；文件视图里不含底部的大纲。
+    /// 侧栏中的文件树区域，位于项目名所在行之下。
     pub tree: Rect,
-    /// 文件视图底部的大纲：标题行连同展开时的符号列表；不在文件视图时为空。
+    /// 辅助栏中大纲标签的符号列表区域；大纲未实际绘制时为空。
     pub outline: Rect,
     /// 文件树上方的过滤框；关着时为空。
     pub tree_filter: Rect,

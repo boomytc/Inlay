@@ -337,6 +337,7 @@ impl App {
         ) {
             self.focus = Focus::Editor;
         }
+        self.reconcile_aux_focus();
 
         self.request_redraw();
     }

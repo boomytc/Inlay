@@ -487,7 +487,10 @@ impl App {
             self.hits.terminal.clone_from(hits);
         }
         self.terminal_activated();
-        self.focus = Focus::Terminal;
+        let dock = self.terminal.group_dock(at);
+        if !self.aux_tab_shown_in_group(at) && self.terminal.dock_has_tabs(dock) {
+            self.focus = Focus::Terminal;
+        }
         self.relayout();
         self.request_redraw();
     }

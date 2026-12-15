@@ -1114,7 +1114,7 @@ impl App {
     }
 
     /// 要离开正在看的标签：告诉里面的程序失去了焦点（开了焦点上报时），否则它一直以为自己在前台。
-    fn blur_terminal_tab(&mut self) {
+    pub(in crate::app) fn blur_terminal_tab(&mut self) {
         let t = &mut self.terminal;
         if !std::mem::take(&mut t.focus_sent) {
             return;

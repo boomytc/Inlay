@@ -266,14 +266,10 @@ impl App {
         if setting == Setting::Breadcrumbs && on {
             self.sync_breadcrumb_symbols(std::time::Instant::now());
         }
-        // 关掉大纲时焦点在大纲上的，交给文件树（大纲在辅助栏中时交给编辑区）。
-        if setting == Setting::Outline && !on && self.focus == Focus::Outline {
-            let docked = self.config.outline_position.unwrap_or_default();
-            self.focus = if docked == inlay_config::OutlinePosition::Sidebar {
-                Focus::Tree
-            } else {
-                Focus::Editor
-            };
+        // 关掉大纲面板时关闭已打开的大纲标签并由焦点守卫确保焦点落在可见控件上（保留停靠位置）；
+        // 重新启用时不自动展开面板。
+        if setting == Setting::Outline && !on {
+            self.close_outline_tab(false);
         }
         if setting == Setting::DiffInline {
             self.apply_diff_layout();

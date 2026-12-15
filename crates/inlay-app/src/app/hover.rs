@@ -75,8 +75,6 @@ pub enum Hover {
     TerminalDivider(terminal::Dock),
     /// Git 面板中可点击的位置：标题行的标签和按钮、上沿的间距。
     GitPanel(git::panel::PanelHit),
-    /// 文件视图中大纲标题行的上沿（上下拖动可调整大纲的高度）。
-    OutlineDivider,
     /// 提交视图中提交历史标题行的上沿（上下拖动可调整提交历史的高度）。
     HistoryDivider,
     /// 分栏预览中间的分隔线（左右拖动可调整两侧的宽度）。
@@ -177,6 +175,7 @@ impl Hover {
                         | StatusItem::Branch
                         | StatusItem::Worktree
                         | StatusItem::GitSync
+                        | StatusItem::Outline
                         | StatusItem::Terminal
                         | StatusItem::OtherTerminal
                         | StatusItem::GitPanel
@@ -201,7 +200,6 @@ impl Hover {
                 | Hover::Browser
                 | Hover::RunFile
                 | Hover::ViewTab(_)
-                | Hover::Outline(OutlineTarget::FoldAll)
                 | Hover::MarkdownToc(preview::markdown::TocTarget::Pin)
                 | Hover::MarkdownInsert(..)
                 | Hover::MarkdownLink(_)

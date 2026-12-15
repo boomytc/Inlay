@@ -620,12 +620,30 @@ impl App {
             }
             Target::TerminalHeader(hit) => {
                 use crate::app::terminal::HeaderHit;
+                let dock = self.terminal.group_dock(self.terminal.group_at);
+                let showing_aux = self.aux_tab_shown_in_group(self.terminal.group_at);
                 if matches!(hit, HeaderHit::Tab(_) | HeaderHit::New)
                     && self.aux_tab_group(self.terminal.group_at)
                 {
-                    self.hide_aux_tab(self.terminal.group_dock(self.terminal.group_at));
+                    self.hide_aux_tab(dock);
                 }
-                self.focus = Focus::Terminal;
+                let focus_terminal = matches!(
+                    hit,
+                    HeaderHit::Tab(_)
+                        | HeaderHit::Close(_)
+                        | HeaderHit::Pane(..)
+                        | HeaderHit::ClosePane(..)
+                        | HeaderHit::New
+                        | HeaderHit::ShellMenu
+                        | HeaderHit::Restart
+                        | HeaderHit::Split
+                        | HeaderHit::Editor
+                        | HeaderHit::Panel
+                ) || (!showing_aux
+                    && matches!(hit, HeaderHit::Position | HeaderHit::Maximize));
+                if focus_terminal {
+                    self.focus = Focus::Terminal;
+                }
                 match hit {
                     HeaderHit::AuxTab(tab) => {
                         self.show_aux_tab(tab);
@@ -658,20 +676,20 @@ impl App {
                     HeaderHit::New => self.new_terminal_tab(),
                     HeaderHit::ShellMenu => self.open_terminal_shell_menu(),
                     HeaderHit::Restart => self.request_terminal_restart(),
-                    HeaderHit::Position if self.aux_tab_shown_in_group(self.terminal.group_at) => {
-                        let dock = self.terminal.group_dock(self.terminal.group_at);
+                    HeaderHit::Position if showing_aux => {
                         if let Some(tab) = self.shown_aux_tab_in(dock) {
                             self.move_aux_tab(tab, !self.aux_tab_right(tab));
                         }
                     }
                     HeaderHit::Position => self.toggle_terminal_position(),
-                    HeaderHit::Maximize => self.toggle_terminal_maximized(),
+                    HeaderHit::Maximize => self.toggle_dock_maximized(dock),
                     HeaderHit::Split => self.split_terminal(),
-                    HeaderHit::Hide => self.collapse_terminal_dock(),
+                    HeaderHit::Hide => self.collapse_dock(dock),
                     HeaderHit::Editor => self.move_terminal_to_editor(),
                     HeaderHit::Panel => self.move_terminal_to_panel(),
                     HeaderHit::Run(_) | HeaderHit::Find(_) => {}
                 }
+                self.reconcile_aux_focus();
             }
             Target::TerminalSplit(index) if self.click_count(x, y) >= 2 => {
                 self.reset_terminal_split(index);
@@ -704,13 +722,6 @@ impl App {
                     start: if vertical { y } else { x },
                     first: if vertical { first.h } else { first.w },
                 };
-            }
-            Target::OutlineDivider if self.click_count(x, y) == 2 => {
-                self.reset_outline_height();
-            }
-            Target::OutlineDivider => {
-                let (start, size) = self.outline_drag_start(y);
-                self.pointer.drag = Drag::OutlineDivider { start, size };
             }
             Target::HistoryDivider if self.click_count(x, y) == 2 => {
                 self.reset_history_height();

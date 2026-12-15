@@ -26,6 +26,7 @@ impl App {
             self.ime.field_preedit.clear();
             return;
         }
+        self.reconcile_aux_focus();
         match ime {
             // 组字文字只属于焦点所在的一处，另一处的清空。
             Ime::Preedit(text, cursor) => {
@@ -50,6 +51,7 @@ impl App {
                 let focus = self.focus;
                 match focus {
                     focus if focus.is_field() => self.edit_field(|field| field.insert(&text)),
+                    Focus::Editor if self.editor_occluded_by_dock() => {}
                     Focus::Editor if self.diff_edit_text(&text) => {}
                     Focus::Editor => self.insert_typed_text(text),
                     Focus::Terminal => self.terminal_commit(&text),

@@ -85,6 +85,8 @@ pub struct ModuleFx {
     primed: bool,
     /// 视图切换里的「提交」一段。
     pub commit_tab: Presence,
+    /// 状态栏右端的大纲面板开关，随 `editor.outline` 出现、消失。
+    pub outline: Presence,
     /// 状态栏右端的终端开关和设置分类栏中的「终端」一项：二者都随终端模块出现、消失。
     pub terminal: Presence,
     /// 状态栏右端连接远端主机的按钮，随远程模块出现、消失。
@@ -117,6 +119,7 @@ impl ModuleFx {
     /// 是否有东西正在出现或消失。
     pub fn moving(&self) -> bool {
         self.commit_tab.moving()
+            || self.outline.moving()
             || self.terminal.moving()
             || self.remote.moving()
             || self.other_terminal.moving()
@@ -136,6 +139,7 @@ impl App {
     /// 和「运行当前文件」是否出现或消失。
     pub(in crate::app) fn track_modules(&mut self) {
         let commit = self.git.root.is_some();
+        let outline = self.outline_enabled();
         let terminal = self.terminal_enabled();
         let remote = self.remote_enabled();
         let git = self.git_enabled();
@@ -149,6 +153,7 @@ impl App {
         let run_file = self.may_run_active_file();
         let fx = &self.motion.module_fx;
         let changed = fx.commit_tab.shown != commit
+            || fx.outline.shown != outline
             || fx.terminal.shown != terminal
             || fx.remote.shown != remote
             || fx.other_terminal.shown != other_terminal
@@ -169,6 +174,7 @@ impl App {
         };
         let fx = &mut self.motion.module_fx;
         fx.commit_tab.track(commit, clock);
+        fx.outline.track(outline, clock);
         fx.terminal.track(terminal, clock);
         fx.remote.track(remote, clock);
         fx.other_terminal.track(other_terminal, clock);

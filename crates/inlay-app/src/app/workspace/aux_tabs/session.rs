@@ -16,13 +16,11 @@ impl App {
     }
 
     /// 面板 `dock` 选中的辅助标签：面板收着时也算；选中的是终端时为 `None`。
-    fn active_aux_tab_in(&self, dock: Dock) -> Option<AuxTab> {
+    pub(in crate::app) fn active_aux_tab_in(&self, dock: Dock) -> Option<AuxTab> {
         let d = &self.search_dialog;
         let outline = AuxTab::Outline;
         let result = AuxTab::Result(d.pinned);
-        if self.panels.outline.in_panel
-            && self.outline_docked()
-            && self.aux_tab_dock(outline) == dock
+        if self.panels.outline.in_panel && self.outline_open() && self.aux_tab_dock(outline) == dock
         {
             Some(outline)
         } else if (d.docked || d.pinned.is_some())
@@ -37,14 +35,20 @@ impl App {
 
     /// 辅助栏的现场；两侧都没有辅助标签时为 `None`。
     pub(in crate::app) fn aux_session(&self) -> Option<AuxSession> {
-        let tabs: Vec<(AuxKind, bool)> = (self.result_tabs().into_iter())
-            .filter_map(|tab| Some((self.saved_result_kind(tab)?, self.result_tab_right(tab))))
-            .collect();
-        if tabs.is_empty() && !self.outline_docked() {
+        let outline = self
+            .outline_open()
+            .then(|| (AuxKind::Outline, self.aux_tab_right(AuxTab::Outline)));
+        let results = (self.result_tabs().into_iter())
+            .filter_map(|tab| Some((self.saved_result_kind(tab)?, self.result_tab_right(tab))));
+        let tabs: Vec<(AuxKind, bool)> = outline.into_iter().chain(results).collect();
+        if tabs.is_empty() {
             return None;
         }
         let panel = |right: bool| {
             let dock = self.side_dock(right);
+            if let Some(saved) = self.suspended_panel(dock) {
+                return saved;
+            }
             let state = self.terminal.dock(dock);
             let shown = self.active_aux_tab_in(dock).and_then(|tab| match tab {
                 AuxTab::Outline => Some(AuxKind::Outline),
@@ -89,8 +93,18 @@ impl App {
     /// 面板里没有终端时显示一个辅助标签；面板直接到位，没有打开动画，焦点不动。
     pub(in crate::app) fn restore_aux_session(&mut self, session: Option<&AuxSession>) {
         self.restore_result_tabs(session);
-        if session.is_some() {
-            self.panels.outline.in_panel = false;
+        self.panels.outline.open = false;
+        self.panels.outline.in_panel = false;
+        if let Some(session) = session {
+            let outline_saved = session
+                .tabs
+                .iter()
+                .any(|&(kind, _)| kind == AuxKind::Outline)
+                || session.bottom.shown == Some(AuxKind::Outline)
+                || session.right.shown == Some(AuxKind::Outline);
+            if outline_saved && self.outline_enabled() {
+                self.panels.outline.open = true;
+            }
         }
         let panels = session.map(|s| [(false, s.bottom), (true, s.right)]);
         // 结果标签同一时刻只显示一个：记下显示着的结果标签时，另一侧不拿结果标签来补。
@@ -133,10 +147,13 @@ impl App {
         }
         // 现场里记成开着的空面板不打开；上一个目录的辅助标签关掉后空了的面板收起。
         self.collapse_empty_docks(false);
-        if self.focus_in_docked_search() && !self.docked_search_shown() {
+        if (self.focus_in_docked_search() && !self.docked_search_shown())
+            || (self.focus == Focus::Outline && !self.outline_tab_shown())
+        {
             self.focus = Focus::Editor;
         }
         self.relayout();
+        self.reconcile_aux_docks(None);
         self.request_redraw();
     }
 }

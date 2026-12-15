@@ -187,6 +187,9 @@ impl App {
             return;
         }
 
+        // 每次分发按键前确保不可见或被遮挡的辅助栏控件不持有键盘焦点。
+        self.reconcile_aux_focus();
+
         // 快捷键都定义在键位表中，先查表；不是快捷键的按键（打字、方向键、回车）再交给
         // 焦点所在的部件。
         if let Some(stroke) = stroke
@@ -200,6 +203,7 @@ impl App {
         }
 
         match self.focus {
+            Focus::Editor if self.editor_occluded_by_dock() => {}
             Focus::Editor => self.on_key_editor(&EditorKey::of(event), cmd),
             Focus::Search | Focus::Replace => self.on_key_search(event, &base, cmd),
             Focus::Prompt => self.on_key_prompt(event, &base, cmd),

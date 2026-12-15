@@ -153,8 +153,6 @@ impl App {
             MenuTarget::Diff(id, right)
         } else if let Some(tab) = self.aux_tab_context_target(x, y) {
             MenuTarget::AuxTab(tab)
-        } else if self.outline_header_context_target(x, y) {
-            MenuTarget::OutlineHeader
         } else if let Some(id) = self.terminal_tab_context_target(x, y) {
             MenuTarget::TerminalTab(id)
         } else if let Some((id, block)) = self.terminal_context_target(x, y) {
@@ -358,13 +356,6 @@ impl App {
             HeaderHit::AuxTab(tab) | HeaderHit::AuxClose(tab) => Some(tab),
             _ => None,
         }
-    }
-
-    /// 右键点在文件树下方大纲的标题行上。
-    fn outline_header_context_target(&self, x: f32, y: f32) -> bool {
-        !self.outline_docked()
-            && crate::layout::hit(&self.hits.outline, x, y)
-                == Some(crate::app::OutlineTarget::Header)
     }
 
     fn terminal_tab_context_target(&mut self, x: f32, y: f32) -> Option<u16> {
@@ -750,24 +741,10 @@ impl App {
                 }
                 menu
             }
-            MenuTarget::AuxTab(tab) => {
-                let mut menu = vec![MenuEntry::Item(
-                    MenuCommand::MoveAuxTabs(!self.aux_tab_right(*tab)),
-                    true,
-                )];
-                if *tab == crate::app::AuxTab::Outline {
-                    let sidebar = inlay_config::OutlinePosition::Sidebar;
-                    menu.push(MenuEntry::Item(MenuCommand::MoveOutline(sidebar), true));
-                }
-                menu
-            }
-            MenuTarget::OutlineHeader => [
-                inlay_config::OutlinePosition::Bottom,
-                inlay_config::OutlinePosition::Right,
-            ]
-            .into_iter()
-            .map(|position| MenuEntry::Item(MenuCommand::MoveOutline(position), true))
-            .collect(),
+            MenuTarget::AuxTab(tab) => vec![MenuEntry::Item(
+                MenuCommand::MoveAuxTabs(!self.aux_tab_right(*tab)),
+                true,
+            )],
             MenuTarget::TerminalTab(id) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
                 MenuEntry::Item(MenuCommand::SplitTerminal, self.terminal_splittable(*id)),

@@ -401,6 +401,7 @@ impl App {
         // 标签都关了，没有要备份的：放开这个目录的备份锁（见 `release_folder_lock`）。
         self.release_folder_lock();
         self.reset_folder_views();
+        self.restore_aux_session(None);
         self.watch_folder();
         self.set_sidebar(false);
         self.focus = Focus::Editor;

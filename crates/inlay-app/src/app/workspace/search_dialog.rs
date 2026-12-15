@@ -22,6 +22,7 @@ use super::global::SEARCH_DELAY;
 use super::picker::PICKER_ROW;
 use super::*;
 use crate::app::editor::definition::{Place, Places, PlacesKind};
+use crate::app::terminal::Dock;
 use crate::layout::{PanelButton, PickerParts};
 
 /// 对话框中输入框和预览标题行的高度（逻辑像素）。
@@ -159,6 +160,8 @@ pub struct SearchDialog {
     pins: Vec<(PlacesKind, Listed)>,
     /// 面板正在显示结果标签（而不是终端）。
     pub(crate) in_panel: bool,
+    /// 查找对话框借用列表时暂时让出的标签。主动改选标签后不再恢复。
+    suspended_pin: Option<SuspendedPin>,
     /// 本次运行中移动过的结果标签各在哪一侧（右侧为真），最近移动的在后（见
     /// [`App::result_tab_right`]）。
     pub(crate) sides: Vec<(ResultTab, bool)>,
@@ -171,6 +174,15 @@ pub struct SearchDialog {
 
 /// 面板里的一个结果标签：`None` 是「搜索」标签，其余是放进来的某一种条目。
 pub(crate) type ResultTab = Option<PlacesKind>;
+
+/// 书签、用法和定义与查找共用列表。记下让出列表前的标签和面板状态。
+#[derive(Clone, Copy)]
+struct SuspendedPin {
+    kind: PlacesKind,
+    dock: Dock,
+    open: bool,
+    maximized: bool,
+}
 
 /// 一份列表：条目、选中项、滚动量，以及列出书签时书签所在的文档（见
 /// [`SearchDialog::pinned_bookmarks`]）。
@@ -340,6 +352,18 @@ impl App {
                 .parent()
                 .map(std::path::Path::to_path_buf)
         });
+        // 只在首次打开时记下被换走的列表。另一栏最大化时，本栏仍有选中标签。
+        let d = &self.search_dialog;
+        let suspended = d.pinned.filter(|_| !d.open && d.in_panel).map(|kind| {
+            let dock = self.aux_tab_dock(AuxTab::Result(Some(kind)));
+            let panel = self.terminal.dock(dock);
+            SuspendedPin {
+                kind,
+                dock,
+                open: panel.open,
+                maximized: panel.maximized,
+            }
+        });
         let d = &mut self.search_dialog;
         d.open = true;
         let moved = d.in_dir && d.dir != dir;
@@ -357,6 +381,11 @@ impl App {
         d.vim_normal = false;
         self.focus = Focus::SearchDialog;
         self.list_results();
+        self.reconcile_aux_docks(None);
+        // 先完成本次自动收起，之后用户再切换面板才取消恢复。
+        if let Some(pin) = suspended {
+            self.search_dialog.suspended_pin = Some(pin);
+        }
         let d = &self.search_dialog;
         if changed || d.engine.query().is_none() {
             self.search_dialog_changed(true);
@@ -384,12 +413,55 @@ impl App {
         }
     }
 
-    /// 关闭对话框，焦点回到编辑区。
+    /// 用户在原栏主动换了标签或改变了展开状态，保留新的选择。
+    pub(in crate::app) fn forget_suspended_pin_in(&mut self, dock: Dock) {
+        self.search_dialog
+            .suspended_pin
+            .take_if(|pin| pin.dock == dock);
+    }
+
+    /// 关对话框和保存目录现场使用同一份布局。被关闭、移走或改选的标签不再恢复。
+    fn restorable_pin(&self) -> Option<SuspendedPin> {
+        let d = &self.search_dialog;
+        let mut pin = d.suspended_pin?;
+        if d.in_panel
+            || !d.pins.iter().any(|(kind, _)| *kind == pin.kind)
+            || self.aux_tab_dock(AuxTab::Result(Some(pin.kind))) != pin.dock
+        {
+            return None;
+        }
+        // 只有自动收起才会丢失最大化状态。用户调整了仍展开的面板时沿用新状态。
+        let panel = self.terminal.dock(pin.dock);
+        if panel.open || !pin.open {
+            pin.maximized = panel.maximized;
+        } else if self.terminal.fullscreen_dock().is_some() {
+            pin.maximized = false;
+        }
+        Some(pin)
+    }
+
+    /// 关闭对话框，归还列表。只恢复原栏，不让被另一栏遮挡的面板抢占前台。
     pub(in crate::app) fn close_search_dialog(&mut self) {
+        let restore = self.restorable_pin();
+        self.search_dialog.suspended_pin = None;
         self.search_dialog.open = false;
         self.search_dialog.query.remember();
         if matches!(self.focus, Focus::SearchDialog | Focus::SearchMask) {
             self.focus = Focus::Editor;
+        }
+        if let Some(pin) = restore {
+            self.hide_aux_tab(pin.dock);
+            self.show_restored_result(Some(pin.kind));
+            if pin.open && !self.terminal.dock(pin.dock).open {
+                self.set_dock_open(pin.dock, true);
+                self.terminal.dock_mut(pin.dock).maximized = pin.maximized;
+            }
+            self.relayout();
+        }
+        self.reconcile_aux_docks(None);
+        // 对话框与搜索标签共用滚动位置。返回较矮的面板时仍要看得见选中的结果。
+        if self.search_dialog.pinned.is_none() && self.docked_search_shown() {
+            self.search_dialog_select(self.search_dialog.selected);
         }
         self.request_redraw();
     }
@@ -406,8 +478,10 @@ impl App {
 
     /// 按对话框中的查询从头搜索整个目录；查询为空时清空结果。
     fn run_search_dialog(&mut self) {
-        self.list_results();
-        self.search_dialog.rows.reset();
+        // 延迟查找可能在对话框关闭后才开始。只更新查找结果，不能切走已恢复的书签等列表。
+        if self.search_dialog.pinned.is_none() {
+            self.search_dialog.rows.reset();
+        }
         let Some(mut root) = self.editor.root().map(std::path::Path::to_path_buf) else {
             return;
         };
@@ -474,6 +548,7 @@ impl App {
     fn sync_search_dialog(&mut self, reset: bool) {
         let d = &mut self.search_dialog;
         if d.pinned.is_some() {
+            d.reset_pending |= reset;
             return;
         }
         let version = d.engine.version();
@@ -488,7 +563,7 @@ impl App {
             d.reset_pending |= reset;
             return self.request_redraw();
         }
-        let reset = reset || std::mem::take(&mut d.reset_pending);
+        let reset = std::mem::take(&mut d.reset_pending) || reset;
         d.stale = false;
         let mut items = Vec::new();
         d.lens.clear();
@@ -566,21 +641,29 @@ impl App {
 
     /// 把结果放进面板的「搜索」标签并关闭对话框（`⌘↩`，Windows、Linux 上为 `Ctrl+↩`）。
     pub(in crate::app) fn dock_search_results(&mut self) {
+        self.search_dialog.suspended_pin = None;
         self.close_search_dialog();
+        self.ensure_result_tab_side(None);
         self.search_dialog.docked = true;
         self.reveal_result_tab();
     }
 
     /// 打开辅助标签所在的面板，显示列出的结果标签，焦点放进结果列表。
     fn reveal_result_tab(&mut self) {
-        let dock = self.aux_tab_dock(crate::app::AuxTab::Result(self.search_dialog.pinned));
-        if self.aux_tab_dock(crate::app::AuxTab::Outline) == dock {
-            self.panels.outline.in_panel = false;
-        }
+        self.reveal_result_tab_with_focus(true);
+    }
+
+    fn reveal_result_tab_with_focus(&mut self, focus: bool) {
+        let tab = crate::app::AuxTab::Result(self.search_dialog.pinned);
+        let dock = self.aux_tab_dock(tab);
+        self.hide_aux_tab(dock);
         self.reveal_aux_panel(dock);
         self.search_dialog.in_panel = true;
-        self.focus = Focus::SearchDock;
         self.relayout();
+        if focus && self.docked_search_shown() && self.terminal_dock_fits(dock) {
+            self.focus = Focus::SearchDock;
+        }
+        self.reconcile_aux_docks(Some((dock, tab)));
         let selected = self.search_dialog.selected;
         self.search_dialog_select(selected);
         self.request_redraw();
@@ -613,6 +696,7 @@ impl App {
             ..Listed::default()
         };
         self.list_results();
+        self.ensure_result_tab_side(Some(kind));
         let pins = &mut self.search_dialog.pins;
         match pins.iter_mut().find(|(k, _)| *k == kind) {
             Some(pin) => pin.1 = list,
@@ -649,19 +733,24 @@ impl App {
         self.request_redraw();
     }
 
-    /// 列出查找结果：列出的是放进面板的条目时换下来存回它的标签。面板显示着该标签而没有「搜索」
-    /// 标签时改为显示终端。
+    /// 列出查找结果：列出的是放进面板的条目时换下来存回它的标签。
+    ///
+    /// 若当前处于悬浮搜索对话框模式、没有「搜索」标签、或原条目与「搜索」标签不在同一辅助栏，
+    /// 则清除 `in_panel`，避免把原栏激活态误带到另一侧的「搜索」标签造成双激活重叠。
     fn list_results(&mut self) {
-        let d = &mut self.search_dialog;
-        let Some(kind) = d.pinned.take() else {
+        let Some(kind) = self.search_dialog.pinned else {
             return;
         };
+        let old_dock = self.aux_tab_dock(crate::app::AuxTab::Result(Some(kind)));
+        let search_dock = self.aux_tab_dock(crate::app::AuxTab::Result(None));
+        let d = &mut self.search_dialog;
+        d.pinned = None;
         if let Some(at) = d.pins.iter().position(|(k, _)| *k == kind) {
             let mut list = std::mem::take(&mut d.pins[at].1);
             d.swap_list(&mut list);
             d.pins[at].1 = list;
         }
-        if !d.docked {
+        if !d.docked || d.open || old_dock != search_dock {
             d.in_panel = false;
         }
         d.version = None;
@@ -692,9 +781,9 @@ impl App {
         d.docked.then_some(None).into_iter().chain(pins).collect()
     }
 
-    /// 在面板中显示结果标签 `tab`，焦点放进结果列表。显示放进来的条目时关闭对话框：对话框只列出
-    /// 查找结果。
-    pub(in crate::app) fn show_result_tab(&mut self, tab: ResultTab) {
+    /// 在面板中显示结果标签 `tab`；`focus` 为真且面板实际可见时把焦点放进结果列表。
+    pub(in crate::app) fn show_result_tab_with_focus(&mut self, tab: ResultTab, focus: bool) {
+        self.search_dialog.suspended_pin = None;
         match tab {
             None => self.list_results(),
             Some(kind) => {
@@ -704,7 +793,7 @@ impl App {
                 self.list_pinned(kind);
             }
         }
-        self.reveal_result_tab();
+        self.reveal_result_tab_with_focus(focus);
     }
 
     /// 关闭结果标签 `tab`。关闭的是正在显示的标签时改为显示余下的最后一个辅助标签；没有了时

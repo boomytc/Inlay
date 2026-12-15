@@ -372,8 +372,6 @@ pub enum MenuCommand {
     SplitPreviewPosition(inlay_config::SplitPosition),
     /// 设置中「大纲位置」菜单的一项。
     OutlinePosition(inlay_config::OutlinePosition),
-    /// 大纲标题行、大纲标签菜单中的一项：把大纲移到文件树下方或某个辅助栏。
-    MoveOutline(inlay_config::OutlinePosition),
     /// 辅助标签菜单中的一项：把这个辅助标签移到右侧（`true`）或下方的辅助栏。
     MoveAuxTabs(bool),
     /// 设置中终端「位置」菜单的一项：`true` 为右侧，`false` 为底部。
@@ -809,7 +807,6 @@ impl MenuCommand {
             MenuCommand::OutlinePosition(position) => {
                 crate::layout::outline_position_label(position)
             }
-            MenuCommand::MoveOutline(position) => crate::layout::outline_move_label(position),
             MenuCommand::MoveAuxTabs(true) => t!("workspace-aux-move-right"),
             MenuCommand::MoveAuxTabs(false) => t!("workspace-aux-move-bottom"),
             MenuCommand::TerminalPosition(false) => t!("settings-terminal-position-bottom"),
@@ -1232,8 +1229,6 @@ impl MarkdownMenuLink {
 pub enum MenuTarget {
     /// 辅助栏标签栏上的一个辅助标签。
     AuxTab(crate::app::AuxTab),
-    /// 文件树下方大纲的标题行。
-    OutlineHeader,
     /// 文件树中的一项；`None` 表示空白处，即根目录。
     Tree(Option<PathBuf>),
     /// 标签栏中的一个标签。

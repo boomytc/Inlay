@@ -858,6 +858,12 @@ pub fn terminal(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: R
     draw(frame, icon, center, FRAME, STROKE, color, clip);
 }
 
+/// 绘制大纲面板图标（层级列表样式）：用于状态栏右侧面板开关区，线宽和外框尺寸与终端图标一致。
+pub fn outline(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    let center = frame_center(center);
+    draw(frame, Icon::ListTree, center, FRAME, STROKE, color, clip);
+}
+
 /// 绘制连接远端主机的图标：与终端图标同宽的上下两个圆角机箱，各有一道短线表示指示灯。
 ///
 /// 用于状态栏，位于终端图标的左边，线宽和外框的宽度与它一致。

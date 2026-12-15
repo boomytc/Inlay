@@ -171,7 +171,7 @@ impl App {
             && (self.history_rows_area()).is_some_and(|rows| rows.contains(x, y))
         {
             ScrollTarget::CommitHistory
-        } else if self.outline_shown() && self.outline_list().contains(x, y) {
+        } else if self.outline_drawn() && self.outline_list().contains(x, y) {
             ScrollTarget::Outline
         } else if self.panel_shown() && l.sidebar.contains(x, y) {
             ScrollTarget::Results

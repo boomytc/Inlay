@@ -370,8 +370,12 @@ const EDITOR: &[Field] = &[
     Field {
         key: "outlinePosition",
         read: |config, value, name, problems| {
-            let found = (OutlinePosition::ALL.into_iter())
-                .find(|position| value.as_str() == Some(position.key()));
+            // 兼容早先版本的文件树下方停靠位：静默映射到右侧辅助栏。
+            let found = match value.as_str() {
+                Some("sidebar") => Some(OutlinePosition::Right),
+                other => (OutlinePosition::ALL.into_iter())
+                    .find(|position| other == Some(position.key())),
+            };
             match found {
                 Some(position) => config.outline_position = Some(position),
                 None => problems.push(t!("config-outline-position-invalid", name = name)),

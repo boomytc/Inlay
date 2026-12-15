@@ -281,13 +281,11 @@ fn dividers_reset_on_double_click_and_empty_welcome_is_responsive() {
     app.pointer.hover = Hover::Start(StartAction::Command(Action::ShowCommands));
     paint(&mut app);
 
-    // 2. 双击大纲分隔条与终端分隔条恢复默认尺寸，悬停态激活指示线。
+    // 2. 双击终端分隔条恢复默认尺寸，悬停态激活指示线。
     let wide = offscreen(&app, SIZE, SCALE);
     app.frame.renderer = Some(wide);
     app.measure_fonts();
     app.open_path(&root.join("lib.rs"));
-    app.panels.outline.open = true;
-    app.panels.outline.height = 140.0;
     app.config.terminal_enabled = Some(true);
     app.config.terminal_right = Some(false);
     app.terminal.height = 420.0;
@@ -298,18 +296,9 @@ fn dividers_reset_on_double_click_and_empty_welcome_is_responsive() {
     // 悬停各分隔条时对应高亮指示线激活。
     app.pointer.hover = Hover::Splitter;
     assert!(app.splitter_active());
-    app.pointer.hover = Hover::OutlineDivider;
-    assert!(app.outline_divider_active());
     app.pointer.hover = Hover::TerminalDivider(terminal::Dock::Primary);
     assert!(app.terminal_divider_active(terminal::Dock::Primary));
     paint(&mut app);
-
-    // 双击大纲分隔条恢复默认高度（10 行 = 240px）。
-    let od = app.outline_divider();
-    let od_pt = (od.x + od.w / 2.0, od.y + od.h / 2.0);
-    click(&mut app, od_pt);
-    click(&mut app, od_pt);
-    assert_eq!(app.panels.outline.height, 10.0 * crate::theme::TREE_ROW);
 
     // 双击底部终端分隔条恢复默认高度。
     let td = app.layout.terminal_divider;

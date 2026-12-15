@@ -82,13 +82,8 @@ impl App {
         if let Drag::AuxTab { tab, moving, .. } = self.pointer.drag {
             self.pointer.drag = Drag::None;
             let (x, y) = self.pointer.mouse;
-            match self.aux_drop_at(tab, x, y).filter(|_| moving) {
-                Some((drop, _)) => self.drop_aux_tab(tab, drop),
-                // 没有拖动：按在文件树下方大纲的标题行上是展开或收起。
-                None if !moving && tab == crate::app::AuxTab::Outline && !self.outline_docked() => {
-                    self.toggle_outline_section();
-                }
-                None => {}
+            if let Some((drop, _)) = self.aux_drop_at(tab, x, y).filter(|_| moving) {
+                self.drop_aux_tab(tab, drop);
             }
             self.request_redraw();
         }
@@ -110,7 +105,6 @@ impl App {
                 | Drag::SplitDivider { .. }
                 | Drag::PaneDivider { .. }
                 | Drag::TerminalSplit { .. }
-                | Drag::OutlineDivider { .. }
                 | Drag::HistoryDivider { .. }
         );
         if matches!(self.pointer.drag, Drag::TerminalDivider { .. }) {

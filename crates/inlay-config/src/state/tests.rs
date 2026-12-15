@@ -173,7 +173,11 @@ fn sample() -> State {
                 }),
                 repositories: SessionRepositories::default(),
                 aux: Some(AuxSession {
-                    tabs: vec![(AuxKind::Search, false), (AuxKind::Bookmarks, true)],
+                    tabs: vec![
+                        (AuxKind::Outline, true),
+                        (AuxKind::Search, false),
+                        (AuxKind::Bookmarks, true),
+                    ],
                     search: Some(AuxSearch {
                         query: "fn main".to_owned(),
                         mask: "*.rs".to_owned(),

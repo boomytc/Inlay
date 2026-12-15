@@ -10,6 +10,7 @@ mod links;
 pub(super) mod loading;
 mod new_files;
 pub(super) mod outline;
+mod outline_state_machine;
 mod panes;
 pub(super) mod picker;
 mod places;

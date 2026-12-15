@@ -9,6 +9,12 @@ impl App {
     /// 字号、Tab 宽度、主题和各开关，效果与在本窗口的设置页中修改相同，只是不再写文件。
     pub(crate) fn adopt_config(&mut self, config: Config) {
         let modules = self.settings_modules();
+        let old_outline_open = self.outline_open();
+        let old_outline_right = self.aux_tab_right(crate::app::AuxTab::Outline);
+        let old_outline_dock = self.aux_tab_dock(crate::app::AuxTab::Outline);
+        let old_outline_shown = self.outline_tab_shown();
+        let old_outline_focused = self.focus == Focus::Outline;
+        let terminal_snapshot = self.terminal_position_snapshot();
         let old = std::mem::replace(&mut self.config, config);
         let new = &self.config;
         if old.keymap != new.keymap || old.shortcuts != new.shortcuts {
@@ -69,6 +75,8 @@ impl App {
         let lsp_servers = old.lsp_servers != new.lsp_servers;
         let extension_languages = old.extension_languages != new.extension_languages;
         let terminal_position = old.terminal_right != new.terminal_right;
+        let outline_disabled = old.outline != new.outline && new.outline == Some(false);
+        let outline_position_changed = old.outline_position != new.outline_position;
 
         if fonts || glyph_language {
             // 别的窗口已经用上了这些字体，这里也用得上；万一用不上，留着原来的字体。
@@ -167,8 +175,21 @@ impl App {
         if lsp_servers {
             self.lsp_servers_changed();
         }
+        if outline_disabled {
+            self.close_outline_tab_in(old_outline_dock, false);
+        }
         if terminal_position {
-            self.terminal_position_changed();
+            self.apply_terminal_position_change(terminal_snapshot);
+        } else if !outline_disabled
+            && outline_position_changed
+            && old_outline_open
+            && old_outline_right != self.aux_tab_right(crate::app::AuxTab::Outline)
+        {
+            self.relocate_outline_after_dock_change(
+                old_outline_dock,
+                old_outline_shown,
+                old_outline_focused,
+            );
         }
         // 模块关闭后它的那一页不再列出：设置停在该页时改到「模块」页。
         let page = self.settings.selected.page();

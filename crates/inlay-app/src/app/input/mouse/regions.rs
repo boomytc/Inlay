@@ -4,11 +4,10 @@ use super::*;
 use crate::layout::PanelButton;
 
 impl App {
-    /// 返回侧栏顶部切换按钮、搜索面板和大纲（含编辑区右侧的大纲）中的悬停目标；不在这些位置
-    /// 时返回 `None`。
+    /// 返回侧栏顶部切换按钮、搜索面板和辅助栏大纲中的悬停目标；不在这些位置时返回 `None`。
     pub(super) fn panel_hover_at(&self, x: f32, y: f32) -> Option<Hover> {
         let sidebar = self.layout.sidebar;
-        if self.outline_tab_shown() && self.layout.outline.contains(x, y) {
+        if self.outline_drawn() && self.layout.outline.contains(x, y) {
             return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
         }
 
@@ -23,14 +22,6 @@ impl App {
         // 第二行的项目和分支，三个视图都一样。
         if self.hits.project.contains(x, y) {
             return Some(Hover::ProjectName);
-        }
-
-        // 文件视图底部的大纲：按绘制时记下的位置找；分隔条由 `Target::Splitter` 处理。
-        if self.layout.outline.contains(x, y) {
-            if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
-                return None;
-            }
-            return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
         }
 
         // 提交视图：输入框之外按绘制时记下的位置找。
@@ -337,19 +328,9 @@ impl App {
             && !self.over_result_overflow_row(y)
     }
 
-    /// 按下大纲中的一处：标题行、箭头、符号行按绘制时记下的位置处理，列表的空白处把焦点交给
-    /// 大纲。
+    /// 按下大纲中的一处：箭头、符号行按绘制时记下的位置处理，列表的空白处把焦点交给大纲。
     fn click_outline(&mut self, x: f32, y: f32) {
         if let Some(target) = hit(&self.hits.outline, x, y) {
-            // 标题行：松开时（没有拖到辅助栏）才展开或收起，按住拖动可以移到辅助栏。
-            if target == crate::app::OutlineTarget::Header {
-                self.pointer.drag = Drag::AuxTab {
-                    tab: crate::app::AuxTab::Outline,
-                    from: (x, y),
-                    moving: false,
-                };
-                return;
-            }
             self.press_outline(target);
         } else if self.outline_list().contains(x, y) {
             self.focus = Focus::Outline;
@@ -357,10 +338,10 @@ impl App {
         self.request_redraw();
     }
 
-    /// 是否已处理对侧栏顶部切换按钮、搜索面板或大纲（含编辑区右侧的大纲）的点击。
+    /// 是否已处理对侧栏顶部切换按钮、搜索面板或辅助栏大纲的点击。
     pub(super) fn click_panel(&mut self, x: f32, y: f32) -> bool {
         let sidebar = self.layout.sidebar;
-        if self.outline_tab_shown() && self.layout.outline.contains(x, y) {
+        if self.outline_drawn() && self.layout.outline.contains(x, y) {
             self.click_outline(x, y);
             return true;
         }
@@ -382,14 +363,6 @@ impl App {
         }
         if self.hits.project.contains(x, y) {
             self.open_project_menu();
-            return true;
-        }
-
-        if self.layout.outline.contains(x, y) {
-            if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
-                return false;
-            }
-            self.click_outline(x, y);
             return true;
         }
 

@@ -441,7 +441,6 @@ impl App {
         settle_spring(&mut self.git.commit.worktrees.motion, |m| *m);
         settle_spring(&mut self.git.commit.history.drawer.motion, |m| *m);
         settle_spring(&mut self.git.panel.motion, |m| *m);
-        settle_spring(&mut self.panels.outline.motion, |m| m.1);
         settle_spring(&mut self.panels.outline.fold, |f| f.spring);
         settle_spring(&mut self.git.commit.history.card_slide, |s| *s);
         settle_spring(&mut self.preview.markdown.toc_pin, |p| p.1);
@@ -603,7 +602,6 @@ impl App {
             || self.git.commit.worktrees.motion.is_some()
             || self.git.commit.history.drawer.motion.is_some()
             || self.git.panel.motion.is_some()
-            || self.panels.outline.motion.is_some()
             || self.panels.outline.fold.is_some()
             || self.git.commit.history.card_slide.is_some()
             || self.preview.markdown.catch_up.pending

@@ -114,6 +114,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let visible = Rect::new(area.x, area.y, shown, area.h);
         draw_strip(app, frame, (strip, visible), &pages, &rects, current)
     } else {
+        app.preview.pdf.strip = Rect::default();
+        app.preview.pdf.current = current;
         Vec::new()
     };
     app.request_pdf_pages(&wanted, &thumbs);

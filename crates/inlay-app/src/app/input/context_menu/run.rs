@@ -174,14 +174,9 @@ impl App {
                     self.run_terminal_command(command, block);
                 }
             }
-            MenuTarget::AuxTab(tab) => match command {
-                MenuCommand::MoveAuxTabs(right) => self.move_aux_tab(tab, right),
-                MenuCommand::MoveOutline(position) => self.set_outline_position(position),
-                _ => {}
-            },
-            MenuTarget::OutlineHeader => {
-                if let MenuCommand::MoveOutline(position) = command {
-                    self.set_outline_position(position);
+            MenuTarget::AuxTab(tab) => {
+                if let MenuCommand::MoveAuxTabs(right) = command {
+                    self.move_aux_tab(tab, right);
                 }
             }
             MenuTarget::TerminalTab(id) => {

@@ -1,146 +1,53 @@
-//! 大纲：标题行（在文件视图底部时上沿有一条分隔线，箭头、「大纲」、「全部展开」「全部折叠」）和
-//! 展开时当前文档的符号树。也可以作为辅助栏的一个标签，这时没有标题行，符号树铺满面板。
+//! 辅助栏中的大纲面板：当前文档的符号树，标签即标题，列表铺满面板。
 //!
-//! 标题行与提交视图的储藏一组相同：小一号的次要色字，箭头随展开的比例旋转。行的样式与文件树
-//! 相同：每深一层缩进 `TREE_INDENT` 并画一条参考线，有下级的符号行首是箭头，后面是表示种类的
-//! 线条图标和符号名；下级展开、收起的动画也与文件树相同。光标所在（或键盘选中）的符号铺选中的
-//! 底色。可点击的位置在绘制时记入 `OutlineState::hits`。
+//! 行的样式与文件树相同：每深一层缩进 `TREE_INDENT` 并画一条参考线，有下级的符号行首是箭头，
+//! 后面是表示种类的线条图标和符号名；下级展开、收起的动画也与文件树相同。光标所在（或键盘
+//! 选中）的符号铺选中的底色。可点击的位置在绘制时记入 `OutlineState::hits`。
 
 use std::f32::consts::FRAC_PI_2;
 
 use inlay_i18n::t;
 
 use super::*;
-use crate::app::{
-    Focus, OUTLINE_GAP, OUTLINE_TOP, OutlineEmpty, OutlineTarget, outline_has_children,
-};
+use crate::app::{Focus, OutlineEmpty, OutlineTarget, outline_has_children};
 use crate::layout::tree_row_slot;
-use crate::theme::{BUTTON_SMALL, TREE_INDENT};
+use crate::theme::TREE_INDENT;
 
-/// 第一级箭头的中心离标题行底色左边的距离（逻辑像素），与文件树第一级目录的箭头同一列。
-const ARROW: f32 = 10.0;
-/// 标题文字离底色左边的距离（逻辑像素）：箭头右边再隔 10，与储藏一组的标题相同。
-const TITLE: f32 = ARROW + 10.0;
 /// 第一级缩进起点离列表左边的距离（逻辑像素），与文件树相同：箭头在其右 4，图标在其右 14。
 const INDENT: f32 = 14.0;
 /// 第一级符号名离列表左边的距离（逻辑像素），与文件树的名字同一列。
 const LABEL: f32 = 48.0;
 
-/// 绘制大纲：文件视图的底部，或辅助栏中大纲标签的内容；都不显示时不绘制。
+/// 绘制辅助栏中大纲标签的内容；大纲未实际显示时不绘制。
 pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
-    let section = app.layout.outline;
-    if section.h <= 0.0 || section.w <= 0.0 {
+    let list = app.outline_list();
+    if list.h <= 0.0 || list.w <= 0.0 {
+        app.hits.outline.clear();
         return;
     }
     app.sync_outline(std::time::Instant::now());
     app.reveal_outline_current();
     let mut hits = Vec::new();
-    // 在辅助栏中时画在面板的卡片上，标签就是标题，没有标题行。
-    if !app.outline_docked() {
-        let p = &*app.palette;
-        let clip = app.layout.sidebar.intersect(section);
-        // 文件树滚到底时最后几行延伸到大纲下方：先铺侧栏底色遮住它们，再画分隔线。
-        frame.surface_clipped(section, 0.0, p.sidebar_bg, clip);
-        let (line, color) = if app.outline_divider_active() {
-            (Rect::new(section.x, section.y, section.w, 2.0), p.accent)
-        } else {
-            (Rect::new(section.x, section.y, section.w, 1.0), p.separator)
+    if let Some(empty) = app.panels.outline.empty {
+        let title = match empty {
+            OutlineEmpty::NoFile => t!("workspace-outline-no-file"),
+            OutlineEmpty::NotText => t!("workspace-outline-unsupported"),
+            OutlineEmpty::TooLarge => t!("workspace-outline-too-large"),
+            OutlineEmpty::NoSymbols => t!("workspace-outline-no-symbols"),
+            OutlineEmpty::Reading => t!("workspace-outline-reading"),
+            OutlineEmpty::NoBookmarks => t!("workspace-outline-no-bookmarks"),
+            OutlineEmpty::NoContents => t!("workspace-outline-no-contents"),
         };
-        frame.rect_clipped(line, 0.0, color, clip);
-        draw_header(app, frame, clip, &mut hits);
-    }
-
-    let list = app.outline_list();
-    if list.h > 0.0 {
-        if let Some(empty) = app.panels.outline.empty {
-            let title = match empty {
-                OutlineEmpty::NoFile => t!("workspace-outline-no-file"),
-                OutlineEmpty::NotText => t!("workspace-outline-unsupported"),
-                OutlineEmpty::TooLarge => t!("workspace-outline-too-large"),
-                OutlineEmpty::NoSymbols => t!("workspace-outline-no-symbols"),
-                OutlineEmpty::Reading => t!("workspace-outline-reading"),
-                OutlineEmpty::NoBookmarks => t!("workspace-outline-no-bookmarks"),
-                OutlineEmpty::NoContents => t!("workspace-outline-no-contents"),
-            };
-            // 说明在列表里上下、左右居中：大纲高度可以拖动，居中参照列表本身。
-            draw_empty_state(app, frame, (list, list), title, None);
-        } else {
-            draw_rows(app, frame, list, &mut hits);
-        }
+        draw_empty_state(app, frame, (list, list), title, None);
+    } else {
+        draw_rows(app, frame, list, &mut hits);
     }
     app.hits.outline = hits;
 }
 
-/// 绘制文件树下方大纲的标题行：箭头、「大纲」和右端的「全部展开」「全部折叠」。
-fn draw_header(
-    app: &App,
-    frame: &mut Frame<'_>,
-    clip: Rect,
-    hits: &mut Vec<(Rect, OutlineTarget)>,
-) {
-    let p = &*app.palette;
-    let header = app.outline_header();
-    let band = Rect::new(
-        header.x + 8.0,
-        header.y + OUTLINE_TOP,
-        (header.w - 16.0).max(0.0),
-        (header.h - OUTLINE_TOP - OUTLINE_GAP).max(0.0),
-    );
-    let fold = (app.panels.outline.open && !app.panels.outline.items.is_empty()).then(|| {
-        let y = band.y + (band.h - BUTTON_SMALL) / 2.0;
-        Rect::new(band.right() - BUTTON_SMALL, y, BUTTON_SMALL, BUTTON_SMALL)
-    });
-    if let Some(button) = fold {
-        draw_fold_all(app, frame, button, clip);
-        hits.push((button, OutlineTarget::FoldAll));
-    }
-    let hovered = app.pointer.hover == Hover::Outline(OutlineTarget::Header);
-    if hovered {
-        let shade = Rect::new(band.x, band.y + 1.0, band.w, band.h - 2.0);
-        frame.rect_clipped(shade, RADIUS_ROW, p.hover, clip);
-    }
-    let cy = band.y + band.h / 2.0;
-    // 箭头随展开的进度从朝右转到朝下。
-    let open = f32::from(u8::from(app.panels.outline.open));
-    let share = app.panels.outline.motion.map_or(open, |(_, spring)| {
-        let progress = spring.value();
-        if app.panels.outline.open {
-            progress
-        } else {
-            1.0 - progress
-        }
-    });
-    let turned = share * FRAC_PI_2;
-    icons::chevron_turned(frame, (band.x + ARROW, cy), 6.0, turned, p.text_muted, clip);
-    let title = t!("workspace-outline-title");
-    let size = app.fonts.ui_small;
-    label(
-        frame,
-        app,
-        size,
-        (band.x + TITLE, band),
-        title,
-        p.text_muted,
-        clip,
-    );
-    hits.push((band, OutlineTarget::Header));
-}
-
-/// 绘制标题行右端的「全部折叠」（有展开着的符号时）或「全部展开」按钮。
-fn draw_fold_all(app: &App, frame: &mut Frame<'_>, button: Rect, clip: Rect) {
-    let p = &*app.palette;
-    let hovered = app.pointer.hover == Hover::Outline(OutlineTarget::FoldAll);
-    draw_button(frame, p, button, clip, hovered, false);
-    let color = if hovered { p.text } else { p.text_muted };
-    draw_fold_glyph(app, frame, button, color, clip);
-}
-
 /// 辅助栏标签栏上「全部展开」「全部折叠」按钮的图标：有展开着的符号时是「全部折叠」。
 pub(in crate::view) fn draw_fold_icon(app: &App, frame: &mut Frame<'_>, button: Rect, clip: Rect) {
-    draw_fold_glyph(app, frame, button, app.palette.text_muted, clip);
-}
-
-fn draw_fold_glyph(app: &App, frame: &mut Frame<'_>, button: Rect, color: Color, clip: Rect) {
+    let color = app.palette.text_muted;
     if app.outline_any_expanded() {
         icons::collapse_all(frame, center(button), color, clip);
     } else {

@@ -205,7 +205,6 @@ impl App {
                     self.set_sidebar(true);
                 }
             }
-            Drag::OutlineDivider { start, size } => self.drag_outline_divider(start, size, y),
             Drag::HistoryDivider { start, size } => self.drag_history_divider(start, size, y),
             Drag::AuxTab { tab, from, moving } => {
                 // 拖出一小段距离后才算拖动，点击标签不受影响。

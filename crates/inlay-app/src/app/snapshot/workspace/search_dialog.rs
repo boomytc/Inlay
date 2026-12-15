@@ -560,6 +560,27 @@ fn the_search_results_scrollbar_scrolls_without_choosing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn closing_the_search_dialog_keeps_the_selection_visible_in_the_shorter_dock() {
+    let dir = search_folder("search-dialog-return-to-dock");
+    std::fs::write(dir.join("src/many.rs"), "let needle = 1;\n".repeat(100)).unwrap();
+    let mut app = app_with(&dir.join("src/main.rs"), false);
+    app.open_search_dialog_with(Some("needle".into()));
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+    app.dock_search_results();
+    paint(&mut app);
+    app.open_search_dialog_with(None);
+    app.search_dialog_select(75);
+    app.search_dialog_escape();
+    paint(&mut app);
+    assert_eq!(app.search_dialog.selected, 75);
+    let list = app.docked_parts().unwrap().list;
+    let row = list.row(app.search_dialog.selected, app.search_dialog.scroll);
+    assert!(row.y >= list.list.y && row.bottom() <= list.list.bottom());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 在文件中查找的对话框里搜 `load_config`，等结果列出来。
 fn search_dialog_with_results(name: &str) -> (App, std::path::PathBuf) {
     let dir = search_folder(name);

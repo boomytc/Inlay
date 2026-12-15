@@ -1033,8 +1033,8 @@ fn breadcrumb_symbols_debounce_lsp_eviction_and_same_file_split_key_path() {
 
     let mut app = app_with(&dir, false);
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
-    app.panels.outline.open = true;
     app.open_path(&root.join("a.rs"));
+    app.run_action(crate::keymap::Action::ShowOutline);
     paint(&mut app);
 
     // 面包屑与大纲共用同一份符号缓存。
