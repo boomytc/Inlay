@@ -1,3 +1,11 @@
+## 0.0.055 · 2026-12-15
+
+### Improvements
+
+- **Outline has moved out of the file tree.** Click the Outline button at the bottom right of the status bar to open or close it. Outline docks on the right by default. You can drag it to the bottom. Existing `sidebar` settings now open Outline on the right.
+- **Navigate Outline from the keyboard.** Press `⌘7` on macOS or `Alt+7` on Windows and Linux to focus Outline. Press it again to close the Outline tab. Use `Enter` to jump to the selected item or `Esc` to return to the editor. Both keep Outline open.
+- **Each workspace remembers its layout.** Reopening a folder restores the Outline tab and panel layout. Outline starts closed in new folders. Canceling Find in Files restores the previous Bookmarks tab and maximized panel state while preserving any layout changes you made during the search.
+
 ## 0.0.054 · 2026-12-15
 
 ### Improvements
