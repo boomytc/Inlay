@@ -1,3 +1,12 @@
+## 0.0.054 · 2026-12-15
+
+### Improvements
+
+- **Readability hierarchy and keyboard focus rings**: Raised default code font size to 13, UI font sizes to 14/13, and list/breadcrumb row heights to 26px (keeping terminal at 12 and Markdown preview body at 15). Improved line number and secondary text contrast across all four built-in themes, added a keyboard-only 1px accent focus ring across lists and the preview mode switcher, and softened row selection when the window is unfocused.
+- **Split divider, adaptive mode switcher, and narrow-window fallback**: Added a centered rounded split handle with a widened 13px hit zone and live ratio pill while dragging, automatically disabling drag when no adjustable room remains. Upgraded the top-bar Source / Split / Preview switcher into an adaptive three-segment control with keyboard navigation. When narrowed below split threshold, each tab independently falls back to its last interacted side—unifying display mode, drawing bounds, hit-testing, and keyboard focus across Markdown, CSV/TSV, SVG, LaTeX, and Mermaid—and restores the saved split ratio once widened.
+- **Large global search disclosure and navigation**: Files with more than 10 matches now show the first 5 matches by default with an inline “Show N more” control while keeping scroll position stable during streaming results. `F4`/`Shift+F4` follows tree display order from directories through folded or collapsed entries across the full match set, and narrow sidebars use tail-first path truncation with full-path tooltips.
+- **Off-screen cursor indicator and preview image viewer**: When the editor caret scrolls out of view, a clickable direction indicator appears next to the status bar line/column readout to smoothly recenter without losing selection. Markdown preview images now offer a top-right expand button opening a cache-reusing read-only viewer that fits oversized images cleanly and preserves preview focus, text selection, and scroll position on close.
+
 ## 0.0.053 · 2026-12-14
 
 ### Improvements
