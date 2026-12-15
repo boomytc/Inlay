@@ -25,6 +25,8 @@ pub(crate) type Owner = Option<crate::inlay::WindowKey>;
 /// 启动服务器进程所需的环境，重新启动时沿用。
 #[derive(Clone)]
 pub(super) struct Launch {
+    pub(super) host: inlay_host::Host,
+    pub(super) modules: inlay_modules::Modules,
     /// 解析命令所用的登录环境。
     pub(super) shell: inlay_editor::shell::Shell,
     /// 进程有事件待取时用于唤醒事件循环；测试中没有事件循环，为 `None`。
@@ -36,7 +38,7 @@ pub(super) struct Launch {
 /// 一个服务器进程及各窗口共用的会话状态。
 pub(super) struct Server {
     /// 进程的操作句柄，收到退出事件后释放。
-    pub(super) client: Option<Client>,
+    pub(super) client: Option<inlay_host::ResourceLease<Client>>,
     /// 此次运行的唤醒标识，用于区分重启前后的进程。
     pub(super) wake: u64,
     /// 初始化后协商的选项。
@@ -224,6 +226,16 @@ impl Hub {
         }
         self.last_wake += 1;
         let wake = self.last_wake;
+        let (module, _) = launch
+            .host
+            .activate(
+                launch.modules,
+                inlay_modules::Builtin::Lsp,
+                inlay_modules::Scope::Task(wake),
+                inlay_modules::Permission::Process,
+                true,
+            )
+            .map_err(|e| format!("{e:?}"))?;
         let client = spawn(key, wake, &launch);
         let users = self
             .servers
@@ -254,7 +266,8 @@ impl Hub {
         let result = match client {
             Ok(client) => {
                 self.running += 1;
-                server.client = Some(client);
+                module.ready();
+                server.client = Some(module.own(client, |_| {}));
                 Ok(())
             }
             Err(error) => {

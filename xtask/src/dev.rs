@@ -29,9 +29,12 @@ struct Member {
 /// 新增内部依赖时必须在此登记。
 const LAYERS: &[(&str, &[&str])] = &[
     ("inlay", &["inlay-app"]),
+    ("inlay-host", &["inlay-modules"]),
     (
         "inlay-app",
         &[
+            "inlay-host",
+            "inlay-modules",
             "inlay-backend",
             "inlay-config",
             "inlay-core",
@@ -93,6 +96,7 @@ const LAYERS: &[(&str, &[&str])] = &[
     (
         "xtask",
         &[
+            "inlay-host",
             "inlay-config",
             "inlay-preview",
             "inlay-syntax",

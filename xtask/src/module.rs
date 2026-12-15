@@ -6,6 +6,7 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
     match args {
         [cmd] if cmd == "check" => {
             dev::check()?;
+            inlay_host::check().map_err(|e| format!("模块契约错误 {e:?}"))?;
             println!("模块依赖和文件规模检查通过");
         }
         [cmd, ..] if cmd == "size" && args.len() <= 2 => {

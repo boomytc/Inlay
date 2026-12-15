@@ -133,6 +133,9 @@ impl App {
     /// 终端标签在握手以后、知道面板尺寸时再建
     /// （[`App::sync_terminal`]）。
     pub(super) fn start_terminal(&mut self) {
+        let Some(owner) = self.module_process(inlay_modules::Module::Terminal) else {
+            return;
+        };
         self.detect_terminal_shells();
         if self.terminal.client.is_some() {
             return;
@@ -156,11 +159,12 @@ impl App {
         match Client::start(&path, wake) {
             Ok(client) => {
                 client.send(&ToHelper::Theme(theme_colors(&self.palette)));
-                self.terminal.client = Some(client);
+                self.terminal.client = Some(owner.own(client, |_| {}));
                 self.terminal.error = None;
             }
             Err(error) => {
                 let error = error.to_string();
+                owner.fail(error.clone());
                 self.terminal.error = Some(inlay_i18n::t!(
                     "terminal-helper-start-failed",
                     error = error

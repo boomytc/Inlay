@@ -1,3 +1,9 @@
+## 0.0.057 · 2026-12-16
+
+### Improvements
+
+- Optional modules now share activation and resource tracking across commands, settings and windows.
+
 ## 0.0.056 · 2026-12-15
 
 ### Fixes

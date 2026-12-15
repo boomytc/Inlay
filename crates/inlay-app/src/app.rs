@@ -15,6 +15,7 @@ mod input;
 mod lifecycle;
 mod logo;
 pub(crate) mod lsp;
+mod modules;
 pub(crate) mod preview;
 mod release_notes;
 pub(crate) mod remote;

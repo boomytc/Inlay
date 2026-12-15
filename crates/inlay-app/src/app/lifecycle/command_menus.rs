@@ -113,8 +113,7 @@ impl App {
         if self.window.handle.is_none() {
             return;
         }
-        let modules = [Module::Git, Module::Terminal, Module::Remote, Module::Lsp]
-            .map(|module| self.module_enabled(Some(module)));
+        let modules = Module::ALL.map(|module| self.module_enabled(Some(module)));
         let table = std::sync::Arc::as_ptr(&keymap::current()).cast::<()>() as usize;
         let state = (table, inlay_i18n::locale(), modules);
         if BUILT.get() == Some(state) {

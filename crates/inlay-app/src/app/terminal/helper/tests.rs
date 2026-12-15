@@ -8,9 +8,30 @@ use std::time::{Duration, Instant};
 use inlay_pty::protocol::Decoder;
 
 impl App {
+    fn test_client(&self, client: Client) -> inlay_host::ResourceLease<Client> {
+        let h = self
+            .link
+            .shared
+            .modules
+            .activate(
+                inlay_modules::Modules {
+                    terminal: true,
+                    ..Default::default()
+                },
+                inlay_modules::Builtin::Terminal,
+                inlay_modules::Scope::Window(0),
+                inlay_modules::Permission::Process,
+                true,
+            )
+            .unwrap()
+            .0;
+        h.own(client, |_| {})
+    }
     /// 测试用：接上一个什么也不做的「辅助进程」，发出去的消息不处理，标签当作已经可以用了。
     pub(crate) fn attach_idle_helper(&mut self) {
-        self.terminal.client = Client::start(std::path::Path::new("/usr/bin/true"), || {}).ok();
+        self.terminal.client = Client::start(std::path::Path::new("/usr/bin/true"), || {})
+            .ok()
+            .map(|c| self.test_client(c));
         self.terminal.ready = true;
     }
 
@@ -29,7 +50,7 @@ impl App {
         let body = format!("#!/bin/sh\nexec cat > '{}'\n", log.display());
         inlay_backend::testing::write_script(&script, &body);
         let client = Client::start(&script, || {});
-        self.terminal.client = Some(client.expect("启动记录消息的脚本"));
+        self.terminal.client = Some(self.test_client(client.expect("启动记录消息的脚本")));
         // 启动进程不代表脚本已打开记录文件。等第一条记号落盘后才允许测试使用或清理目录。
         assert!(self.sent_to_helper(&log).is_empty());
         self.terminal.ready = true;

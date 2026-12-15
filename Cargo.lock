@@ -1368,8 +1368,10 @@ dependencies = [
  "inlay-core",
  "inlay-editor",
  "inlay-emoji",
+ "inlay-host",
  "inlay-i18n",
  "inlay-lsp",
+ "inlay-modules",
  "inlay-preview",
  "inlay-pty",
  "inlay-search",
@@ -1456,6 +1458,13 @@ name = "inlay-emoji"
 version = "0.0.0"
 
 [[package]]
+name = "inlay-host"
+version = "0.0.0"
+dependencies = [
+ "inlay-modules",
+]
+
+[[package]]
 name = "inlay-i18n"
 version = "0.0.0"
 dependencies = [
@@ -1475,6 +1484,10 @@ dependencies = [
  "ropey",
  "windows-sys 0.59.0",
 ]
+
+[[package]]
+name = "inlay-modules"
+version = "0.0.0"
 
 [[package]]
 name = "inlay-preview"
@@ -4018,6 +4031,7 @@ version = "0.0.0"
 dependencies = [
  "cpui-icons",
  "inlay-config",
+ "inlay-host",
  "inlay-preview",
  "inlay-syntax",
  "inlay-version",

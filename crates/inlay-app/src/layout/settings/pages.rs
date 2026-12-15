@@ -34,14 +34,7 @@ pub enum SettingsPage {
     About,
 }
 
-/// 各可选模块是否开启：决定分类栏列出哪些页。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Modules {
-    pub git: bool,
-    pub terminal: bool,
-    pub remote: bool,
-    pub lsp: bool,
-}
+pub use inlay_modules::Modules;
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。

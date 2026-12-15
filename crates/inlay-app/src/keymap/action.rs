@@ -544,20 +544,7 @@ define_actions! {
     SendToTerminal => (Group::View, t!("cmd-send-to-terminal"), "Terminal: Run Selected Text", Module::Terminal),
 }
 
-/// 可选模块。
-///
-/// 属于模块的命令只在模块开着时出现在命令面板里、响应快捷键。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Module {
-    /// Git 模块。
-    Git,
-    /// 终端模块。
-    Terminal,
-    /// 远程模块。
-    Remote,
-    /// 语言服务器模块。
-    Lsp,
-}
+pub use inlay_modules::Module;
 
 impl Action {
     /// 按显示顺序聚焦第 1 至第 9 个终端的命令，供数字键绑定和编号查询共用。

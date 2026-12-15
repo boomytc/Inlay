@@ -248,7 +248,7 @@ impl App {
         self.settings.keyboard = false;
         self.settings.hover = None;
         self.settings.listed = Listed {
-            remote: self.remote_enabled(),
+            remote: self.config.remote_enabled.unwrap_or_default(),
             ..Default::default()
         };
         self.motion
@@ -433,26 +433,27 @@ impl App {
         if old == new {
             return;
         }
-        if old.git != new.git {
-            self.git_folder_changed();
-        }
-        if old.terminal != new.terminal {
-            if !new.terminal {
-                self.stop_terminal();
-            }
-            self.reload_run_configs();
-        }
-        if old.remote != new.remote {
-            self.settings.listed.remote = new.remote;
-            if !new.remote {
-                self.stop_remote();
-                if self.settings.selected == Setting::RemoteRememberPasswords {
-                    self.settings.selected = Setting::RemoteModule;
+        use inlay_modules::Module;
+        for (module, enabled) in old.changes(new) {
+            match module {
+                Module::Git => self.git_folder_changed(),
+                Module::Terminal => {
+                    if !enabled {
+                        self.stop_terminal();
+                    }
+                    self.reload_run_configs();
                 }
+                Module::Remote => {
+                    self.settings.listed.remote = enabled;
+                    if !enabled {
+                        self.stop_remote();
+                        if self.settings.selected == Setting::RemoteRememberPasswords {
+                            self.settings.selected = Setting::RemoteModule;
+                        }
+                    }
+                }
+                Module::Lsp => self.lsp_module_changed(),
             }
-        }
-        if old.lsp != new.lsp {
-            self.lsp_module_changed();
         }
         if self.overlays.picker.open && self.picker_lists_commands() {
             self.picker_refresh();
@@ -462,10 +463,10 @@ impl App {
     /// 各可选模块是否开启，决定设置中列出哪些页。
     pub(crate) fn settings_modules(&self) -> crate::layout::Modules {
         crate::layout::Modules {
-            git: self.git_enabled(),
-            terminal: self.terminal_enabled(),
-            remote: self.remote_enabled(),
-            lsp: self.lsp_enabled(),
+            git: self.config.git_enabled.unwrap_or_default(),
+            terminal: self.config.terminal_enabled.unwrap_or_default(),
+            remote: self.config.remote_enabled.unwrap_or_default(),
+            lsp: self.config.lsp_enabled.unwrap_or_default(),
         }
     }
 

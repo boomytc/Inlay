@@ -206,7 +206,7 @@ impl Manager {
 impl App {
     /// 语言服务器模块是否开启，默认关闭。关闭时不查找服务器，也不给出启用提示和状态栏项。
     pub(crate) fn lsp_enabled(&self) -> bool {
-        self.config.lsp_enabled.unwrap_or(false)
+        self.settings_modules().enabled(inlay_modules::Module::Lsp)
     }
 
     /// 按语言和配置查找命令，并在后台探测项目根目录。
@@ -452,6 +452,8 @@ impl App {
             return;
         }
         let launch = hub::Launch {
+            host: self.link.shared.modules.clone(),
+            modules: self.settings_modules(),
             shell: self.format.formatter.shell().clone(),
             proxy: self.link.proxy.clone(),
             settings: configured::settings_of(&self.config.lsp_servers, &key),

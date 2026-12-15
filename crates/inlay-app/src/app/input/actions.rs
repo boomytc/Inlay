@@ -801,6 +801,9 @@ impl App {
 
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
+        if !self.module_enabled(action.module()) {
+            return false;
+        }
         match action {
             Action::Save | Action::SaveWithoutFormatting | Action::SaveAs
                 if self.editor.active().is_some_and(|doc| doc.terminal) =>
@@ -956,18 +959,12 @@ impl App {
             }
             _ => {}
         }
-        self.module_enabled(action.module())
+        true
     }
 
     /// 模块 `module` 是否开着；不属于任何模块（`None`）时总是开着。
     pub(in crate::app) fn module_enabled(&self, module: Option<crate::keymap::Module>) -> bool {
-        match module {
-            Some(crate::keymap::Module::Git) => self.git_enabled(),
-            Some(crate::keymap::Module::Terminal) => self.terminal_enabled(),
-            Some(crate::keymap::Module::Remote) => self.remote_enabled(),
-            Some(crate::keymap::Module::Lsp) => self.lsp_enabled(),
-            None => true,
-        }
+        module.is_none_or(|id| self.settings_modules().enabled(id))
     }
 
     /// 打开文件树中选中的条目：目录切换展开状态，文件在编辑区打开，选中了多项时打开其中的

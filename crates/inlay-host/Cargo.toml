@@ -1,0 +1,15 @@
+[package]
+name = "inlay-host"
+description = "按使用者管理模块实例、资源和任务的应用宿主。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+inlay-modules.workspace = true
+
+[lints]
+workspace = true

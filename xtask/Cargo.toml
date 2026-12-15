@@ -13,6 +13,7 @@ default-run = "xtask"
 # 仅构建远程服务时无需加载图像、语法和编辑器相关的开发工具依赖。
 default = ["full"]
 full = [
+    "dep:inlay-host",
     "dep:inlay-config",
     "dep:inlay-version",
     "dep:inlay-preview",
@@ -36,6 +37,7 @@ test = false
 bench = false
 
 [dependencies]
+inlay-host = { workspace = true, optional = true }
 inlay-config = { workspace = true, optional = true }
 inlay-version = { workspace = true, optional = true }
 # 共用应用的图像处理代码，缩放应用图标并渲染文档图标。

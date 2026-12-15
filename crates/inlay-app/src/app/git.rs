@@ -296,7 +296,7 @@ pub(crate) struct GitState {
     /// 后台深层查找（[`App::git_scan_repositories`]）的结果。
     scanned: Arc<Mutex<Option<ScannedRepositories>>>,
     /// 正在运行的深层查找；重新查找时取消。
-    scan_running: Option<Cancel>,
+    scan_running: Option<inlay_host::ResourceLease<Cancel>>,
     /// 没有当前仓库时，查找进行期间是否又报告了 `.git` 的出现或重新扫描；查找结束后再查找一次。
     scan_again: bool,
     /// 共用的 `git`（[`SharedGit`]），第一次使用时在后台查找。
@@ -587,7 +587,7 @@ impl GitState {
 impl App {
     /// Git 模块是否已开启。
     pub(crate) fn git_enabled(&self) -> bool {
-        self.config.git_enabled.unwrap_or(false)
+        self.settings_modules().enabled(inlay_modules::Module::Git)
     }
 
     /// 在打开的目录下查找仓库的层数（`git.repositoryScanDepth`）。
@@ -636,9 +636,7 @@ impl App {
     pub(in crate::app) fn git_scan_repositories(&mut self) {
         // 每一轮使用独立结果槽，上一轮的迟到结果不能覆盖同一目录的新扫描。
         self.git.scanned = Arc::default();
-        if let Some(cancel) = self.git.scan_running.take() {
-            cancel.cancel();
-        }
+        self.git.scan_running = None;
         let Some(dir) = self
             .editor
             .root()
@@ -649,7 +647,10 @@ impl App {
         };
         let depth = self.repository_scan_depth();
         let cancel = Cancel::default();
-        self.git.scan_running = Some(cancel.clone());
+        let Some(owner) = self.module_process(inlay_modules::Module::Git) else {
+            return;
+        };
+        self.git.scan_running = Some(owner.own(cancel.clone(), |c| c.cancel()));
         let slot = Arc::clone(&self.git.scanned);
         let extra = self.extra_folders();
         let added = self.git.edits.added.clone();

@@ -1,0 +1,14 @@
+[package]
+name = "inlay-modules"
+description = "可选能力、作用域、分发和权限的公共契约。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

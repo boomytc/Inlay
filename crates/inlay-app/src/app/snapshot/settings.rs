@@ -608,3 +608,25 @@ fn the_window_frame_is_noted_once_resizing_settles() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn optional_resources_follow_settings_and_window_owners() {
+    let mut app = blank_app(false);
+    let host = app.link.shared.modules.clone();
+    let active = || host.diagnostics(inlay_version::VERSION);
+    assert!(active().is_empty());
+    app.config.terminal_enabled = Some(true);
+    app.attach_idle_helper();
+    assert!(
+        active()
+            .iter()
+            .any(|d| d.id.as_str() == "inlay.terminal" && d.resources == 1)
+    );
+    app.settings_toggle(Setting::TerminalModule);
+    assert!(active().is_empty());
+    app.config.remote_enabled = Some(true);
+    let abort = app.begin_connection_for_test();
+    app.settings_toggle(Setting::RemoteModule);
+    assert!(abort.is_aborted() && active().is_empty());
+}

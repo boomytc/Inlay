@@ -35,6 +35,12 @@ use crate::theme::Themes;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WindowKey(u32);
 
+impl WindowKey {
+    pub(crate) fn scope_id(self) -> u64 {
+        u64::from(self.0) + 1
+    }
+}
+
 /// 事件交给谁。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recipient {
@@ -205,6 +211,8 @@ impl RemoteCopy {
 /// 同步（见 [`Inlay::sync_config`]）。
 #[derive(Debug, Default)]
 pub struct Shared {
+    /// 窗口共用的能力注册和活动资源。
+    pub(crate) modules: inlay_host::Host,
     /// 本次运行中已经给出启用提示的项目和服务器。
     pub(crate) lsp_asked: RefCell<std::collections::HashSet<String>>,
     /// 各窗口共用的语言服务器进程：每个根目录和命令只启动一个进程。
