@@ -1,0 +1,166 @@
+name: CI experiments
+
+on:
+  workflow_dispatch:
+    inputs:
+      experiment:
+        type: choice
+        description: "Run an isolated comparison, never publish"
+        options: [tests, release-profiles]
+        default: tests
+      larger_mac:
+        description: "Also compare a billable macos-15-xlarge runner if available"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  cargo:
+    if: github.ref == 'refs/heads/main' && inputs.experiment == 'tests'
+    name: Cargo (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.larger_mac && '["macos-latest","macos-15-xlarge"]' || '["macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: inlay-compare-${{ matrix.os }}
+      - name: Run the unsharded control
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked --no-fail-fast --timings 2>&1 | tee cargo.log
+          cp target/cargo-timings/cargo-timing.html .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: control-${{ matrix.os }}
+          path: |
+            cargo.log
+            cargo-timing.html
+          if-no-files-found: error
+
+  archive:
+    if: github.ref == 'refs/heads/main' && inputs.experiment == 'tests'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: inlay-compare-macos-latest
+          save-if: 'false'
+      - uses: taiki-e/install-action@nextest
+      - name: Build once
+        run: |
+          cargo nextest archive --workspace --locked --archive-file tests.tar.zst
+          cp "$(command -v cargo-nextest)" cargo-nextest
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archived-tests
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            tests.tar.zst
+            cargo-nextest
+      - name: Run doc tests separately
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked --doc 2>&1 | tee docs.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docs
+          path: docs.log
+
+  shard:
+    needs: archive
+    strategy:
+      fail-fast: false
+      matrix:
+        index: [1, 2]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+      - uses: actions/download-artifact@v8
+        with:
+          name: archived-tests
+          path: ${{ runner.temp }}/tests
+          digest-mismatch: error
+      - name: Run one independent partition
+        env:
+          INDEX: ${{ matrix.index }}
+        run: |
+          set -o pipefail
+          export TMPDIR="$RUNNER_TEMP/tmp-$INDEX/"
+          mkdir -p "$TMPDIR"
+          chmod +x "$RUNNER_TEMP/tests/cargo-nextest"
+          "$RUNNER_TEMP/tests/cargo-nextest" nextest run --archive-file "$RUNNER_TEMP/tests/tests.tar.zst" \
+            --workspace-remap "$PWD" --partition "hash:$INDEX/2" --no-fail-fast \
+            --status-level skip --final-status-level none 2>&1 | tee "part-$INDEX.log"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: part-${{ matrix.index }}
+          path: part-*.log
+
+  compare:
+    needs: [cargo, archive, shard]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "{control-macos-latest,docs,part-*}"
+          path: results
+          merge-multiple: true
+      - name: Compare names, counts and skipped tests
+        run: |
+          set -o pipefail
+          python3 .github/ci/profile-tests.py results | tee -a "$GITHUB_STEP_SUMMARY"
+
+  profiles:
+    if: github.ref == 'refs/heads/main' && inputs.experiment == 'release-profiles'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+      - name: Compare three cold builds per variant
+        run: python .github/ci/profile-release.py --output profiles.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: profiles-${{ matrix.os }}
+          path: profiles.json
+          if-no-files-found: error
