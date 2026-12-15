@@ -143,7 +143,11 @@ impl App {
     pub(crate) fn reload_themes(&mut self, themes: Arc<Themes>) {
         use crate::app::input::context_menu::MenuTarget;
 
+        let changed = self.themes.extensions != themes.extensions;
         self.themes = themes;
+        if changed {
+            self.extensions_changed();
+        }
         if matches!(self.settings.hover, Some(SettingsPart::NamedTheme(..))) {
             self.settings.hover = None;
         }

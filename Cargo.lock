@@ -1368,6 +1368,7 @@ dependencies = [
  "inlay-core",
  "inlay-editor",
  "inlay-emoji",
+ "inlay-extensions",
  "inlay-git",
  "inlay-host",
  "inlay-i18n",
@@ -1461,6 +1462,17 @@ dependencies = [
 [[package]]
 name = "inlay-emoji"
 version = "0.0.0"
+
+[[package]]
+name = "inlay-extensions"
+version = "0.0.0"
+dependencies = [
+ "inlay-config",
+ "inlay-modules",
+ "inlay-syntax",
+ "sha2",
+ "tempfile",
+]
 
 [[package]]
 name = "inlay-git"

@@ -19,6 +19,8 @@ pub enum Pick {
     WorktreeFolder,
     /// 选择要加为附加目录的目录。
     AddFolder,
+    /// 从本机目录安装扩展。
+    InstallExtension,
     /// 连接远端主机对话框中密钥文件右端的按钮：选密钥文件，从 `~/.ssh` 开始。
     KeyFile,
     /// 远端文件树的「下载…」：选本机的目录，把参数中的各项下载到那里。
@@ -45,6 +47,7 @@ impl Pick {
                 | Pick::FolderOf(_)
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder
+                | Pick::InstallExtension
                 | Pick::AddFolder
                 | Pick::Download(_)
         )

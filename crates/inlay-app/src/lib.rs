@@ -8,6 +8,8 @@
 // 测试直接在本机的临时目录中准备和检查文件。
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod extensions;
+pub use extensions::check_folder as check_extension;
 mod app;
 mod askpass;
 mod bench;
@@ -313,6 +315,10 @@ pub fn run() {
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
         Err(_) => theme::Themes::load(themes_dir.as_deref()),
     };
+    if !themes.extensions.enabled.is_empty() {
+        let _ = themes.extensions.activate(&config);
+        themes.extensions.refresh_documents(&mut editor);
+    }
     let themes = Arc::new(themes);
     for problem in &theme_problems {
         eprintln!("inlay: {problem}");

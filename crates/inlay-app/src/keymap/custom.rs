@@ -135,10 +135,17 @@ impl Custom {
 
 /// 按配置 `config` 中的键位方案和改过的快捷键安装键位表（见 [`install`]），返回读入时的问题。
 pub fn install_from(config: &inlay_config::Config) -> Vec<String> {
+    install_bindings(config, &config.shortcuts)
+}
+
+pub(crate) fn install_bindings(
+    config: &inlay_config::Config,
+    shortcuts: &BTreeMap<String, Vec<String>>,
+) -> Vec<String> {
     let preset = (config.keymap.as_deref())
         .and_then(Preset::from_key)
         .unwrap_or_default();
-    let (custom, problems) = Custom::from_config(&config.shortcuts);
+    let (custom, problems) = Custom::from_config(shortcuts);
     install(preset, &custom);
     problems
 }

@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Inlay declarative extension v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "apiVersion",
+    "id",
+    "publisher",
+    "name",
+    "version",
+    "contributes"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "apiVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^(?!inlay\\.)[a-z][a-z0-9-]*\\.[a-z][a-z0-9-]*$",
+      "maxLength": 128
+    },
+    "publisher": {
+      "type": "string",
+      "pattern": "^(?!inlay$)[a-z][a-z0-9-]*$",
+      "maxLength": 128
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^(?!.*[\\u0000-\\u001f\\u007f-\\u009f])(?=.*\\S)"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "maxLength": 128
+    },
+    "contributes": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "themes": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^themes/(?!(aux|nul|prn|con|com[0-9]|lpt[0-9])\\.)[a-z][a-z0-9-]{0,79}\\.json$"
+          }
+        },
+        "icons": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^icons/(?!(aux|nul|prn|con|com[0-9]|lpt[0-9])\\.)[a-z][a-z0-9-]{0,79}\\.json$"
+          }
+        },
+        "languages": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^languages/(?!(aux|nul|prn|con|com[0-9]|lpt[0-9])\\.)[a-z][a-z0-9-]{0,79}\\.syntax$"
+          }
+        },
+        "keymaps": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^keymaps/(?!(aux|nul|prn|con|com[0-9]|lpt[0-9])\\.)[a-z][a-z0-9-]{0,79}\\.json$"
+          }
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "themes"
+          ],
+          "properties": {
+            "themes": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "icons"
+          ],
+          "properties": {
+            "icons": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "languages"
+          ],
+          "properties": {
+            "languages": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "keymaps"
+          ],
+          "properties": {
+            "keymaps": {
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    }
+  }
+}

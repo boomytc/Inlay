@@ -164,3 +164,90 @@ fn theme_reload_updates_every_window_and_retains_the_configured_id() {
     assert!(inlay.app(light).notices.is_empty());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn extension_catalog_reloads_across_windows_and_ignores_late_results() {
+    use inlay_extensions::{Candidate, Change, Index, Store};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let cfg = root.join("config.json");
+    let store = Store::beside(&cfg);
+    let theme_dir = root.join("themes");
+    let file = root.join("source.orchid");
+    let plain = root.join("plain.txt");
+    fs::write(&file, "show 44").unwrap();
+    fs::write(&plain, "other").unwrap();
+    let template = Template {
+        state_path: None,
+        config_path: Some(cfg),
+        backup_root: None,
+        themes: Arc::new(Themes::built_in()),
+    };
+    let mut inlay = Inlay::new(None, Some(template));
+    let tab = || {
+        let mut editor = Editor::default();
+        editor.open(&plain);
+        editor.open(&file);
+        App::for_test(editor, Config::default())
+    };
+    let a = inlay.add_detached(tab());
+    let b = inlay.add_detached(tab());
+    let rev = inlay.app(b).editor.documents[0].revision;
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/examples/orchid-syntax");
+    let candidate = Arc::new(Candidate::read(&source).unwrap());
+    let install = Change::Install(candidate, true);
+    let stale = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+    let index = store.commit(&Index::default(), &install).unwrap();
+    let (themes, errors) = Themes::load(Some(&theme_dir));
+    assert!(errors.is_empty());
+    inlay.apply_theme_reload(Instant::now(), themes, errors);
+    inlay.apply_theme_reload(stale, Themes::built_in(), vec![]);
+    for key in [a, b] {
+        assert_eq!(inlay.app(key).enabled_extensions().count(), 1);
+        assert_eq!(inlay.app(key).extension_leases.len(), 1);
+        assert_eq!(
+            inlay
+                .app(key)
+                .link
+                .shared
+                .modules
+                .diagnostics("test")
+                .iter()
+                .filter(|d| d.id.as_str().starts_with("example."))
+                .count(),
+            1
+        );
+        assert_eq!(
+            inlay
+                .app(key)
+                .editor
+                .active()
+                .unwrap()
+                .highlighter
+                .syntax_name(),
+            Some("Orchid")
+        );
+    }
+    let setup = "example.orchid-syntax";
+    store
+        .commit(&index, &Change::Enable(setup.into(), false))
+        .unwrap();
+    let (themes, errors) = Themes::load(Some(&theme_dir));
+    inlay.apply_theme_reload(Instant::now(), themes, errors);
+    for key in [a, b] {
+        assert_eq!(inlay.app(key).enabled_extensions().count(), 0);
+        assert!(inlay.app(key).extension_leases.is_empty());
+        assert_eq!(
+            inlay
+                .app(key)
+                .editor
+                .active()
+                .unwrap()
+                .highlighter
+                .syntax_name(),
+            None
+        );
+    }
+    assert_eq!(inlay.app(b).editor.documents[0].revision, rev);
+}

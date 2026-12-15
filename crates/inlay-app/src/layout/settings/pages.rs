@@ -391,6 +391,12 @@ impl SettingsPage {
                         S::LspModule,
                     ],
                 )];
+                sections.push(group(
+                    t!("settings-extensions"),
+                    std::iter::once(S::InstallExtension)
+                        .chain((0..listed.extensions).map(S::Extension))
+                        .collect(),
+                ));
                 if listed.remote {
                     sections.push(group(
                         t!("settings-group-sign-in"),
@@ -581,7 +587,9 @@ impl Setting {
             S::GitModule | S::TerminalModule | S::RemoteModule | S::LspModule => {
                 SettingsPage::Modules
             }
-            S::RemoteRememberPasswords => SettingsPage::Modules,
+            S::RemoteRememberPasswords | S::InstallExtension | S::Extension(_) => {
+                SettingsPage::Modules
+            }
             S::Version | S::Updates | S::ReleaseNotes | S::Website | S::Repository => {
                 SettingsPage::About
             }

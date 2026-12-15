@@ -547,7 +547,8 @@ impl Palette {
 
     /// 返回文件类型图标：纸面上的记号表示大类，颜色表示语言；浅色配色使用较深的颜色。
     pub fn file_icon(&self, name: &str) -> (FileGlyph, Color) {
-        let (glyph, [dark, light]) = file_kind(name);
+        let (glyph, [dark, light]) =
+            crate::extensions::file_icon(name).unwrap_or_else(|| file_kind(name));
         (glyph, Color::hex(if self.dark { dark } else { light }))
     }
 

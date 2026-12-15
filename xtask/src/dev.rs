@@ -38,6 +38,7 @@ const LAYERS: &[(&str, &[&str])] = &[
             "inlay-tools",
             "inlay-host",
             "inlay-modules",
+            "inlay-extensions",
             "inlay-backend",
             "inlay-config",
             "inlay-core",
@@ -122,6 +123,10 @@ const LAYERS: &[(&str, &[&str])] = &[
     (
         "inlay-config",
         &["inlay-backend", "inlay-i18n", "inlay-syntax"],
+    ),
+    (
+        "inlay-extensions",
+        &["inlay-config", "inlay-syntax", "inlay-modules"],
     ),
     ("inlay-preview", &["inlay-backend", "inlay-i18n"]),
     ("inlay-syntax", &["inlay-core"]),

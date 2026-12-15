@@ -523,6 +523,8 @@ impl App {
         };
         let (target, anchor) = match setting {
             Setting::ImportTheme => return self.discover_theme_sources(),
+            Setting::InstallExtension => return self.pick(Pick::InstallExtension),
+            Setting::Extension(i) => return self.manage_extension(i),
             Setting::SaveTheme => return self.save_theme_import(false),
             Setting::ReplaceTheme => return self.save_theme_import(true),
             Setting::CancelTheme => return self.cancel_theme_import(),

@@ -23,6 +23,8 @@ pub use pages::*;
 /// 设置页中随状态列出的行：格式化页的各语言，Vim 分组下与快捷键冲突的键。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Listed {
+    /// 已安装的声明式扩展数量，含停用项。
+    pub extensions: usize,
     pub vim: bool,
     pub remote: bool,
     /// 「格式化工具」一组列出的语言 id。
@@ -398,6 +400,8 @@ define_settings! {
         FileAssociations => (_, t!("settings-file-associations"), (t!("settings-file-associations-desc"))),
         /// 把配置文件导出为一个文件。
         ExportSettings => (_, t!("settings-export"), (t!("settings-export-desc"))),
+        /// 从用户选择的本地文件夹安装声明资源。
+        InstallExtension => (_, t!("settings-extensions-install"), (t!("settings-extensions-hint"))),
         /// 用导出的文件替换当前的配置。
         ImportSettings => (_, t!("settings-import"), (t!("settings-import-desc"))),
         /// 重新运行快速设置引导。
@@ -417,6 +421,8 @@ define_settings! {
         /// 「快捷键冲突」一组中的一行：`Ctrl` 与这个字符的组合交给 Vim 还是编辑器
         /// （`vim.handleKeys`）。
         VimKey(char),
+        /// 索引快照中的一项。
+        Extension(usize),
         /// 某种语言（语言 id）的格式化命令。
         FormatCommand(&'static str),
         /// 某种语言（语言 id）的第几个语言服务器（从 0 起，0 为主服务器）的命令。
@@ -489,6 +495,7 @@ impl Setting {
                 inlay_syntax::find(id).map_or(id, |l| l.name)
             }
             Setting::VimKey(c) => ctrl_label(c),
+            Setting::Extension(_) => t!("settings-extensions"),
             Setting::NewTheme(_) => t!("settings-theme-new"),
             other => other.unit_label().expect("已覆盖全部单元变体"),
         }

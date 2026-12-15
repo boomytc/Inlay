@@ -2,6 +2,8 @@
 //!
 //! [`Highlighter`] 按需要分析文档，编辑后失效受影响的范围。着色类别由本库提供，颜色由主题决定。
 
+mod associations;
+pub use associations::Associations;
 pub mod brackets;
 
 pub use brackets::{BracketPosition, Brackets, Guide, ParseContext, ParsedBracket};
@@ -49,6 +51,7 @@ pub struct TokenContext(usize, u64);
 
 #[derive(Debug, Clone)]
 struct Runtime {
+    title: Option<std::sync::Arc<str>>,
     registry: LanguageRegistry,
     id: String,
     generation: Option<u64>,
@@ -61,6 +64,7 @@ impl Highlighter {
         let cache = language.limn.map(|_| Box::default());
         let runtime = runtime::has_builtin_rules(language.id).then(|| {
             Box::new(Runtime {
+                title: None,
                 registry: runtime::builtin().clone(),
                 id: language.id.to_owned(),
                 generation: None,
@@ -80,6 +84,7 @@ impl Highlighter {
             language,
             cache: None,
             runtime: Some(Box::new(Runtime {
+                title: None,
                 registry,
                 id: id.to_owned(),
                 generation: None,

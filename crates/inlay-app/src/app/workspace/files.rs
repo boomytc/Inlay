@@ -1152,6 +1152,7 @@ impl App {
             | Pick::OpenFolder
             | Pick::WslFolder(_)
             | Pick::WorktreeFolder
+            | Pick::InstallExtension
             | Pick::AddFolder
             | Pick::OpenProject
             | Pick::ImportSettings
@@ -1186,6 +1187,7 @@ impl App {
                 | Pick::FolderOf(_)
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder
+                | Pick::InstallExtension
                 | Pick::AddFolder
                 | Pick::Download(_) => Panel::Open {
                     files: false,
@@ -1257,6 +1259,7 @@ impl App {
                 | Pick::FolderOf(_)
                 | Pick::WslFolder(_)
                 | Pick::WorktreeFolder
+                | Pick::InstallExtension
                 | Pick::AddFolder => {
                     let choose = Choose::Open {
                         directory: true,
@@ -1317,6 +1320,7 @@ impl App {
                     t!("cmd-open-folder")
                 }
                 Pick::AddFolder => t!("cmd-add-folder"),
+                Pick::InstallExtension => t!("settings-extensions-install"),
                 Pick::WslFolder(_) => t!("cmd-open-wsl-folder"),
                 Pick::SaveAs(_) => t!("cmd-save-as"),
                 Pick::SaveProject => t!("cmd-save-project-as"),
@@ -1366,6 +1370,7 @@ impl App {
                     | Pick::FolderOf(_)
                     | Pick::WslFolder(_)
                     | Pick::WorktreeFolder
+                    | Pick::InstallExtension
                     | Pick::AddFolder
                     | Pick::Download(_) => dialog.pick_folder(),
                     Pick::SaveAs(_) | Pick::SaveProject | Pick::ExportSettings => {
@@ -1414,6 +1419,7 @@ impl App {
             | Pick::FolderOf(_)
             | Pick::WslFolder(_)
             | Pick::WorktreeFolder
+            | Pick::InstallExtension
             | Pick::AddFolder
             | Pick::KeyFile
             | Pick::Download(_)
@@ -1431,6 +1437,7 @@ impl App {
             Pick::OpenFolder | Pick::FolderOf(_) | Pick::WslFolder(_) => self.open_path(&path),
             Pick::WorktreeFolder => self.worktree_folder_picked(path),
             Pick::AddFolder => self.add_folder(&path),
+            Pick::InstallExtension => self.prepare_extension(path),
             Pick::KeyFile => self.key_file_picked(&path),
             Pick::Download(paths) => self.download(paths, path),
             Pick::SaveProject => self.save_project_as(path),

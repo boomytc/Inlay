@@ -1,0 +1,205 @@
+//! 从本机目录预览、启用、回退和卸载扩展。所有文件都在测试专用的配置目录中。
+use super::*;
+use crate::app::Pick;
+use crate::icons::FileGlyph;
+use crate::keymap::{self, Action};
+
+fn press(app: &mut App, i: usize) {
+    paint(app);
+    let r = app.overlays.alert.as_ref().unwrap().parts.buttons[i];
+    app.on_mouse_move(r.x + 4.0, r.y + 4.0);
+    assert!(app.alert_mouse_down());
+}
+
+fn write_bundle(dir: &Path, version: &str) {
+    use std::fs;
+    for part in ["themes", "languages", "icons", "keymaps"] {
+        fs::create_dir_all(dir.join(part)).unwrap();
+    }
+    fs::write(
+        dir.join("manifest.json"),
+        r#"{
+        "id":"demo.orchid","name":"Orchid","publisher":"demo","version":"VERSION",
+        "schemaVersion":1,"apiVersion":1,
+        "contributes":{"themes":["themes/petal.json"],"icons":["icons/orchid.json"],
+        "languages":["languages/orchid.syntax"],"keymaps":["keymaps/keys.json"]}
+    }"#
+        .replace("VERSION", version),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("themes/petal.json"),
+        r##"{"name":"Petal","dark":false,"colors":{"frame":"#CC99EE"}}"##,
+    )
+    .unwrap();
+    fs::write(dir.join("icons/orchid.json"),r##"{"orchid":{"glyph":"database","light":"#550022","dark":"#EEAAFF"},"phalaenopsis":{"points":[[2,5],[9,3],[11,6]],"light":"#000000","dark":"#FFFFFF"}}"##).unwrap();
+    fs::write(
+        dir.join("languages/orchid.syntax"),
+        "language orchid\nname Orchid\nextensions orchid\nmode code\n  /hello/ keyword\n",
+    )
+    .unwrap();
+    fs::write(dir.join("keymaps/keys.json"), r#"{"paste":["ctrl+alt+v"]}"#).unwrap();
+}
+
+fn select(app: &mut App, dir: &Path) {
+    app.on_picked(Pick::InstallExtension, Some(dir.to_owned()));
+    assert!(app.overlays.alert.is_some(), "{:?}", app.notices.text());
+}
+
+#[test]
+fn offline_install_activate_disable_update_revert_and_remove() {
+    let root = sample_folder("extension-install");
+    let folder = root.join("source");
+    write_bundle(&folder, "1.0.0");
+    let document = root.join("hello.orchid");
+    std::fs::write(&document, "hello").unwrap();
+    let mut app = app_with(&document, false);
+    let cfg = root.join("fake/config.json");
+    app.store.config_path = Some(cfg.clone());
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Modules);
+    let old = keymap::shortcut(Action::Paste);
+    let open = |app: &mut App| click_part(app, SettingsPart::Action(Setting::Extension(0)));
+    select(&mut app, &folder);
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains("ctrl+alt+v")
+    );
+    assert!(!cfg.parent().unwrap().exists());
+    press(&mut app, 2);
+    assert_eq!(app.enabled_extensions().count(), 0);
+    select(&mut app, &folder);
+    std::fs::remove_dir_all(&folder).unwrap();
+    press(&mut app, 0);
+    assert_eq!(
+        app.enabled_extensions().next(),
+        Some(("demo.orchid", "1.0.0", [true; 4]))
+    );
+    assert!(app.themes.index_of(false, "demo.orchid.petal").is_some());
+    assert_eq!(app.palette.file_icon("f.orchid").0, FileGlyph::Database);
+    assert!(matches!(
+        app.palette.file_icon("f.phalaenopsis").0,
+        FileGlyph::Polyline(_)
+    ));
+    assert_ne!(keymap::shortcut(Action::Paste), old);
+    assert_eq!(
+        app.editor.active().unwrap().highlighter.syntax_name(),
+        Some("Orchid")
+    );
+    let doc = app.editor.active_mut().unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !doc.prepare_highlight(0) {
+        assert!(std::time::Instant::now() < until);
+        std::thread::yield_now();
+    }
+    let mut tokens = Vec::new();
+    assert!(doc.highlighter.known_tokens(0, &mut tokens));
+    assert_eq!(
+        tokens.first().map(|t| t.kind),
+        Some(inlay_syntax::TokenKind::Keyword)
+    );
+    let loaded = crate::theme::Themes::load(Some(&cfg.with_file_name("themes")));
+    assert!(loaded.1.is_empty());
+    assert_eq!(loaded.0.extensions.index, app.themes.extensions.index);
+
+    open(&mut app);
+    press(&mut app, 0);
+    assert_eq!(app.enabled_extensions().count(), 0);
+    assert!(app.themes.index_of(false, "demo.orchid.petal").is_none());
+    assert_eq!(app.editor.active().unwrap().highlighter.syntax_name(), None);
+    assert_eq!(keymap::shortcut(Action::Paste), old);
+    open(&mut app);
+    press(&mut app, 0);
+    press(&mut app, 0);
+    assert_eq!(app.enabled_extensions().count(), 1);
+
+    write_bundle(&folder, "2.0.0");
+    select(&mut app, &folder);
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains("1.0.0")
+    );
+    press(&mut app, 0);
+    assert_eq!(app.enabled_extensions().next().unwrap().1, "2.0.0");
+    open(&mut app);
+    press(&mut app, 1);
+    press(&mut app, 0);
+    assert_eq!(app.enabled_extensions().next().unwrap().1, "1.0.0");
+    open(&mut app);
+    press(&mut app, 2);
+    press(&mut app, 0);
+    assert!(app.themes.extensions.index.entries().is_empty());
+    assert_eq!(keymap::shortcut(Action::Paste), old);
+    assert!(!cfg.exists());
+    assert!(folder.join("manifest.json").is_file());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn extension_user_shortcuts_win_and_invalid_install_keeps_previous_version() {
+    let root = sample_folder("extension-protected");
+    let folder = root.join("source");
+    write_bundle(&folder, "1.0.0");
+    let mut app = app_with(&root, false);
+    app.store.config_path = Some(root.join("cfg/config.json"));
+    let (config, _) = Config::parse(r#"{"keyboard":{"shortcuts":{"copy":["ctrl+alt+v"]}}}"#);
+    app.adopt_config(config);
+    let old = keymap::shortcut(Action::Copy);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Modules);
+    select(&mut app, &folder);
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains("检测到重叠")
+    );
+    press(&mut app, 0);
+    assert_eq!(keymap::shortcut(Action::Copy), old);
+    let id = app.themes.extensions.index.clone();
+    for (file, content) in [
+        ("keymaps/keys.json", r#"{"notACommand":["ctrl+alt+f"]}"#),
+        ("themes/petal.json", r#"{"colors":{"frame":"red"}}"#),
+        (
+            "icons/orchid.json",
+            r##"{"f":{"glyph":"unknown","light":"#000000","dark":"#AAAAAA"}}"##,
+        ),
+        (
+            "languages/orchid.syntax",
+            "language rust\nname Rust\nextensions rs\nmode root\n  /x/ number\n",
+        ),
+    ] {
+        write_bundle(&folder, "2.0.0");
+        std::fs::write(folder.join(file), content).unwrap();
+        app.on_picked(Pick::InstallExtension, Some(folder.clone()));
+        assert!(app.overlays.alert.is_none(), "{file}");
+        assert_eq!(app.notices.kind(), Some(NoticeKind::Error));
+        assert_eq!(app.themes.extensions.index, id);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// 交付的四份扩展分别走和命令行预检相同的代码。
+#[test]
+fn extension_examples_are_installable() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions/examples");
+    for name in [
+        "orchid-icons",
+        "orchid-theme",
+        "orchid-syntax",
+        "reading-keys",
+    ] {
+        let result = crate::check_extension(&root.join(name)).unwrap();
+        assert!(result.starts_with(&format!("example.{name} 1.0.0")));
+    }
+}

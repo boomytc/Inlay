@@ -491,6 +491,31 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
 
     let x = row.row.x + SETTINGS_INSET;
     let room = crate::layout::description_room(row.row, row.control);
+    if let Setting::Extension(i) = row.setting {
+        let entry = app.themes.extensions.index.entries().get(i)?;
+        let (status, color) = if app.themes.extensions.failed.contains(entry.id()) {
+            (t!("settings-extension-invalid"), p.warning)
+        } else if entry.enabled() {
+            (t!("settings-extension-enabled"), p.accent)
+        } else {
+            (t!("settings-extension-disabled"), p.text_muted)
+        };
+        let label = format!("{}   {}", entry.name(), entry.version());
+        let width = frame.measure(Font::ui(app.fonts.ui_small), status);
+        let label = ellipsize(frame, &label, app.fonts.ui, (room - width - 16.).max(0.));
+        ui_text(frame, app, x, row.row, &label, p.text, clip);
+        ui_text_small(frame, app, x + room - width, row.row, status, color, clip);
+        draw_action_button(
+            app,
+            frame,
+            row.control,
+            t!("settings-extension-manage"),
+            ButtonRole::Normal,
+            true,
+            hovered,
+        );
+        return None;
+    }
     // 字体名无法识别时，用红色小字写在输入框左侧。
     let error = match &app.settings.error {
         Some((setting, error)) if *setting == row.setting => Some(error.clone()),
@@ -645,12 +670,16 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         SettingControl::Button
             if matches!(
                 row.setting,
-                Setting::ExportSettings | Setting::ImportSettings | Setting::QuickSetup
+                Setting::ExportSettings
+                    | Setting::ImportSettings
+                    | Setting::InstallExtension
+                    | Setting::QuickSetup
             ) =>
         {
             let label = match row.setting {
                 Setting::ExportSettings => t!("settings-export-button"),
                 Setting::ImportSettings => t!("settings-import-button"),
+                Setting::InstallExtension => t!("settings-extension-pick"),
                 _ => t!("settings-quick-setup-button"),
             };
             draw_action_button(

@@ -19,6 +19,7 @@ inlay-platform = { path = "crates/inlay-platform" }
 inlay-process = { path = "crates/inlay-process", default-features = false }
 inlay-modules = { path = "crates/inlay-modules" }
 inlay-host = { path = "crates/inlay-host" }
+inlay-extensions = { path = "crates/inlay-extensions" }
 inlay-config = { path = "crates/inlay-config" }
 inlay-core = { path = "crates/inlay-core" }
 inlay-emoji = { path = "crates/inlay-emoji" }

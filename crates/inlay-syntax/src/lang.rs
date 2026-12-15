@@ -314,6 +314,13 @@ pub fn set_extension_languages<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a
         .unwrap_or_else(PoisonError::into_inner) = table;
 }
 
+pub(super) fn has_user_language(extension: &str) -> bool {
+    EXTENSION_LANGUAGES
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains_key(extension)
+}
+
 /// 返回可以由用户指定语言的扩展名（小写）：内置规则认不出文件名 `file_name`，且它有扩展名。
 ///
 /// 以点开头、此外没有点的名字（如 `.env`）没有扩展名。

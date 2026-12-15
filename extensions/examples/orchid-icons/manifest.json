@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "publisher": "example",
+  "id": "example.orchid-icons",
+  "name": "Orchid Files",
+  "version": "1.0.0",
+  "contributes": {
+    "icons": [
+      "icons/files.json"
+    ]
+  }
+}

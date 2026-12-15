@@ -16,7 +16,8 @@ use crate::{Highlighter, TokenKind};
 
 /// 单份语言或片段定义的最大字节数。
 pub const MAX_DEFINITION_BYTES: usize = 64 * 1024;
-const MAX_LANGUAGES: usize = 64;
+/// 运行时注册表允许同时存在的语言数量。
+pub const MAX_LANGUAGES: usize = 64;
 /// limn 没有语法、用内嵌规则着色的内置语言：id 与规则。
 const BUILTIN: [(&str, &str); 2] = [
     ("cangjie", include_str!("runtime/cangjie.syntax")),
@@ -215,6 +216,23 @@ impl LanguageRegistry {
 
     pub(crate) fn pending(&self) -> bool {
         self.0.pending.load(Ordering::Acquire) != 0
+    }
+
+    /// 在独立注册表试编译第三方规则，供扩展安装器后台校验，不写入运行时缓存。
+    ///
+    /// # Errors
+    ///
+    /// 正则表达式、状态引用或规则格式不合法时给出文件名和位置。
+    pub fn validate_definition(file: &Path, source: &str) -> Result<(), String> {
+        let registry = Self::new();
+        let id = registry.register(file, source)?;
+        if registry.select_now(&id).is_some() {
+            return Ok(());
+        }
+        match registry.status(&id) {
+            LanguageStatus::Error(message) => Err(message),
+            _ => Err(format!("{} · cannot compile syntax", file.display())),
+        }
     }
 
     /// 返回语言 `id` 的语法，尚未编译时就地编译。用于只着色一次、不会等后台编译完再重画的

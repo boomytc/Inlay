@@ -29,6 +29,13 @@ impl Json {
         Parser::new(text, false).document()
     }
 
+    /// 只接受没有重复键的严格 JSON，供版本化清单和受管理的索引使用。
+    pub fn parse_unique(text: &str) -> Option<Json> {
+        let mut parser = Parser::new(text, false);
+        let value = parser.document()?;
+        (!parser.duplicates).then_some(value)
+    }
+
     /// 解析 JSONC 文本，返回值和其中是否有注释；无法解析时返回 `None`。
     ///
     /// JSONC 在 JSON 之外允许开头的 BOM、`//` 行注释和块注释，以及对象和数组最后一项后面的逗号。

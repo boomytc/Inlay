@@ -1,0 +1,8 @@
+{
+  "toggleWordWrap": [
+    "ctrl+alt+shift+w"
+  ],
+  "goToLine": [
+    "ctrl+alt+shift+g"
+  ]
+}

@@ -14,6 +14,7 @@ inlay-platform.workspace = true
 inlay-tools.workspace = true
 inlay-modules.workspace = true
 inlay-host.workspace = true
+inlay-extensions.workspace = true
 inlay-emoji.workspace = true
 inlay-backend.workspace = true
 inlay-config.workspace = true

@@ -8,16 +8,14 @@ pub struct ModuleId(Cow<'static, str>);
 impl ModuleId {
     /// 检查外部名称。拒绝内置命名空间和空段。
     pub fn extension(s: &str) -> Option<Self> {
-        (s.contains('.')
-            && !s.starts_with("inlay.")
-            && s.split('.').all(|part| {
-                !part.is_empty()
-                    && part
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-            })
-            && !s.split('.').next()?.eq_ignore_ascii_case("inlay"))
-        .then(|| Self(Cow::Owned(s.into())))
+        let slug = |part: &str| {
+            part.starts_with(|c: char| c.is_ascii_lowercase())
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        };
+        let (publisher, name) = s.split_once('.')?;
+        (publisher != "inlay" && slug(publisher) && slug(name)).then(|| Self(Cow::Owned(s.into())))
     }
     /// 持久化的稳定名称。
     pub fn as_str(&self) -> &str {

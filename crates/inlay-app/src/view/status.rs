@@ -822,7 +822,10 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             (StatusKey::Indent, indent, clickable(StatusItem::Indent)),
             (
                 StatusKey::Language,
-                language.name.to_owned(),
+                doc.highlighter
+                    .syntax_name()
+                    .unwrap_or(language.name)
+                    .to_owned(),
                 clickable(StatusItem::Language),
             ),
         ]);

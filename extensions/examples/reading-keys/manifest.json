@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "publisher": "example",
+  "id": "example.reading-keys",
+  "name": "Reading Keys",
+  "version": "1.0.0",
+  "contributes": {
+    "keymaps": [
+      "keymaps/reading.json"
+    ]
+  }
+}

@@ -4,6 +4,7 @@
 // 格式化设置页的测试用 sh 脚本冒充格式化工具。
 mod appearance;
 mod editor;
+mod extensions;
 #[cfg(unix)]
 mod format;
 mod network;
@@ -97,7 +98,9 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     assert_eq!(app.settings.selected, Setting::KeySearch);
     assert_eq!(app.settings_layout().page, SettingsPage::Keys);
     assert_eq!(app.focus, Focus::KeySearch);
-    // 向回走一步，回到模块页最后的语言服务器开关，焦点回到浮层。再往回是远程、终端和 Git 开关，随后回到终端页。
+    // 模块页末尾可从文件夹安装扩展，再往回是各模块的开关。
+    app.settings_move(false);
+    assert_eq!(app.settings.selected, Setting::InstallExtension);
     app.settings_move(false);
     assert_eq!(app.settings.selected, Setting::LspModule);
     assert_eq!(app.focus, Focus::Settings);

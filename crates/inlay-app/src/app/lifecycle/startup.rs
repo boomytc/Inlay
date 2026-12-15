@@ -72,6 +72,7 @@ impl App {
             one_off: Default::default(),
             palette,
             themes,
+            extension_leases: Vec::new(),
             themes_edited_at: None,
             fonts,
             metrics,

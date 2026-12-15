@@ -1,0 +1,13 @@
+{
+  "name": "Orchid Paper",
+  "base": "paper",
+  "colors": {
+    "accent": "#76538A",
+    "accentFill": "#76538A",
+    "selection": "#DBCCE6",
+    "syntax": {
+      "keyword": "#603F87",
+      "string": "#3E7062"
+    }
+  }
+}

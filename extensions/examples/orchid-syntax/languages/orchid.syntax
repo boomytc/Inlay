@@ -1,0 +1,12 @@
+language orchid
+name Orchid
+extensions orchid
+files Orchidfile
+comment line "#"
+keywords keyword
+  show unit let end
+
+mode code
+  /#.*/ comment
+  /[0-9]+/ number
+  /[A-Za-z_][A-Za-z0-9_]*/ word

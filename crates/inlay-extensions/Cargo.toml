@@ -1,0 +1,21 @@
+[package]
+name = "inlay-extensions"
+description = "本机声明式扩展的清单、声明资源校验和原子安装事务"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+inlay-modules.workspace = true
+inlay-config.workspace = true
+inlay-syntax.workspace = true
+sha2 = { version = "0.10", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

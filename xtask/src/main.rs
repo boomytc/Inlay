@@ -1,6 +1,7 @@
 //! 开发自动化：生成测试样本、测量启动与内存、打包 macOS 应用。
 //!
 //! ```text
+//! cargo xtask extension check 目录   用应用自己的解析器检查声明式扩展（不安装）
 //! cargo xtask samples          生成测试样本到 target/samples/
 //! cargo xtask bench [次数]      构建 release，测启动、内存、滚动，对照预算（默认启动测 20 次）
 //! cargo xtask app [--target 目标] [--no-build]
@@ -57,6 +58,20 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     let result = match args.first().map(String::as_str) {
+        Some("extension") if args.len() == 3 && args[1] == "check" => {
+            run(Command::new(env!("CARGO")).args([
+                "run",
+                "--locked",
+                "--quiet",
+                "-p",
+                "inlay-app",
+                "--bin",
+                "inlay-extension-check",
+                "--",
+                &args[2],
+            ]))
+            .map(|()| true)
+        }
         Some("samples") => samples::samples().map(|_| true).map_err(|e| e.to_string()),
         Some("app") => app_options(&args[1..])
             .and_then(|(target, prebuilt)| dmg::app(target, prebuilt))
@@ -96,7 +111,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "用法：cargo xtask module check | module size [对照目录] | samples | bench [次数] | trend [秒数] [--desktop] | app [--target 目标] [--no-build] | icons 目录 | server [目标…] | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | test [--all] [--base 提交] [-- 参数] | tidy | syntax [--check] [--bless] | ui-icons [--check] [--preview [路径]] | vim-fixtures [--check] [--full] [--vim 路径]"
+                "用法：cargo xtask extension check 目录 | module check | module size [对照目录] | samples | bench [次数] | trend [秒数] [--desktop] | app [--target 目标] [--no-build] | icons 目录 | server [目标…] | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | test [--all] [--base 提交] [-- 参数] | tidy | syntax [--check] [--bless] | ui-icons [--check] [--preview [路径]] | vim-fixtures [--check] [--full] [--vim 路径]"
             );
             return ExitCode::from(2);
         }

@@ -180,6 +180,14 @@ impl Inlay {
         mut problems: Vec<String>,
     ) {
         let Some(template) = self.template.as_mut() else {
+            // 一次性窗口没有后续窗口模板，但这里仍会收到用户确认后的扩展更新。
+            let themes = Arc::new(themes);
+            for slot in &mut self.windows {
+                if slot.app.themes_edited_at.is_none_or(|t| t <= started) {
+                    slot.app.themes_edited_at = Some(started);
+                    slot.app.reload_themes(themes.clone());
+                }
+            }
             return;
         };
         if self
@@ -192,10 +200,14 @@ impl Inlay {
             }
             return;
         }
+        let extensions_changed = template.themes.extensions != themes.extensions;
         if *template.themes != themes {
             template.themes = Arc::new(themes);
         }
         for slot in &mut self.windows {
+            if extensions_changed {
+                slot.app.themes_edited_at = Some(started);
+            }
             if slot.app.themes != template.themes {
                 slot.app.reload_themes(Arc::clone(&template.themes));
             } else {

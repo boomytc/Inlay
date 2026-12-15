@@ -133,7 +133,7 @@ impl App {
 
     /// 按配置重新安装键位表。
     fn reinstall_keymap(&mut self) {
-        for problem in keymap::install_from(&self.config) {
+        for problem in self.themes.extensions.install_keys(&self.config) {
             eprintln!("inlay: {problem}");
         }
         self.keymap_changed();

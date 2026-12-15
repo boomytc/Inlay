@@ -58,6 +58,8 @@ pub enum FileGlyph {
     Project,
     /// 未识别的类型：空白的纸。
     Plain,
+    /// 声明的静态折线，每字节高四位是 x，低四位是 y。
+    Polyline([u8; 16]),
 }
 
 impl FileGlyph {
@@ -229,6 +231,21 @@ pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: 
     // 文档类的纸和侧栏开关一样高（12），一行里的图标上下沿齐平。
     let page = 12.0;
     let (icon, center, extent) = match glyph {
+        FileGlyph::Polyline(points) => {
+            let point = |b: u8| {
+                (
+                    cx + ((b >> 4) as f32 - 7.5) * 0.75,
+                    cy + ((b & 15) as f32 - 7.5) * 0.75,
+                )
+            };
+            let segments: [Stroke; 15] = std::array::from_fn(|i| {
+                let (x, y) = point(points[i]);
+                let (x1, y1) = point(points[i + 1]);
+                Stroke::Line(x, y, x1, y1)
+            });
+            frame.stroke(&segments, STROKE, color, clip);
+            return;
+        }
         FileGlyph::Letters("RS") => (Icon::LangRs, (cx, cy), 11.5),
         FileGlyph::Letters("TS") => (Icon::LangTs, (cx, cy), 11.5),
         FileGlyph::Letters("JS") => (Icon::LangJs, (cx, cy), 11.5),

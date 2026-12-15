@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "publisher": "example",
+  "id": "example.orchid-syntax",
+  "name": "Orchid Syntax",
+  "version": "1.0.0",
+  "contributes": {
+    "languages": [
+      "languages/orchid.syntax"
+    ]
+  }
+}

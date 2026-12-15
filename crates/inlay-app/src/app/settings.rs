@@ -7,6 +7,7 @@ pub(crate) mod about;
 mod adopt;
 mod card;
 mod choices;
+mod extensions;
 mod fields;
 mod fonts;
 mod formatters;
@@ -39,6 +40,8 @@ use crate::layout::{KeyRows, KeysLayout, Listed, SettingsText, SettingsView, the
 /// 设置浮层的状态。
 #[derive(Debug, Default)]
 pub struct SettingsState {
+    /// 选择下一份来源或关闭设置后丢弃在途的安装预览。
+    extension_request: u64,
     /// 上次打开导入菜单时找到的 VS Code 配色主题。
     pub(crate) theme_sources: Vec<crate::theme::vscode::Source>,
     /// 保存前只在外观页绘制这套配色。
@@ -248,7 +251,8 @@ impl App {
         self.settings.keyboard = false;
         self.settings.hover = None;
         self.settings.listed = Listed {
-            remote: self.config.remote_enabled.unwrap_or_default(),
+            extensions: self.themes.extensions.index.entries().len(),
+            remote: self.remote_enabled(),
             ..Default::default()
         };
         self.motion
@@ -300,6 +304,7 @@ impl App {
             self.pointer.drag = Drag::None;
         }
         self.settings.open = false;
+        self.settings.extension_request = self.settings.extension_request.wrapping_add(1);
         self.settings.theme_preview = None;
         self.settings.replace_theme = None;
         self.settings.theme_sources.clear();

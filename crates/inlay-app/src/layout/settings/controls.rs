@@ -173,7 +173,10 @@ impl Setting {
             Setting::ReleaseNotes | Setting::Website | Setting::Repository | Setting::License => {
                 SettingControl::Link
             }
-            Setting::Updates | Setting::KeyMatches => SettingControl::Button,
+            Setting::Updates
+            | Setting::KeyMatches
+            | Setting::InstallExtension
+            | Setting::Extension(_) => SettingControl::Button,
             Setting::ExportSettings | Setting::ImportSettings | Setting::QuickSetup => {
                 SettingControl::Button
             }

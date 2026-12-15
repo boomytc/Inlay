@@ -1279,7 +1279,11 @@ impl Document {
             .chars()
             .take(SHEBANG_CHARS)
             .collect();
-        self.choose_language(inlay_syntax::detect_with_first_line(file_name, &first_line));
+        let language = inlay_syntax::detect_with_first_line(file_name, &first_line);
+        self.choose_language(language);
+        if let Some(custom) = Highlighter::for_file(file_name, language) {
+            self.highlighter = custom;
+        }
         self.language_chosen = false;
     }
 

@@ -567,3 +567,33 @@ settings-imported-ignored = { $count ->
 }
 settings-import-invalid = “{ $name }” isn’t a valid settings file
 settings-import-failed = Couldn’t import settings: { $error }
+
+## Local declarative extensions.
+
+settings-extensions = Manage Extensions
+settings-extensions-install = Install a local extension
+settings-extensions-hint = Install themes, file icons, syntax and keymaps offline. Review any conflicts before installing.
+settings-extension-pick = Choose Folder…
+settings-extension-manage = Manage…
+settings-extension-enabled = Enabled
+settings-extension-disabled = Disabled
+settings-extension-invalid = Unavailable
+settings-extension-install = Install and Enable
+settings-extension-update = Update and Enable
+settings-extension-inactive-install = Install Disabled
+settings-extension-enable = Enable
+settings-extension-disable = Disable
+settings-extension-remove = Uninstall
+settings-extension-remove-confirm = Uninstall this extension and its saved previous version?
+settings-extension-rollback = Roll Back
+settings-extension-previous = Previous version
+settings-extension-themes = Themes
+settings-extension-icons = File icons
+settings-extension-syntax = Syntax
+settings-extension-keys = Shortcuts
+settings-extension-conflicts = Conflicts detected
+settings-extension-priority = Enabling this extension gives it priority. Your personal settings still take precedence.
+settings-extension-error = Could not update extensions. { $reason }
+settings-extension-capacity = The syntax registry is full. Disable another syntax extension first.
+settings-extension-no-config = The local settings folder is unavailable.
+settings-extension-local = Select a local folder.

@@ -1,3 +1,9 @@
+## 0.0.062 · 2026-12-16
+
+### Improvements
+
+- Install, manage and roll back local theme, icon, syntax and keymap extensions in Settings → Modules. Review contributions and conflicts before installation.
+
 ## 0.0.061 · 2026-12-16
 
 ### Improvements

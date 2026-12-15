@@ -548,6 +548,7 @@ impl Inlay {
     pub fn add(&mut self, key: WindowKey, mut app: App) {
         app.link.key = Some(key);
         app.link.shared = Rc::clone(&self.shared);
+        app.bind_extensions();
         app.ask_on_quit = Arc::clone(&self.shared.ask_on_quit);
         (app.clipboard).share_writes(Arc::clone(&self.shared.clipboard_writes));
         self.active.get_or_insert(key);

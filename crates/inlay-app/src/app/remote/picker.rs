@@ -68,7 +68,9 @@ impl Purpose {
             Purpose::Open => Verb::Open,
             Purpose::Add => Verb::Add,
             Purpose::Pick(Pick::AddFolder) => Verb::Add,
-            Purpose::Pick(Pick::WorktreeFolder | Pick::Download(_)) => Verb::Select,
+            Purpose::Pick(Pick::WorktreeFolder | Pick::Download(_) | Pick::InstallExtension) => {
+                Verb::Select
+            }
             Purpose::Pick(_) => Verb::Open,
         }
     }

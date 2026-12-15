@@ -564,3 +564,33 @@ settings-imported-new = 已导入设置
 settings-imported-ignored = 已导入设置，{ $count } 项无法识别，已忽略
 settings-import-invalid = 「{ $name }」不是有效的设置文件
 settings-import-failed = 无法导入设置：{ $error }
+
+## 本地声明式扩展。
+
+settings-extensions = 扩展管理
+settings-extensions-install = 安装本地扩展
+settings-extensions-hint = 可离线安装主题、文件图标、语法和快捷键方案。安装前会列出冲突。
+settings-extension-pick = 从文件夹安装…
+settings-extension-manage = 管理…
+settings-extension-enabled = 已启用
+settings-extension-disabled = 已停用
+settings-extension-invalid = 无法加载
+settings-extension-install = 安装并启用
+settings-extension-update = 更新并启用
+settings-extension-inactive-install = 安装后停用
+settings-extension-enable = 启用
+settings-extension-disable = 停用
+settings-extension-remove = 卸载
+settings-extension-remove-confirm = 卸载这个扩展及其保留的旧版本？
+settings-extension-rollback = 回退
+settings-extension-previous = 可回退到
+settings-extension-themes = 主题
+settings-extension-icons = 文件图标
+settings-extension-syntax = 语法
+settings-extension-keys = 快捷键
+settings-extension-conflicts = 检测到重叠
+settings-extension-priority = 启用后优先使用此扩展，个人设置仍然优先。
+settings-extension-error = 无法更新扩展。{ $reason }
+settings-extension-capacity = 同时启用的语法超过注册表容量，请先停用其他语法扩展。
+settings-extension-no-config = 找不到本机配置目录，无法安装扩展。
+settings-extension-local = 请选择本机上的文件夹。

@@ -28,6 +28,25 @@ pub struct ThemeEntry {
 }
 
 impl ThemeEntry {
+    /// 与用户主题使用同一套颜色语法，扩展主题只读且按扩展命名空间区分。
+    pub(crate) fn from_extension(id: &str, source: &str) -> Result<Self, String> {
+        let (theme, warnings) = super::custom::parse_theme(id, source)?;
+        if !warnings.is_empty() {
+            return Err(warnings.join("\n"));
+        }
+        if theme.name.len() > 128 || theme.name.chars().any(char::is_control) {
+            return Err("invalid theme name".into());
+        }
+        Ok(Self {
+            id: Cow::Owned(theme.id),
+            palette: Arc::new(theme.palette),
+            display_name: Some(theme.name),
+            tokens: theme.tokens,
+            base: theme.base,
+            path: None,
+        })
+    }
+
     /// 返回用户主题的文件；内置主题返回 `None`。
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
@@ -166,6 +185,8 @@ static BUILT_INS: [BuiltIn; 16] = [
 /// 浅色和深色主题的有序列表，每组的首项为默认主题。
 #[derive(Debug, PartialEq)]
 pub struct Themes {
+    /// 与主题列表一起从后台交换的声明资源快照。
+    pub(crate) extensions: Arc<crate::extensions::Catalog>,
     /// 浅色主题：内置主题在前，用户主题按 id 排在其后。
     light: Vec<ThemeEntry>,
     /// 深色主题，顺序同 `light`。
@@ -176,6 +197,7 @@ impl Themes {
     /// 构建内置主题列表。每组先列出 Inlay 系列，最后列出「幕」系列。
     pub fn built_in() -> Self {
         let mut themes = Self {
+            extensions: Arc::default(),
             light: Vec::new(),
             dark: Vec::new(),
         };
@@ -200,11 +222,31 @@ impl Themes {
     /// 读取主题目录中的 JSON 文件，在每组内置主题之后按标识追加用户主题。
     ///
     /// 目录不存在时只返回内置主题。读取及解析问题随列表返回。
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "只访问本机：用户主题存放在本机的配置目录"
-    )]
     pub fn load(dir: Option<&Path>) -> (Self, Vec<String>) {
+        let (mut themes, mut problems) = Self::load_user(dir);
+        if let Some(dir) = dir {
+            themes.extensions = Arc::new(crate::extensions::Catalog::load(
+                dir,
+                &mut themes,
+                &mut problems,
+            ));
+        }
+        (themes, problems)
+    }
+
+    pub(crate) fn contribute(&mut self, entry: ThemeEntry) {
+        let list = if entry.palette.dark {
+            &mut self.dark
+        } else {
+            &mut self.light
+        };
+        if !list.iter().any(|t| t.id == entry.id) {
+            list.push(entry);
+        }
+    }
+
+    #[allow(clippy::disallowed_methods, reason = "用户主题只从本机配置目录读取")]
+    fn load_user(dir: Option<&Path>) -> (Self, Vec<String>) {
         let mut themes = Self::built_in();
         let mut problems = Vec::new();
         let Some(dir) = dir else {

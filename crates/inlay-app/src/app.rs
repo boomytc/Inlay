@@ -869,6 +869,8 @@ pub struct App {
     // 外观
     /// 同一进程内各窗口共享的主题列表。
     pub(crate) themes: Arc<Themes>,
+    /// 当前窗口正在使用的声明式贡献，切换资源快照时一起替换。
+    pub(crate) extension_leases: Vec<inlay_host::ModuleHandle>,
     /// 最近一次在本窗口修改主题文件后重新读取目录的时刻。
     pub(crate) themes_edited_at: Option<Instant>,
     /// 当前主题的颜色。
