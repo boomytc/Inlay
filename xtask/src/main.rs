@@ -111,7 +111,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "用法：cargo xtask extension check 目录 | module check | module test | module size [对照目录] | samples | bench [次数] | trend [秒数] [--desktop] | app [--target 目标] [--no-build] | icons 目录 | server [目标…] | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | test [--all] [--base 提交] [-- 参数] | tidy | syntax [--check] [--bless] | ui-icons [--check] [--preview [路径]] | vim-fixtures [--check] [--full] [--vim 路径]"
+                "用法：cargo xtask extension check 目录 | module check | module test | module idle <对照根目录> | module size [对照目录] | samples | bench [次数] | trend [秒数] [--desktop] | app [--target 目标] [--no-build] | icons 目录 | server [目标…] | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | test [--all] [--base 提交] [-- 参数] | tidy | syntax [--check] [--bless] | ui-icons [--check] [--preview [路径]] | vim-fixtures [--check] [--full] [--vim 路径]"
             );
             return ExitCode::from(2);
         }

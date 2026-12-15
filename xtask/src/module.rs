@@ -1,6 +1,6 @@
 //! 工作区约束及同平台制品的体积比较。可选目录相对于工作区根目录。
 use crate::{dev, root};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(crate) fn run(args: &[String]) -> Result<bool, String> {
     match args {
@@ -45,6 +45,7 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
                 }
             }
         }
+        [cmd, path] if cmd == "idle" => return idle(&root().join(path)),
         [cmd, ..] if cmd == "size" && args.len() <= 2 => {
             let here = root();
             let before = args.get(1).map(|s| here.join(s));
@@ -55,8 +56,11 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
                     .map(|m| m.len())
             };
             let mut found = false;
-            for group in ["release", "remote-server", "release/bundle", "dist"] {
-                let dir = here.join("target").join(group);
+            let baseline_version = before
+                .as_ref()
+                .and_then(|path| std::fs::read_to_string(path.join("VERSION")).ok());
+            for group in artifact_dirs(&here) {
+                let dir = here.join("target").join(&group);
                 let mut paths: Vec<_> = std::fs::read_dir(dir)
                     .into_iter()
                     .flatten()
@@ -66,7 +70,7 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
                 paths.sort();
                 for path in paths {
                     let name = path.file_name().unwrap().to_string_lossy();
-                    if group == "release"
+                    if group.ends_with("release")
                         && !matches!(
                             name.as_ref(),
                             "inlay" | "inlay.exe" | "inlay-pty" | "inlay-pty.exe"
@@ -74,11 +78,20 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
                     {
                         continue;
                     }
+                    if group.components().any(|c| c.as_os_str() == "bundle")
+                        && ![".dmg", ".deb", ".AppImage", "-setup.exe", ".zip"]
+                            .iter()
+                            .any(|suffix| name.ends_with(suffix))
+                    {
+                        continue;
+                    }
                     let Some(n) = size(&path) else { continue };
                     let rel = path.strip_prefix(&here).unwrap();
                     let delta = if let Some(old) = before
                         .as_ref()
-                        .and_then(|dir| size(&dir.join(rel)))
+                        .and_then(|dir| {
+                            size(&dir.join(corresponding(rel, baseline_version.as_deref())))
+                        })
                         .filter(|&n| n > 0)
                     {
                         let d = i128::from(n) - i128::from(old);
@@ -122,10 +135,141 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
         }
         _ => {
             return Err(
-                "用法：cargo xtask module check | cargo xtask module test | cargo xtask module size [对照工作区根目录]"
+                "用法：cargo xtask module check | cargo xtask module test | cargo xtask module idle <对照根目录> | cargo xtask module size [对照工作区根目录]"
                     .into(),
             );
         }
     }
     Ok(true)
+}
+
+/// 同时覆盖宿主本地构建和显式指定目标三元组的发布构建，不进入 app 内部或依赖缓存。
+fn artifact_dirs(root: &Path) -> Vec<PathBuf> {
+    let mut releases = vec![PathBuf::from("release")];
+    for entry in std::fs::read_dir(root.join("target"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if entry.file_name().to_string_lossy().contains('-')
+            && entry.path().join("release").is_dir()
+        {
+            releases.push(PathBuf::from(entry.file_name()).join("release"));
+        }
+    }
+    releases.sort();
+    let mut dirs = Vec::new();
+    for release in releases {
+        dirs.push(release.clone());
+        let bundle = release.join("bundle");
+        for sub in ["dmg", "deb", "appimage", "nsis"] {
+            dirs.push(bundle.join(sub));
+        }
+        dirs.push(bundle);
+    }
+    dirs.extend([PathBuf::from("remote-server"), PathBuf::from("dist")]);
+    dirs
+}
+
+fn corresponding(path: &Path, version: Option<&str>) -> PathBuf {
+    let Some((name, version)) = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .zip(version.map(str::trim))
+    else {
+        return path.to_owned();
+    };
+    if !version.is_empty()
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+    {
+        return path.with_file_name(name.replace(inlay_version::VERSION, version));
+    }
+    path.to_owned()
+}
+
+/// 快照只统计进程仍在持有的资源；短时事件由各服务的生命周期测试覆盖。
+fn idle(baseline: &Path) -> Result<bool, String> {
+    use std::process::{Command, Stdio};
+    if !cfg!(target_os = "macos") {
+        return Err("当前线程采样适用于 macOS 桌面基线".into());
+    }
+    crate::samples::samples().map_err(|e| e.to_string())?;
+    let here = root();
+    let mut clean = true;
+    let mut peak_before = 0;
+    let mut floor_after = usize::MAX;
+    for (label, dir) in [
+        ("baseline", baseline),
+        ("current", &here),
+        ("current", &here),
+        ("baseline", baseline),
+    ] {
+        let mut child = Command::new(dir.join("target/release/inlay"))
+            .arg(crate::samples::samples_dir().join("large.rs"))
+            .env("INLAY_BENCH", "idle")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        let pid = child.id().to_string();
+        let rows = |command: &str, args: &[&str], allow_empty: bool| -> Result<usize, String> {
+            let out = Command::new(command)
+                .args(args)
+                .output()
+                .map_err(|e| format!("{command} {e}"))?;
+            if !out.status.success()
+                && !(allow_empty && out.status.code() == Some(1) && out.stderr.is_empty())
+            {
+                return Err(format!(
+                    "{command} 采样失败 {}",
+                    String::from_utf8_lossy(&out.stderr)
+                ));
+            }
+            Ok(String::from_utf8_lossy(&out.stdout).lines().count())
+        };
+        let threads = rows("ps", &["-M", "-p", &pid], false);
+        let children = rows("pgrep", &["-P", &pid], true);
+        let sockets = rows("lsof", &["-nP", "-a", "-p", &pid, "-i"], true);
+        let _ = child.kill();
+        child.wait().map_err(|e| e.to_string())?;
+        let threads = threads?
+            .checked_sub(1)
+            .filter(|n| *n > 0)
+            .ok_or("被测窗口已退出")?;
+        let children = children?;
+        let sockets = sockets?.saturating_sub(1);
+        println!("{label}  线程 {threads}  子进程 {children}  网络套接字 {sockets}");
+        if label == "current" {
+            floor_after = floor_after.min(threads);
+            clean &= children == 0 && sockets == 0;
+        } else {
+            peak_before = peak_before.max(threads);
+        }
+    }
+    // 系统线程池数量会浮动。两次采样均超过对照范围才判为持续增加。
+    if floor_after > peak_before {
+        eprintln!("两次当前采样均超过对照线程数上限 {peak_before}，请复测定位");
+        clean = false;
+    }
+    Ok(clean)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn compare_only_the_version_in_artifact_names() {
+        let name = format!(
+            "target/aarch64-apple-darwin/release/bundle/dmg/Inlay-{}-macos-arm64.dmg",
+            inlay_version::VERSION
+        );
+        let path = Path::new(&name);
+        assert!(corresponding(path, Some("0.0.056\n")).ends_with("Inlay-0.0.056-macos-arm64.dmg"));
+        assert_eq!(corresponding(path, Some("../other")), path);
+        let main = Path::new("target/release/inlay");
+        assert_eq!(corresponding(main, Some("0.0.056")), main);
+    }
 }
