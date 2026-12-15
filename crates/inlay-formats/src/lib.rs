@@ -3,6 +3,7 @@ use inlay_modules::{Builtin, DocumentProvider};
 use std::path::Path;
 pub mod image;
 pub mod media;
+pub mod presentation;
 pub mod table;
 
 /// `path` 是否是以分隔符分列的文本（csv、tsv）。
@@ -125,6 +126,8 @@ pub struct PreviewDescriptor {
     pub module: Builtin,
     /// 视图可直接编辑原文。
     pub editable: bool,
+    /// 能从磁盘分批读取，无需完整的内存快照。
+    pub streaming: bool,
     /// 持久化首选模式的键。
     pub key: &'static str,
     /// 不指定偏好时采用的显示方式。
@@ -140,6 +143,7 @@ pub struct PreviewDescriptor {
 const TEXT: PreviewDescriptor = PreviewDescriptor {
     module: Builtin::Markdown,
     editable: false,
+    streaming: false,
     key: "",
     default_mode: PreviewMode::Source,
     modes: &[
@@ -179,6 +183,7 @@ impl PreviewKind {
             },
             Self::Table => &PreviewDescriptor {
                 module: Builtin::Table,
+                streaming: true,
                 key: "table",
                 ..TEXT
             },
@@ -197,6 +202,7 @@ impl PreviewKind {
             Self::Notebook => &PreviewDescriptor {
                 module: Builtin::Notebook,
                 editable: false,
+                streaming: false,
                 key: "notebook",
                 typeset: true,
                 default_mode: PreviewMode::Preview,

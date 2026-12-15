@@ -53,7 +53,7 @@ const CARD_GAP: f32 = 4.0;
 /// `index` 超出 `app.editor.documents` 的范围时 panic。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, area: Rect) {
     let doc = &app.editor.documents[index];
-    let Some(view) = doc.table.as_deref() else {
+    let Some(view) = doc.presentation.table() else {
         return;
     };
     let (id, sheet_index, scroll) = (doc.id, view.sheet, view.scroll);
@@ -523,7 +523,7 @@ fn draw_bar(app: &mut App, frame: &mut Frame<'_>, bar: Rect, index: usize, table
     let size = app.fonts.ui_small;
     frame.surface(bar, p.sidebar_bg);
     frame.rect(Rect::new(bar.x, bar.y, bar.w, 1.0), p.border);
-    let Some(view) = app.editor.documents[index].table.as_deref() else {
+    let Some(view) = app.editor.documents[index].presentation.table() else {
         return;
     };
     let (current, mut bar_scroll, revealed) = (view.sheet, view.bar_scroll, view.bar_revealed);
@@ -575,7 +575,7 @@ fn draw_bar(app: &mut App, frame: &mut Frame<'_>, bar: Rect, index: usize, table
         }
     }
     let bar_scroll = bar_scroll.clamp(0.0, max);
-    if let Some(view) = app.editor.documents[index].table.as_deref_mut() {
+    if let Some(view) = app.editor.documents[index].presentation.table_mut() {
         (view.bar_scroll, view.bar_revealed) = (bar_scroll, true);
     }
     // 取整到物理像素：小数位移下文字逐帧按不同的亚像素位置光栅化，表现为闪烁。

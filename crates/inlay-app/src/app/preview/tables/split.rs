@@ -25,7 +25,7 @@ impl App {
             return None;
         }
         let doc = self.editor.active().filter(|d| d.shows_text())?;
-        let view = doc.table.as_deref()?;
+        let view = doc.presentation.table()?;
         let table = Arc::clone(view.table()?);
         let sheet = table.sheets.get(view.sheet)?;
         sheet.delimiter.is_some().then_some((table, view.sheet))
@@ -100,7 +100,7 @@ impl App {
         if let Some(view) = self
             .editor
             .active_mut()
-            .and_then(|d| d.table.as_deref_mut())
+            .and_then(|d| d.presentation.table_mut())
         {
             view.scroll.1 = y;
         }

@@ -1,3 +1,9 @@
+## 0.0.072 · 2026-12-16
+
+### Improvements
+
+- Source, split and preview now share one display state. Hidden tabs release their image and table data while retaining selections and reading positions.
+
 ## 0.0.071 · 2026-12-16
 
 ### Improvements

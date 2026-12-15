@@ -795,7 +795,7 @@ fn breadcrumb_scroll_shadow_tracks_preview_and_split_modes_accurately() {
     app.set_preview_mode(PreviewMode::Split);
     paint(&mut app);
     assert!(!app.breadcrumb_scrolled());
-    if let Some(table) = app.editor.active_mut().unwrap().table.as_deref_mut() {
+    if let Some(table) = app.editor.active_mut().unwrap().presentation.table_mut() {
         table.scroll.1 = 32.0;
     }
     assert!(

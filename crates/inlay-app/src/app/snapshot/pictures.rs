@@ -137,9 +137,13 @@ fn the_view_resets_for_another_document_and_survives_a_reload() {
     let reloaded = (app.editor.active().unwrap().picture().unwrap())
         .as_ref()
         .clone();
-    app.editor.active_mut().unwrap().picture = Some(inlay_editor::PictureState::Ready(
-        std::sync::Arc::new(reloaded),
-    ));
+    app.editor
+        .active_mut()
+        .unwrap()
+        .presentation
+        .set_picture(inlay_editor::PictureState::Ready(std::sync::Arc::new(
+            reloaded,
+        )));
     app.wait_for_images();
     assert_eq!(placed(&app).0, rect);
 

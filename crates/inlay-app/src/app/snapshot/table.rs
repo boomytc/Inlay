@@ -115,7 +115,7 @@ fn workbook(rows: usize, note: &str) -> Vec<u8> {
 
 /// 当前标签读好的表格。
 fn shown_table(app: &App) -> std::sync::Arc<inlay_preview::table::Table> {
-    let view = app.editor.active().unwrap().table.as_deref().unwrap();
+    let view = app.editor.active().unwrap().presentation.table().unwrap();
     view.table().unwrap().clone()
 }
 
@@ -147,7 +147,15 @@ fn workbooks_open_as_tables_with_sheet_tabs() {
     app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
         0.0, -120.0,
     )));
-    let scroll = |app: &App| app.editor.active().unwrap().table.as_ref().unwrap().scroll;
+    let scroll = |app: &App| {
+        app.editor
+            .active()
+            .unwrap()
+            .presentation
+            .table()
+            .unwrap()
+            .scroll
+    };
     assert!(scroll(&app).1 > 0.0);
     app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
         0.0,
@@ -159,7 +167,7 @@ fn workbooks_open_as_tables_with_sheet_tabs() {
     // 点第二个标签：换到「备注」，回到顶上。
     let tab = app.preview.table_layout.sheets[1];
     click(&mut app, (tab.x + tab.w / 2.0, tab.y + tab.h / 2.0));
-    let view = app.editor.active().unwrap().table.as_deref().unwrap();
+    let view = app.editor.active().unwrap().presentation.table().unwrap();
     assert_eq!((view.sheet, view.scroll), (1, (0.0, 0.0)));
 
     // 其他程序改了文件：重新读，仍停在第二张工作表。
@@ -178,7 +186,13 @@ fn workbooks_open_as_tables_with_sheet_tabs() {
         ["第二版"]
     );
     assert_eq!(
-        app.editor.active().unwrap().table.as_ref().unwrap().sheet,
+        app.editor
+            .active()
+            .unwrap()
+            .presentation
+            .table()
+            .unwrap()
+            .sheet,
         1
     );
 
@@ -246,7 +260,7 @@ fn sheet_tabs_that_do_not_fit_scroll_sideways() {
     let mut app = app_with(&path, false);
     app.wait_for_tables();
     let bar_scroll = |app: &App| {
-        let view = app.editor.active().unwrap().table.as_deref().unwrap();
+        let view = app.editor.active().unwrap().presentation.table().unwrap();
         view.bar_scroll
     };
     let layout = &app.preview.table_layout;
@@ -266,7 +280,7 @@ fn sheet_tabs_that_do_not_fit_scroll_sideways() {
     )));
     paint(&mut app);
     assert!(bar_scroll(&app) > 0.0);
-    let table = app.editor.active().unwrap().table.as_deref().unwrap();
+    let table = app.editor.active().unwrap().presentation.table().unwrap();
     assert_eq!(table.scroll, (0.0, 0.0));
     app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
         0.0,
@@ -281,7 +295,13 @@ fn sheet_tabs_that_do_not_fit_scroll_sideways() {
     click(&mut app, (last.x + last.w / 2.0, last.y + last.h / 2.0));
     paint(&mut app);
     assert_eq!(
-        app.editor.active().unwrap().table.as_ref().unwrap().sheet,
+        app.editor
+            .active()
+            .unwrap()
+            .presentation
+            .table()
+            .unwrap()
+            .sheet,
         19
     );
     let bar = app.preview.table_layout.bar;
@@ -319,7 +339,7 @@ fn damaged_workbooks_say_why() {
     std::fs::write(&path, b"not a workbook").unwrap();
     let mut app = app_with(&path, false);
     app.wait_for_tables();
-    let view = app.editor.active().unwrap().table.as_deref().unwrap();
+    let view = app.editor.active().unwrap().presentation.table().unwrap();
     assert!(matches!(&view.state, TableState::Failed(reason) if !reason.is_empty()));
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -345,8 +365,8 @@ fn selection(app: &App) -> ((usize, usize), (usize, usize)) {
     app.editor
         .active()
         .unwrap()
-        .table
-        .as_ref()
+        .presentation
+        .table()
         .unwrap()
         .selection
 }
@@ -397,12 +417,19 @@ fn cells_are_selected_copied_and_merged_cells_read_in_full() {
     // 点在卡片上不改选区；滚轮在卡片上滚动卡片中的文字，不滚表格。
     click(&mut app, (card.x + 20.0, card.y + 20.0));
     assert_eq!(selection(&app), ((1, 2), (1, 2)));
-    let table_scroll = app.editor.active().unwrap().table.as_ref().unwrap().scroll;
+    let table_scroll = app
+        .editor
+        .active()
+        .unwrap()
+        .presentation
+        .table()
+        .unwrap()
+        .scroll;
     app.pointer.mouse = (card.x + 20.0, card.y + 20.0);
     app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
         0.0, -40.0,
     )));
-    let view = app.editor.active().unwrap().table.as_ref().unwrap();
+    let view = app.editor.active().unwrap().presentation.table().unwrap();
     assert!(app.preview.table_layout.card_max > 0.0 && view.card_scroll > 0.0);
     assert_eq!(view.scroll, table_scroll);
     // 按在格子上拖着选的时候不显示卡片，松开后再显示。
@@ -486,7 +513,7 @@ fn cells_are_selected_copied_and_merged_cells_read_in_full() {
         table_key(&mut app, PageDown, false);
     }
     let head = selection(&app).1;
-    let view = app.editor.active().unwrap().table.as_ref().unwrap();
+    let view = app.editor.active().unwrap().presentation.table().unwrap();
     assert!(head.0 > 10 && view.scroll.1 > 0.0);
     let (_, y) = cell_center(&app, head.0, head.1);
     let body = app.preview.table_layout.body;

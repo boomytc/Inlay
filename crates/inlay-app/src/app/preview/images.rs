@@ -157,8 +157,7 @@ impl App {
         keep.extend(self.editor.panes.others.iter().map(|p| p.active));
         for doc in &mut self.editor.documents {
             if !keep.contains(&Some(doc.id)) {
-                doc.release_picture();
-                doc.release_table();
+                doc.presentation.release_hidden();
             }
         }
     }
@@ -189,7 +188,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        if !matches!(doc.picture, Some(PictureState::Loading)) {
+        if !matches!(doc.presentation.picture(), Some(PictureState::Loading)) {
             return;
         }
         let key = (doc.id, doc.revision);
@@ -515,7 +514,7 @@ impl App {
         match mode {
             PreviewMode::Preview => {
                 if let Some(picture) = from_split {
-                    doc.picture = Some(PictureState::Ready(picture));
+                    doc.presentation.set_picture(PictureState::Ready(picture));
                 }
             }
             PreviewMode::Split => {

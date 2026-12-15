@@ -353,8 +353,8 @@ fn csv_tsv_narrow_split_fallback_unifies_area_hit_test_and_focus() {
         .editor
         .active()
         .unwrap()
-        .table
-        .as_deref()
+        .presentation
+        .table()
         .unwrap()
         .selection;
     press_editor_named(&mut app, NamedKey::ArrowDown);
@@ -363,8 +363,8 @@ fn csv_tsv_narrow_split_fallback_unifies_area_hit_test_and_focus() {
         app.editor
             .active()
             .unwrap()
-            .table
-            .as_deref()
+            .presentation
+            .table()
             .unwrap()
             .selection
             .1
@@ -396,8 +396,8 @@ fn csv_tsv_narrow_split_fallback_unifies_area_hit_test_and_focus() {
         app.editor
             .active()
             .unwrap()
-            .table
-            .as_deref()
+            .presentation
+            .table()
             .unwrap()
             .selection
             .1,
@@ -411,8 +411,8 @@ fn csv_tsv_narrow_split_fallback_unifies_area_hit_test_and_focus() {
         app.editor
             .active()
             .unwrap()
-            .table
-            .as_deref()
+            .presentation
+            .table()
             .unwrap()
             .selection
             .1,
@@ -460,8 +460,8 @@ fn csv_tsv_narrow_split_fallback_unifies_area_hit_test_and_focus() {
         .editor
         .active()
         .unwrap()
-        .table
-        .as_deref()
+        .presentation
+        .table()
         .unwrap()
         .selection;
     let head_before = app.editor.active().unwrap().selection.head;
@@ -470,8 +470,8 @@ fn csv_tsv_narrow_split_fallback_unifies_area_hit_test_and_focus() {
         app.editor
             .active()
             .unwrap()
-            .table
-            .as_deref()
+            .presentation
+            .table()
             .unwrap()
             .selection,
         table_sel_before

@@ -555,7 +555,7 @@ impl Document {
                 *size = meta.len;
             }
             if self.file_view == Some(FileView::Preview(FilePreview::Image)) {
-                self.picture = Some(PictureState::Loading);
+                self.presentation.reload_picture();
             }
             return DiskSync::Done(DiskChange::Reloaded);
         }
@@ -909,13 +909,7 @@ impl Document {
                 document.readonly = true;
                 document.file_view = Some(FileView::Preview(kind));
                 document.disk_mtime = mtime;
-                match kind {
-                    FilePreview::Image => document.picture = Some(PictureState::Loading),
-                    FilePreview::Workbook => {
-                        document.table = Some(TableView::loading(document.revision))
-                    }
-                    FilePreview::Reading(_) | FilePreview::Pdf => {}
-                }
+                document.presentation = Presentation::file(kind, document.revision);
             }
             OpenedContent::Media(mtime, size) => {
                 document.readonly = true;
@@ -943,16 +937,18 @@ impl Document {
         // 正在预览时与进入预览时一样（见 `Document::set_preview_mode`）：Markdown 的预览可以直接
         // 编辑，不改只读状态，其余预览仍保持只读。种类只按语言判断，不受换入前后的文本是否为
         // 大文件影响。切回源代码时恢复为新读取内容对应的 `readonly`。
-        if self.preview_kind() == Some(PreviewKind::Notebook)
+        if self
+            .preview_kind()
+            .is_some_and(|k| !k.descriptor().streaming)
             && matches!(loaded.text, Content::Large(_))
         {
-            self.readonly_before_preview = self.readonly;
+            self.presentation.update_source(self.readonly);
             self.set_preview_mode(PreviewMode::Source);
         }
         if self.previewing() {
-            self.readonly_before_preview = self.readonly;
+            self.presentation.update_source(self.readonly);
             let kind = PreviewKind::of(self.highlighter.language().id, self.path.as_deref());
-            self.readonly |= kind != Some(PreviewKind::Markdown);
+            self.readonly |= !kind.is_some_and(|k| k.descriptor().editable);
         }
         self.anchors.invalidate();
         self.text = loaded.text;

@@ -47,7 +47,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        let Some(revision) = doc.table_to_load() else {
+        let Some(revision) = doc.presentation.table_to_load(doc.revision) else {
             return;
         };
         let key = (doc.id, revision);
@@ -109,7 +109,7 @@ impl App {
                 continue;
             }
             let doc = self.editor.documents.iter_mut().find(|d| d.id == id);
-            if doc.is_some_and(|d| d.set_table(revision, result)) {
+            if doc.is_some_and(|d| d.presentation.set_table(d.revision, revision, result)) {
                 self.request_redraw();
             }
         }
@@ -119,7 +119,7 @@ impl App {
     /// 正常分栏时为分栏区；未显示表格时返回 `None`。
     pub(crate) fn shown_table_area(&self) -> Option<Rect> {
         let doc = self.editor.active()?;
-        let _ = doc.table.as_deref()?;
+        let _ = doc.presentation.table()?;
         if !doc.shows_text() {
             return Some(self.layout.editor);
         }
@@ -138,7 +138,7 @@ impl App {
         let ready = self
             .editor
             .active()
-            .and_then(|d| d.table.as_deref())
+            .and_then(|d| d.presentation.table())
             .is_some_and(|v| v.table().is_some());
         ready && area.contains(x, y) && self.preview.table_layout.area.contains(x, y)
     }
@@ -146,7 +146,10 @@ impl App {
     /// 返回当前标签中表格的滚动位置（逻辑像素），已限制在可滚动的范围内；没有表格时为零。
     pub(crate) fn table_scroll(&self) -> (f32, f64) {
         let (max_x, max_y) = self.preview.table_layout.max_scroll;
-        let view = self.editor.active().and_then(|doc| doc.table.as_deref());
+        let view = self
+            .editor
+            .active()
+            .and_then(|doc| doc.presentation.table());
         view.map_or((0.0, 0.0), |view| {
             (
                 view.scroll.0.clamp(0.0, max_x),
@@ -208,12 +211,12 @@ impl App {
 
     /// 当前标签的表格（工作簿，或只看预览、分栏时的 csv）。
     fn active_table_mut(&mut self) -> Option<&mut inlay_editor::TableView> {
-        self.editor.active_mut()?.table.as_deref_mut()
+        self.editor.active_mut()?.presentation.table_mut()
     }
 
     /// 当前标签读好的表格中显示的那张工作表。
     fn active_sheet(&self) -> Option<(std::sync::Arc<Table>, usize)> {
-        let view = self.editor.active()?.table.as_deref()?;
+        let view = self.editor.active()?.presentation.table()?;
         let table = view.table()?.clone();
         (view.sheet < table.sheets.len()).then_some((table, view.sheet))
     }
@@ -230,7 +233,7 @@ impl App {
         let ready = self
             .editor
             .active()
-            .and_then(|d| d.table.as_deref())
+            .and_then(|d| d.presentation.table())
             .is_some_and(|v| v.table().is_some());
         ready && (area == self.layout.editor || self.preview.table_layout.focused)
     }
@@ -269,7 +272,7 @@ impl App {
             self.request_redraw();
             return true;
         }
-        let Some(view) = self.editor.active().and_then(|d| d.table.as_deref()) else {
+        let Some(view) = self.editor.active().and_then(|d| d.presentation.table()) else {
             return false;
         };
         let Some(hit) = self.preview.table_layout.hit(x, y, view.scroll, false) else {
@@ -294,7 +297,7 @@ impl App {
 
     /// 拖着选单元格时鼠标移到 (`x`, `y`)：当前格跟到鼠标下的那一格（移出表格时取最近的一格）。
     pub(crate) fn drag_table(&mut self, x: f32, y: f32) {
-        let Some(view) = self.editor.active().and_then(|d| d.table.as_deref()) else {
+        let Some(view) = self.editor.active().and_then(|d| d.presentation.table()) else {
             return;
         };
         let anchor = view.selection.0;
@@ -319,7 +322,7 @@ impl App {
         let Some(scroll) = self
             .editor
             .active()
-            .and_then(|d| d.table.as_deref())
+            .and_then(|d| d.presentation.table())
             .map(|v| v.scroll)
         else {
             return;
@@ -357,7 +360,7 @@ impl App {
         if rows == 0 || columns == 0 {
             return false;
         }
-        let Some(view) = self.editor.active().and_then(|d| d.table.as_deref()) else {
+        let Some(view) = self.editor.active().and_then(|d| d.presentation.table()) else {
             return false;
         };
         let (anchor, head) = view.selection;
@@ -438,7 +441,7 @@ impl App {
         let Some((table, sheet)) = self.active_sheet() else {
             return;
         };
-        let Some(view) = self.editor.active().and_then(|d| d.table.as_deref()) else {
+        let Some(view) = self.editor.active().and_then(|d| d.presentation.table()) else {
             return;
         };
         let sheet = &table.sheets[sheet];

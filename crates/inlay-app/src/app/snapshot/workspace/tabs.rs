@@ -247,7 +247,7 @@ fn images_open_as_previews_decoded_in_the_background() {
     let mut app = app_with(&path, false);
     // 标签先打开，图片在后台解码。
     assert!(matches!(
-        app.editor.active().unwrap().picture,
+        app.editor.active().unwrap().presentation.picture(),
         Some(inlay_editor::PictureState::Loading)
     ));
     app.wait_for_images();
@@ -294,7 +294,7 @@ fn images_open_as_previews_decoded_in_the_background() {
     app.open_path(&dir.join("broken.png"));
     app.wait_for_images();
     let doc = app.editor.active().unwrap();
-    assert!(doc.picture.is_none());
+    assert!(doc.presentation.picture().is_none());
     assert!(matches!(
         &doc.file_view,
         Some(inlay_editor::FileView::Unreadable(r)) if r.contains("无法解码")
@@ -373,7 +373,7 @@ fn svg_opens_as_source_and_toggles_to_a_preview() {
     app.wait_for_images();
     paint(&mut app);
     assert!(matches!(
-        &app.editor.active().unwrap().picture,
+        app.editor.active().unwrap().presentation.picture(),
         Some(inlay_editor::PictureState::Failed(r)) if r.contains("XML")
     ));
     assert!(
@@ -600,11 +600,17 @@ fn switching_between_split_and_preview_reuses_the_parsed_svg() {
     // 分栏 → 预览：马上就有图，是同一张。
     app.set_preview_mode(PreviewMode::Preview);
     let doc = app.editor.active().unwrap();
-    assert!(matches!(&doc.picture, Some(PictureState::Ready(p)) if Arc::ptr_eq(p, &parsed)));
+    assert!(
+        matches!(doc.presentation.picture(), Some(PictureState::Ready(p)) if Arc::ptr_eq(p, &parsed))
+    );
 
     // 换一张已解析好的预览图再切回分栏：右侧直接复用它，不在后台重新解析。
     let fresh = Arc::new(inlay_preview::svg::load(svg, None, None).unwrap());
-    app.editor.active_mut().unwrap().picture = Some(PictureState::Ready(Arc::clone(&fresh)));
+    app.editor
+        .active_mut()
+        .unwrap()
+        .presentation
+        .set_picture(PictureState::Ready(Arc::clone(&fresh)));
     app.preview.split = crate::app::preview::images::SplitPreview::default();
     app.set_preview_mode(PreviewMode::Split);
     app.advance_images();
@@ -618,7 +624,10 @@ fn switching_between_split_and_preview_reuses_the_parsed_svg() {
     app.run(inlay_editor::Command::Insert(" ".into()));
     app.set_preview_mode(PreviewMode::Preview);
     let doc = app.editor.active().unwrap();
-    assert!(matches!(doc.picture, Some(PictureState::Loading)));
+    assert!(matches!(
+        doc.presentation.picture(),
+        Some(PictureState::Loading)
+    ));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

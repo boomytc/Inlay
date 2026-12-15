@@ -37,7 +37,6 @@ pub(crate) use edits::TextAnchors;
 pub use edits::{ByteEdit, TextAnchor};
 use encoding::{self as charset, Encoding, UTF8_BOM, utf16_text, utf16_unmarked};
 use inlay_formats::image::Picture;
-use inlay_formats::table::Table;
 use large::LargeText;
 
 mod brackets;
@@ -96,78 +95,7 @@ impl std::fmt::Display for OpenError {
 
 impl std::error::Error for OpenError {}
 
-/// 编辑区中显示的图像的状态：解码或绘制中、已就绪，或失败原因。
-#[derive(Debug, Clone)]
-pub enum PictureState {
-    /// 已交给后台线程解码（图片）或绘制（SVG）。
-    Loading,
-    /// 已生成可直接显示的位图。
-    Ready(Arc<Picture>),
-    /// 生成失败的原因（例如 SVG 语法错误）。
-    Failed(String),
-}
-
-/// 表格读取的状态，见 [`TableView`]。
-#[derive(Debug, Clone)]
-pub enum TableState {
-    /// 已交给后台线程读取。
-    Loading,
-    /// 已读取的表格。
-    Ready(Arc<Table>),
-    /// 读取失败的原因（例如文件损坏）。
-    Failed(String),
-}
-
-/// 编辑区中只读的表格：xlsx 工作簿，或切换到预览、分栏的 csv、tsv。
-#[derive(Debug, Clone)]
-pub struct TableView {
-    /// 读取的状态。
-    pub state: TableState,
-    /// 显示的表格依据的文档版本号（`revision`）：落后于文档时重新读取表格。
-    pub revision: u64,
-    /// 显示的是第几张工作表（从 0 起）。
-    pub sheet: usize,
-    /// 横向、纵向的滚动位置（逻辑像素）。纵向用 `f64`：行数很多时总高度超出 `f32` 能精确
-    /// 表示的范围。
-    pub scroll: (f32, f64),
-    /// 选中的单元格：起点（按下处，或按住 `⇧` 之前所在的单元格）和当前格，均为（行号，列号）。
-    ///
-    /// 选区是以两者为对角的区域，打开时选中 A1。
-    pub selection: ((usize, usize), (usize, usize)),
-    /// 当前格卡片（完整显示单元格中未显示全的文字）的滚动位置（逻辑像素）。
-    pub card_scroll: f32,
-    /// 当前格的卡片是否已按 Esc 收起；切换到另一格时重新显示。
-    pub card_closed: bool,
-    /// 底部工作表标签栏的横向滚动位置（逻辑像素）。
-    pub bar_scroll: f32,
-    /// 当前工作表的标签是否已滚入标签栏的可见范围。
-    pub bar_revealed: bool,
-}
-
-impl TableView {
-    /// 待读取的表格，依据文档版本 `revision`。
-    fn loading(revision: u64) -> Box<Self> {
-        Box::new(Self {
-            state: TableState::Loading,
-            revision,
-            sheet: 0,
-            scroll: (0.0, 0.0),
-            selection: ((0, 0), (0, 0)),
-            card_scroll: 0.0,
-            card_closed: false,
-            bar_scroll: 0.0,
-            bar_revealed: false,
-        })
-    }
-
-    /// 返回已读取的表格；尚未读完或读取失败时返回 `None`。
-    pub fn table(&self) -> Option<&Arc<Table>> {
-        match &self.state {
-            TableState::Ready(table) => Some(table),
-            _ => None,
-        }
-    }
-}
+pub use inlay_formats::presentation::{PictureState, Presentation, TableState, TableView};
 
 /// 阅读标签的内容：由界面在后台取回，取回之前和未能取回时编辑区显示相应的说明。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -458,10 +386,8 @@ pub struct Document {
     ///
     /// 此时文本为空，文档只读。
     pub file_view: Option<FileView>,
-    /// 编辑区显示图像而不是文本时的图像：图片文件，或切换到预览的 SVG。
-    pub picture: Option<PictureState>,
-    /// 编辑区显示的表格：xlsx 工作簿，或仅预览的 csv、tsv；分栏时表格显示在右侧。
-    pub table: Option<Box<TableView>>,
+    /// 轻量的显示状态。派生数据及显示方式的切换由格式模块维护。
+    pub presentation: Presentation,
     /// 编辑区显示并排差异而不是文本，差异由 `DiffView` 管理。
     ///
     /// 此类文档只读，没有对应的文件。
@@ -472,14 +398,6 @@ pub struct Document {
     pub(crate) panel: Option<Box<dyn inlay_modules::PanelModel>>,
     /// 编辑区按十六进制显示文件的字节，而不是文本；只读，文本为空。
     pub hex: Option<Box<crate::hex::HexView>>,
-    /// 切换到预览之前的 `readonly`：SVG 的预览期间强制只读，切回源代码时恢复该值。
-    readonly_before_preview: bool,
-    /// 分栏预览（`PreviewMode::Split`）：文本仍然显示，右侧的预览由界面管理。
-    split: bool,
-    /// 是否为 Markdown 仅预览模式：编辑区绘制排版后的文档，光标所在的块显示原文，可以直接编辑。
-    ///
-    /// SVG 的预览使用 `picture`。
-    rendered: bool,
     /// 不对应文件的只读标签（格式化工具的输出、安装说明）的标题。
     pub title: Option<String>,
     /// 未命名文档在标签上显示的名字（见 [`Document::make_untitled`]）；为 `None` 时显示
@@ -613,14 +531,10 @@ impl Document {
             locked: false,
             all_locked: false,
             file_view: None,
-            picture: None,
-            table: None,
+            presentation: Presentation::default(),
             diff: None,
             panel: None,
             hex: None,
-            readonly_before_preview: false,
-            split: false,
-            rendered: false,
             title: None,
             untitled_name: None,
             empty_origin: text.rope().is_some_and(|rope| rope.len_chars() == 0),
@@ -1409,9 +1323,7 @@ impl Document {
         self.note_edit(line, first_offset);
         self.refresh_folds();
         // 正在预览的 SVG 内容变化（例如文件被外部修改后重新读取）时，按新内容重新绘制。
-        if self.picture.is_some() {
-            self.picture = Some(PictureState::Loading);
-        }
+        self.presentation.reload_picture();
     }
 }
 

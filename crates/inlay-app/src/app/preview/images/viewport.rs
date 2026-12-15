@@ -240,7 +240,7 @@ impl App {
             .editor
             .active()
             .filter(|d| {
-                d.picture.is_some()
+                d.presentation.picture().is_some()
                     || (d.preview_mode() == PreviewMode::Split
                         && show_split
                         && self.preview.split.doc == Some(d.id))

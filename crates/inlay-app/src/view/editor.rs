@@ -102,7 +102,7 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         return None;
     };
 
-    match app.editor.documents[index].picture.clone() {
+    match app.editor.documents[index].presentation.picture().cloned() {
         Some(PictureState::Ready(picture)) => {
             let id = app.editor.documents[index].id;
             let area = app.layout.editor;
@@ -223,8 +223,8 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
     }
     let doc = &app.editor.documents[index];
     if let Some(view) = doc
-        .table
-        .as_deref()
+        .presentation
+        .table()
         .filter(|_| app.shown_table_area() == Some(app.layout.editor))
     {
         let workbook = doc.file_view.is_some();
