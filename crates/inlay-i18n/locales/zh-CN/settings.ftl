@@ -574,6 +574,7 @@ settings-extension-pick = 从文件夹安装…
 settings-extension-manage = 管理…
 settings-extension-enabled = 已启用
 settings-extension-disabled = 已停用
+settings-extension-fallback = 前一版生效中
 settings-extension-invalid = 无法加载
 settings-extension-install = 安装并启用
 settings-extension-update = 更新并启用

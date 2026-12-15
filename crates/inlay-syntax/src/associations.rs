@@ -24,21 +24,28 @@ impl Associations {
     /// # Errors
     ///
     /// 解析失败、超过注册容量或无效的语言定义。
-    pub fn register(&mut self, path: &std::path::Path, source: &str) -> Result<(), String> {
-        let id = self.registry.register(path, source)?;
-        let def = self.registry.definition(&id).ok_or("invalid language")?;
+    pub fn register(&mut self, def: &super::runtime::SyntaxDefinition) -> Result<(), String> {
+        let id = self.registry.register_definition(def.clone())?;
         self.files.retain(|_, (registered, _)| *registered != id);
         self.extensions
             .retain(|_, (registered, _)| *registered != id);
-        let entry = (id, Arc::from(def.name));
-        for name in def.files {
-            self.files.insert(name, entry.clone());
+        let entry = (id, Arc::from(def.name.as_str()));
+        for name in &def.files {
+            self.files.insert(name.clone(), entry.clone());
         }
-        for ext in def.extensions {
+        for ext in &def.extensions {
             self.extensions
                 .insert(ext.to_ascii_lowercase(), entry.clone());
         }
         Ok(())
+    }
+
+    /// 文档是否仍指向当前这份动态注册表。
+    pub fn owns(&self, target: &Highlighter) -> bool {
+        target
+            .runtime
+            .as_ref()
+            .is_some_and(|r| r.title.is_some() && r.registry.same_as(&self.registry))
     }
 
     /// 该文件是否有可用的声明语法。

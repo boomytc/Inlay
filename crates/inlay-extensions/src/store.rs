@@ -49,6 +49,7 @@ pub struct Entry {
     enabled: bool,
     current: Version,
     previous: Option<Version>,
+    previous_enabled: bool,
 }
 
 impl Entry {
@@ -68,6 +69,12 @@ impl Entry {
     pub fn previous(&self) -> Option<&str> {
         self.previous.as_ref().map(|v| v.version.as_str())
     }
+    /// 仅曾由用户明确启用的旧版本才可在当前数据损坏时自动接替。
+    /// 早期索引没有记录这一选择时，需要用户确认回退。
+    pub fn can_fallback(&self) -> bool {
+        self.enabled && self.previous_enabled && self.previous.is_some()
+    }
+
     /// 用户是否启用此扩展。运行时校验失败时不加载贡献。
     pub fn enabled(&self) -> bool {
         self.enabled
@@ -78,6 +85,7 @@ impl Entry {
             ("id", Json::String(self.id.clone())),
             ("enabled", Json::Bool(self.enabled)),
             ("current", self.current.json()),
+            ("previousEnabled", Json::Bool(self.previous_enabled)),
             (
                 "previous",
                 self.previous.as_ref().map_or(Json::Null, Version::json),
@@ -86,7 +94,10 @@ impl Entry {
     }
 
     fn parse(v: &Json) -> Result<Self, String> {
-        strict(v, &["id", "enabled", "current", "previous"])?;
+        strict(
+            v,
+            &["id", "enabled", "current", "previous", "previousEnabled"],
+        )?;
         let id = label(v, "id")?;
         if !manifest::valid_id(&id) {
             return Err("invalid extension id".into());
@@ -100,11 +111,17 @@ impl Entry {
             Some(Json::Null) | None => None,
             Some(value) => Some(Version::parse(value)?),
         };
+        let previous_enabled = match v.get("previousEnabled") {
+            Some(Json::Bool(yes)) if !yes || previous.is_some() => *yes,
+            None => false,
+            _ => return Err("invalid previousEnabled".into()),
+        };
         Ok(Self {
             id,
             enabled,
             current,
             previous,
+            previous_enabled,
         })
     }
 }
@@ -216,6 +233,16 @@ impl Store {
         Index::read(&read_file(&file, MAX_TOTAL)?)
     }
 
+    /// 复用已校验的内容前检查文件状态。该信息只用于决定何时丢掉缓存，
+    /// 不替代读取快照时的摘要和身份校验。
+    pub fn stamp(&self, entry: &Entry) -> Option<(u64, std::time::SystemTime)> {
+        let file = std::fs::symlink_metadata(self.path(&entry.current.hash)).ok()?;
+        if !file.is_file() {
+            return None;
+        }
+        Some((file.len(), file.modified().ok()?))
+    }
+
     /// 校验内容摘要再读取当前版本或旧版本。
     ///
     /// # Errors
@@ -284,13 +311,18 @@ impl Store {
                 }
                 let hash = digest(&candidate.bytes);
                 let path = self.path(&hash);
-                let previous = old.and_then(|e| {
-                    if e.current.hash == hash {
-                        e.previous
-                    } else {
-                        Some(e.current)
+                // 重装同一内容或修复损坏版本时，不让坏快照挤掉最后一份可用版本。
+                let (previous, previous_enabled) = match old {
+                    None => (None, false),
+                    Some(e) if e.current.hash == hash || self.package(&e, false).is_err() => {
+                        if e.previous.as_ref().is_some_and(|p| p.hash == hash) {
+                            (None, false)
+                        } else {
+                            (e.previous, e.previous_enabled)
+                        }
                     }
-                });
+                    Some(e) => (Some(e.current), e.enabled),
+                };
                 next.0.push(Entry {
                     id: package.id.clone(),
                     enabled: *enabled,
@@ -300,6 +332,7 @@ impl Store {
                         hash,
                     },
                     previous,
+                    previous_enabled,
                 });
                 if !path.try_exists().map_err(|e| e.to_string())? {
                     staged = Some(path.clone());
@@ -317,6 +350,7 @@ impl Store {
             Change::Rollback(id) => {
                 let mut entry = next.take(id)?;
                 self.package(&entry, true)?;
+                entry.previous_enabled = entry.enabled;
                 std::mem::swap(
                     &mut entry.current,
                     entry.previous.as_mut().ok_or("no previous version")?,

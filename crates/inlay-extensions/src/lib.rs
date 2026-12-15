@@ -50,7 +50,7 @@ impl Package {
     /// 语法规则编译失败时返回对应位置。
     pub fn validate_syntax(&self) -> Result<(), String> {
         for language in self.resources.languages.values() {
-            inlay_syntax::LanguageRegistry::validate_definition(&language.file, &language.text)?;
+            language.validate()?;
         }
         Ok(())
     }
@@ -102,14 +102,13 @@ impl Package {
         let mut remaining = MAX_TOTAL - source.len();
         let manifest = manifest::parse(&source)?;
         let mut resources = Contributions::default();
-        let mut registry = inlay_syntax::LanguageRegistry::new();
         for (kind, file) in manifest.files {
             let text = load(&file)?;
             remaining = remaining
                 .checked_sub(text.len())
                 .ok_or("extension exceeds 1 MiB")?;
             resources
-                .add(kind, &file, text, &mut registry)
+                .add(kind, &file, text)
                 .map_err(|message| format!("{file} · {message}"))?;
         }
         Ok(Self {

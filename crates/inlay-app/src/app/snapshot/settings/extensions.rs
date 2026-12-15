@@ -203,3 +203,50 @@ fn extension_examples_are_installable() {
         assert!(result.starts_with(&format!("example.{name} 1.0.0")));
     }
 }
+
+#[test]
+fn extension_recovery_is_reported_and_disabling_restores_builtin_resources() {
+    use std::fs;
+    let root = sample_folder("extension-recovery");
+    let folder = root.join("source");
+    let document = root.join("hello.orchid");
+    fs::write(&document, "hello").unwrap();
+    let mut app = app_with(&document, false);
+    let config = root.join("cfg");
+    let dir = config.join("themes");
+    app.store.config_path = Some(config.join("config.json"));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Modules);
+    for version in ["1.0.0", "2.0.0"] {
+        write_bundle(&folder, version);
+        select(&mut app, &folder);
+        press(&mut app, 0);
+    }
+    let current = fs::read_dir(config.join("extensions"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_stem().unwrap().len() == 64 && fs::read_to_string(p).unwrap().contains("2.0.0")
+        })
+        .unwrap();
+    fs::write(&current, "{}").unwrap();
+    let (themes, warnings) = crate::theme::Themes::reload(Some(&dir), Some(&app.themes.extensions));
+    assert!(warnings[0].contains("checksum"));
+    assert_eq!(themes.extensions.fallback("demo.orchid"), Some("1.0.0"));
+    let cold = crate::theme::Themes::load(Some(&dir));
+    assert_eq!(cold.0.extensions, themes.extensions);
+    app.reload_themes(std::sync::Arc::new(themes));
+    assert_eq!(app.enabled_extensions().next().unwrap().1, "1.0.0");
+    assert_eq!(
+        app.editor.active().unwrap().highlighter.syntax_name(),
+        Some("Orchid")
+    );
+    click_part(&mut app, SettingsPart::Action(Setting::Extension(0)));
+    let detail = &app.overlays.alert.as_ref().unwrap().detail;
+    assert!(detail.contains("checksum") && detail.contains("1.0.0"));
+    press(&mut app, 0);
+    assert_eq!(app.enabled_extensions().count(), 0);
+    assert_eq!(app.editor.active().unwrap().highlighter.syntax_name(), None);
+    assert_eq!(fs::read_to_string(&current).unwrap(), "{}");
+    fs::remove_dir_all(root).unwrap();
+}

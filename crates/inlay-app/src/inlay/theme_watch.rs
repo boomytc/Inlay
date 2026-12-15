@@ -1,6 +1,7 @@
 //! 在后台合并主题目录的变化并读取配色，由事件循环更新各窗口。
 
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::sync::{Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -25,10 +26,18 @@ pub(super) struct ThemeWatcher {
     stopping: Arc<AtomicBool>,
     /// 线程的句柄，结束监视时等待线程退出。
     worker: Option<JoinHandle<()>>,
+    /// 仅复用窗口和模板仍持有的资源，不延长已卸载扩展的寿命。
+    extensions: Arc<Mutex<Weak<crate::extensions::Catalog>>>,
 }
 
 impl ThemeWatcher {
-    fn start(dir: PathBuf, proxy: EventLoopProxy<Envelope>) -> std::io::Result<Self> {
+    fn start(
+        dir: PathBuf,
+        proxy: EventLoopProxy<Envelope>,
+        initial: &Arc<crate::extensions::Catalog>,
+    ) -> std::io::Result<Self> {
+        let extensions = Arc::new(Mutex::new(Arc::downgrade(initial)));
+        let active = Arc::clone(&extensions);
         let (wake, changes) = mpsc::sync_channel(1);
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
@@ -74,7 +83,11 @@ impl ThemeWatcher {
                             eprintln!("inlay: {error}");
                         }
                         let started = Instant::now();
-                        let loaded = Box::new(Themes::load(Some(&dir)));
+                        let previous = active
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .upgrade();
+                        let loaded = Box::new(Themes::reload(Some(&dir), previous.as_ref()));
                         let event = Envelope {
                             to: Recipient::Active,
                             event: UserEvent::ThemesLoaded(started, loaded),
@@ -93,6 +106,7 @@ impl ThemeWatcher {
             wake,
             stopping,
             worker: Some(worker),
+            extensions,
         })
     }
 }
@@ -163,9 +177,10 @@ impl Inlay {
     /// 有事件循环且可以新建窗口时，开始监视用户主题。
     pub(crate) fn watch_themes(&mut self, dir: Option<PathBuf>) {
         if self.theme_watcher.is_none()
-            && let (Some(_), Some(dir), Some(proxy)) = (&self.template, dir, self.proxy.clone())
+            && let (Some(template), Some(dir), Some(proxy)) =
+                (&self.template, dir, self.proxy.clone())
         {
-            match ThemeWatcher::start(dir, proxy) {
+            match ThemeWatcher::start(dir, proxy, &template.themes.extensions) {
                 Ok(watcher) => self.theme_watcher = Some(watcher),
                 Err(error) => eprintln!("inlay: {error}"),
             }
@@ -203,6 +218,13 @@ impl Inlay {
         let extensions_changed = template.themes.extensions != themes.extensions;
         if *template.themes != themes {
             template.themes = Arc::new(themes);
+        }
+        if let Some(watcher) = &self.theme_watcher {
+            *watcher
+                .extensions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) =
+                Arc::downgrade(&template.themes.extensions);
         }
         for slot in &mut self.windows {
             if extensions_changed {

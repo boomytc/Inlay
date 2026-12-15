@@ -26,20 +26,7 @@ pub struct Icon {
     pub colors: [u32; 2],
 }
 
-/// 注册时读取元数据，运行时首次分词才编译。
-#[derive(Debug)]
-pub struct Language {
-    /// 语言名称。
-    pub name: String,
-    /// 语言的扩展名。
-    pub extensions: Vec<String>,
-    /// 完整文件名。
-    pub files: Vec<String>,
-    /// 注册时使用的虚拟文件名。
-    pub file: PathBuf,
-    /// 声明式语法。
-    pub text: String,
-}
+pub use inlay_syntax::runtime::SyntaxDefinition as Language;
 
 fn extension(name: &str) -> bool {
     !name.is_empty()
@@ -95,22 +82,14 @@ fn icon(entry: &Json) -> Result<Icon, String> {
 }
 
 impl Contributions {
-    pub(super) fn add(
-        &mut self,
-        kind: Kind,
-        path: &str,
-        text: String,
-        registry: &mut inlay_syntax::LanguageRegistry,
-    ) -> Result<(), String> {
+    pub(super) fn add(&mut self, kind: Kind, path: &str, text: String) -> Result<(), String> {
         if matches!(kind, Kind::Syntax) {
             let file = PathBuf::from(path);
-            let id = registry.register(&file, &text)?;
+            let def = Language::parse(&file, &text)?;
+            let id = def.id.clone();
             if inlay_syntax::find(&id).is_some() || self.languages.contains_key(&id) {
                 return Err(format!("reserved or duplicate language id {id}"));
             }
-            let def = registry
-                .definition(&id)
-                .ok_or("missing language metadata")?;
             if def.name.is_empty()
                 || def.name.len() > 128
                 || def.name.chars().any(char::is_control)
@@ -128,16 +107,7 @@ impl Contributions {
                         .into(),
                 );
             }
-            self.languages.insert(
-                id,
-                Language {
-                    name: def.name,
-                    file,
-                    extensions: def.extensions,
-                    files: def.files,
-                    text,
-                },
-            );
+            self.languages.insert(id, def);
             return Ok(());
         }
         let value = json(&text)?;

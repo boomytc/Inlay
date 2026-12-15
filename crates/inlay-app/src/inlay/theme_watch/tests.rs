@@ -229,6 +229,46 @@ fn extension_catalog_reloads_across_windows_and_ignores_late_results() {
             Some("Orchid")
         );
     }
+    let rev_syntax = inlay.app(b).editor.active().unwrap().revision;
+    let old = Arc::downgrade(inlay.app(a).themes.extensions.syntax.as_ref().unwrap());
+    let cache = Arc::downgrade(&inlay.app(a).themes.extensions);
+    // 首次启动的监视器补读及后续用户主题重载，复用同一份已校验的包。
+    fs::create_dir_all(&theme_dir).unwrap();
+    fs::write(
+        theme_dir.join("user.json"),
+        r#"{"dark":true,"name":"User"}"#,
+    )
+    .unwrap();
+    let (themes, errors) = Themes::reload(Some(&theme_dir), cache.upgrade().as_ref());
+    assert!(errors.is_empty());
+    assert!(Arc::ptr_eq(&cache.upgrade().unwrap(), &themes.extensions));
+    inlay.apply_theme_reload(Instant::now(), themes, errors);
+
+    // 安装图标时已有的语法缓存与文档版本不应变化。
+    let icons = source.with_file_name("orchid-icons");
+    let install = Change::Install(Arc::new(Candidate::read(&icons).unwrap()), true);
+    let index = store.commit(&index, &install).unwrap();
+    let (themes, errors) = Themes::reload(Some(&theme_dir), cache.upgrade().as_ref());
+    assert!(errors.is_empty());
+    assert!(Arc::ptr_eq(
+        &old.upgrade().unwrap(),
+        themes.extensions.syntax.as_ref().unwrap()
+    ));
+    inlay.apply_theme_reload(Instant::now(), themes, errors);
+    assert!(cache.upgrade().is_none());
+    assert_eq!(inlay.app(b).editor.active().unwrap().revision, rev_syntax);
+    let pending = inlay
+        .app(a)
+        .editor
+        .open_pending(&root.join("pending.orchid"));
+    assert!(inlay.app(a).editor.documents[pending].is_pending());
+    assert_eq!(
+        inlay.app(a).editor.documents[pending]
+            .highlighter
+            .syntax_name(),
+        Some("Orchid")
+    );
+
     let setup = "example.orchid-syntax";
     store
         .commit(&index, &Change::Enable(setup.into(), false))
@@ -236,8 +276,12 @@ fn extension_catalog_reloads_across_windows_and_ignores_late_results() {
     let (themes, errors) = Themes::load(Some(&theme_dir));
     inlay.apply_theme_reload(Instant::now(), themes, errors);
     for key in [a, b] {
-        assert_eq!(inlay.app(key).enabled_extensions().count(), 0);
-        assert!(inlay.app(key).extension_leases.is_empty());
+        assert_eq!(inlay.app(key).enabled_extensions().count(), 1);
+        assert_eq!(
+            inlay.app(key).enabled_extensions().next().unwrap().0,
+            "example.orchid-icons"
+        );
+        assert_eq!(inlay.app(key).extension_leases.len(), 1);
         assert_eq!(
             inlay
                 .app(key)
@@ -249,5 +293,12 @@ fn extension_catalog_reloads_across_windows_and_ignores_late_results() {
             None
         );
     }
+    assert!(old.upgrade().is_none());
+    assert_eq!(
+        inlay.app(a).editor.documents[pending]
+            .highlighter
+            .syntax_name(),
+        None
+    );
     assert_eq!(inlay.app(b).editor.documents[0].revision, rev);
 }

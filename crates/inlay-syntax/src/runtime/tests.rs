@@ -238,3 +238,29 @@ fn invalid_definitions_return_a_location_and_reason() {
         );
     }
 }
+
+#[test]
+fn extension_registry_and_compiled_rules_are_reclaimed_on_each_unload() {
+    use crate::Associations;
+    let source = "language orchid\nname Orchid\nextensions orchid\nmode code\n  /hello/ keyword\n";
+    let text = Rope::from_str("hello");
+    for _ in 0..100 {
+        let definition = SyntaxDefinition::parse(Path::new("orchid.syntax"), source).unwrap();
+        let old_rules = Arc::downgrade(&definition.0);
+        let mut table = Associations::default();
+        table.register(&definition).unwrap();
+        drop(definition);
+        Associations::install(Some(Arc::new(table)));
+        let mut h = Highlighter::for_file("hello.orchid", crate::detect("")).unwrap();
+        let runtime = &h.runtime.as_ref().unwrap().registry;
+        let old = Arc::downgrade(&runtime.0);
+        assert_eq!(runtime.status("orchid"), LanguageStatus::Registered);
+        runtime.select_now("orchid").unwrap();
+        assert_eq!(read(&mut h, &text, 0)[0].kind, TokenKind::Keyword);
+        Associations::install(None);
+        assert!(Highlighter::for_file("hello.orchid", crate::detect("")).is_none());
+        drop(h);
+        assert!(old.upgrade().is_none());
+        assert!(old_rules.upgrade().is_none());
+    }
+}

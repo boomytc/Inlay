@@ -244,6 +244,16 @@ impl App {
         choices.push(AlertButton::destructive(t!("settings-extension-remove")));
         choices.push(AlertButton::cancel(t!("common-cancel")));
         let mut detail = entry.id().to_owned();
+        let catalog = &self.themes.extensions;
+        if let Some(issue) = catalog.failed.get(entry.id()) {
+            detail.push_str(&format!("\n{} · {issue}", t!("settings-extension-invalid")));
+            if let Some(version) = catalog.fallback(entry.id()) {
+                detail.push_str(&format!(
+                    "\n{} · {version}",
+                    t!("settings-extension-fallback")
+                ));
+            }
+        }
         if let Some((_, _, flags)) = self
             .enabled_extensions()
             .find(|(id, _, _)| *id == entry.id())
@@ -352,11 +362,15 @@ impl App {
         };
         let store = ExtensionStore::beside(&config);
         let proxy = self.link.proxy.clone();
+        let previous = Arc::downgrade(&self.themes.extensions);
         self.prepare(
             move || {
                 let saved = store.commit(&index, &change);
                 let started = Instant::now();
-                let loaded = Themes::load(Some(&config.with_file_name("themes")));
+                let loaded = Themes::reload(
+                    Some(&config.with_file_name("themes")),
+                    previous.upgrade().as_ref(),
+                );
                 let local = match proxy {
                     Some(proxy) => {
                         // 即使发起安装的窗口关闭，也把已提交的状态广播到其余窗口。

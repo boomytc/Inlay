@@ -195,3 +195,50 @@ fn lock_serializes_concurrent_publish_and_only_confirmed_index_wins() {
     assert_eq!(ok, 1);
     assert_eq!(store.index().unwrap().entries().len(), 1);
 }
+
+#[test]
+fn recovery_keeps_the_last_good_snapshot_and_respects_disabled_versions() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    let source = fixture();
+    let version = |v: &str| {
+        fs::write(source.path().join(MANIFEST), SAMPLE.replace("1.0.0", v)).unwrap();
+        install(source.path())
+    };
+    let v1 = store.commit(&Index::default(), &version("1.0.0")).unwrap();
+    let v2 = store.commit(&v1, &version("2.0.0")).unwrap();
+    assert!(store.index().unwrap().entries()[0].can_fallback());
+    let snapshot = fs::read_dir(root.path().join("extensions"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_stem().unwrap().len() == 64 && fs::read_to_string(p).unwrap().contains("2.0.0")
+        })
+        .unwrap();
+    fs::write(snapshot, "{}").unwrap();
+    let v3 = store.commit(&v2, &version("3.0.0")).unwrap();
+    assert!(v3.entries()[0].can_fallback());
+    assert_eq!(v3.entries()[0].previous(), Some("1.0.0"));
+    assert_eq!(
+        store.package(&v3.entries()[0], true).unwrap().version(),
+        "1.0.0"
+    );
+
+    let off = store
+        .commit(&v3, &Change::Enable(ID.to_owned(), false))
+        .unwrap();
+    let v4 = store.commit(&off, &version("4.0.0")).unwrap();
+    assert_eq!(v4.entries()[0].previous(), Some("3.0.0"));
+    assert!(!store.index().unwrap().entries()[0].can_fallback());
+    let path = root.path().join("extensions/index.json");
+    let mut legacy = json(&fs::read_to_string(&path).unwrap()).unwrap();
+    if let Json::Object(top) = &mut legacy
+        && let Some(Json::Array(entries)) = top.get_mut("extensions")
+        && let Json::Object(entry) = &mut entries[0]
+    {
+        entry.remove("previousEnabled");
+    }
+    assert!(!legacy.compact().contains("previousEnabled"));
+    fs::write(path, legacy.compact()).unwrap();
+    assert_eq!(store.index().unwrap(), v4);
+}

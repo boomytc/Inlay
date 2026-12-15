@@ -493,14 +493,21 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
     let room = crate::layout::description_room(row.row, row.control);
     if let Setting::Extension(i) = row.setting {
         let entry = app.themes.extensions.index.entries().get(i)?;
-        let (status, color) = if app.themes.extensions.failed.contains(entry.id()) {
+        let recovered = app.themes.extensions.fallback(entry.id());
+        let (status, color) = if recovered.is_some() {
+            (t!("settings-extension-fallback"), p.warning)
+        } else if app.themes.extensions.failed.contains_key(entry.id()) {
             (t!("settings-extension-invalid"), p.warning)
         } else if entry.enabled() {
             (t!("settings-extension-enabled"), p.accent)
         } else {
             (t!("settings-extension-disabled"), p.text_muted)
         };
-        let label = format!("{}   {}", entry.name(), entry.version());
+        let label = format!(
+            "{}   {}",
+            entry.name(),
+            recovered.unwrap_or(entry.version())
+        );
         let width = frame.measure(Font::ui(app.fonts.ui_small), status);
         let label = ellipsize(frame, &label, app.fonts.ui, (room - width - 16.).max(0.));
         ui_text(frame, app, x, row.row, &label, p.text, clip);

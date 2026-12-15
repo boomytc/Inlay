@@ -577,6 +577,7 @@ settings-extension-pick = Choose Folder…
 settings-extension-manage = Manage…
 settings-extension-enabled = Enabled
 settings-extension-disabled = Disabled
+settings-extension-fallback = Using previous version
 settings-extension-invalid = Unavailable
 settings-extension-install = Install and Enable
 settings-extension-update = Update and Enable

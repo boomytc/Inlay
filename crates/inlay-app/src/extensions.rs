@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use inlay_extensions::{Candidate, Icon, Index, Package, Store};
+use inlay_extensions::{Candidate, Entry, Icon, Index, Language, Package, Store};
 use inlay_syntax::Associations;
 
 use crate::icons::FileGlyph;
@@ -67,7 +67,10 @@ fn glyph(icon: &Icon) -> Result<FileGlyph, String> {
 }
 
 /// 供安装预览与最终装配共用的解析结果。
+#[derive(Debug)]
 pub(crate) struct Checked {
+    version: String,
+    languages: BTreeMap<String, Language>,
     pub(crate) themes: Vec<ThemeEntry>,
     pub(crate) icons: IconMap,
     pub(crate) keys: keymap::Custom,
@@ -122,11 +125,11 @@ impl inlay_modules::KeymapProvider<()> for Resources<'_> {
     }
 }
 
-impl inlay_modules::LanguageProvider<&mut Associations> for Resources<'_> {
+impl inlay_modules::LanguageProvider<&mut Associations> for Checked {
     type Output = Result<(), String>;
     fn provide(&self, syntax: &mut Associations) -> Self::Output {
-        for language in self.0.resources().languages.values() {
-            syntax.register(&language.file, &language.text)?;
+        for language in self.languages.values() {
+            syntax.register(language)?;
         }
         Ok(())
     }
@@ -136,6 +139,8 @@ pub(crate) fn check(package: &Package) -> Result<Checked, String> {
     use inlay_modules::{IconProvider, KeymapProvider, ThemeProvider};
     let input = Resources(package);
     Ok(Checked {
+        version: package.version().to_owned(),
+        languages: package.resources().languages.clone(),
         themes: ThemeProvider::provide(&input, ())?,
         icons: IconProvider::provide(&input, ())?,
         keys: KeymapProvider::provide(&input, ())?,
@@ -166,7 +171,10 @@ pub fn check_folder(path: &Path) -> Result<String, String> {
 #[derive(Debug, Default)]
 pub(crate) struct Catalog {
     pub(crate) index: Index,
-    pub(crate) failed: BTreeSet<String>,
+    pub(crate) failed: BTreeMap<String, String>,
+    // 只保留当前启用的已校验数据。更新一个包时，其他包不重读、不重解析。
+    prepared: BTreeMap<String, Arc<Checked>>,
+    stamps: BTreeMap<String, (u64, std::time::SystemTime)>,
     pub(crate) enabled: Vec<(String, String, [bool; 4])>,
     pub(crate) languages: BTreeMap<String, String>,
     pub(crate) language_ids: BTreeMap<String, BTreeSet<String>>,
@@ -177,107 +185,226 @@ pub(crate) struct Catalog {
 
 impl PartialEq for Catalog {
     fn eq(&self, other: &Self) -> bool {
-        self.index == other.index && self.failed == other.failed
+        self.index == other.index && self.failed == other.failed && self.enabled == other.enabled
     }
 }
 
 impl Catalog {
     /// 更新时排除被替代的包。启用之前和装配时共用容量判断。
     pub(crate) fn accepts(&self, pkg: &Package) -> bool {
+        self.fits(pkg.id(), &pkg.resources().languages)
+    }
+
+    fn fits(&self, owner_id: &str, languages: &BTreeMap<String, Language>) -> bool {
         let mut ids: BTreeSet<_> = self
             .language_ids
             .iter()
-            .filter(|(owner, _)| owner.as_str() != pkg.id())
+            .filter(|(owner, _)| owner.as_str() != owner_id)
             .flat_map(|(_, ids)| ids.iter())
             .collect();
-        ids.extend(pkg.resources().languages.keys());
+        ids.extend(languages.keys());
         ids.len() <= inlay_syntax::runtime::MAX_LANGUAGES
     }
 
     /// 只重新识别原来或现在有扩展规则的文档，保留手工语言和无关文档的 revision。
     pub(crate) fn refresh_documents(&self, editor: &mut inlay_editor::Editor) {
         for doc in &mut editor.documents {
-            if doc.chosen_language().is_some() || doc.is_pending() {
+            if doc.chosen_language().is_some() {
                 continue;
             }
-            let Some(name) = doc.path.as_deref().and_then(inlay_editor::file_name) else {
+            let custom = doc.highlighter.syntax_name().is_some();
+            let Some(name) = doc
+                .path
+                .as_deref()
+                .filter(|_| !doc.is_pending())
+                .and_then(inlay_editor::file_name)
+            else {
+                // 占位标签打开时曾按文件名设置语法，实际加载后会再识别。
+                // 避免这些不可见文档把已卸载的整个注册表留在内存中。
+                if custom {
+                    doc.highlighter = inlay_syntax::Highlighter::new(doc.highlighter.language());
+                }
                 continue;
             };
-            if doc.highlighter.syntax_name().is_some()
-                || self.syntax.as_ref().is_some_and(|s| s.matches(&name))
+            if self
+                .syntax
+                .as_ref()
+                .is_some_and(|s| s.owns(&doc.highlighter))
             {
+                continue;
+            }
+            if custom || self.syntax.as_ref().is_some_and(|s| s.matches(&name)) {
                 let name = name.into_owned();
                 doc.set_language(&name);
             }
         }
     }
 
-    pub(crate) fn load(path: &Path, themes: &mut Themes, problems: &mut Vec<String>) -> Self {
+    /// 从同一配置目录复用已验证的不可变快照，主题热重载只需重新核对安装索引。
+    pub(crate) fn load(
+        path: &Path,
+        previous: Option<&Arc<Self>>,
+        themes: &mut Themes,
+        problems: &mut Vec<String>,
+    ) -> Arc<Self> {
         let store = Store::beside(path);
-        let index = match store.index() {
-            Ok(index) => index,
-            Err(e) => {
+        let catalog = store
+            .index()
+            .and_then(|index| {
+                let stamps = index
+                    .entries()
+                    .iter()
+                    .filter(|e| e.enabled())
+                    .filter_map(|e| store.stamp(e).map(|s| (e.id().to_owned(), s)))
+                    .collect();
+                if let Some(cache) = previous
+                    && cache.index == index
+                    && cache.stamps == stamps
+                    && cache.failed.is_empty()
+                {
+                    return Ok(cache.clone());
+                }
+                let mut catalog = Self {
+                    stamps,
+                    ..Self::default()
+                };
+                catalog.assemble(&store, index, previous.map(Arc::as_ref))?;
+                Ok(Arc::new(catalog))
+            })
+            .unwrap_or_else(|e| {
                 problems.push(e);
-                return Self::default();
-            }
-        };
-        let mut catalog = Self::default();
-        let mut syntax = Associations::default();
-        let mut icons = IconMap::new();
-        for entry in index.entries().iter().filter(|e| e.enabled()) {
-            let result = store.package(entry, false).and_then(|package| {
-                let Checked {
-                    themes: additional,
-                    icons: declared,
-                    keys,
-                } = check(&package)?;
-                let resources = package.resources();
-                if !catalog.accepts(&package) {
-                    return Err("too many language definitions".into());
-                }
-                inlay_modules::LanguageProvider::provide(&Resources(&package), &mut syntax)?;
-                for (id, language) in &resources.languages {
-                    catalog
-                        .language_ids
-                        .entry(entry.id().to_owned())
-                        .or_default()
-                        .insert(id.clone());
-                    for name in language
-                        .files
-                        .iter()
-                        .cloned()
-                        .chain(language.extensions.iter().map(|s| format!("*.{s}")))
-                    {
-                        catalog.languages.insert(name, entry.id().to_owned());
-                    }
-                }
-                for theme in additional {
-                    themes.contribute(theme);
-                }
-                icons.extend(declared);
-                // 后启用的扩展覆盖同一命令或键，禁用后重新装配可恢复被覆盖的定义。
-                merge_shortcuts(&mut catalog.shortcuts, keys.to_config(keymap::Os::CURRENT));
-                catalog.enabled.push((
-                    entry.id().to_owned(),
-                    entry.version().to_owned(),
-                    [
-                        !resources.themes.is_empty(),
-                        !resources.icons.is_empty(),
-                        !resources.languages.is_empty(),
-                        !resources.shortcuts.is_empty(),
-                    ],
-                ));
-                Ok(())
+                previous.cloned().unwrap_or_default()
             });
-            if let Err(e) = result {
-                catalog.failed.insert(entry.id().to_owned());
-                problems.push(format!("{} · {e}", entry.id()));
+        for (id, message) in &catalog.failed {
+            problems.push(format!("{id} · {message}"));
+        }
+        for package in catalog.prepared.values() {
+            for theme in &package.themes {
+                themes.contribute(theme.clone());
             }
         }
-        catalog.index = index;
-        catalog.icons = (!icons.is_empty()).then(|| Arc::new(icons));
-        catalog.syntax = (!catalog.language_ids.is_empty()).then(|| Arc::new(syntax));
         catalog
+    }
+
+    pub(crate) fn fallback(&self, id: &str) -> Option<&str> {
+        if !self.failed.contains_key(id) {
+            return None;
+        }
+        self.prepared.get(id).map(|c| c.version.as_str())
+    }
+
+    fn assemble(
+        &mut self,
+        store: &Store,
+        index: Index,
+        previous: Option<&Self>,
+    ) -> Result<(), String> {
+        let mut icons = IconMap::new();
+        for entry in index.entries().iter().filter(|e| e.enabled()) {
+            let id = entry.id();
+            let cached = previous
+                .filter(|c| {
+                    c.index.entries().contains(entry)
+                        && !c.failed.contains_key(id)
+                        && self
+                            .stamps
+                            .get(id)
+                            .is_some_and(|s| c.stamps.get(id) == Some(s))
+                })
+                .and_then(|c| c.prepared.get(id))
+                .cloned();
+            let loaded = match cached {
+                Some(cached) => Ok(cached),
+                None => self.resolve(store, entry),
+            };
+            let package = match loaded {
+                Ok(item) => item,
+                Err(error) => {
+                    self.failed.insert(id.to_owned(), error);
+                    continue;
+                }
+            };
+            if !self.fits(id, &package.languages) {
+                self.failed
+                    .insert(id.to_owned(), "too many language definitions".into());
+                continue;
+            }
+            for (language_id, language) in &package.languages {
+                self.language_ids
+                    .entry(id.to_owned())
+                    .or_default()
+                    .insert(language_id.clone());
+                for name in language
+                    .files
+                    .iter()
+                    .cloned()
+                    .chain(language.extensions.iter().map(|s| format!("*.{s}")))
+                {
+                    self.languages.insert(name, id.to_owned());
+                }
+            }
+            icons.extend(package.icons.clone());
+            // 后启用的扩展覆盖同一命令或键，禁用后重新装配可恢复被覆盖的定义。
+            let bindings = package.keys.to_config(keymap::Os::CURRENT);
+            let has_keys = !bindings.is_empty();
+            merge_shortcuts(&mut self.shortcuts, bindings);
+            self.enabled.push((
+                id.to_owned(),
+                package.version.clone(),
+                [
+                    !package.themes.is_empty(),
+                    !package.icons.is_empty(),
+                    !package.languages.is_empty(),
+                    has_keys,
+                ],
+            ));
+            self.prepared.insert(id.to_owned(), package);
+        }
+        self.index = index;
+        self.icons = (!icons.is_empty()).then(|| Arc::new(icons));
+        if !self.language_ids.is_empty() {
+            if let Some(cached) = previous.filter(|p| self.same_syntax(p)) {
+                self.syntax = cached.syntax.clone();
+            } else {
+                let mut syntax = Associations::default();
+                for package in self.syntax_packages() {
+                    inlay_modules::LanguageProvider::provide(package.as_ref(), &mut syntax)?;
+                }
+                self.syntax = Some(Arc::new(syntax));
+            }
+        }
+        Ok(())
+    }
+
+    fn resolve(&mut self, store: &Store, entry: &Entry) -> Result<Arc<Checked>, String> {
+        let read = |previous| {
+            store
+                .package(entry, previous)
+                .and_then(|pkg| check(&pkg))
+                .map(Arc::new)
+        };
+        match read(false) {
+            Err(message) if entry.can_fallback() => {
+                let old = read(true).map_err(|e| format!("{message} · {e}"))?;
+                self.failed.insert(entry.id().to_owned(), message);
+                Ok(old)
+            }
+            result => result,
+        }
+    }
+
+    fn syntax_packages(&self) -> impl Iterator<Item = &Arc<Checked>> {
+        self.enabled
+            .iter()
+            .filter(|(_, _, c)| c[2])
+            .filter_map(|(id, _, _)| self.prepared.get(id))
+    }
+
+    fn same_syntax(&self, other: &Self) -> bool {
+        let mut earlier = other.syntax_packages();
+        self.syntax_packages()
+            .all(|item| earlier.next().is_some_and(|old| Arc::ptr_eq(item, old)))
+            && earlier.next().is_none()
     }
 
     /// 只有选择变化才显式刷新，不在绘制期间调用。

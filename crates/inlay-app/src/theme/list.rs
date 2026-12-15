@@ -11,7 +11,7 @@ use inlay_i18n::t;
 use super::*;
 
 /// 主题的配置标识及其共享配色。
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ThemeEntry {
     /// 配置文件中的主题 id（如 `inlay-night`）。
     pub id: Cow<'static, str>,
@@ -223,13 +223,17 @@ impl Themes {
     ///
     /// 目录不存在时只返回内置主题。读取及解析问题随列表返回。
     pub fn load(dir: Option<&Path>) -> (Self, Vec<String>) {
+        Self::reload(dir, None)
+    }
+
+    pub(crate) fn reload(
+        dir: Option<&Path>,
+        previous: Option<&Arc<crate::extensions::Catalog>>,
+    ) -> (Self, Vec<String>) {
         let (mut themes, mut problems) = Self::load_user(dir);
         if let Some(dir) = dir {
-            themes.extensions = Arc::new(crate::extensions::Catalog::load(
-                dir,
-                &mut themes,
-                &mut problems,
-            ));
+            themes.extensions =
+                crate::extensions::Catalog::load(dir, previous, &mut themes, &mut problems);
         }
         (themes, problems)
     }

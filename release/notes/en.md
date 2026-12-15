@@ -1,3 +1,9 @@
+## 0.0.071 · 2026-12-16
+
+### Improvements
+
+- Reuse validated extension resources and release syntax caches when disabled. If an upgrade is damaged, restore the previously enabled version after revalidating it.
+
 ## 0.0.070 · 2026-12-16
 
 ### Improvements

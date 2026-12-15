@@ -49,9 +49,61 @@ enum Job {
     Removed,
 }
 
+/// 经过语法和标识校验的同一份不可变定义。安装校验、关联表、编译任务共享解析结果。
+#[derive(Debug, Clone)]
+pub struct SyntaxDefinition(Arc<Def>);
+
+impl std::ops::Deref for SyntaxDefinition {
+    type Target = Def;
+    fn deref(&self) -> &Def {
+        &self.0
+    }
+}
+
+impl SyntaxDefinition {
+    /// 只解析语法文本，不编译规则。
+    ///
+    /// # Errors
+    ///
+    /// 语法或语言标识无效时返回文件、行号和原因。
+    pub fn parse(file: &Path, source: &str) -> Result<Self, String> {
+        let definition = read_definition(file, source)?;
+        let id = definition.id.clone();
+        if id.is_empty()
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            || definition.limn.is_some()
+        {
+            return Err(format!(
+                "{}:1: expected a runtime language id and rules",
+                file.display()
+            ));
+        }
+        Ok(Self(Arc::new(definition)))
+    }
+
+    /// 在独立注册表试编译第三方规则，供扩展安装器后台校验，不写入运行时缓存。
+    ///
+    /// # Errors
+    ///
+    /// 正则表达式、状态引用或规则格式不合法时给出文件名和位置。
+    pub fn validate(&self) -> Result<(), String> {
+        let registry = LanguageRegistry::new();
+        let id = registry.register_definition(self.clone())?;
+        if registry.select_now(&id).is_some() {
+            return Ok(());
+        }
+        match registry.status(&id) {
+            LanguageStatus::Error(message) => Err(message),
+            _ => Err(format!("{} · cannot compile syntax", self.file.display())),
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Entry {
-    definition: Def,
+    definition: SyntaxDefinition,
     job: Mutex<Job>,
 }
 
@@ -99,19 +151,15 @@ impl LanguageRegistry {
     ///
     /// 定义无法解析、没有有效的 id 或超过容量时，返回文件、行号和原因。
     pub fn register(&self, file: &Path, source: &str) -> Result<String, String> {
-        let definition = read_definition(file, source)?;
+        self.register_definition(SyntaxDefinition::parse(file, source)?)
+    }
+
+    pub(crate) fn register_definition(
+        &self,
+        definition: SyntaxDefinition,
+    ) -> Result<String, String> {
         let id = definition.id.clone();
-        if id.is_empty()
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            || definition.limn.is_some()
-        {
-            return Err(format!(
-                "{}:1: expected a runtime language id and rules",
-                file.display()
-            ));
-        }
+        let file = &definition.file;
         let mut data = self.0.data.lock().unwrap_or_else(PoisonError::into_inner);
         if data.entries.len() >= MAX_LANGUAGES && !data.entries.contains_key(&id) {
             return Err(format!("{}:1: registry is full", file.display()));
@@ -198,7 +246,9 @@ impl LanguageRegistry {
     /// 返回已注册语言的定义元数据。
     pub fn definition(&self, id: &str) -> Option<Def> {
         let data = self.0.data.lock().unwrap_or_else(PoisonError::into_inner);
-        data.entries.get(id).map(|entry| entry.definition.clone())
+        data.entries
+            .get(id)
+            .map(|entry| (*entry.definition).clone())
     }
 
     /// 建立文档缓存。首次请求分词时才编译所选语言。
@@ -210,29 +260,16 @@ impl LanguageRegistry {
         )
     }
 
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub(crate) fn generation(&self) -> u64 {
         self.0.generation.load(Ordering::Acquire)
     }
 
     pub(crate) fn pending(&self) -> bool {
         self.0.pending.load(Ordering::Acquire) != 0
-    }
-
-    /// 在独立注册表试编译第三方规则，供扩展安装器后台校验，不写入运行时缓存。
-    ///
-    /// # Errors
-    ///
-    /// 正则表达式、状态引用或规则格式不合法时给出文件名和位置。
-    pub fn validate_definition(file: &Path, source: &str) -> Result<(), String> {
-        let registry = Self::new();
-        let id = registry.register(file, source)?;
-        if registry.select_now(&id).is_some() {
-            return Ok(());
-        }
-        match registry.status(&id) {
-            LanguageStatus::Error(message) => Err(message),
-            _ => Err(format!("{} · cannot compile syntax", file.display())),
-        }
     }
 
     /// 返回语言 `id` 的语法，尚未编译时就地编译。用于只着色一次、不会等后台编译完再重画的
@@ -360,11 +397,15 @@ impl Inner {
     fn compile(&self, entry: &Entry) -> Job {
         let (definitions, fragments) = {
             let data = self.data.lock().unwrap_or_else(PoisonError::into_inner);
-            let definitions = data
-                .entries
-                .iter()
-                .map(|(id, entry)| (id.clone(), entry.definition.clone()))
-                .collect();
+            // 自包含语言无需复制其余扩展的整套定义和规则。
+            let definitions = if entry.definition.extends.is_some() {
+                data.entries
+                    .iter()
+                    .map(|(id, entry)| (id.clone(), (*entry.definition).clone()))
+                    .collect()
+            } else {
+                HashMap::new()
+            };
             (definitions, data.fragments.clone())
         };
         let compiled = definition::resolve(&entry.definition, &definitions)
