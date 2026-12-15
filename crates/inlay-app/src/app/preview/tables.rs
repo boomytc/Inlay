@@ -16,7 +16,7 @@ use crate::app::{App, Drag, Focus, UserEvent};
 use crate::layout::{hscrollbar_thumb, scroll_for_thumb, scrollbar_thumb};
 
 /// 后台读好的表格：文档、读取依据的文档版本号、读取结果。
-type Done = (DocumentId, u64, Result<Table, String>);
+type Done = (DocumentId, u64, inlay_host::Ticket, Result<Table, String>);
 
 /// 表格的后台任务状态。
 pub(crate) struct TableJobs {
@@ -84,11 +84,15 @@ impl App {
                 (None, None) => return,
             }
         };
+        let Some(session) = &self.preview.session else {
+            return;
+        };
+        let ticket = session.handle.ticket(key.1);
         self.preview.tables.pending.insert(key);
         let (sender, proxy) = (self.preview.tables.sender.clone(), self.link.proxy.clone());
         inlay_editor::background::spawn(move || {
             let result = job();
-            if sender.send((key.0, key.1, result)).is_ok()
+            if sender.send((key.0, key.1, ticket, result)).is_ok()
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(UserEvent::ImageReady);
@@ -98,8 +102,12 @@ impl App {
 
     /// 接收后台读好的表格，放入对应的文档。
     pub(crate) fn poll_tables(&mut self) {
-        while let Ok((id, revision, result)) = self.preview.tables.receiver.try_recv() {
+        while let Ok((id, revision, ticket, result)) = self.preview.tables.receiver.try_recv() {
             self.preview.tables.pending.remove(&(id, revision));
+            if ticket.cancelled() {
+                self.request_redraw();
+                continue;
+            }
             let doc = self.editor.documents.iter_mut().find(|d| d.id == id);
             if doc.is_some_and(|d| d.set_table(revision, result)) {
                 self.request_redraw();

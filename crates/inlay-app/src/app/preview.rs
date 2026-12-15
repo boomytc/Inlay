@@ -350,6 +350,8 @@ impl Default for SplitDocState {
 
 /// 各类预览的状态：图片、表格、分栏、Markdown 与 PDF。
 pub(crate) struct PreviewState {
+    /// 当前窗格使用的实例。一次绘制只比较已解析的文档与模块标识。
+    pub(super) session: Option<PreviewSession>,
     /// 图片预览缩放后的图片缓存。
     pub(crate) picture_cache: Option<images::PictureCache>,
     /// 当前图片预览的缩放倍数与滚动位置。
@@ -388,6 +390,7 @@ pub(crate) struct PreviewState {
 /// 随窗格走的预览状态：拆分后每个窗格各有一份，见 [`PreviewState::exchange`]。
 #[derive(Default)]
 pub(crate) struct PanePreview {
+    session: Option<PreviewSession>,
     picture_cache: Option<images::PictureCache>,
     picture_view: images::PictureView,
     table_layout: tables::TableLayout,
@@ -413,6 +416,7 @@ impl PanePreview {
 impl PreviewState {
     /// 和 `other` 交换随窗格走的预览状态；PDF 和书的阅读位置不随窗格走。
     pub(crate) fn exchange(&mut self, other: &mut PanePreview) {
+        std::mem::swap(&mut self.session, &mut other.session);
         std::mem::swap(&mut self.picture_cache, &mut other.picture_cache);
         std::mem::swap(&mut self.picture_view, &mut other.picture_view);
         std::mem::swap(&mut self.table_layout, &mut other.table_layout);
@@ -422,5 +426,41 @@ impl PreviewState {
         std::mem::swap(&mut self.split_states, &mut other.split_states);
         self.markdown.trade_places(&mut other.markdown);
         self.pdf.trade_places(&mut other.pdf);
+    }
+}
+
+/// 窗格关闭或切换文档时放弃使用权。后台任务只拿可跨线程的票据。
+pub(super) struct PreviewSession {
+    key: (DocumentId, inlay_modules::Builtin, u64),
+    handle: inlay_host::ModuleHandle,
+}
+
+impl App {
+    pub(in crate::app) fn sync_preview_session(&mut self) {
+        let key = self
+            .editor
+            .active()
+            .and_then(|doc| Some((doc.id, doc.active_preview()?, self.module_window())));
+        if self.preview.session.as_ref().map(|s| s.key) == key {
+            return;
+        }
+        if let Some(stale) = self.preview.session.take()
+            && key.is_some_and(|(id, _, _)| id == stale.key.0)
+        {
+            // 同一文档改选语言或迁移到另一个窗口，同版本的等待项也必须撤下。
+            self.preview.markdown.reset(None);
+        }
+        if let Some(key @ (id, module, window)) = key
+            && let Ok((handle, _)) = self.link.shared.modules.activate(
+                self.settings_modules(),
+                module,
+                inlay_modules::Scope::Document(window, id.0),
+                inlay_modules::Permission::Snapshot,
+                false,
+            )
+        {
+            handle.ready();
+            self.preview.session = Some(PreviewSession { key, handle });
+        }
     }
 }

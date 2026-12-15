@@ -13,6 +13,7 @@ impl App {
     /// 测试用：等分栏预览把当前的文字解析完。
     pub(crate) fn wait_for_split(&mut self) {
         let wait = std::time::Duration::from_secs(10);
+        self.sync_preview_session();
         self.advance_split();
         while self.preview.split.pending.is_some() {
             let done = self

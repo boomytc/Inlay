@@ -244,7 +244,15 @@ fn notebook_repeated_closing_drops_derived_views() {
     for _ in 0..100 {
         let idx = app.editor.active.unwrap();
         app.editor.close(idx);
-        app.advance_markdown();
+        app.advance_previews();
+        assert!(
+            app.link
+                .shared
+                .modules
+                .diagnostics("test")
+                .iter()
+                .all(|d| d.id != inlay_modules::Builtin::Notebook.spec().id)
+        );
         assert!(app.preview.markdown.parsed.is_none());
         assert!(app.preview.markdown.images.is_empty());
         app.open_path(&dir.join("example.ipynb"));

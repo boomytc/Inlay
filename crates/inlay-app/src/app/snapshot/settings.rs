@@ -615,6 +615,7 @@ fn the_window_frame_is_noted_once_resizing_settles() {
 #[cfg(unix)]
 #[test]
 fn optional_resources_follow_settings_and_window_owners() {
+    let _connections = super::remote::exclusive_connections();
     let mut app = blank_app(false);
     let host = app.link.shared.modules.clone();
     let active = || host.diagnostics(inlay_version::VERSION);

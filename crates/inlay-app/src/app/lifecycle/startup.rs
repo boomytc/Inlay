@@ -118,6 +118,7 @@ impl App {
                 brace_cache: None,
             },
             preview: crate::app::preview::PreviewState {
+                session: None,
                 picture_cache: None,
                 picture_view: Default::default(),
                 images: preview::images::ImageJobs::default(),

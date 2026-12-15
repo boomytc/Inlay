@@ -68,12 +68,18 @@ enum Done {
     Parsed(
         DocumentId,
         u64,
+        inlay_host::Ticket,
         Markdown,
         std::time::Duration,
         Option<LineMap>,
     ),
     /// docx、EPUB 文档、所依据的文档版本、转换并解析的结果或失败的原因。
-    Converted(DocumentId, u64, Result<PreviewResult, String>),
+    Converted(
+        DocumentId,
+        u64,
+        inlay_host::Ticket,
+        Result<PreviewResult, String>,
+    ),
     /// 笔记本的索引、读取状态和排版块。
     Notebook(Box<notebook::Loaded>),
     /// 图片（解析后的本地路径）、读取结果。
@@ -539,7 +545,7 @@ impl MarkdownPreview {
     /// 释放上一个文档的解析结果、排版和图片，再次显示时重新解析和排版；滚动位置保留。约 1 MB 的
     /// 文档，这些合计约 10 MB；单张解码后的图片最多约 26 MB（2560 × 2560 RGBA），
     /// 网络图片再次预览时从磁盘缓存读取。
-    fn reset(&mut self, doc: Option<DocumentId>) {
+    pub(super) fn reset(&mut self, doc: Option<DocumentId>) {
         self.leave_book();
         self.doc = doc;
         self.parsed = None;
@@ -695,6 +701,10 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
+        let Some(session) = &self.preview.session else {
+            return;
+        };
+        let ticket = session.handle.ticket(revision);
         let md = &mut self.preview.markdown;
         if let Some(kind) = doc
             .file_view
@@ -708,7 +718,9 @@ impl App {
             let (sender, proxy) = (md.sender.clone(), self.link.proxy.clone());
             inlay_editor::background::spawn(move || {
                 let result = inlay_preview::reading::load(kind, &path);
-                if sender.send(Done::Converted(id, revision, result)).is_ok()
+                if sender
+                    .send(Done::Converted(id, revision, ticket, result))
+                    .is_ok()
                     && let Some(proxy) = proxy
                 {
                     let _ = proxy.send_event(UserEvent::ImageReady);
@@ -721,7 +733,7 @@ impl App {
             return;
         };
         if doc.preview_kind() == Some(PreviewKind::Notebook) {
-            self.parse_notebook(id, revision, rope);
+            self.parse_notebook(id, revision, ticket, rope);
             return;
         }
         // 阅读标签的原文不在文档的文本中。
@@ -749,7 +761,7 @@ impl App {
             } else {
                 (markdown::parse_with(&text, soft_breaks), None)
             };
-            let done = Done::Parsed(id, revision, parsed, started.elapsed(), lines);
+            let done = Done::Parsed(id, revision, ticket, parsed, started.elapsed(), lines);
             if sender.send(done).is_ok()
                 && let Some(proxy) = proxy
             {
@@ -823,8 +835,8 @@ impl App {
                 Done::DropChecked(result) => {
                     self.complete_markdown_drop(*result);
                 }
-                Done::Parsed(id, revision, parsed, cost, lines) => {
-                    if md.doc != Some(id) || md.pending != Some(revision) {
+                Done::Parsed(id, revision, ticket, parsed, cost, lines) => {
+                    if ticket.cancelled() || md.doc != Some(id) || md.pending != Some(revision) {
                         continue;
                     }
                     md.cost = Some(cost);
@@ -834,8 +846,8 @@ impl App {
                     md.parse_serial = md.parse_serial.wrapping_add(1);
                     md.lines = lines.map(Arc::new);
                 }
-                Done::Converted(id, revision, result) => {
-                    if md.doc != Some(id) || md.pending != Some(revision) {
+                Done::Converted(id, revision, ticket, result) => {
+                    if ticket.cancelled() || md.doc != Some(id) || md.pending != Some(revision) {
                         continue;
                     }
                     md.pending = None;

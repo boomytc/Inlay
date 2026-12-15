@@ -56,6 +56,19 @@ impl Document {
         self.preview_kind().is_some()
     }
 
+    /// 含不可切换的阅读标签。普通源码通过状态位直接返回，不做文件类型查找。
+    pub fn active_preview(&self) -> Option<inlay_modules::Builtin> {
+        if let Some(FileView::Preview(view)) = &self.file_view {
+            Some(view.module())
+        } else if matches!(self.reading, Some(Reading::Ready(_))) {
+            Some(inlay_modules::Builtin::Markdown)
+        } else if self.split || self.previewing() {
+            Some(self.preview_kind()?.descriptor().module)
+        } else {
+            None
+        }
+    }
+
     /// 能预览时是哪一种；不能预览时返回 `None`（见 [`Document::can_preview`]）。
     ///
     /// 按当前语言判断，JSON 另根据路径区分笔记本：未保存的新文件和扩展名不符的文件选择语言后同样可以预览。

@@ -21,6 +21,15 @@ mod terminal_open;
 
 static CONNECTIONS: RwLock<()> = RwLock::new(());
 
+/// 停用远端模块会关闭所有连接，必须独占本进程的回环测试。
+pub(super) fn exclusive_connections() -> std::sync::RwLockWriteGuard<'static, ()> {
+    let guard = CONNECTIONS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    remote::forbid_blocking();
+    guard
+}
+
 pub(super) fn remote_test() -> RwLockReadGuard<'static, ()> {
     let guard = CONNECTIONS
         .read()
@@ -504,10 +513,7 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
 
 #[test]
 fn disabling_the_remote_module_disconnects_hosts_and_keeps_recent_folders() {
-    let _connections = CONNECTIONS
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    remote::forbid_blocking();
+    let _connections = exclusive_connections();
     let dir = sample_folder("remote-module-off").canonicalize().unwrap();
     let target = loopback("app-remote-module-off");
     let root = inlay_backend::virtual_path(&target, dir.as_os_str().as_bytes());

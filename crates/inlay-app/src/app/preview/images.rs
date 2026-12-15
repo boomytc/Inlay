@@ -21,7 +21,7 @@ pub(crate) use copy::is_picture_file;
 pub(crate) use viewport::PictureView;
 
 /// 后台完成的加载任务：文档、任务依据的文档版本号（`revision`）、加载结果。
-type Done = (DocumentId, u64, Result<Picture, String>);
+type Done = (DocumentId, u64, inlay_host::Ticket, Result<Picture, String>);
 /// 后台绘制完成的图片：文档、源图片、光栅化的结果，以及结果是否为整张图的低分辨率位图
 /// （[`PictureCache::base`]）。
 type Rendered = (DocumentId, Arc<Picture>, Raster, bool);
@@ -173,6 +173,7 @@ impl App {
     ///
     /// 拆分后画其他窗格之前也调用：每个窗格有自己的预览状态。
     pub(crate) fn advance_previews(&mut self) {
+        self.sync_preview_session();
         self.poll_markdown();
         self.poll_pdf();
         self.poll_latex();
@@ -214,11 +215,15 @@ impl App {
             };
             Box::new(move || image::load(&path))
         };
+        let Some(session) = &self.preview.session else {
+            return;
+        };
+        let ticket = session.handle.ticket(key.1);
         self.preview.images.pending.insert(key);
         let (sender, proxy) = (self.preview.images.sender.clone(), self.link.proxy.clone());
         inlay_editor::background::spawn(move || {
             let result = job();
-            if sender.send((key.0, key.1, result)).is_ok()
+            if sender.send((key.0, key.1, ticket, result)).is_ok()
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(UserEvent::ImageReady);
@@ -251,6 +256,10 @@ impl App {
         };
         let rope = rope.clone();
         let base = doc.path.as_deref().and_then(|p| p.parent()).map(Into::into);
+        let Some(session) = &self.preview.session else {
+            return;
+        };
+        let ticket = session.handle.ticket(revision);
         self.preview.split.pending = Some(revision);
         let (sender, proxy) = (
             self.preview.images.split_sender.clone(),
@@ -259,7 +268,7 @@ impl App {
         inlay_editor::background::spawn(move || {
             let base: Option<std::path::PathBuf> = base;
             let result = svg::load(&rope.to_string(), base.as_deref(), Some(system_glyphs()));
-            if sender.send((id, revision, result)).is_ok()
+            if sender.send((id, revision, ticket, result)).is_ok()
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(UserEvent::ImageReady);
@@ -269,13 +278,17 @@ impl App {
 
     /// 收下分栏预览解析好的一版；文字又改了时下一帧再解析最新的版本。不是前台窗格在等的
     /// 那一版时原样交回。
-    fn accept_split(&mut self, (id, revision, result): Done) -> Option<Done> {
+    fn accept_split(&mut self, (id, revision, ticket, result): Done) -> Option<Done> {
         let split = &mut self.preview.split;
         // 不是正在等的那一版（换过标签，或从预览切过来时已经接手了现成的图）就交回。
         if split.doc != Some(id) || split.pending != Some(revision) {
-            return Some((id, revision, result));
+            return Some((id, revision, ticket, result));
         }
         split.pending = None;
+        if ticket.cancelled() {
+            self.request_redraw();
+            return None;
+        }
         split.checked = Some(revision);
         match result {
             Ok(picture) => {
@@ -414,8 +427,12 @@ impl App {
         None
     }
 
-    fn accept_image(&mut self, (id, revision, result): Done) {
+    fn accept_image(&mut self, (id, revision, ticket, result): Done) {
         self.preview.images.pending.remove(&(id, revision));
+        if ticket.cancelled() {
+            self.request_redraw();
+            return;
+        }
         if let Some(index) = self.editor.index_of(id)
             && self.editor.documents[index].set_picture(revision, result)
         {

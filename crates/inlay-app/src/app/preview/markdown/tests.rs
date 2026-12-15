@@ -27,6 +27,7 @@ impl App {
     /// 测试用：等后台正在做的解析、读图和绘制全部完成并收下结果（绘制一帧可能又提出新的
     /// 任务，调用方再次调用）。
     pub(crate) fn wait_for_markdown(&mut self) {
+        self.sync_preview_session();
         self.advance_markdown();
         while self.preview.markdown.is_busy() {
             let done = self.preview.markdown.wait().expect("Markdown 预览超时");

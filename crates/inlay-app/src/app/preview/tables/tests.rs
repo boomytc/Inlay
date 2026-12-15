@@ -7,6 +7,7 @@ impl App {
     pub(crate) fn wait_for_tables(&mut self) {
         let wait = std::time::Duration::from_secs(10);
         loop {
+            self.sync_preview_session();
             self.advance_tables();
             if self.preview.tables.pending.is_empty() {
                 break;

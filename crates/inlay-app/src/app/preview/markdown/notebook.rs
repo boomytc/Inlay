@@ -41,6 +41,7 @@ pub(super) struct Loaded {
     id: DocumentId,
     revision: u64,
     serial: usize,
+    ticket: inlay_host::Ticket,
     result: Result<(Reader, Markdown), String>,
 }
 
@@ -112,7 +113,13 @@ impl App {
         }
     }
 
-    pub(super) fn parse_notebook(&mut self, id: DocumentId, revision: u64, rope: ropey::Rope) {
+    pub(super) fn parse_notebook(
+        &mut self,
+        id: DocumentId,
+        revision: u64,
+        ticket: inlay_host::Ticket,
+        rope: ropey::Rope,
+    ) {
         let md = &mut self.preview.markdown;
         let previous = md
             .notebook
@@ -151,11 +158,15 @@ impl App {
                     parsed,
                 ))
             };
+            if ticket.cancelled() {
+                return;
+            }
             let result = load();
             let done = Done::Notebook(Box::new(Loaded {
                 id,
                 revision,
                 serial,
+                ticket,
                 result,
             }));
             if sender.send(done).is_ok()
@@ -171,8 +182,17 @@ impl App {
             id,
             revision,
             serial,
+            ticket,
             result,
         } = loaded;
+        if !self
+            .preview
+            .session
+            .as_ref()
+            .is_some_and(|s| s.handle.accepts(&ticket, revision))
+        {
+            return;
+        }
         let md = &mut self.preview.markdown;
         if md.doc != Some(id) || md.pending != Some(revision) || md.parse_serial != serial {
             return;

@@ -1,3 +1,9 @@
+## 0.0.070 · 2026-12-16
+
+### Improvements
+
+- Scope previews to their visible panes and documents. Discard parsing, image, and table results after their originating preview has closed.
+
 ## 0.0.069 · 2026-12-16
 
 ### Improvements
