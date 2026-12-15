@@ -79,6 +79,7 @@ fn offline_install_activate_disable_update_revert_and_remove() {
         app.enabled_extensions().next(),
         Some(("demo.orchid", "1.0.0", [true; 4]))
     );
+    shoot_if_asked(&mut app, "extensions");
     assert!(app.themes.index_of(false, "demo.orchid.petal").is_some());
     assert_eq!(app.palette.file_icon("f.orchid").0, FileGlyph::Database);
     assert!(matches!(
@@ -164,6 +165,7 @@ fn extension_user_shortcuts_win_and_invalid_install_keeps_previous_version() {
             .detail
             .contains("检测到重叠")
     );
+    shoot_if_asked(&mut app, "extension-conflicts");
     press(&mut app, 0);
     assert_eq!(keymap::shortcut(Action::Copy), old);
     let id = app.themes.extensions.index.clone();

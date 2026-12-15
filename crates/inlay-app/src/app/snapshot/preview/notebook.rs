@@ -348,3 +348,33 @@ fn notebook_copy_uses_the_index_for_code_beyond_the_first_page() {
     assert!(!app.editor.active().unwrap().is_dirty());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn notebook_rich_outputs_use_their_text_fallback_in_the_reading_view() {
+    let text = r##"{
+      "nbformat":4, "nbformat_minor":4,
+      "metadata":{"language_info":{"name":"python"}},
+      "cells":[
+        {"cell_type":"markdown","metadata":{},"source":"# 每周阅读时长\n\n按天汇总阅读记录，计算本周的日均阅读时长 $\\bar{x}$。"},
+        {"cell_type":"code","metadata":{},"execution_count":1,
+          "source":["minutes = [25, 30, 45, 20, 55, 35, 42]\n","sum(minutes) / len(minutes)"],
+          "outputs":[{"output_type":"execute_result","execution_count":1,"metadata":{},
+            "data":{"text/plain":"36.0","text/html":"<b>unsafe</b>","application/javascript":"alert(1)"}}]},
+        {"cell_type":"code","metadata":{},"execution_count":2,"source":"max(minutes)",
+          "outputs":[{"output_type":"execute_result","execution_count":2,"metadata":{},"data":{"text/plain":"55"}}]},
+        {"cell_type":"raw","metadata":{},"source":"统计单位为分钟。"}
+      ]
+    }"##;
+    let (mut app, dir) = open_sample("reading", text);
+    let shown = laid::full_text(&app).unwrap();
+    for part in ["In [1]", "Out [1]", "36.0", "Out [2]", "统计单位为分钟。"] {
+        assert!(shown.contains(part), "{part}");
+    }
+    assert!(!shown.contains("unsafe") && !shown.contains("alert(1)"));
+    shoot_if_asked(&mut app, "notebook");
+    app.choose_preview_mode(PreviewMode::Source);
+    settle(&mut app);
+    assert!(app.active_shows_text());
+    shoot_if_asked(&mut app, "notebook-json");
+    std::fs::remove_dir_all(dir).unwrap();
+}
