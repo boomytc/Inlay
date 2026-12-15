@@ -45,7 +45,7 @@ jobs:
           node-version: "22"
 
       - name: Check release router and update signatures
-        run: node --test release/common/sign-updates.test.mjs release/infra/worker.test.mjs
+        run: node --test release/common/*.test.mjs release/infra/*.test.mjs
 
       - name: Check formatting
         run: cargo fmt --all --check

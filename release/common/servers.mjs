@@ -22,15 +22,15 @@ export const serverSystems = [
 
 export const serverAsset = (version, system) => `inlay-server-${version}-${system}`;
 
-function built(dir, system) {
-  const file = join(dir, `inlay-server-${system}`);
+function built(dir, system, version) {
+  const file = join(dir, version ? serverAsset(version, system) : `inlay-server-${system}`);
   requireFile(file);
   return file;
 }
 
-function manifest(dir) {
+export function manifest(dir, version) {
   return serverSystems.map((system) => {
-    const content = readFileSync(built(dir, system));
+    const content = readFileSync(built(dir, system, version));
     return `${system}:${content.length}:${createHash("sha256").update(content).digest("hex")}`;
   }).join(" ");
 }

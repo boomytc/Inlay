@@ -1,12 +1,13 @@
 // Check the same public URLs as the updater, without R2 credentials or cache-busting parameters.
 import assert from "node:assert/strict";
 import { verify } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { releaseAssets, releasePlatforms } from "../common/collect-assets.mjs";
 import { channelBase, version } from "../common/config.mjs";
+import { manifest, serverAsset, serverSystems } from "../common/servers.mjs";
 import { verifyFeed } from "../common/update-signing.mjs";
 
 const publishedKey = readFileSync(new URL("../common/update-public.pem", import.meta.url));
@@ -41,11 +42,12 @@ export async function verifyNotes({ base = channelBase(version()), request = fet
 }
 
 export async function verifyPlatform(platform, expected, {
-  dir, base = channelBase(expected), key = publishedKey, request = fetch,
+  dir, base = channelBase(expected), key = publishedKey, request = fetch, local = false,
 } = {}) {
   const assets = releaseAssets(platform, expected);
   const url = name => base + "/" + encodeURIComponent(name);
   async function asset(name) {
+    if (local) return readFileSync(join(dir, name));
     const bytes = await download(url(name), request);
     if (dir) assert.ok(bytes.equals(readFileSync(join(dir, name))), name + " differs from staged artifact");
     return bytes;
@@ -53,7 +55,7 @@ export async function verifyPlatform(platform, expected, {
   async function payload(name, signature) {
     const bytes = await asset(name);
     assert.ok(verify(null, bytes, key, signature), name + " invalid signature");
-    await verifyRange(url(name), bytes, request);
+    if (!local) await verifyRange(url(name), bytes, request);
     return bytes.length;
   }
   const feed = await asset(assets.find(a => a.feed).name);
@@ -75,9 +77,28 @@ export async function verifyPlatform(platform, expected, {
   }
 }
 
+export async function verifyStaged(dir, expected, embedded, options = {}) {
+  const names = releasePlatforms.flatMap(p => releaseAssets(p, expected).map(a => a.name));
+  names.push(...serverSystems.map(system => serverAsset(expected, system)));
+  assert.deepEqual(readdirSync(dir).sort(), names.sort(), "Unexpected release asset set");
+  assert.equal(manifest(dir, expected), embedded, "Staged servers differ from client manifest");
+  for (const platform of releasePlatforms) {
+    await verifyPlatform(platform, expected, { ...options, dir, local: true });
+    console.log(platform, expected, "verified locally");
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv[2] === "--staged") {
+    await verifyStaged(process.argv[3], version(), process.env.INLAY_REMOTE_SERVERS);
+  } else {
+    await verifyPublished(process.argv[2]);
+  }
+}
+
+async function verifyPublished(dir) {
   const checks = releasePlatforms.map(platform => [
-    platform, () => verifyPlatform(platform, version(), { dir: process.argv[2] }),
+    platform, () => verifyPlatform(platform, version(), { dir }),
   ]);
   checks.push(["notes", () => verifyNotes()]);
   for (const [label, check] of checks) {

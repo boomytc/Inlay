@@ -116,3 +116,35 @@ test("public notes require complete bilingual files and a matching first byte ra
   await assert.rejects(check("stable", "range"), /Range returned 200/);
   await assert.rejects(check("stable", "byte"), /wrong first byte/);
 });
+
+test("a rehearsal verifies all packages, signed feeds and embedded servers without the network", async t => {
+  const { releasePlatforms } = await import("./collect-assets.mjs");
+  const { manifest, serverAsset, serverSystems } = await import("./servers.mjs");
+  const { verifyStaged } = await import("../infra/verify-publication.mjs");
+  const bundle = mkdtempSync(join(tmpdir(), "inlay-rehearsal-"));
+  t.after(() => rmSync(bundle, { recursive: true }));
+  const dir = join(bundle, "out"), version = "0.0.055";
+  const key = signingKey({ INLAY_UPDATE_PRIVATE_KEY: randomBytes(32).toString("base64") });
+  for (const platform of releasePlatforms) {
+    const platformDir = join(bundle, platform);
+    for (const { directory, name, update, detached } of releaseAssets(platform, version)) {
+      if (!update && !detached) continue;
+      mkdirSync(join(platformDir, directory), { recursive: true });
+      writeFileSync(join(platformDir, directory, name), randomBytes(127));
+    }
+    signUpdates({ platform, version, bundle: platformDir, key });
+    collectReleaseAssets({ platform, version, bundle: platformDir, out: dir });
+  }
+  for (const system of serverSystems) writeFileSync(join(dir, serverAsset(version, system)), randomBytes(37));
+  const embedded = manifest(dir, version);
+  const check = () => verifyStaged(dir, version, embedded, { key: verificationKey(publicKey(key)) });
+  await check();
+  writeFileSync(join(dir, "unexpected"), "!");
+  await assert.rejects(check(), /asset set/);
+  rmSync(join(dir, "unexpected"));
+  const app = releaseAssets("macos-arm64", version).find(a => a.update);
+  writeFileSync(join(dir, app.name), randomBytes(127));
+  await assert.rejects(check(), /invalid signature/);
+  writeFileSync(join(dir, serverAsset(version, serverSystems[0])), randomBytes(37));
+  await assert.rejects(check(), /client manifest/);
+});
