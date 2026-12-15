@@ -35,6 +35,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.1
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: inlay-compare-${{ matrix.os }}
@@ -61,6 +62,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.1
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: inlay-compare-macos-latest
@@ -102,6 +104,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.1
+          components: rustfmt, clippy
       - uses: actions/download-artifact@v8
         with:
           name: archived-tests
@@ -112,11 +115,14 @@ jobs:
           INDEX: ${{ matrix.index }}
         run: |
           set -o pipefail
-          export TMPDIR="$RUNNER_TEMP/tmp-$INDEX/"
-          mkdir -p "$TMPDIR"
+          # Keep temporary paths outside HOME, like the macOS control job.
+          temp="$(mktemp -d "/private/tmp/inlay-part-$INDEX.XXXXXXXX")"
+          export TMPDIR="$temp/"
+          # Integration tests embed Cargo's absolute CARGO_BIN_EXE_* paths.
+          # Restore target/debug and its three helpers at the original location.
           chmod +x "$RUNNER_TEMP/tests/cargo-nextest"
           "$RUNNER_TEMP/tests/cargo-nextest" nextest run --archive-file "$RUNNER_TEMP/tests/tests.tar.zst" \
-            --workspace-remap "$PWD" --partition "hash:$INDEX/2" --no-fail-fast \
+            --extract-to "$PWD" --workspace-remap "$PWD" --partition "hash:$INDEX/2" --no-fail-fast \
             --status-level skip --final-status-level none 2>&1 | tee "part-$INDEX.log"
       - uses: actions/upload-artifact@v7
         with:
