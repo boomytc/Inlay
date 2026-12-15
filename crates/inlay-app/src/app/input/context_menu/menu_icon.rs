@@ -1,5 +1,6 @@
 //! 菜单项左边的图标：各命令使用的图标种类、图标位的尺寸，以及绘制为菜单使用的图像。
 
+use crate::app::terminal::TerminalTab;
 use cpui_render::Color;
 use inlay_git::log::LogView;
 use inlay_lsp::Severity;
@@ -199,7 +200,7 @@ impl App {
                         self.palette.accent,
                         clip,
                     );
-                } else if doc.terminal {
+                } else if doc.displays::<TerminalTab>() {
                     icons::terminal(
                         frame,
                         (x + w / 2.0, y + h / 2.0),

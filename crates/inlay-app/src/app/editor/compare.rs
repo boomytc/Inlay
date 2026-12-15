@@ -4,6 +4,7 @@
 //! 文档，可以直接编辑，随编辑重新比较（见 [`App::sync_diff_source`]）；比较选中部分或未命名的
 //! 文档时右侧是发起比较时的快照，只读。读取和比较在后台进行。
 
+use crate::app::terminal::TerminalTab;
 use inlay_git::log::LogView;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -80,7 +81,7 @@ pub(in crate::app) fn comparable(doc: &Document) -> bool {
         && doc.diff.is_none()
         && doc.panel_ref::<LogView>().is_none()
         && doc.reading.is_none()
-        && !doc.terminal
+        && !doc.displays::<TerminalTab>()
 }
 
 /// 文档 `doc` 是否可用于「与当前/其他标签比较」：文本标签（含 SVG）、图片标签均可。
@@ -91,7 +92,7 @@ pub(in crate::app) fn tab_comparable(doc: &Document) -> bool {
     if doc.diff.is_some()
         || doc.panel_ref::<LogView>().is_some()
         || doc.reading.is_some()
-        || doc.terminal
+        || doc.displays::<TerminalTab>()
     {
         return false;
     }

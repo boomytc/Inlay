@@ -9,6 +9,7 @@
 //! [`App::tab_drop_at`]），按着 `⌥` 松开时原窗格保留这些标签。未命名文档的标签拖到文件树中的
 //! 目录上松开，在该目录中输入名字另存（见 [`App::start_save_entry`]）。
 
+use crate::app::terminal::TerminalTab;
 use inlay_git::log::LogView;
 use std::time::Instant;
 
@@ -143,9 +144,11 @@ impl App {
             self.tabs.save_into = self.tab_save_dir_at(&docs, (x, y));
             self.reveal_terminal_drag_panel(&docs);
             let copy = self.pointer.modifiers.alt_key()
-                && docs
-                    .iter()
-                    .any(|id| self.editor.document(*id).is_some_and(|doc| !doc.terminal));
+                && docs.iter().any(|id| {
+                    self.editor
+                        .document(*id)
+                        .is_some_and(|doc| !doc.displays::<TerminalTab>())
+                });
             self.panes.drop = self.tab_drop_at(&docs, (x, y), copy);
         } else {
             self.reorder_dragged_tab();
@@ -183,7 +186,7 @@ impl App {
             return None;
         };
         let doc = self.editor.document(*id)?;
-        let untitled = doc.path.is_none() && doc.title.is_none() && !doc.terminal;
+        let untitled = doc.path.is_none() && doc.title.is_none() && !doc.displays::<TerminalTab>();
         let files = self.panels.sidebar.view == SidebarView::Files;
         let tree = files && self.layout.sidebar.right() > 0.0;
         (untitled && tree && !self.reading_stdin(*id))
@@ -219,9 +222,11 @@ impl App {
             // 松开前才按下或放开 `⌥` 时，放置目标按松开时的重新计算。
             let docs = self.dragged_block(drag);
             let copy = self.pointer.modifiers.alt_key()
-                && docs
-                    .iter()
-                    .any(|id| self.editor.document(*id).is_some_and(|doc| !doc.terminal));
+                && docs.iter().any(|id| {
+                    self.editor
+                        .document(*id)
+                        .is_some_and(|doc| !doc.displays::<TerminalTab>())
+                });
             self.panes.drop = None;
             self.tabs.save_into = None;
             if let Some(dir) = self.tab_save_dir_at(&docs, self.pointer.mouse) {
@@ -474,7 +479,7 @@ impl App {
             name,
             icon,
             log: doc.panel_ref::<LogView>().is_some(),
-            terminal: doc.terminal,
+            terminal: doc.displays::<TerminalTab>(),
             active: self.editor.active == Some(index),
             fade,
             clock,

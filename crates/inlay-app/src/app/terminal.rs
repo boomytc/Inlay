@@ -559,7 +559,9 @@ impl App {
     /// 焦点位于编辑器终端标签内时，优先切回上一个非终端代码窗格或标签；返回是否找到了目标。
     fn focus_previous_code_pane_or_tab(&mut self) -> bool {
         let non_terminal = |id: inlay_editor::DocumentId| {
-            self.editor.document(id).is_some_and(|doc| !doc.terminal)
+            self.editor
+                .document(id)
+                .is_some_and(|doc| !doc.displays::<TerminalTab>())
         };
         let pane_of = |id: inlay_editor::DocumentId| {
             if self.editor.tabs().iter().any(|doc| doc.id == id) {
@@ -597,7 +599,7 @@ impl App {
                 self.editor
                     .tabs()
                     .iter()
-                    .find(|doc| !doc.terminal)
+                    .find(|doc| !doc.displays::<TerminalTab>())
                     .map(|doc| (self.editor.panes.focused, doc.id))
             });
 
@@ -1180,5 +1182,15 @@ impl App {
                 });
             }
         }
+    }
+}
+
+/// 标签只携带类型标识。会话、多窗口移动和关闭确认归终端控制器。
+pub(crate) struct TerminalTab;
+
+impl inlay_modules::PanelModel for TerminalTab {
+    fn row_count(&self) -> usize {
+        // 终端有独立的屏幕和回滚缓冲，不参与文本滚动。
+        0
     }
 }

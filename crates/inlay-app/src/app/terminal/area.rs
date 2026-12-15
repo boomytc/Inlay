@@ -1,5 +1,6 @@
 //! 终端与编辑器标签之间的移动：会话仍由终端分栏持有，编辑器只管理标签和窗格的位置。
 
+use crate::app::terminal::TerminalTab;
 use inlay_editor::DocumentId;
 
 use super::groups::{GroupDrop, TermGroup};
@@ -165,7 +166,7 @@ impl App {
         let Some(document) = self
             .editor
             .active()
-            .filter(|doc| doc.terminal)
+            .filter(|doc| doc.displays::<TerminalTab>())
             .map(|doc| doc.id)
         else {
             return false;
@@ -310,7 +311,7 @@ impl App {
         });
         let Some(tab) = tab else { return };
         self.make_room_for_editor();
-        let index = self.editor.new_terminal(tab.label());
+        let index = self.editor.new_panel(tab.label(), TerminalTab);
         let document = self.editor.documents[index].id;
         if self.terminal.groups.is_empty() {
             self.terminal.groups.push(TermGroup::default());
@@ -351,7 +352,7 @@ impl App {
         let document = self
             .editor
             .active()
-            .filter(|doc| doc.terminal)
+            .filter(|doc| doc.displays::<TerminalTab>())
             .map(|doc| doc.id)
             .or_else(|| self.terminal.editor_document());
         if let Some(document) = document {
@@ -507,9 +508,11 @@ impl App {
         documents: &[DocumentId],
     ) -> Option<(GroupDrop, Rect)> {
         if documents.is_empty()
-            || !documents
-                .iter()
-                .all(|id| self.editor.document(*id).is_some_and(|doc| doc.terminal))
+            || !documents.iter().all(|id| {
+                self.editor
+                    .document(*id)
+                    .is_some_and(|doc| doc.displays::<TerminalTab>())
+            })
         {
             return None;
         }
@@ -520,9 +523,11 @@ impl App {
     pub(in crate::app) fn reveal_terminal_drag_panel(&mut self, documents: &[DocumentId]) {
         if self.terminal.primary.open
             || documents.is_empty()
-            || !documents
-                .iter()
-                .all(|id| self.editor.document(*id).is_some_and(|doc| doc.terminal))
+            || !documents.iter().all(|id| {
+                self.editor
+                    .document(*id)
+                    .is_some_and(|doc| doc.displays::<TerminalTab>())
+            })
         {
             return;
         }

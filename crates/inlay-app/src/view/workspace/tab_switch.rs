@@ -1,5 +1,6 @@
 //! 标签页切换列表（`⌃Tab`）的绘制：在窗口中居中的卡片，每行是图标、名字和淡色的所在目录。
 
+use crate::app::terminal::TerminalTab;
 use std::path::Path;
 
 use super::top_bar::file_name_color;
@@ -46,7 +47,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
                 frame.rect_clipped(row.inset(6.0, 1.0), RADIUS_ROW, p.selected_inactive, card);
             }
             let cy = icon_center_y(app, row, app.fonts.ui);
-            if doc.terminal {
+            if doc.displays::<TerminalTab>() {
                 icons::terminal(
                     frame,
                     (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),

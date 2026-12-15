@@ -1,3 +1,9 @@
+## 0.0.068 · 2026-12-16
+
+### Improvements
+
+- Keep terminal tabs as independent panels. Tool output can no longer replace an identically named terminal session or Git log.
+
 ## 0.0.067 · 2026-12-16
 
 ### Improvements

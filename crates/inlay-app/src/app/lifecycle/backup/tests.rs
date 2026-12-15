@@ -104,7 +104,11 @@ fn a_closed_panel_restores_its_single_editor_marker_without_starting_a_shell() {
     let (mut editor, restored) = restored_session(&session, &[]);
     assert_eq!(editor.tab_count(), 1);
     let marker = editor.active().unwrap();
-    assert!(marker.terminal && marker.path.is_none() && marker.readonly_reason().is_some());
+    assert!(
+        marker.displays::<crate::app::terminal::TerminalTab>()
+            && marker.path.is_none()
+            && marker.readonly_reason().is_some()
+    );
     assert_eq!(marker.name(), "server");
     let id = marker.id;
     assert_eq!(restored.terminal_groups, [(1.0, Some(id))]);

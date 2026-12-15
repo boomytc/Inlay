@@ -3,6 +3,7 @@
 //! 系统文件面板由 [`Pick`] 描述用途，[`App::pick`] 弹出，选择结果经事件循环回到
 //! [`App::on_picked`]。保存有界面线程与后台两条路径，后台保存见 `background_save.rs`。
 
+use crate::app::terminal::TerminalTab;
 use std::time::{Duration, Instant};
 
 use inlay_config::AutoSave;
@@ -580,7 +581,11 @@ impl App {
     /// 文件。
     pub(in crate::app) fn press_new_tab(&mut self) {
         use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
-        let terminals = self.editor.documents.iter().any(|doc| doc.terminal);
+        let terminals = self
+            .editor
+            .documents
+            .iter()
+            .any(|doc| doc.displays::<TerminalTab>());
         if !(terminals && self.terminal_enabled()) {
             return self.new_file();
         }

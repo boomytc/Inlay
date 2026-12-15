@@ -1,5 +1,6 @@
 //! 执行菜单里选中的命令，以及几个命令共用的动作（复制路径、改名、删除、在目录中查找）。
 
+use crate::app::terminal::TerminalTab;
 use inlay_editor::panes::Axis;
 use inlay_i18n::t;
 
@@ -841,7 +842,11 @@ impl App {
     }
 
     fn run_tab_command(&mut self, command: MenuCommand, id: DocumentId) {
-        if self.editor.document(id).is_some_and(|doc| doc.terminal) {
+        if self
+            .editor
+            .document(id)
+            .is_some_and(|doc| doc.displays::<TerminalTab>())
+        {
             match command {
                 MenuCommand::MoveTerminalToPanel => {
                     self.move_editor_terminal_to_panel(id);

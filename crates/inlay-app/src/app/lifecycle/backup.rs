@@ -5,6 +5,7 @@
 //! （`editor.hotExit` 为 `false`）时也写，使进程中止或断电后仍能找回内容；关闭热退出时退出
 //! 仍然询问，询问完成（保存或放弃）后删除备份。
 
+use crate::app::terminal::TerminalTab;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
 
@@ -160,7 +161,9 @@ pub(in crate::app) fn restore_session_panes(
                 return None;
             }
             if let Some(id) = existing.get(at).copied().flatten()
-                && editor.document(id).is_some_and(|doc| doc.terminal)
+                && editor
+                    .document(id)
+                    .is_some_and(|doc| doc.displays::<TerminalTab>())
             {
                 return Some(id);
             }
@@ -170,7 +173,7 @@ pub(in crate::app) fn restore_session_panes(
                 .and_then(|t| t.names.get(start))
                 .filter(|name| !name.is_empty())
                 .map_or(inlay_i18n::t!("terminal-tab-default-name"), String::as_str);
-            let at = editor.new_terminal(name);
+            let at = editor.new_panel(name, TerminalTab);
             Some(editor.documents[at].id)
         })
         .collect();
@@ -883,7 +886,7 @@ impl App {
     /// 有路径的文档记录路径（文件已不在磁盘上但仍有未保存内容的也记录）；从未保存过的新文档
     /// 只有存在备份时才记录为未命名标签。
     pub(in crate::app) fn session_tab(&self, doc: &inlay_editor::Document) -> Option<Tab> {
-        if doc.terminal {
+        if doc.displays::<TerminalTab>() {
             return None;
         }
         let backed_up = self.backup.written.contains_key(&doc.id);

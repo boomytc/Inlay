@@ -1,6 +1,7 @@
 //! 终端现场的测试：混合标签位置、原始栏份额和连续的 shell 启动条目。
 
 use super::*;
+use crate::app::terminal::TerminalTab;
 use inlay_editor::Editor;
 
 #[test]
@@ -9,12 +10,12 @@ fn mixed_positions_skip_ephemeral_tabs_and_shell_entries_stay_grouped() {
     let a = editor.open_pending(std::path::Path::new("/p/a.rs"));
     let a = editor.documents[a].id;
     editor.show_output("temporary", "output");
-    let first = editor.new_terminal("first");
+    let first = editor.new_panel("first", TerminalTab);
     let first = editor.documents[first].id;
     editor.show_output("unpersisted", "output");
     let b = editor.open_pending(std::path::Path::new("/p/b.rs"));
     let b = editor.documents[b].id;
-    let second = editor.new_terminal("second");
+    let second = editor.new_panel("second", TerminalTab);
     let second = editor.documents[second].id;
     let mut app = App::for_test(editor, inlay_config::Config::default());
     let second_group = groups::TermGroup {

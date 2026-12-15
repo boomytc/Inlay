@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::diff::DIFF_HSCROLL;
 use crate::app::lsp::tip::TipCard;
+use crate::app::terminal::TerminalTab;
 use inlay_git::log::LogView;
 
 impl App {
@@ -606,7 +607,11 @@ impl App {
         if l.run_file.contains(x, y) && self.may_run_active_file() {
             return Target::RunFile;
         }
-        if l.terminal_return.contains(x, y) && self.editor.active().is_some_and(|doc| doc.terminal)
+        if l.terminal_return.contains(x, y)
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.displays::<TerminalTab>())
         {
             return Target::TerminalHeader(crate::app::terminal::HeaderHit::Panel);
         }
@@ -619,7 +624,10 @@ impl App {
             return Target::GitPanel(crate::app::git::panel::PanelHit::ToPanel);
         }
         if self.field_at(x, y) == Some(Focus::TerminalRename)
-            && self.editor.active().is_some_and(|doc| doc.terminal)
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.displays::<TerminalTab>())
         {
             return Target::TerminalHeader(crate::app::terminal::HeaderHit::Tab(
                 self.terminal.active,

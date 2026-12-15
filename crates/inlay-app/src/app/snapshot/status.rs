@@ -1,6 +1,7 @@
 //! 顶部路径导航栏（面包屑）与底部状态栏的测试：工作区内省略根目录、路径段与符号段悬停/点击、
 //! 向下弹出的同级目录/符号菜单、多窗格独立路径栏、显示范围与设置开关，以及底部状态栏菜单定位。
 
+use crate::app::terminal::TerminalTab;
 use inlay_editor::EntryKind;
 
 use super::*;
@@ -354,7 +355,7 @@ fn breadcrumb_visibility_matches_view_types_and_setting() {
 
     // 终端、Git 日志、无文件路径的阅读标签与无文件路径的输出标签均不显示顶部路径栏。
     app.new_file();
-    app.editor.active_mut().unwrap().terminal = true;
+    app.editor.new_panel("Terminal", TerminalTab);
     app.relayout();
     paint(&mut app);
     assert_eq!(app.layout.breadcrumb.h, 0.0);

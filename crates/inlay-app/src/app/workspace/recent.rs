@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::app::input::palette::{matched, needle, rate};
+use crate::app::terminal::TerminalTab;
 
 /// 返回最近目录 `folder` 在列表中显示的两部分：目录名，以及淡色显示的上级目录（用户主目录
 /// 缩写为 `~`）。
@@ -257,7 +258,10 @@ impl App {
     /// [`Self::take_recent_files`]），切换标签不必每次写状态文件。预览标签、比较和终端不记。
     pub(in crate::app) fn queue_recent_file(&mut self, index: usize) {
         let doc = &self.editor.documents[index];
-        if self.preview_index() == Some(index) || doc.diff.is_some() || doc.terminal {
+        if self.preview_index() == Some(index)
+            || doc.diff.is_some()
+            || doc.displays::<TerminalTab>()
+        {
             return;
         }
         let Some(path) = &doc.path else {

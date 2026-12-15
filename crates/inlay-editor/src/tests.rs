@@ -146,11 +146,17 @@ fn reading_tabs_hold_markdown_without_editable_text() {
 }
 
 #[test]
-fn terminal_tabs_are_not_replaced_by_same_named_tool_output() {
+fn panels_are_not_replaced_by_same_named_tool_output() {
+    struct Session;
+    impl inlay_modules::PanelModel for Session {
+        fn row_count(&self) -> usize {
+            0
+        }
+    }
     let mut editor = Editor::default();
-    let first = editor.new_terminal("build");
+    let first = editor.new_panel("build", Session);
     let terminal = editor.documents[first].id;
-    let second = editor.new_terminal("build");
+    let second = editor.new_panel("build", Session);
     let other = editor.documents[second].id;
     assert_ne!(terminal, other);
 
@@ -162,8 +168,8 @@ fn terminal_tabs_are_not_replaced_by_same_named_tool_output() {
         editor.documents[output].text().rope().unwrap().to_string(),
         "compiler output\nfinished"
     );
-    assert!(editor.document(terminal).unwrap().terminal);
-    assert!(editor.document(other).unwrap().terminal);
+    assert!(editor.document(terminal).unwrap().displays::<Session>());
+    assert!(editor.document(other).unwrap().displays::<Session>());
     editor.document_mut(terminal).unwrap().make_untitled();
     assert!(!editor.document(terminal).unwrap().edits_text());
     assert!(

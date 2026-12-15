@@ -1,6 +1,7 @@
 //! Vim 模式与编辑区之外的部分的配合：列表中的移动、焦点在侧栏、编辑区与终端之间的移动、
 //! 上一个活动的文档、跨文件的大写标记，以及由命令表生成的帮助页。
 
+use crate::app::terminal::TerminalTab;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -104,7 +105,7 @@ impl App {
                 if self
                     .editor
                     .active()
-                    .is_some_and(|doc| !doc.shows_text() && !doc.terminal)
+                    .is_some_and(|doc| !doc.shows_text() && !doc.displays::<TerminalTab>())
                     && !self.vim_applies()
                     && !self.diff_active()
                     && !self.combined_active() =>

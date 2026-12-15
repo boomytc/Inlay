@@ -2,6 +2,7 @@
 //! 已打开的文档。未命名的文档在结果中以键（[`inlay_editor::untitled_key`]）区分，打开、替换、取
 //! 一行文字都按文档处理，不访问磁盘。
 
+use crate::app::terminal::TerminalTab;
 use std::path::{Path, PathBuf};
 
 use inlay_editor::{Document, Untitled, untitled_id};
@@ -23,7 +24,9 @@ impl App {
         let mut files = Vec::new();
         let mut untitled = Vec::new();
         let docs = self.editor.documents.iter();
-        for doc in docs.filter(|d| !d.terminal && d.title.is_none() && d.edits_text()) {
+        for doc in
+            docs.filter(|d| !d.displays::<TerminalTab>() && d.title.is_none() && d.edits_text())
+        {
             match &doc.path {
                 Some(path) => {
                     let rope = doc.is_dirty().then(|| doc.text().rope().cloned());

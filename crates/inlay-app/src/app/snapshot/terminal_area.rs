@@ -1,6 +1,7 @@
 //! 编辑器终端：移动时保留会话，复用文件标签的拖放和窗格，并可移回面板。
 
 use super::*;
+use crate::app::terminal::TerminalTab;
 use crate::app::terminal::{HeaderHit, TermTab};
 use crate::app::workspace::panes::TabDrop;
 use inlay_editor::panes::Axis;
@@ -90,7 +91,11 @@ fn terminal_editor_move_keeps_output_scrollback_and_split_layout() {
     app.move_terminal_to_editor();
     paint(&mut app);
     let document = app.editor.active().unwrap();
-    assert!(document.terminal && !document.shows_text() && !document.edits_text());
+    assert!(
+        document.displays::<crate::app::terminal::TerminalTab>()
+            && !document.shows_text()
+            && !document.edits_text()
+    );
     let document = document.id;
     assert!(!app.terminal.primary.open);
     assert_eq!(app.terminal.editor_document(), Some(document));
@@ -153,7 +158,7 @@ fn reopening_a_project_restores_one_editor_terminal_tab() {
     next.poll_prepared_tabs();
 
     let terminals: Vec<_> = (next.editor.tabs().iter())
-        .filter(|doc| doc.terminal)
+        .filter(|doc| doc.displays::<TerminalTab>())
         .map(|doc| doc.id)
         .collect();
     assert_eq!(terminals, [next.terminal.editor_document().unwrap()]);
@@ -177,7 +182,12 @@ fn terminal_editor_drag_reorders_splits_and_returns_to_the_dock() {
         (body.x + body.w / 2.0, body.y + body.h / 2.0),
     );
     let terminal = app.editor.active().unwrap().id;
-    assert!(app.editor.active().unwrap().terminal);
+    assert!(
+        app.editor
+            .active()
+            .unwrap()
+            .displays::<crate::app::terminal::TerminalTab>()
+    );
     assert_eq!(app.terminal.tab().unwrap().id, 1);
 
     let source = editor_tab(&app, terminal);
@@ -429,7 +439,11 @@ fn the_new_editor_terminal_command_works_without_a_panel() {
     assert!(!app.terminal.primary.open && app.terminal.tab_count() == 0);
     app.run_action(crate::keymap::Action::NewEditorTerminal);
     paint(&mut app);
-    assert!(app.editor.active().is_some_and(|doc| doc.terminal));
+    assert!(
+        app.editor
+            .active()
+            .is_some_and(|doc| doc.displays::<TerminalTab>())
+    );
     assert!(!app.terminal.primary.open);
     paint(&mut app);
     let sent = app.sent_to_helper(&log);

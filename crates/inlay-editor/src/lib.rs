@@ -391,7 +391,7 @@ impl Editor {
     /// 用于输出在标签开着的时候有了新内容：标签已经关闭时不再打开。
     pub fn refresh_output(&mut self, title: &str, more: Option<&str>, text: &str) -> bool {
         let found = (self.documents.iter_mut())
-            .find(|d| !d.terminal && d.path.is_none() && d.title.as_deref() == Some(title));
+            .find(|d| d.panel.is_none() && d.path.is_none() && d.title.as_deref() == Some(title));
         let Some(slot) = found else {
             return false;
         };
@@ -412,10 +412,10 @@ impl Editor {
         self.show_readonly(title, None, |id| Document::reading(id, title, reading))
     }
 
-    /// 新建终端标签并切换过去，返回标签序号；同名终端仍各占一个标签。
-    pub fn new_terminal(&mut self, title: &str) -> usize {
+    /// 为可同时打开多个实例的面板创建独立标签，同名时仍保留每个实例。
+    pub fn new_panel(&mut self, title: &str, view: impl inlay_modules::PanelModel) -> usize {
         let id = self.allocate_id();
-        let index = self.insert_tab(Document::terminal(id, title));
+        let index = self.insert_tab(Document::panel(id, title, view));
         self.active = Some(index);
         index
     }
@@ -506,7 +506,7 @@ impl Editor {
     ) -> usize {
         let existing = self.documents.iter().position(|d| {
             Some(d.id) != except
-                && !d.terminal
+                && d.panel.is_none()
                 && d.path.is_none()
                 && d.title.as_deref() == Some(title)
         });

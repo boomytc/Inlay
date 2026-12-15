@@ -1,5 +1,6 @@
 //! 弹出菜单：右键点中的是什么、各项的文字和勾选、交给系统菜单显示。
 
+use crate::app::terminal::TerminalTab;
 use inlay_git::Ref;
 use inlay_i18n::t;
 
@@ -856,7 +857,7 @@ impl App {
                         MenuEntry::Item(MenuCommand::RunScript, true),
                     ]);
                 }
-                if doc.terminal {
+                if doc.displays::<TerminalTab>() {
                     menu.extend([
                         MenuEntry::Separator,
                         MenuEntry::Item(MenuCommand::RenameTerminal, true),

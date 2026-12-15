@@ -1,6 +1,7 @@
 //! 关闭标签、切换目录和退出，以及有未保存修改时的「保存」「不保存」「取消」选择；「全部保存」
 //! 使用同一条依次保存的流程。
 
+use crate::app::terminal::TerminalTab;
 use inlay_editor::Document;
 use inlay_i18n::t;
 
@@ -616,7 +617,7 @@ impl App {
         };
         if let Some(doc) = &closed {
             self.preview_tabs.retain(|_, preview| *preview != doc.id);
-            if doc.terminal {
+            if doc.displays::<TerminalTab>() {
                 self.close_editor_terminal_session(doc.id);
             }
             self.cancel_load(doc.id);

@@ -4,6 +4,11 @@
 use super::*;
 
 impl Document {
+    /// 视图类型同时标识标签归属，和标题、语言及路径无关。
+    pub fn displays<T: inlay_modules::PanelModel>(&self) -> bool {
+        self.panel_ref::<T>().is_some()
+    }
+
     /// 只有声明该视图的模块才能取得其具体模型。
     pub fn panel_ref<T: inlay_modules::PanelModel>(&self) -> Option<&T> {
         (self.panel.as_deref()? as &dyn std::any::Any).downcast_ref()
@@ -34,7 +39,6 @@ impl Document {
             && self.panel.is_none()
             && self.hex.is_none()
             && self.reading.is_none()
-            && !self.terminal
     }
 
     /// 是否能编辑文本：显示文本（见 [`Document::shows_text`]），或者是 Markdown 的预览（预览

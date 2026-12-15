@@ -5,6 +5,7 @@
 //! 几何量一律以逻辑像素为单位（缩放倍数由 [`Frame`] 换算到物理像素），原点在窗口左上角，
 //! x 向右、y 向下；各区域的位置由 `crate::layout` 计算。
 
+use crate::app::terminal::TerminalTab;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -105,7 +106,11 @@ pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
 
 /// 绘制编辑区；差异和日志的点击区域裁剪在编辑区内，包括终端最大化后的零宽、零高区域。
 fn draw_editor(app: &mut App, frame: &mut Frame<'_>) {
-    if app.editor.active().is_some_and(|doc| doc.terminal) {
+    if app
+        .editor
+        .active()
+        .is_some_and(|doc| doc.displays::<TerminalTab>())
+    {
         terminal::draw_editor_terminal(app, frame);
     } else {
         editor::draw_editor(app, frame);
@@ -509,12 +514,12 @@ fn draw_tab_drag(app: &App, frame: &mut Frame<'_>) {
         1 => ellipsize(frame, &file, app.fonts.ui, 240.0),
         n => Cow::Owned(t!("workspace-tree-drag-items", count = n)),
     };
-    let (card, icon_x, cy) = if doc.terminal {
+    let (card, icon_x, cy) = if doc.displays::<TerminalTab>() {
         draw_move_card(app, frame, &name)
     } else {
         draw_drag_card(app, frame, name)
     };
-    if doc.terminal {
+    if doc.displays::<TerminalTab>() {
         icons::terminal(frame, (icon_x + 6.0, cy), app.palette.text_muted, card);
     } else {
         draw_file_icon(frame, &app.palette, (icon_x + 1.5, cy), &file, card);

@@ -1,6 +1,7 @@
 //! 把标签页移到新窗口：移过去的文档带着未保存的修改、撤销记录和光标。
 
 use super::*;
+use crate::app::terminal::TerminalTab;
 use inlay_editor::Document;
 
 use crate::inlay::{Handoff, Request};
@@ -8,7 +9,8 @@ use crate::inlay::{Handoff, Request};
 /// 文档 `doc` 能否移到其他窗口：有路径的文件和未命名的文档。终端、差异、日志和不对应文件的
 /// 只读标签由所在窗口管理，不能移。
 pub(in crate::app) fn movable(doc: &Document) -> bool {
-    doc.path.is_some() || (!doc.terminal && doc.title.is_none() && doc.edits_text())
+    doc.path.is_some()
+        || (!doc.displays::<TerminalTab>() && doc.title.is_none() && doc.edits_text())
 }
 
 impl App {

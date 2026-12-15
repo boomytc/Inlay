@@ -1,6 +1,7 @@
 //! 窗口：标题栏、前后台、显示和隐藏，各区域的排布，以及每帧的绘制。
 
 use super::*;
+use crate::app::terminal::TerminalTab;
 use inlay_git::log::LogView;
 
 use crate::app::scroll::set_scroll_line;
@@ -223,7 +224,7 @@ impl App {
     /// 代码/文本（含未命名文件）、十六进制及各类文件预览显示；终端、Git 日志、差异、合并汇总、
     /// 合并审查以及无文件路径的阅读/输出页不显示。
     pub(in crate::app) fn doc_shows_breadcrumbs(&self, doc: &inlay_editor::Document) -> bool {
-        !(doc.terminal
+        !(doc.displays::<TerminalTab>()
             || doc.panel_ref::<LogView>().is_some()
             || doc.diff.is_some()
             || doc.reading.is_some()
@@ -652,10 +653,9 @@ impl App {
     fn place_terminal_return(&mut self) {
         let l = &mut self.layout;
         l.terminal_return = Rect::default();
-        let movable = self
-            .editor
-            .active()
-            .is_some_and(|doc| doc.terminal || doc.panel_ref::<LogView>().is_some());
+        let movable = self.editor.active().is_some_and(|doc| {
+            doc.displays::<TerminalTab>() || doc.panel_ref::<LogView>().is_some()
+        });
         if !movable || l.tabs.w < BUTTON * 3.0 {
             return;
         }

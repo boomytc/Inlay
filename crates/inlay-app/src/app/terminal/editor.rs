@@ -1,6 +1,7 @@
 //! 编辑器到终端：在终端中打开一个目录、把文件拖进终端插入路径、把选中的代码发到终端执行
 //! （⌃⇧↩）。
 
+use crate::app::terminal::TerminalTab;
 use std::path::Path;
 
 use inlay_core::Lines;
@@ -190,7 +191,11 @@ impl App {
             self.relayout();
             self.deliver_terminal_input(bytes, dead);
         }
-        if !self.editor.active().is_some_and(|doc| doc.terminal) {
+        if !self
+            .editor
+            .active()
+            .is_some_and(|doc| doc.displays::<TerminalTab>())
+        {
             self.focus = focus;
         }
         self.request_redraw();

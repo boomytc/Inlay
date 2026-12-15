@@ -2,6 +2,7 @@
 //!
 //! 快捷键和命令面板都经由 [`App::run_action`] 执行，每个命令只有一处实现。
 
+use crate::app::terminal::TerminalTab;
 use inlay_core::transform::{Case, JsonLayout};
 use inlay_editor::panes::Axis;
 use inlay_editor::{Command, EntryKind, FoldCommand};
@@ -159,7 +160,7 @@ impl App {
                 if let Some(id) = self
                     .editor
                     .active()
-                    .filter(|doc| !doc.terminal)
+                    .filter(|doc| !doc.displays::<TerminalTab>())
                     .map(|doc| doc.id)
                 {
                     self.pick(Pick::SaveAs(id));
@@ -813,7 +814,10 @@ impl inlay_modules::CommandProvider<Action> for App {
         }
         match action {
             Action::Save | Action::SaveWithoutFormatting | Action::SaveAs
-                if self.editor.active().is_some_and(|doc| doc.terminal) =>
+                if self
+                    .editor
+                    .active()
+                    .is_some_and(|doc| doc.displays::<TerminalTab>()) =>
             {
                 return false;
             }
@@ -857,7 +861,10 @@ impl inlay_modules::CommandProvider<Action> for App {
             }
             Action::MoveTerminalToPanel
                 if !self.terminal_in_editor()
-                    || !self.editor.active().is_some_and(|doc| doc.terminal) =>
+                    || !self
+                        .editor
+                        .active()
+                        .is_some_and(|doc| doc.displays::<TerminalTab>()) =>
             {
                 return false;
             }

@@ -3,6 +3,7 @@
 //! 前台窗格就是平常的编辑区：标签栏、编辑区的各个矩形都是它的。绘制、滚动其他窗格时临时把
 //! 它换到前台（[`App::with_pane`]），完成后换回。
 
+use crate::app::terminal::TerminalTab;
 use inlay_editor::panes::{Axis, Node, PaneId};
 use winit::event::MouseButton;
 
@@ -415,7 +416,7 @@ impl App {
         if let Some(at) = self
             .editor
             .active()
-            .filter(|doc| doc.terminal)
+            .filter(|doc| doc.displays::<TerminalTab>())
             .and_then(|doc| self.editor_terminal_group(doc.id))
         {
             self.rotate_terminal_group(at);
@@ -768,7 +769,12 @@ impl App {
             }
         }
         for doc in docs {
-            if !copy || self.editor.document(*doc).is_some_and(|doc| doc.terminal) {
+            if !copy
+                || self
+                    .editor
+                    .document(*doc)
+                    .is_some_and(|doc| doc.displays::<TerminalTab>())
+            {
                 self.editor.remove_from_pane(source, *doc);
             }
         }

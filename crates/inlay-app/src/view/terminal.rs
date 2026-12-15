@@ -11,6 +11,7 @@ mod list;
 mod powerline;
 mod tabs;
 
+use crate::app::terminal::TerminalTab;
 use grid::*;
 
 use cpui_render::{Color, Font, Frame, Rect};
@@ -177,7 +178,7 @@ pub(in crate::view) fn draw_editor_terminal(app: &mut App, frame: &mut Frame<'_>
     let Some(id) = app
         .editor
         .active()
-        .filter(|doc| doc.terminal)
+        .filter(|doc| doc.displays::<TerminalTab>())
         .map(|doc| doc.id)
     else {
         return;

@@ -1,5 +1,6 @@
 //! 文件树的「复制为提示词」：在后台收集选中的文件及目录内容，整理成 Markdown 并写入剪贴板。
 
+use crate::app::terminal::TerminalTab;
 use inlay_git::log::LogView;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -169,7 +170,7 @@ impl App {
                     && doc.hex.is_none()
                     && doc.reading.is_none()
                     && doc.picture.is_none()
-                    && !doc.terminal
+                    && !doc.displays::<TerminalTab>()
                     && self.review_panes(doc.id).is_none()
             })
     }
