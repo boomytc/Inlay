@@ -46,6 +46,44 @@ fn char_offsets_with_multibyte_text() {
 }
 
 #[test]
+fn dense_search_preserves_char_offsets_when_resuming_across_rope_chunks() {
+    let mut text = String::from("跳过 hit\r\n");
+    for i in 0..2400 {
+        if i % 7 == 0 {
+            text.push_str("空行 🧪\n\n");
+        }
+        if i % 137 == 0 {
+            text.push_str(&"长".repeat(1100));
+        }
+        text.push_str("🧪 字段 hit");
+        text.push_str(if i % 3 == 0 { "\r\n" } else { "\n" });
+    }
+    text.push_str("尾部 hit");
+    let rope = ropey::Rope::from_str(&text);
+    let matcher = Matcher::new("hit", query("hit").options()).unwrap();
+    let from = 97;
+    let mut actual = vec![];
+    rope.visit_matching_lines(
+        from,
+        &matcher,
+        || ControlFlow::Continue(()),
+        |line, pos, _| {
+            actual.push((line, pos));
+            ControlFlow::Continue(())
+        },
+    )
+    .unwrap();
+    let expected: Vec<_> = text
+        .lines()
+        .enumerate()
+        .skip(from)
+        .filter(|(_, s)| s.contains("hit"))
+        .map(|(line, _)| (line, rope.line_to_char(line)))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn zero_width_anchors_include_crlf_and_the_final_empty_line() {
     let mut doc = Document::from_text(DocumentId(1), "中a\r\n\r\nx\n");
     let mut search = query("^");

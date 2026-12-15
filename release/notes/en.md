@@ -1,3 +1,9 @@
+## 0.0.066 · 2026-12-16
+
+### Improvements
+
+- Reduce input latency during Vim searches by reusing character offsets for dense matches.
+
 ## 0.0.065 · 2026-12-16
 
 ### Improvements

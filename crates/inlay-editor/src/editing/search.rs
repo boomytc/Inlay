@@ -1214,9 +1214,11 @@ impl Searchable for ropey::Rope {
             };
             let block = &chunk[..=last_nl];
             let tail = &chunk[last_nl + 1..];
-            let mut scan_from = 0usize;
+            // 只在每个块第一次命中时从 Rope 根节点定位行首，随后在块内
+            // 按字节区间累计字符数。无命中的块仍只做预筛和行数统计。
+            let mut previous = None;
             let mut counted_to = 0usize;
-            while let Some(hit) = matcher.block_find(block, scan_from) {
+            while let Some(hit) = matcher.block_find(block, counted_to) {
                 let b = block.as_bytes();
                 let line_begin = memchr::memrchr(b'\n', &b[counted_to..hit])
                     .map_or(counted_to, |p| counted_to + p + 1);
@@ -1224,14 +1226,18 @@ impl Searchable for ropey::Rope {
                 if line_begin > counted_to {
                     line += memchr::memchr_iter(b'\n', &b[counted_to..line_begin]).count();
                 }
+                let start = match previous {
+                    Some((byte, pos)) => pos + block[byte..line_begin].chars().count(),
+                    None => self.line_to_char(line),
+                };
+                previous = Some((line_begin, start));
                 let raw = &block[line_begin..line_end];
                 let vis = raw.strip_suffix('\r').unwrap_or(raw);
-                if f(line, self.line_to_char(line), vis).is_break() {
+                if f(line, start, vis).is_break() {
                     return Ok(Some(line));
                 }
                 line += 1;
                 counted_to = line_end + 1;
-                scan_from = counted_to;
             }
             if counted_to < block.len() {
                 line += memchr::memchr_iter(b'\n', &block.as_bytes()[counted_to..]).count();
