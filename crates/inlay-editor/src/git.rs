@@ -64,8 +64,8 @@ use std::time::Duration;
 
 use inlay_core::hash::Fnv;
 
-use crate::tools::shell::Shell;
-use crate::tools::shell::process::{self, Cancel, RunError};
+use inlay_process::command::{self as process, Cancel, RunError};
+use inlay_tools::shell::Shell;
 
 /// `git status` 最长的运行时间（30 秒）。
 ///

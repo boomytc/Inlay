@@ -116,7 +116,7 @@ impl App {
         let sender = tab.results.0.clone();
         let (oid, parent) = (oid.to_owned(), parent.map(str::to_owned));
         self.spawn_git(UserEvent::GitCombined, move |tool| {
-            let cancel = inlay_editor::format::Cancel::default();
+            let cancel = inlay_tools::format::Cancel::default();
             let files = match &tool {
                 Ok(git) => git.commit_files(&root, parent.as_deref(), &oid, &cancel),
                 Err(e) => Err(unusable(e)),
@@ -235,7 +235,7 @@ impl App {
             match &tool {
                 Ok(git) => {
                     let revs = (source.parent.as_deref(), source.oid.as_str());
-                    let cancel = inlay_editor::format::Cancel::default();
+                    let cancel = inlay_tools::format::Cancel::default();
                     crate::app::git::log::commit_diffs(
                         git,
                         &root,

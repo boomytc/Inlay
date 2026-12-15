@@ -162,7 +162,7 @@ impl App {
         if self.config.network_proxy != address || self.config.system_proxy != system {
             self.config.network_proxy = address;
             self.config.system_proxy = system;
-            inlay_editor::proxy::configure(&self.config);
+            inlay_tools::proxy::configure(&self.config);
             self.save_config();
         }
         self.settings.error = None;

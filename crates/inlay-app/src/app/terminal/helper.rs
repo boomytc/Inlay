@@ -1055,7 +1055,7 @@ fn helper_path() -> Option<PathBuf> {
 /// WSL 发行版中时不用。菜单中明确选择的 shell 不受此限制。
 pub(super) fn default_shell_applies(dir: &[u8], windows: bool) -> bool {
     let dir = bytes_path(dir);
-    let in_distro = windows && inlay_editor::wsl::locate(&dir).is_some();
+    let in_distro = windows && inlay_platform::wsl::locate(&dir).is_some();
     !inlay_backend::is_remote(&dir) && !in_distro
 }
 
@@ -1103,7 +1103,7 @@ pub(in crate::app) fn terminal_path(root: &std::path::Path, path: PathBuf) -> Pa
     match inlay_backend::locate(root) {
         Some(at) if bytes.first() == Some(&b'/') => inlay_backend::virtual_path(&at.target, &bytes),
         Some(_) => path,
-        None => inlay_editor::wsl::from_terminal(root, path),
+        None => inlay_platform::wsl::from_terminal(root, path),
     }
 }
 
@@ -1187,7 +1187,7 @@ pub(super) fn launch(
     }
     let dir = String::from_utf8_lossy(&cwd);
     let place = windows
-        .then(|| inlay_editor::wsl::locate(std::path::Path::new(dir.as_ref())))
+        .then(|| inlay_platform::wsl::locate(std::path::Path::new(dir.as_ref())))
         .flatten();
     let Some(place) = place else {
         return Launch {

@@ -9,6 +9,8 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+inlay-platform.workspace = true
+inlay-tools.workspace = true
 inlay-process = { workspace = true, features = ["commands"] }
 inlay-backend.workspace = true
 inlay-core.workspace = true
@@ -32,6 +34,7 @@ png.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+inlay-platform = { workspace = true, features = ["test-support"] }
 inlay-backend = { workspace = true, features = ["test-support"] }
 
 [lints]

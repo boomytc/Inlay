@@ -218,7 +218,7 @@ pub fn can_retry(path: &Path, error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::PermissionDenied
         && error.raw_os_error().is_some()
         && !inlay_backend::is_remote(path)
-        && inlay_editor::wsl::locate(path).is_none()
+        && inlay_platform::wsl::locate(path).is_none()
 }
 
 /// 新建一个只有当前用户能访问的临时目录，用来放交给写入进程的内容。

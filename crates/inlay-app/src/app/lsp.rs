@@ -258,8 +258,8 @@ impl App {
         let work = move || {
             // 主目录按文件所在的主机取：远端的文件不受本机主目录的限制。
             let home = match inlay_backend::is_remote(&path) {
-                true => inlay_editor::remote_env::home_dir(&path),
-                false => inlay_editor::wsl::home_dir(&path),
+                true => inlay_platform::remote_env::home_dir(&path),
+                false => inlay_platform::wsl::home_dir(&path),
             };
             let homes = home_spellings(home);
             let root = inlay_lsp::root_for(&path, language, folder.as_deref(), &homes, ROOT_FS);
@@ -538,7 +538,7 @@ impl App {
         let reference = active
             .or(self.editor.root())
             .unwrap_or(std::path::Path::new("/"));
-        inlay_editor::shell::lsp_path(reference, uri)
+        inlay_tools::shell::lsp_path(reference, uri)
     }
 
     /// 是否有服务器在运行或进行关闭握手。
@@ -735,7 +735,7 @@ impl App {
                     continue;
                 }
                 let Some(path) = &doc.path else { continue };
-                let Some(uri) = inlay_editor::shell::lsp_uri(path) else {
+                let Some(uri) = inlay_tools::shell::lsp_uri(path) else {
                     continue;
                 };
                 if hub.owner(&key, &uri).is_some_and(|o| o != (owner, doc.id)) {

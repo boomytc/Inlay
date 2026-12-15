@@ -5,8 +5,8 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{CREDENTIAL_HELPER_ARG, Git, PROBE_TIMEOUT, Unavailable};
-use crate::tools::shell::Shell;
-use crate::tools::shell::process::{self, Cancel};
+use inlay_process::command::{self as process, Cancel};
+use inlay_tools::shell::Shell;
 
 impl Git {
     /// 在用户 shell 的 `PATH` 里找 `git`，确认它能用。

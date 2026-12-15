@@ -241,7 +241,7 @@ pub(crate) struct BranchState {
     /// 用户是否取消了当前操作的输入请求；为真时该操作的失败不按错误提示。
     pub(in crate::app) declined: bool,
     /// 当前正在进行的 Git 后台操作的编号及其取消令牌；操作结束或取消时清除。
-    pub(in crate::app) cancel: Option<(u64, inlay_editor::format::Cancel)>,
+    pub(in crate::app) cancel: Option<(u64, inlay_tools::format::Cancel)>,
     /// 当前操作超过 [`OP_NOTICE_DELAY`] 后升格为右上角常驻进度提示的时刻；已弹出或无操作时为 `None`。
     pub(in crate::app) notice_due: Option<Instant>,
     /// 登录对话框中填写的密码、提问的来源及其远程地址，用于答复同一来源随后的密码请求，
@@ -901,7 +901,7 @@ impl App {
         self.git.branch.declined = false;
         self.git.branch.started += 1;
         let id = self.git.branch.started;
-        let cancel = inlay_editor::format::Cancel::default();
+        let cancel = inlay_tools::format::Cancel::default();
         self.git.branch.cancel = Some((id, cancel.clone()));
         self.git.branch.notice_due = Some(Instant::now() + OP_NOTICE_DELAY);
         let wake = self.link.proxy.clone();

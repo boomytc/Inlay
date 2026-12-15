@@ -457,7 +457,7 @@ fn download_wget_command(url: &str, path: &Path, timeout: &str) -> std::process:
 fn download(url: &str, path: &Path, length: u64, progress: &dyn Fn(u8)) -> Result<(), String> {
     let timeout = DOWNLOAD_TIMEOUT.to_string();
     let mut curl = download_curl_command(url, path, &timeout);
-    let proxied = inlay_editor::proxy::configured(&curl);
+    let proxied = inlay_tools::proxy::configured(&curl);
     let curl = curl.spawn();
     let (child, wget) = match curl {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {

@@ -43,7 +43,7 @@ impl App {
         (self.git.commit.history.cards).insert(oid.clone(), CardState::Loading);
         let sender = self.git.commit.results.0.clone();
         self.run_git_job(move |git, root| {
-            let cancel = inlay_editor::format::Cancel::default();
+            let cancel = inlay_tools::format::Cancel::default();
             let card = git.and_then(|git| {
                 let message = git.commit_message(root, &oid, &cancel)?;
                 let files = git.commit_files(root, parent.as_deref(), &oid, &cancel)?;

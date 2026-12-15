@@ -43,7 +43,7 @@ impl App {
         let path = bytes_path(cwd);
         if cwd.starts_with(b"/")
             || inlay_backend::is_remote(&path)
-            || inlay_editor::wsl::locate(&path).is_some()
+            || inlay_platform::wsl::locate(&path).is_some()
         {
             return false;
         }

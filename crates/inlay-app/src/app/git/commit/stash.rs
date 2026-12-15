@@ -168,7 +168,7 @@ impl App {
 /// 已跟踪的文件比较储藏时的 `HEAD`（第一个父提交）和储藏本身；一起收进去的未跟踪文件在第三个父
 /// 提交里，左边为空。
 fn stash_files(git: &inlay_editor::git::Git, root: &std::path::Path, stash: &Stash) -> PeekFiles {
-    let cancel = inlay_editor::format::Cancel::default();
+    let cancel = inlay_tools::format::Cancel::default();
     let base = stash.parents.first().cloned();
     let tracked = git.commit_files(root, base.as_deref(), &stash.oid, &cancel)?;
     let mut files: Vec<_> = (tracked.into_iter())

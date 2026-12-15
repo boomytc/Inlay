@@ -1348,8 +1348,8 @@ impl App {
                 // 从发行版内用户的主目录开始，查不到时从根目录开始。查询可能要等发行版启动，
                 // 不在界面线程上进行。
                 if let Pick::WslFolder(distro) = &kind {
-                    let root = inlay_editor::wsl::distro_root(distro);
-                    let home = inlay_editor::wsl::home_dir(&root);
+                    let root = inlay_platform::wsl::distro_root(distro);
+                    let home = inlay_platform::wsl::home_dir(&root);
                     dialog = dialog.set_directory(home.unwrap_or(root));
                 }
                 let owner = main.and_then(crate::windows::DialogOwner::new);
@@ -1474,7 +1474,11 @@ impl App {
             .is_some_and(inlay_editor::Watcher::reliable);
         if !live {
             // 发行版无法访问时目录都读不到，保留现有的文件树。
-            if self.editor.root().is_none_or(inlay_editor::wsl::reachable) {
+            if self
+                .editor
+                .root()
+                .is_none_or(inlay_platform::wsl::reachable)
+            {
                 self.rescan_tree(|_| {});
             }
             self.overlays.picker.stale = true;

@@ -1372,10 +1372,12 @@ dependencies = [
  "inlay-i18n",
  "inlay-lsp",
  "inlay-modules",
+ "inlay-platform",
  "inlay-preview",
  "inlay-pty",
  "inlay-search",
  "inlay-syntax",
+ "inlay-tools",
  "inlay-typeset",
  "inlay-version",
  "inlay-vim",
@@ -1442,10 +1444,12 @@ dependencies = [
  "inlay-core",
  "inlay-i18n",
  "inlay-lsp",
+ "inlay-platform",
  "inlay-preview",
  "inlay-process",
  "inlay-search",
  "inlay-syntax",
+ "inlay-tools",
  "libc",
  "memchr",
  "notify",
@@ -1488,6 +1492,18 @@ dependencies = [
 [[package]]
 name = "inlay-modules"
 version = "0.0.0"
+
+[[package]]
+name = "inlay-platform"
+version = "0.0.0"
+dependencies = [
+ "inlay-backend",
+ "inlay-config",
+ "inlay-i18n",
+ "inlay-process",
+ "inlay-search",
+ "libc",
+]
 
 [[package]]
 name = "inlay-preview"
@@ -1565,6 +1581,22 @@ dependencies = [
  "limn-hl",
  "memchr",
  "regex-automata",
+ "ropey",
+]
+
+[[package]]
+name = "inlay-tools"
+version = "0.0.0"
+dependencies = [
+ "inlay-backend",
+ "inlay-config",
+ "inlay-core",
+ "inlay-i18n",
+ "inlay-lsp",
+ "inlay-modules",
+ "inlay-platform",
+ "inlay-process",
+ "inlay-syntax",
  "ropey",
 ]
 

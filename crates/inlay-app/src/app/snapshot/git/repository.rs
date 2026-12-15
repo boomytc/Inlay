@@ -228,7 +228,7 @@ fn cloning_checks_the_target_and_creates_the_repository() {
 fn closing_the_dialog_cancels_a_running_clone() {
     let mut app = blank_app(false);
     app.open_clone_dialog();
-    let cancel = inlay_editor::format::Cancel::default();
+    let cancel = inlay_tools::format::Cancel::default();
     app.git.branch.started += 1;
     app.git.branch.running = Some("克隆".into());
     app.git.branch.cancel = Some((app.git.branch.started, cancel.clone()));

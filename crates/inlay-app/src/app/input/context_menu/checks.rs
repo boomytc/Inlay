@@ -5,7 +5,7 @@
 
 use inlay_core::Indent;
 use inlay_editor::encoding::CHOICES;
-use inlay_editor::format::PRESETS;
+use inlay_tools::format::PRESETS;
 
 use super::*;
 

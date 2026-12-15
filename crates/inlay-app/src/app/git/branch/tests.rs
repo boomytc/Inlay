@@ -150,7 +150,7 @@ fn web_links_are_offered_for_branches_on_the_remote() {
 fn long_running_git_op_promotes_to_cancellable_notice_and_clears() {
     let mut app = App::for_test(Default::default(), Default::default());
     let now = Instant::now();
-    let cancel = inlay_editor::format::Cancel::default();
+    let cancel = inlay_tools::format::Cancel::default();
     app.git.branch.started = 1;
     app.git.branch.running = Some(t!("git-op-pull").to_owned());
     app.git.branch.cancel = Some((1, cancel.clone()));
@@ -189,7 +189,7 @@ fn long_running_git_op_promotes_to_cancellable_notice_and_clears() {
     assert!(app.notices.top().is_none());
 
     // 操作超时升格后正常完成：自动关闭常驻进度通知并释放 `running`。
-    let cancel2 = inlay_editor::format::Cancel::default();
+    let cancel2 = inlay_tools::format::Cancel::default();
     app.git.branch.started = 2;
     app.git.branch.running = Some(t!("git-op-fetch").to_owned());
     app.git.branch.cancel = Some((2, cancel2));

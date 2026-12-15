@@ -157,7 +157,7 @@ impl App {
         // 远端的监视随连接中断而结束：连接恢复后重新启动。
         let reachable = match inlay_backend::locate(&root) {
             Some(at) => inlay_backend::remote::is_connected(&at.target),
-            None => inlay_editor::wsl::reachable(&root),
+            None => inlay_platform::wsl::reachable(&root),
         };
         if reachable {
             self.disk.watcher = None;

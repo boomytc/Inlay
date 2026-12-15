@@ -3,7 +3,7 @@
 //! 测试使用冒充格式化工具的小脚本，不依赖机器上安装了哪些工具。
 
 use super::*;
-use inlay_editor::format::{Formatter, Task};
+use inlay_tools::format::{Formatter, Task};
 
 /// 创建测试项目目录：包含 `src/main.rs`、`app.js`，以及存放冒充工具的 `bin` 目录。
 ///
@@ -69,7 +69,7 @@ fn a_tab_closed_while_its_tool_is_chosen_is_not_formatted() {
     app.open_path(&file);
     let id = app.editor.active().unwrap().id;
     let rust = inlay_syntax::find("rust").unwrap();
-    let plan = inlay_editor::format::Plan::new(rust, &file, None, Some("cat")).unwrap();
+    let plan = inlay_tools::format::Plan::new(rust, &file, None, Some("cat")).unwrap();
     app.plan_formatting(id, plan);
     // 选择工具期间同样算作正在格式化：自动保存等到格式化结束。
     assert!(app.is_formatting(id));

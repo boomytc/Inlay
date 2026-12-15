@@ -48,11 +48,11 @@ use std::time::{Duration, Instant};
 use cpui_render::Rect;
 use inlay_editor::diff_view::{BlameSource, DiffSide, DiffView};
 use inlay_editor::encoding::decode_unknown;
-use inlay_editor::format::Cancel;
 use inlay_editor::git::log::{Arrival, Compare, Details};
 use inlay_editor::git::{BranchScope, Commit, CommitFile, Git, LogQuery, LogStream, Ref};
 use inlay_editor::{DocumentId, LARGE_FILE, looks_binary};
 use inlay_i18n::t;
+use inlay_tools::format::Cancel;
 use winit::keyboard::{Key, NamedKey};
 
 use super::unusable;

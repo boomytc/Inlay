@@ -21,9 +21,9 @@ use inlay_core::diff::{self, LineHunk};
 use inlay_core::{Change, EditKind, Lines, Transaction};
 use inlay_editor::diff_view::inline_marks;
 use inlay_editor::encoding::decode_known;
-use inlay_editor::format::Cancel;
 use inlay_editor::{Document, DocumentId, LARGE_FILE, looks_binary};
 use inlay_i18n::t;
+use inlay_tools::format::Cancel;
 
 use crate::layout::{GIT_LANE, Ruler};
 use crate::theme::GUTTER_MARK_STRIP;

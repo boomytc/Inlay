@@ -18,7 +18,7 @@ use crate::app::{AlertButton, App, UserEvent};
 /// 返回工作树路径的显示文本，发行版路径使用斜杠。
 pub(crate) fn worktree_display_path(path: &Path, root: Option<&Path>) -> String {
     let text = inlay_editor::display_path(path, root);
-    if inlay_editor::wsl::locate_here(path).is_some() {
+    if inlay_platform::wsl::locate_here(path).is_some() {
         text.replace('\\', "/")
     } else {
         text
@@ -139,7 +139,7 @@ impl App {
     /// 返回传给当前仓库 `git` 的目录参数：仓库位于 WSL 发行版中时使用发行版内的路径。
     pub(in crate::app) fn git_path_arg(&self, path: &Path) -> String {
         let root = self.git.root.as_deref().unwrap_or(path);
-        inlay_editor::host::arg(root, path)
+        inlay_platform::host::arg(root, path)
     }
 
     /// 上下文栏上的项目名：打开的目录就是附属工作树时写它所属的仓库，同一个仓库的工作树之间切换时
@@ -418,7 +418,7 @@ impl App {
     ) {
         self.git_operate_then(what, move |git, root| {
             add(git, root)?;
-            let cancel = inlay_editor::format::Cancel::default();
+            let cancel = inlay_tools::format::Cancel::default();
             let summary = match git.copy_ignored(root, &dir, &globs, &cancel) {
                 Ok(0) => String::new(),
                 Ok(n) => t!("git-worktree-copied-ignored", count = n),
@@ -477,7 +477,7 @@ impl App {
         }
         let what = t!("git-op-check-worktree", name = name.as_str());
         self.git_operate_then(what, move |git, root| {
-            let cancel = inlay_editor::format::Cancel::default();
+            let cancel = inlay_tools::format::Cancel::default();
             let check = git.check_worktree(root, &worktree, &cancel)?;
             let branch = worktree.branch().map(str::to_owned);
             let path = worktree.path;

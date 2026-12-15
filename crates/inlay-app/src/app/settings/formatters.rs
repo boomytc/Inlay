@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use inlay_editor::format::{Survey, ToolPlace};
 use inlay_i18n::t;
+use inlay_tools::format::{Survey, ToolPlace};
 
 use super::*;
 

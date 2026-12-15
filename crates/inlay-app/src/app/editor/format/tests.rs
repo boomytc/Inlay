@@ -10,7 +10,9 @@ impl App {
         if self.format.running.is_empty() {
             return;
         }
-        if let Ok((id, result)) = self.format.receiver.recv_timeout(Duration::from_secs(20)) {
+        if let Ok((id, ticket, result)) = self.format.receiver.recv_timeout(Duration::from_secs(20))
+            && !ticket.cancelled()
+        {
             self.formatting_done(id, result);
         }
     }

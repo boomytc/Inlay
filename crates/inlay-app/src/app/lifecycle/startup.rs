@@ -377,13 +377,13 @@ impl App {
 ///
 /// 测试中使用测试进程自身的环境变量，不运行用户的登录 shell；`PATH` 只含系统目录，使项目中
 /// 无法确定格式化工具时的选择结果与本机已安装的工具无关。
-fn formatter() -> inlay_editor::format::Formatter {
+fn formatter() -> inlay_tools::format::Formatter {
     if cfg!(test) {
         let mut vars: Vec<_> = std::env::vars_os().filter(|(k, _)| k != "PATH").collect();
         vars.push(("PATH".into(), "/usr/bin:/bin:/usr/sbin:/sbin".into()));
-        inlay_editor::format::Formatter::with_vars(vars)
+        inlay_tools::format::Formatter::with_vars(vars)
     } else {
-        inlay_editor::format::Formatter::default()
+        inlay_tools::format::Formatter::default()
     }
 }
 

@@ -145,7 +145,7 @@ impl App {
         if old.system_proxy != self.config.system_proxy
             || old.network_proxy != self.config.network_proxy
         {
-            inlay_editor::proxy::configure(&self.config);
+            inlay_tools::proxy::configure(&self.config);
         }
         if images {
             self.preview.markdown.forget_images();

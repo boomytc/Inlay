@@ -480,7 +480,7 @@ fn git_log_commit_diff_handles_images_and_svg_in_same_commit() {
         app.git.tool.get().is_some()
     }));
     let git_tool = app.git.tool.get().unwrap();
-    let cancel = inlay_editor::format::Cancel::default();
+    let cancel = inlay_tools::format::Cancel::default();
     let files = git_tool
         .commit_files(&dir, Some(&c1), &c2, &cancel)
         .unwrap();
@@ -844,7 +844,7 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
     let new_oid = git(&dir, &["rev-parse", "HEAD"]);
     let old_oid = git(&dir, &["rev-parse", "HEAD~1"]);
 
-    let git_tool = inlay_editor::git::Git::find(&inlay_editor::shell::Shell::default()).unwrap();
+    let git_tool = inlay_editor::git::Git::find(&inlay_tools::shell::Shell::default()).unwrap();
     let renamed = CommitFile {
         path: logo_svg.clone(),
         from: Some(logo_png.clone()),
@@ -1002,7 +1002,7 @@ fn root_commit_svg_visual_compare_renders_single_side_without_left_error() {
         app.git.tool.get().is_some()
     }));
     let git_tool = app.git.tool.get().unwrap();
-    let cancel = inlay_editor::format::Cancel::default();
+    let cancel = inlay_tools::format::Cancel::default();
     let files = git_tool
         .commit_files(&dir, None, &root_oid, &cancel)
         .unwrap();

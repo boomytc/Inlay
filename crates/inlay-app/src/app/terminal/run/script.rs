@@ -259,7 +259,7 @@ impl App {
         let unc = path
             .to_str()
             .is_some_and(|p| p.starts_with(r"\\") || p.starts_with("//"));
-        if windows && unc && inlay_editor::wsl::locate(path).is_some() {
+        if windows && unc && inlay_platform::wsl::locate(path).is_some() {
             return false;
         }
         let text = doc.text().rope();

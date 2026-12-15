@@ -15,7 +15,7 @@ mod vim;
 
 use super::*;
 #[cfg(unix)]
-use inlay_editor::format::{PRESETS, Task};
+use inlay_tools::format::{PRESETS, Task};
 
 #[test]
 fn settings_is_a_modal_over_the_whole_window() {
@@ -416,7 +416,7 @@ pub(super) fn format_settings_app(name: &str, dark: bool) -> (App, PathBuf) {
     }
 
     let mut app = app_with(&dir, dark);
-    app.format.formatter = inlay_editor::format::Formatter::with_vars(vec![(
+    app.format.formatter = inlay_tools::format::Formatter::with_vars(vec![(
         std::ffi::OsString::from("PATH"),
         bin.into_os_string(),
     )]);

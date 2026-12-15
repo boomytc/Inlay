@@ -13,13 +13,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use inlay_editor::diff_view::{
     AUTO_MEDIA_LIMIT, DiffSide, DiffView, MediaDiff, MediaDiffKind, MediaSideState, MediaSource,
 };
-use inlay_editor::format::Cancel;
 use inlay_editor::git::{
     BlobMeta, CommitFile, Git, LFS_POINTER_MAX, VersionContent, lfs_object_path, parse_lfs_pointer,
 };
 use inlay_i18n::t;
 use inlay_preview::image::{self, Picture};
 use inlay_preview::svg;
+use inlay_tools::format::Cancel;
 use tempfile::TempPath;
 
 use crate::app::git::DiffKind;

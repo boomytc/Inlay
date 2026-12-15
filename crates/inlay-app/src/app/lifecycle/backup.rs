@@ -893,7 +893,7 @@ impl App {
                 if backed_up
                     || inlay_backend::is_remote(path)
                     || inlay_backend::fs::is_file(path)
-                    || !inlay_editor::wsl::reachable(path) =>
+                    || !inlay_platform::wsl::reachable(path) =>
             {
                 Some(Tab::File(path.clone()))
             }

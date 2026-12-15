@@ -162,8 +162,8 @@ impl App {
             return Some(Cow::Borrowed(message));
         }
         let format = self.format_in_progress().map(|task| match task {
-            inlay_editor::format::Task::Format => t!("workspace-status-formatting"),
-            inlay_editor::format::Task::Fix => t!("workspace-status-fixing"),
+            inlay_tools::format::Task::Format => t!("workspace-status-formatting"),
+            inlay_tools::format::Task::Fix => t!("workspace-status-fixing"),
         });
         format.map(Cow::Borrowed)
     }

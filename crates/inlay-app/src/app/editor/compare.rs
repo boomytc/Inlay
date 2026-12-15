@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use inlay_editor::diff_view::{BlameSource, DiffSide, DiffView};
-use inlay_editor::format::Cancel;
 use inlay_editor::{Document, Encoding, LARGE_FILE, PreviewKind};
 use inlay_i18n::t;
+use inlay_tools::format::Cancel;
 use ropey::Rope;
 
 use super::*;

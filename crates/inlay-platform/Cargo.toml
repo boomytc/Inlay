@@ -1,0 +1,29 @@
+[package]
+name = "inlay-platform"
+description = "本地、远程和 WSL 工作区共用的宿主路径、文件传输和后台执行。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+inlay-backend.workspace = true
+inlay-config.workspace = true
+inlay-i18n.workspace = true
+inlay-process = { workspace = true, features = ["commands"] }
+inlay-search = { workspace = true, optional = true }
+
+[features]
+test-support = ["dep:inlay-search", "inlay-backend/test-support"]
+
+[dev-dependencies]
+inlay-backend = { workspace = true, features = ["test-support"] }
+inlay-search.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[lints]
+workspace = true

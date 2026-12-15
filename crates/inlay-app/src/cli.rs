@@ -204,13 +204,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
         let local = parsed.targets.iter_mut();
         for target in local.filter(|t| !inlay_backend::is_remote(&t.path)) {
             let path = std::mem::take(&mut target.path);
-            target.path = inlay_editor::wsl::from_distro(distro, path);
+            target.path = inlay_platform::wsl::from_distro(distro, path);
         }
         let diffs = (parsed.diffs.iter_mut()).flat_map(|d| [&mut d.left, &mut d.right]);
         let merges = (parsed.merges.iter_mut())
             .flat_map(|m| [&mut m.ours, &mut m.theirs, &mut m.base, &mut m.result]);
         for path in diffs.chain(merges) {
-            *path = inlay_editor::wsl::from_distro(distro, std::mem::take(path));
+            *path = inlay_platform::wsl::from_distro(distro, std::mem::take(path));
         }
     }
     if parsed.add {

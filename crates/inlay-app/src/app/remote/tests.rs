@@ -225,10 +225,10 @@ fn over_ssh() {
     );
 
     // 那台主机上登录 shell 的 `PATH` 和按名字查找程序：格式化工具由此找到。
-    let path = inlay_editor::remote_env::login_path(&home).unwrap();
+    let path = inlay_platform::remote_env::login_path(&home).unwrap();
     assert!(path.split(':').any(|dir| dir == "/usr/bin"), "{path}");
     let names = ["sh".to_owned(), "inlay-no-such-tool".to_owned()];
-    let found = inlay_editor::remote_env::find_programs(&target, &names).unwrap();
+    let found = inlay_platform::remote_env::find_programs(&target, &names).unwrap();
     let sh = found[0].as_deref().unwrap();
     assert!(sh.is_absolute() && sh.ends_with("sh"), "{}", sh.display());
     assert_eq!(found[1], None);

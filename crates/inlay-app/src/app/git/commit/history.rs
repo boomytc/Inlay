@@ -839,7 +839,7 @@ impl App {
     pub(in crate::app) fn copy_history_message(&mut self, oid: String) {
         let sender = self.git.commit.results.0.clone();
         self.run_git_job(move |git, root| {
-            let cancel = inlay_editor::format::Cancel::default();
+            let cancel = inlay_tools::format::Cancel::default();
             let message = git.and_then(|git| git.commit_message(root, &oid, &cancel));
             let _ = sender.send(Outcome::History(HistoryOutcome::Message(message)));
         });

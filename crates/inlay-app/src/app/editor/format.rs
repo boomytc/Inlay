@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use inlay_core::Change;
-use inlay_editor::format::{
+use inlay_i18n::t;
+use inlay_tools::format::{
     Cancel, FormatError, FormatRange, Formatted, Formatter, Job, Plan, Program, Survey, Task,
 };
-use inlay_i18n::t;
 use ropey::Rope;
 
 use super::*;
@@ -29,7 +29,11 @@ const SAVE_TIMEOUT: Duration = Duration::from_secs(3);
 const SHOW_PROGRESS: Duration = Duration::from_millis(500);
 
 /// 后台线程送回的结果：文档及其格式化结果。
-type Outcome = (DocumentId, Result<Formatted, FormatError>);
+type Outcome = (
+    DocumentId,
+    inlay_host::Ticket,
+    Result<Formatted, FormatError>,
+);
 
 /// 返回设置 `config` 中 `task`（格式化或修复）的各语言命令，键为语言 ID。
 pub(in crate::app) fn task_commands(config: &Config, task: Task) -> &BTreeMap<String, String> {
@@ -99,7 +103,7 @@ struct Running {
     /// 状态栏是否已经显示「正在格式化…」。
     shown: bool,
     /// 取消令牌，用于停止工具进程。
-    cancel: Cancel,
+    _job: inlay_host::ResourceLease<Cancel>,
 }
 
 impl FormatState {
@@ -536,6 +540,20 @@ impl App {
             }
         }
 
+        let (owner, _) = self
+            .link
+            .shared
+            .modules
+            .activate(
+                self.settings_modules(),
+                inlay_modules::Builtin::Format,
+                inlay_modules::Scope::Document(self.module_window(), id.0),
+                inlay_modules::Permission::Process,
+                true,
+            )
+            .map_err(|e| FormatError::Unavailable(format!("{e:?}")))?;
+        owner.ready();
+        let ticket = owner.ticket(self.editor.document(id).map_or(0, |d| d.revision));
         let cancel = Cancel::default();
         self.format.running.push(Running {
             id,
@@ -545,7 +563,7 @@ impl App {
             partial: plan.is_restricted(),
             started: Instant::now(),
             shown: false,
-            cancel: cancel.clone(),
+            _job: owner.own(cancel.clone(), |c| c.cancel()),
         });
         let job = Job {
             plan,
@@ -557,8 +575,10 @@ impl App {
         let proxy = self.link.proxy.clone();
         // 格式化工具最长运行 `TIMEOUT`（30 秒），在单独的线程上等待，不占用共用的线程池。
         inlay_editor::background::spawn_blocking(move || {
-            let result = formatter.run(job, &cancel);
-            if sender.send((id, result)).is_ok()
+            use inlay_modules::ToolProvider;
+            let result = formatter.provide((job, &cancel));
+            if !ticket.cancelled()
+                && sender.send((id, ticket, result)).is_ok()
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(UserEvent::Formatted);
@@ -687,8 +707,10 @@ impl App {
                 }
             }
         }
-        while let Ok((id, result)) = self.format.receiver.try_recv() {
-            self.formatting_done(id, result);
+        while let Ok((id, ticket, result)) = self.format.receiver.try_recv() {
+            if !ticket.cancelled() {
+                self.formatting_done(id, result);
+            }
         }
     }
 
@@ -822,7 +844,7 @@ impl App {
         let tools: Vec<&str> = tools.iter().map(String::as_str).collect();
         let formatter = &self.format.formatter;
         let has = |program: &str| formatter.has(program) == Some(true);
-        let Some(text) = inlay_editor::format::install_guide(&tools, dir, has) else {
+        let Some(text) = inlay_tools::format::install_guide(&tools, dir, has) else {
             return;
         };
         self.editor.show_output(t!("format-install-title"), &text);
@@ -906,7 +928,7 @@ impl App {
     /// 标签关闭时停止该标签的格式化并丢弃结果；正在后台选择工具的，选好后也不运行。
     pub(in crate::app) fn cancel_format(&mut self, id: DocumentId) {
         if let Some(index) = self.format.running.iter().position(|r| r.id == id) {
-            self.format.running.remove(index).cancel.cancel();
+            self.format.running.remove(index);
         }
         self.format.planning.retain(|(d, _)| *d != id);
         self.format.notes.retain(|(d, _)| *d != id);
@@ -916,9 +938,7 @@ impl App {
 
     /// 退出前停止所有格式化，避免工具进程残留。
     pub(in crate::app) fn cancel_all_formatting(&mut self) {
-        for running in self.format.running.drain(..) {
-            running.cancel.cancel();
-        }
+        self.format.running.clear();
         self.format.planning.clear();
         self.format.notes.clear();
     }

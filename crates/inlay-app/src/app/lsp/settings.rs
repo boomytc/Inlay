@@ -2,15 +2,15 @@
 //! 与同时运行的服务器。
 //!
 //! 每个服务器一行，同一语言的主服务器在前。各行沿用格式化页的 [`FormatRow`] 与绘制。检查与
-//! 启动服务器使用同一次解析（[`Shell::check_lsp`](inlay_editor::shell::Shell::check_lsp)），
+//! 启动服务器使用同一次解析（[`Shell::check_lsp`](inlay_tools::shell::Shell::check_lsp)），
 //! 页面显示的服务器即为启动时使用的服务器。
 
 use std::collections::HashSet;
 
 use inlay_core::Lines;
-use inlay_editor::shell::{LspCheck, VersionCheck};
 use inlay_lsp::{SERVERS, Server};
 use inlay_syntax::Language;
+use inlay_tools::shell::{LspCheck, VersionCheck};
 
 use crate::app::Focus;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, add_language_menu};
@@ -416,7 +416,7 @@ impl App {
         let setting = Setting::LspCommand(id, slot);
         if let Some(Err(error)) = command
             .as_deref()
-            .map(inlay_editor::shell::validate_lsp_command)
+            .map(inlay_tools::shell::validate_lsp_command)
         {
             self.settings.error = Some((setting, error));
             self.request_redraw();

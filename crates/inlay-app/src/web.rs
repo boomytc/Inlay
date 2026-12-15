@@ -36,14 +36,14 @@ pub(crate) fn curl() -> Command {
     if revoke_best_effort() {
         curl.arg("--ssl-revoke-best-effort");
     }
-    inlay_editor::proxy::apply(&mut curl);
+    inlay_tools::proxy::apply(&mut curl);
     curl
 }
 
 /// 运行 `wget` 的命令：跟随系统的代理。
 pub(crate) fn wget() -> Command {
     let mut wget = command("wget");
-    inlay_editor::proxy::apply(&mut wget);
+    inlay_tools::proxy::apply(&mut wget);
     wget
 }
 
@@ -207,7 +207,7 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
     let timeout = timeout.to_string();
     let within = limit.map(|limit| limit.to_string());
     let mut curl = fetch_curl_command(url, &timeout, within.as_deref());
-    let proxied = inlay_editor::proxy::configured(&curl);
+    let proxied = inlay_tools::proxy::configured(&curl);
     let output = curl.output();
     let (output, wget) = match output {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {

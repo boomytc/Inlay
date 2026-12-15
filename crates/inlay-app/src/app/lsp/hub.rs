@@ -28,7 +28,7 @@ pub(super) struct Launch {
     pub(super) host: inlay_host::Host,
     pub(super) modules: inlay_modules::Modules,
     /// 解析命令所用的登录环境。
-    pub(super) shell: inlay_editor::shell::Shell,
+    pub(super) shell: inlay_tools::shell::Shell,
     /// 进程有事件待取时用于唤醒事件循环；测试中没有事件循环，为 `None`。
     pub(super) proxy: Option<crate::inlay::WindowProxy>,
     /// 服务器查询的设置的 JSON 原文（见 [`inlay_lsp::Setup::settings`]）。
@@ -807,7 +807,7 @@ impl Hub {
 
 /// 在后台启动 `key` 的进程，事件到达时以 `wake` 唤醒事件循环。
 ///
-/// 服务器运行在根目录所在的主机上（见 [`inlay_editor::shell::LspPlace`]），只在本机时由客户端
+/// 服务器运行在根目录所在的主机上（见 [`inlay_tools::shell::LspPlace`]），只在本机时由客户端
 /// 监视文件。
 fn spawn(key: &ServerKey, wake: u64, launch: &Launch) -> Result<Client, String> {
     let proxy = launch.proxy.clone();
@@ -816,9 +816,8 @@ fn spawn(key: &ServerKey, wake: u64, launch: &Launch) -> Result<Client, String> 
     let args: Vec<String> = (key.args.iter())
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    let place = inlay_editor::shell::LspPlace::of(&root);
-    let uri =
-        inlay_editor::shell::lsp_uri(&root).ok_or_else(|| t!("lsp-unavailable").to_owned())?;
+    let place = inlay_tools::shell::LspPlace::of(&root);
+    let uri = inlay_tools::shell::lsp_uri(&root).ok_or_else(|| t!("lsp-unavailable").to_owned())?;
     let setup = inlay_lsp::Setup {
         root: root.clone(),
         uri,

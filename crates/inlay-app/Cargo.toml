@@ -9,6 +9,8 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+inlay-platform.workspace = true
+inlay-tools.workspace = true
 inlay-modules.workspace = true
 inlay-host.workspace = true
 inlay-emoji.workspace = true

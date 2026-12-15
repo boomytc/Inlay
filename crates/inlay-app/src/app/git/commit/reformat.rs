@@ -2,8 +2,8 @@
 //! 文件，再提交。仅处理与暂存区完全一致的文件，跳过未保存、仅部分暂存和未授权的工具。
 
 use inlay_core::LineEnding;
-use inlay_editor::format::{Cancel as FormatCancel, Job, Survey, Task};
 use inlay_editor::git::Change;
+use inlay_tools::format::{Cancel as FormatCancel, Job, Survey, Task};
 use ropey::Rope;
 
 use super::*;

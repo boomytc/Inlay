@@ -126,7 +126,7 @@ pub(super) fn can_test_loopback_curl() -> bool {
         .arg("--version")
         .output()
         .is_ok()
-        && !inlay_editor::proxy::configured(&crate::web::curl())
+        && !inlay_tools::proxy::configured(&crate::web::curl())
 }
 
 /// 整个 appcast。

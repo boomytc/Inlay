@@ -12,6 +12,8 @@ repository = "https://github.com/boomytc/Inlay"
 homepage = "https://amazingboom.app/inlay"
 
 [workspace.dependencies]
+inlay-tools = { path = "crates/inlay-tools" }
+inlay-platform = { path = "crates/inlay-platform" }
 inlay-process = { path = "crates/inlay-process", default-features = false }
 inlay-modules = { path = "crates/inlay-modules" }
 inlay-host = { path = "crates/inlay-host" }

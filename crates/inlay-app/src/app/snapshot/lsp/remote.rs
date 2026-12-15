@@ -19,7 +19,7 @@ fn servers_for_a_remote_project_run_over_the_connection() {
     let file = root.join("short.rs");
     let uri = inlay_lsp::file_uri(&dir.join("short.rs")).unwrap();
     assert_eq!(
-        inlay_editor::shell::lsp_uri(&file).as_deref(),
+        inlay_tools::shell::lsp_uri(&file).as_deref(),
         Some(uri.as_str())
     );
 

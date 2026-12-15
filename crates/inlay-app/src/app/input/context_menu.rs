@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "macos", test))]
 use cpui_render::Snapshot;
 use inlay_core::{Indent, LineEnding};
-use inlay_editor::format::{Auto, PRESETS, Task};
 use inlay_editor::{DocumentId, EntryKind};
 use inlay_i18n::t;
+use inlay_tools::format::{Auto, PRESETS, Task};
 
 use super::*;
 use crate::app::git::location_picker::Place;

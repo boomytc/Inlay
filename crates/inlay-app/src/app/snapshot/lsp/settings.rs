@@ -19,7 +19,7 @@ fn lsp_settings_app(name: &str, tools: &[(&str, &str)]) -> (App, PathBuf, PathBu
     std::fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap();
     let mut app = app_with(&dir.join("main.rs"), false);
     app.config.lsp_enabled = Some(true);
-    app.format.formatter = inlay_editor::format::Formatter::with_vars(vec![(
+    app.format.formatter = inlay_tools::format::Formatter::with_vars(vec![(
         std::ffi::OsString::from("PATH"),
         bin.clone().into_os_string(),
     )]);

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use super::Entry;
-use crate::tools::shell::process::Cancel;
+use inlay_process::command::Cancel;
 
 /// [`scan_repositories`] 最多查看的目录项数（个）：在后台运行，比 [`SCAN_ENTRIES`] 宽松，又不至于
 /// 在放着海量文件的目录里长时间读磁盘。

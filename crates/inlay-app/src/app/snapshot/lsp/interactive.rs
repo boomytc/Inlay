@@ -639,7 +639,7 @@ fn vue_documents_pair_with_typescript_and_forward_tsserver_requests() {
     let mut app = app_with(&file, false);
     app.config.lsp_enabled = Some(true);
     app.config.lsp_auto_start = Some(true);
-    app.format.formatter = inlay_editor::format::Formatter::with_vars(vec![(
+    app.format.formatter = inlay_tools::format::Formatter::with_vars(vec![(
         std::ffi::OsString::from("PATH"),
         bin.clone().into_os_string(),
     )]);

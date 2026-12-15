@@ -7,9 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
-use inlay_editor::shell::Shell;
 use inlay_i18n::t;
 use inlay_lsp::Server;
+use inlay_tools::shell::Shell;
 
 use super::ServerKey;
 
@@ -92,9 +92,9 @@ pub(super) fn with_plugin(shell: &Shell, mut key: ServerKey) -> ServerKey {
 ///
 /// 找不到 `@vue/language-server` 包时返回原因。
 fn plugin_options(root: &Path, vue: &Path) -> Result<String, String> {
-    let program = inlay_editor::shell::lsp_local_path(root, vue);
+    let program = inlay_tools::shell::lsp_local_path(root, vue);
     let package = language_server_package(&program).ok_or_else(|| t!("lsp-vue-plugin-missing"))?;
-    let location = inlay_editor::shell::lsp_native_path(&package);
+    let location = inlay_tools::shell::lsp_native_path(&package);
     let location = inlay_config::Json::String(location).compact();
     Ok(format!(
         r#"{{"plugins":[{{"name":"{PLUGIN}","location":{location},"languages":["vue"]}}]}}"#

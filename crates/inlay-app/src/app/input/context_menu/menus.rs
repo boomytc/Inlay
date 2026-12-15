@@ -786,7 +786,7 @@ pub fn project_menu(
 /// `listed` 为这一组已列出的语言 ID。
 pub fn language_menu(task: Task, listed: &[&str]) -> Vec<MenuEntry> {
     add_language_menu(listed, |id| {
-        inlay_editor::format::presets(task, id).next().is_some()
+        inlay_tools::format::presets(task, id).next().is_some()
     })
 }
 

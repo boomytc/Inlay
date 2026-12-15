@@ -6,11 +6,11 @@ use std::sync::{Arc, LazyLock, Mutex, mpsc};
 
 use cpui_render::Rect;
 use inlay_core::Lines;
-use inlay_editor::format::Cancel;
-use inlay_editor::latex::{self, Compiled, Job, Missing, Problem, Progress, Toolchain};
 use inlay_editor::{DocumentId, PreviewKind, PreviewMode};
 use inlay_i18n::t;
 use inlay_preview::synctex::Synctex;
+use inlay_tools::format::Cancel;
+use inlay_tools::latex::{self, Compiled, Job, Missing, Problem, Progress, Toolchain};
 
 use crate::app::animation::{Spring, SpringPreset};
 use crate::app::input::context_menu::{MenuLabel, MenuTarget};
@@ -797,7 +797,7 @@ static BUILDING: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = LazyLock::n
 /// 主文件所在目录中的 `latexmkrc` 只在 `approved`（用户同意过的目录和内容）中有它时运行；
 /// 没有运行时一并返回它所在的目录和内容，由界面询问。
 fn compile(
-    shell: &inlay_editor::shell::Shell,
+    shell: &inlay_tools::shell::Shell,
     tool: &Toolchain,
     (path, text): (&Path, &str),
     (folder, cache): (Option<&Path>, &Path),

@@ -198,7 +198,7 @@ fn diff_and_merge_inputs_must_name_existing_files() {
 fn wsl_resolves_absolute_paths_inside_the_distribution() {
     let parsed =
         parse(["--wsl", "Ubuntu", "/home/me/a.rs:3:2", "b.rs"].map(OsString::from)).unwrap();
-    let place = inlay_editor::wsl::locate(&parsed.targets[0].path).unwrap();
+    let place = inlay_platform::wsl::locate(&parsed.targets[0].path).unwrap();
     assert_eq!(
         (place.distro.as_str(), place.path.as_str()),
         ("Ubuntu", "/home/me/a.rs")

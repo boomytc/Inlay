@@ -630,7 +630,7 @@ impl App {
         // 所选目录与仓库不在同一系统中时不允许新建工作树：一侧的 `git` 无法使用另一侧的路径。
         let elsewhere = (dialog.folder.as_deref())
             .zip(self.git.root.as_deref())
-            .is_some_and(|(folder, root)| !inlay_editor::wsl::same_system(root, folder));
+            .is_some_and(|(folder, root)| !inlay_platform::wsl::same_system(root, folder));
         let creating = |plan: FormPlan| {
             if elsewhere {
                 FormPlan {

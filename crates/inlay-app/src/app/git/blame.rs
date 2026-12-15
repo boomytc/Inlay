@@ -18,9 +18,9 @@ use cpui_render::Rect;
 use inlay_core::Lines;
 use inlay_editor::DocumentId;
 use inlay_editor::diff_view::{BlameSource, LEFT, RIGHT};
-use inlay_editor::format::Cancel;
 use inlay_editor::git::{Blame, BlameCommit};
 use inlay_i18n::t;
+use inlay_tools::format::Cancel;
 
 use super::log::{display_at, local_text, short};
 use super::unusable;

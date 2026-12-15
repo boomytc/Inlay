@@ -1463,7 +1463,7 @@ fn tree_tool_of(command: MenuCommand) -> Option<TreeTool> {
 /// 返回复制路径时给出的文字：WSL 发行版中的路径给出发行版内的写法（`/home/…`），拿到那个
 /// 发行版的终端里可以直接使用；其余路径照所在系统的写法。
 fn path_to_copy(path: &Path) -> String {
-    match inlay_editor::wsl::locate_here(path) {
+    match inlay_platform::wsl::locate_here(path) {
         Some(place) => place.path,
         None => inlay_backend::native_lossy(path).into_owned(),
     }

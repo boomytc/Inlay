@@ -122,7 +122,7 @@ impl App {
         let owner = self.lsp_owner();
         let elsewhere = |uri: &str| hub.owner(key, uri).is_some_and(|(o, _)| o != owner);
         for item in edit.documents {
-            let given = inlay_editor::shell::lsp_path(&key.root, &item.uri)?;
+            let given = inlay_tools::shell::lsp_path(&key.root, &item.uri)?;
             let path = self.editor.document_path(&given);
             // 另一个窗口中打开的文件可能有未保存的修改，在本窗口中修改会产生两份不同的副本。
             if elsewhere(&item.uri)

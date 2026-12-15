@@ -381,7 +381,7 @@ impl App {
                         });
                     }
                 } else {
-                    let Some(path) = inlay_editor::shell::lsp_path(&key.root, &diagnostics.uri)
+                    let Some(path) = inlay_tools::shell::lsp_path(&key.root, &diagnostics.uri)
                     else {
                         continue;
                     };

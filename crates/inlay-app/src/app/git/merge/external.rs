@@ -42,7 +42,7 @@ impl App {
             let dir = (merge.ours.parent()).map_or_else(PathBuf::new, Path::to_path_buf);
             let sender = self.git.merge.merged.get_or_insert_with(channel).0.clone();
             self.spawn_git(UserEvent::GitMergeSides, move |tool| {
-                let cancel = inlay_editor::format::Cancel::default();
+                let cancel = inlay_tools::format::Cancel::default();
                 let [ours, base, theirs] = files.each_ref().map(PathBuf::as_path);
                 // 标记中写文件名：命令行给出的多是临时文件，名字里带有版本（`a_LOCAL_123.rs`）。
                 let labels = [ours, base, theirs].map(display_name);

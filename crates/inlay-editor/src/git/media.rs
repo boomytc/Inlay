@@ -117,7 +117,7 @@ impl Git {
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
             let home = if inlay_backend::is_remote(root) {
-                crate::tools::remote_env::home_dir(root)
+                inlay_platform::remote_env::home_dir(root)
             } else {
                 crate::wsl::home_dir(root)
             };
@@ -487,7 +487,7 @@ mod tests {
         run(&["add", "blob.bin"]);
         run(&["commit", "-m", "add blob"]);
 
-        let git = Git::find(&crate::tools::shell::Shell::default()).unwrap();
+        let git = Git::find(&inlay_tools::shell::Shell::default()).unwrap();
         let cancel = Cancel::default();
         let meta = git
             .blob_meta(&root, "HEAD", &file, &cancel)
@@ -552,7 +552,7 @@ mod tests {
         run(&["add", "data.bin"]);
         run(&["commit", "-m", "add data"]);
 
-        let git = Git::find(&crate::tools::shell::Shell::default()).unwrap();
+        let git = Git::find(&inlay_tools::shell::Shell::default()).unwrap();
         let cancel = Cancel::default();
         // 精确等于上限时不因 `--batch` 头部超出限制。
         let exact = git

@@ -24,11 +24,11 @@ use stepper::step;
 pub(in crate::app) use transfer::{EXPORTED_SETTINGS, SETTINGS_EXTENSIONS};
 pub(crate) use values::ProxyMode;
 
-use inlay_editor::format::{
-    Auto, FormatError, PRESETS, Plan, Program, Task, knows_how_to_install, presets,
-};
 use inlay_i18n::t;
 use inlay_syntax::Language;
+use inlay_tools::format::{
+    Auto, FormatError, PRESETS, Plan, Program, Task, knows_how_to_install, presets,
+};
 
 use super::editor::format::{task_commands, task_commands_mut};
 use super::input::context_menu::{MenuTarget, menu_below, tool_setting as tool_setting_of};

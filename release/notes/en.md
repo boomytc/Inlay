@@ -1,3 +1,9 @@
+## 0.0.059 · 2026-12-16
+
+### Improvements
+
+- External tools and workspace file services are isolated. Cancelled formatting jobs can no longer replace results from a later request.
+
 ## 0.0.058 · 2026-12-16
 
 ### Improvements

@@ -2,7 +2,7 @@
 use super::*;
 use crate::app::NoticeKind;
 use inlay_editor::git::{FilePatch, PatchLimits};
-use inlay_editor::shell::Cancel;
+use inlay_tools::shell::Cancel;
 use std::fmt::Write;
 use std::sync::PoisonError;
 

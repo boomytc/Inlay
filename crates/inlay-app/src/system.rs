@@ -341,7 +341,7 @@ const TERMINALS: [&str; 6] = [
 /// `path` 所在的位置是否没有废纸篓，删除后无法恢复：远端主机上的路径，以及 Windows
 /// （`windows`）上 WSL 发行版中的路径。
 pub fn has_no_trash(path: &Path, windows: bool) -> bool {
-    inlay_backend::is_remote(path) || windows && inlay_editor::wsl::locate(path).is_some()
+    inlay_backend::is_remote(path) || windows && inlay_platform::wsl::locate(path).is_some()
 }
 
 /// 在外部终端中打开 `dir`。
@@ -393,7 +393,7 @@ pub fn open_terminal(dir: &Path, app: Option<&str>) -> io::Result<()> {
 /// `dir` 位于 WSL 发行版中且没有指定终端程序时，启动 `wsl.exe` 进入那个发行版和目录：`cmd.exe`
 /// 不能以发行版的网络路径作为当前目录，会退回到 Windows 的目录。其余情况在 `dir` 下启动 `app`。
 fn windows_terminal<'a>(dir: &'a Path, app: Option<&str>) -> (Vec<String>, Option<&'a Path>) {
-    match inlay_editor::wsl::locate(dir).filter(|_| app.is_none()) {
+    match inlay_platform::wsl::locate(dir).filter(|_| app.is_none()) {
         Some(place) => {
             let args = ["wsl.exe", "-d", &place.distro, "--cd", &place.path];
             (args.map(str::to_owned).into(), None)
