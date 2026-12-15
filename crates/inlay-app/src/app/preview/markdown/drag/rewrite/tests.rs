@@ -15,6 +15,16 @@ fn apply(text: &str, moved: &TextMove) -> String {
     out
 }
 
+fn preserved(text: &str, out: &str, moved: &TextMove) -> bool {
+    keeps_blocks(
+        text,
+        &parse(text).with_blank_lines(text),
+        out,
+        &parse(out).with_blank_lines(out),
+        moved,
+    )
+}
+
 /// 把第 `block` 块移到第 `target` 块之前，返回新原文和改动。
 fn try_move(text: &str, block: usize, target: usize) -> (String, TextMove) {
     let moved = moved_block(text, &ranges(text), block, target, "\n").expect("应有改动");
@@ -25,10 +35,7 @@ fn try_move(text: &str, block: usize, target: usize) -> (String, TextMove) {
 /// 可编辑的预览中的块数（含空段落）不变。
 fn move_block(text: &str, block: usize, target: usize) -> String {
     let (out, moved) = try_move(text, block, target);
-    assert!(
-        keeps_blocks(text, &parse(text).with_blank_lines(text), &out, &moved),
-        "块的结构变了：{out:?}"
-    );
+    assert!(preserved(text, &out, &moved), "块的结构变了：{out:?}");
     assert_eq!(ranges(&out).len(), ranges(text).len(), "块数变了：{out:?}");
     out
 }
@@ -36,7 +43,7 @@ fn move_block(text: &str, block: usize, target: usize) -> String {
 /// 把第 `block` 块移到第 `target` 块之前，返回改写后的原文是否保持原来的各块。
 fn keeps_structure(text: &str, block: usize, target: usize) -> bool {
     let (out, moved) = try_move(text, block, target);
-    keeps_blocks(text, &parse(text).with_blank_lines(text), &out, &moved)
+    preserved(text, &out, &moved)
 }
 
 /// 把列表的第 `item` 项移到第 `slot` 项之前，返回改动。
@@ -245,12 +252,7 @@ fn list_moves_keep_the_block_structure() {
     let moved = moved_list_text(source, range.start, &list, 0, 2).unwrap();
     let out = apply(text, &moved);
     assert_eq!(out, "P\n\n1. 乙\n2. 甲\n\nQ\n");
-    assert!(keeps_blocks(
-        text,
-        &parse(text).with_blank_lines(text),
-        &out,
-        &moved
-    ));
+    assert!(preserved(text, &out, &moved));
 }
 
 #[test]
@@ -300,7 +302,7 @@ fn moving_an_item_across_blank_lines_keeps_the_structure() {
         "1. b\n2. c\n3. d\n4. a\n\n\n- a\n- c\n- d\n\n\n- [ ] dd \n- [ ] dd \n\n尾段\n"
     );
     assert!(
-        keeps_blocks(text, &parse(text).with_blank_lines(text), &out, &moved),
+        preserved(text, &out, &moved),
         "带空行的列表移动不应改变块结构：{out:?}"
     );
 }

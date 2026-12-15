@@ -508,17 +508,17 @@ fn after_content<S: Source + ?Sized>(source: &S, at: usize, with_eol: bool) -> u
 ///
 /// `parsed` 是 `source` 的带空行解析结果（与预览一致）；`after` 也按带空行的方式解析。
 /// `moved.items` 为真时各块的先后也不变，列表只核对种类、起始编号和项数。块间的空段落不参与
-/// 比较。解析 `after` 一次，耗时与原文长度成正比。
+/// 比较。调用方复用改写后的解析结果绘制预览。
 pub(super) fn keeps_blocks<S: Source + ?Sized>(
     source: &S,
     parsed: &Markdown,
     after: &str,
+    reparsed: &Markdown,
     moved: &TextMove,
 ) -> bool {
-    let reparsed = inlay_preview::markdown::parse(after).with_blank_lines(after);
     let (Some(mut old), Some(mut new)) = (
         fingerprints(source, parsed, moved.items),
-        fingerprints(after, &reparsed, moved.items),
+        fingerprints(after, reparsed, moved.items),
     ) else {
         return false;
     };

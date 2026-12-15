@@ -139,9 +139,18 @@ fn mixed_line_endings_outside_the_moved_block_are_kept() {
 
 #[test]
 fn a_drop_that_would_change_the_block_structure_is_refused() {
+    use crate::app::preview::markdown::INLINE_PARSE;
+    for cost in [INLINE_PARSE, INLINE_PARSE * 2] {
+        check_list_drop(cost);
+    }
+}
+
+fn check_list_drop(cost: std::time::Duration) {
     // 单项列表「- c」移到段落 P 之前：与前面的列表之间只剩空行，两个列表合成一个。
     let text = "- a\n- b\n\nP\n\n- c\n\nQ\n";
     let (mut app, dir) = drag_doc("md-drop-structure", text);
+    // 慢解析也必须拒绝会合并列表的放置，固定耗时让测试不受机器负载影响。
+    app.preview.markdown.cost = Some(cost);
     let revision = app.editor.active().unwrap().revision;
     let x = grab_block(&mut app, 2);
     let top = app.preview.markdown.block_top(1).unwrap();
@@ -162,9 +171,14 @@ fn a_drop_that_would_change_the_block_structure_is_refused() {
     assert!(drag.slide.is_none() && app.preview.markdown.motion.is_none());
     assert_eq!(app.pointer.drag, Drag::None);
 
-    // 移到其他位置不改变块结构：照常移动。
+    // 移到其他位置时照常移动，预览使用这次核对的解析结果。
+    let serial = app.preview.markdown.parse_serial;
     drag_block_up(&mut app, 3, 1);
     assert_eq!(doc_text(&app), "- a\n- b\n\nQ\n\nP\n\n- c\n");
+    assert_eq!(app.preview.markdown.parse_serial, serial.wrapping_add(1));
+    app.run(inlay_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), text);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -244,4 +258,34 @@ fn a_collapsed_section_is_neither_dragged_nor_dropped_into() {
     drag_block_up(&mut app, 3, 0);
     assert_eq!(doc_text(&app), "乙\n\n# 一\n\n甲\n\n# 二\n");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_pending_drop_cannot_overwrite_later_edits_or_a_read_only_document() {
+    for change in ["edit", "lock", "hide"] {
+        let (mut app, dir) = drag_doc(&format!("md-drop-pending-{change}"), "甲\n\n乙\n");
+        app.preview.markdown.cost = None;
+        let x = grab_block(&mut app, 1);
+        let top = app.preview.markdown.block_top(0).unwrap();
+        app.on_mouse_move(x, top + 1.0);
+        app.on_mouse_up(MouseButton::Left);
+        assert!(app.preview.markdown.is_busy());
+        assert_eq!(doc_text(&app), "甲\n\n乙\n");
+        assert!(!element_movable(&app, Element::Block(1)));
+        match change {
+            "edit" => {
+                app.run(inlay_editor::Command::Insert("丙".into()));
+                assert!(doc_text(&app).contains('丙'));
+            }
+            "lock" => app.editor.active_mut().unwrap().set_locked(true),
+            _ => app.set_preview_mode(PreviewMode::Source),
+        }
+        let expected = doc_text(&app);
+        let revision = app.editor.active().unwrap().revision;
+        settle(&mut app);
+        assert_eq!(doc_text(&app), expected);
+        assert_eq!(app.editor.active().unwrap().revision, revision);
+        assert!(app.preview.markdown.drag.drop_card.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

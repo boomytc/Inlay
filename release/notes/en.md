@@ -1,3 +1,9 @@
+## 0.0.056 · 2026-12-15
+
+### Fixes
+
+- **Drag and drop in Markdown preview.** Moving a block could merge adjacent lists when parsing took longer than usual. Inlay now checks the document structure before applying a move and preserves edits made while the check runs.
+
 ## 0.0.055 · 2026-12-15
 
 ### Improvements

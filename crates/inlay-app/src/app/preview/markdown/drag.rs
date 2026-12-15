@@ -149,6 +149,8 @@ pub(crate) struct DragState {
     pub(crate) dismissed_at: Option<(f32, f32)>,
     /// 按在把手上、移动尚未超过阈值的状态；此时不建立拖动会话。
     pub(crate) press: Option<HandlePress>,
+    /// 后台正在核对哪次解析上的放置；核对期间不开始第二次拖动。
+    pub(super) checking: Option<usize>,
     /// 正在拖动的单元。
     pub(crate) session: Option<BlockDrag>,
     /// 顶层块放下后等待按新解析结果滑到新位置时，放下所得的文档版本；文档此后再修改时
@@ -922,7 +924,10 @@ fn drag_ready(app: &App) -> bool {
         return false;
     };
     let md = &app.preview.markdown;
-    shows_handles(app) && md.checked == Some(doc.revision) && md.pending.is_none()
+    md.drag.checking.is_none()
+        && shows_handles(app)
+        && md.checked == Some(doc.revision)
+        && md.pending.is_none()
 }
 
 /// 返回正文左侧为把手、折叠箭头和行号栏预留的宽度（逻辑像素）。
@@ -1363,7 +1368,7 @@ impl App {
         }
     }
 
-    /// 松开鼠标：把块移到当前的放置位置，改写一次原文。返回是否改动了原文。
+    /// 松开鼠标后核对块结构，返回是否已同步改动原文。耗时的核对交给后台。
     pub(in crate::app) fn finish_markdown_block_drag(&mut self) -> bool {
         // 没有形成拖动时只结束按住状态，不改动原文。
         self.preview.markdown.drag.press = None;
@@ -1383,11 +1388,7 @@ impl App {
         let Some(landing) = self.plan_drop(&drag) else {
             return false;
         };
-        if !self.commit_text_move(&landing.moved) {
-            return false;
-        }
-        self.land_drop(&drag, landing);
-        true
+        self.check_drop(drag.stamp, landing)
     }
 
     /// 拖动把手的动画时钟。测试中按 [`MarkdownPreview::frozen`] 的已用时间固定，使截取的中间帧
@@ -1484,6 +1485,7 @@ fn boundary_y(laid: &Laid, target: usize) -> f32 {
 }
 
 mod drop;
+pub(super) use drop::CheckedDrop;
 mod insert;
 mod rewrite;
 mod shapes;

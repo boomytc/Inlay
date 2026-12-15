@@ -4,7 +4,8 @@
 //! 改动经文档事务应用，不经过键入的路径：撤销一次恢复原文和原来的全部选区，重做恢复改写后
 //! 的选区。文档只读、过大，或改写会改变文档的块结构时不改动原文，也不播放放下的过渡。
 
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use inlay_core::{Change, EditKind, Lines, Selection, Transaction};
 use inlay_editor::EDIT_LIMIT;
@@ -13,16 +14,31 @@ use inlay_preview::markdown::{Block, Markdown};
 
 use super::rewrite::{TextMove, item_order, keeps_blocks, moved_block, moved_list_text};
 use super::{
-    BlockDrag, Boundary, DropCard, Element, ItemMotion, ReleasedShift, boundary_effective,
+    BlockDrag, Boundary, DocStamp, DropCard, Element, ItemMotion, ReleasedShift, boundary_effective,
 };
 use crate::app::App;
-use crate::app::preview::markdown::INLINE_PARSE;
 use crate::app::preview::markdown::laid::Laid;
+use crate::app::preview::markdown::{Done, INLINE_PARSE};
+
+/// 核对结果绑定文档版本和解析序号。只有通过校验的改动才携带事务。
+pub(in crate::app::preview::markdown) struct CheckedDrop {
+    stamp: DocStamp,
+    serial: usize,
+    accepted: Option<Accepted>,
+}
+
+struct Accepted {
+    landing: Landing,
+    transaction: Transaction,
+    after: ropey::Rope,
+    parsed: Markdown,
+    cost: Duration,
+}
 
 /// 一次放下的改动和放下之后的过渡。
 pub(super) struct Landing {
     /// 原文的改动。
-    pub(super) moved: TextMove,
+    moved: TextMove,
     /// 新解析到达前留在松手位置的浮动卡片。
     card: DropCard,
     /// 顶层块的让位偏移；拖动列表项时为 `None`。
@@ -151,12 +167,8 @@ impl App {
         true
     }
 
-    /// 把 `moved` 作为一次编辑应用到当前文档，各选区随内容映射到新位置；返回是否已应用。
-    ///
-    /// 文档只读、是大文件或超过 [`EDIT_LIMIT`]，或改写后的原文不再解析出原来的各块时，在状态栏
-    /// 说明原因，不改动原文。块结构的核对需要重新解析全文，上一次解析超过 [`INLINE_PARSE`] 的
-    /// 文档不核对。
-    pub(super) fn commit_text_move(&mut self, moved: &TextMove) -> bool {
+    /// 校验始终在提交前进行。上次解析的耗时只决定在哪个线程核对。
+    pub(super) fn check_drop(&mut self, stamp: DocStamp, landing: Landing) -> bool {
         if !self.check_markdown_editable() {
             return false;
         }
@@ -166,7 +178,7 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        let lines = rope.line_count();
+        let moved = &landing.moved;
         let char_at = |byte: usize| rope.byte_to_char(byte.min(rope.len_bytes()));
         // 各处改动按起点从后往前排列：依次应用时，每处的位置仍是改动前的字符偏移。
         let changes: Vec<Change> = (moved.edits.iter())
@@ -179,20 +191,90 @@ impl App {
                 }
             })
             .collect();
-        let mut transaction =
-            Transaction::new(changes, doc.selection, doc.selection, EditKind::Other);
+        let transaction = Transaction::new(changes, doc.selection, doc.selection, EditKind::Other);
         // 选区的新位置按改动后的文字换算成字符偏移：在 rope 的副本上应用改动。
         let mut after = rope.clone();
         transaction.apply(&mut after);
         let md = &self.preview.markdown;
-        let verify = md.cost.is_some_and(|cost| cost <= INLINE_PARSE);
-        if verify
-            && let Some(parsed) = md.parsed.as_deref()
-            && !keeps_blocks(rope, parsed, &after.to_string(), moved)
+        let Some(parsed) = md.parsed.clone() else {
+            return false;
+        };
+        let (rope, serial, soft_breaks) = (rope.clone(), md.parse_serial, md.soft_breaks);
+        let check = move || {
+            let start = Instant::now();
+            let text = after.to_string();
+            let next =
+                inlay_preview::markdown::parse_with(&text, soft_breaks).with_blank_lines(&text);
+            let cost = start.elapsed();
+            let accepted =
+                keeps_blocks(&rope, &parsed, &text, &next, &landing.moved).then_some(Accepted {
+                    landing,
+                    transaction,
+                    after,
+                    parsed: next,
+                    cost,
+                });
+            CheckedDrop {
+                stamp,
+                serial,
+                accepted,
+            }
+        };
+        if md.cost.is_some_and(|cost| cost <= INLINE_PARSE) {
+            return self.apply_checked_drop(check());
+        }
+        let (sender, proxy) = (md.sender.clone(), self.link.proxy.clone());
+        self.preview.markdown.drag.checking = Some(serial);
+        inlay_editor::background::spawn(move || {
+            if sender.send(Done::DropChecked(Box::new(check()))).is_ok()
+                && let Some(proxy) = proxy
+            {
+                let _ = proxy.send_event(crate::app::UserEvent::ImageReady);
+            }
+        });
+        false
+    }
+
+    pub(in crate::app::preview::markdown) fn complete_markdown_drop(
+        &mut self,
+        result: CheckedDrop,
+    ) {
+        let md = &mut self.preview.markdown;
+        if md.drag.checking != Some(result.serial) {
+            return;
+        }
+        md.drag.checking = None;
+        if md.parse_serial == result.serial
+            && result.stamp.is_current(self)
+            && super::super::shown_area(self).is_some()
+            && super::drag_ready(self)
+            && self.check_markdown_editable()
         {
+            self.apply_checked_drop(result);
+        }
+    }
+
+    fn apply_checked_drop(&mut self, result: CheckedDrop) -> bool {
+        let Some(Accepted {
+            landing,
+            mut transaction,
+            after,
+            parsed,
+            cost,
+        }) = result.accepted
+        else {
             self.flash(t!("preview-markdown-drop-restructures"));
             return false;
-        }
+        };
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let lines = rope.line_count();
+        let moved = &landing.moved;
+        transaction.before = doc.selection;
         let (all, primary) = doc.selections();
         let mapped: Vec<Selection> = (all.iter())
             .map(|selection| {
@@ -218,18 +300,25 @@ impl App {
         };
         doc.apply(transaction);
         doc.goal_cell = None;
+        // 只复用这笔事务的解析结果，避免放下后再次解析全文。
+        let md = &mut self.preview.markdown;
+        md.parsed = Some(Arc::new(parsed));
+        md.checked = Some(doc.revision);
+        md.cost = Some(cost);
+        md.parse_serial = md.parse_serial.wrapping_add(1);
         if doc.text().line_count() != lines {
             self.relayout();
         }
+        self.land_drop(landing);
         self.ensure_caret_visible();
         self.reset_blink();
         self.request_redraw();
         true
     }
 
-    /// 原文改写之后安排放下的过渡：浮动卡片留在松手位置，等新解析到达后各块或各项滑到
-    /// 新位置。
-    pub(super) fn land_drop(&mut self, drag: &BlockDrag, landing: Landing) {
+    /// 改写后把浮动卡片留在松手位置，等下一帧排版时滑到新位置。
+    fn land_drop(&mut self, landing: Landing) {
+        let slide = matches!(landing.card.element, Element::Block(_));
         // 拖动改写的是文档，不是用户刚移动的光标：同步记录光标位置，避免下一次
         // `follow_live_caret` 把版本变化当成光标移动，把视口拉回原来阅读的光标处。
         if let Some(source) = self.live_caret_source()
@@ -262,7 +351,6 @@ impl App {
         md.selection = None;
         // 顶层块放下后由 `Before::motion` 滑到新位置，列表项使用单独的逐项滑动；记下版本号，
         // 之后输入文字引起的重排不按拖动处理。
-        let slide = matches!(drag.element, Element::Block(_));
         md.drag.slide = slide.then_some(revision);
     }
 }

@@ -64,6 +64,8 @@ type Converted = (Markdown, Media, Option<Arc<[TocEntry]>>);
 
 /// 后台任务的结果。
 enum Done {
+    /// 拖动后的结构校验和经校验的排版输入。
+    DropChecked(Box<drag::CheckedDrop>),
     /// 文档、文档版本、解析结果、解析耗时，以及 LaTeX 原文各行的位置。
     Parsed(
         DocumentId,
@@ -810,6 +812,9 @@ impl App {
         while let Ok(done) = self.preview.markdown.receiver.try_recv() {
             let md = &mut self.preview.markdown;
             match done {
+                Done::DropChecked(result) => {
+                    self.complete_markdown_drop(*result);
+                }
                 Done::Parsed(id, revision, parsed, cost, lines) => {
                     if md.doc != Some(id) || md.pending != Some(revision) {
                         continue;

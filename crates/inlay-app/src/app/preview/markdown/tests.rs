@@ -7,6 +7,7 @@ impl MarkdownPreview {
     /// 测试用：后台还有没做完的解析、读图或画图。
     pub fn is_busy(&self) -> bool {
         self.pending.is_some()
+            || self.drag.checking.is_some()
             || self.images.values().any(|slot| match slot {
                 ImageSlot::Loading => true,
                 ImageSlot::Ready { drawing, .. } => !drawing.is_empty(),
