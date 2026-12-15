@@ -469,6 +469,7 @@ fn shoot_if_asked(app: &mut App, name: &str) {
 }
 
 /// 在相同逻辑尺寸下，以默认深浅主题和两种像素密度截图，再恢复测试原来的渲染环境。
+#[cfg(unix)]
 fn shoot_icon_state_if_asked(app: &mut App, name: &str) {
     if std::env::var_os("INLAY_SNAPSHOT_DIR").is_none() {
         paint(app);

@@ -203,26 +203,62 @@ fn errors_without_a_file_belong_to_the_root_or_to_the_file_on_stderr() {
     let (root, run) = fake_compile("latex-errors-stderr", log, body);
     let compiled = compile(&shell, &run, &Cancel::default(), |_| {}).unwrap();
     let file = run.dir.join("chapters/a.tex");
-    assert_eq!(compiled.problems.len(), 1);
+    assert_eq!(compiled.problems.len(), 1, "{compiled:?}");
     assert_eq!(compiled.problems[0].file.as_deref(), Some(file.as_path()));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn idle_limit_runs_from_the_latest_output_including_the_boundary() {
+    let start = Instant::now();
+    let tick = Duration::from_nanos(1);
+    assert_eq!(STALL, Duration::from_secs(300));
+    assert!(!stalled_since(start, start + STALL));
+    assert!(stalled_since(start, start + STALL + tick));
+    let last = start + STALL - tick;
+    assert!(!stalled_since(last, start + STALL + tick));
+    assert!(stalled_since(last, last + STALL + tick));
 }
 
 #[cfg(unix)]
 #[test]
 fn stalled_compiles_stop_and_say_why() {
     let shell = Shell::with_vars(vec![("PATH".into(), "/bin:/usr/bin".into())]);
-    // 一直没有输出：超过上限后停下，报告原因而不是当作被取消。
-    let (root, run) = fake_compile("latex-stall", "", "sleep 30");
-    let started = std::time::Instant::now();
-    let compiled = compile(&shell, &run, &Cancel::default(), |_| {}).unwrap();
-    assert!(started.elapsed() < std::time::Duration::from_secs(10));
-    assert!(!compiled.pdf && compiled.failure.is_some(), "{compiled:?}");
-    // 一直有输出的不停。
-    let body = "for i in 1 2 3 4 5 6; do echo \"[$i]\"; sleep 0.2; done";
+    // 真实子进程首次输出后才把时钟拨快。进程启动或线程调度慢不会冒充超时。
+    let (root, run) = fake_compile("latex-stall", "", "echo '[1]' >&2; exec sleep 30");
+    let started = Instant::now();
+    let ready = Arc::new(AtomicBool::new(false));
+    let seen = Arc::clone(&ready);
+    let compiled = compile_with_clock(
+        &shell,
+        &run,
+        &Cancel::default(),
+        move |_| seen.store(true, Ordering::Release),
+        move || {
+            if ready.load(Ordering::Acquire) {
+                started + STALL + Duration::from_secs(1)
+            } else {
+                started
+            }
+        },
+    )
+    .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(!compiled.pdf);
+    assert_eq!(
+        compiled.failure,
+        Some(inlay_i18n::t!("editor-latex-stalled", minutes = 5_u64))
+    );
+    // 正常时钟下仍实际读取多次输出，不用脚本的休眠时间断言超时边界。
+    let body = "echo '[1]'; sleep 0.1; echo '[6]'";
     let (other, run) = fake_compile("latex-busy", "", body);
-    let compiled = compile(&shell, &run, &Cancel::default(), |_| {}).unwrap();
+    let (send, recv) = std::sync::mpsc::channel();
+    let compiled = compile(&shell, &run, &Cancel::default(), move |p| {
+        let _ = send.send(p);
+    })
+    .unwrap();
     assert!(compiled.failure.is_none(), "{compiled:?}");
+    assert_eq!(recv.try_iter().last(), Some(Progress::Page(6)));
     // 调用方取消：不报告结果。
     let (third, run) = fake_compile("latex-cancel", "", "sleep 30");
     let cancel = Cancel::default();

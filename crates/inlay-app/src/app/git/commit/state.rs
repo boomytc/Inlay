@@ -67,7 +67,7 @@ impl CommitState {
     }
 
     /// 文件进入提交的程度：`Some(true)` 全部改动，`Some(false)` 只有一部分，`None` 不进入提交。
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn file_state(&self, entry: &Entry) -> Option<bool> {
         self.checked(entry).then_some(entry.unstaged.is_none())
     }

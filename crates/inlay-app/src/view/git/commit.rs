@@ -1239,7 +1239,7 @@ pub(crate) fn multi_repo_text(app: &App) -> Option<String> {
 }
 
 /// 供测试读取提交按钮当前显示的文案。
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn commit_button_label(app: &App) -> String {
     commit_button_text(app)
 }

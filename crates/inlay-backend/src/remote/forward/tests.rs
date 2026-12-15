@@ -2,20 +2,25 @@
 
 use super::*;
 
-/// 端口空闲时取它；被占用时另选一个 IPv4、IPv6 都空闲的端口。
-///
-/// 同时运行的其他测试会占用临时端口，释放后的端口可能被抢走：换一个端口重试。
+/// 整个断言期间都持有监听器，避免释放后再绑定时与其他进程争抢端口。
 #[test]
 fn a_busy_port_is_replaced_by_a_free_one() {
-    let kept = (0..8).any(|_| {
-        let Ok(busy) = free_port(0).and_then(|p| TcpListener::bind((Ipv4Addr::LOCALHOST, p)))
-        else {
-            return false;
-        };
-        let taken = busy.local_addr().unwrap().port();
-        assert_ne!(free_port(taken).unwrap(), taken);
-        drop(busy);
-        free_port(taken).unwrap() == taken
+    let busy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let taken = busy.local_addr().unwrap().port();
+    let replacement = free_port(taken).unwrap();
+    assert_ne!(replacement, 0);
+    assert_ne!(replacement, taken);
+}
+
+#[test]
+fn port_selection_keeps_a_free_preference_and_rejects_exhaustion() {
+    assert_eq!(choose_port(8000, Ok).unwrap(), 8000);
+    let fallback = choose_port(8000, |port| match port {
+        8000 => Err(io::ErrorKind::AddrInUse.into()),
+        0 => Ok(9000),
+        _ => panic!("unexpected probe {port}"),
     });
-    assert!(kept);
+    assert_eq!(fallback.unwrap(), 9000);
+    let exhausted = choose_port(8000, |_| Err(io::ErrorKind::AddrInUse.into()));
+    assert_eq!(exhausted.unwrap_err().kind(), io::ErrorKind::AddrInUse);
 }

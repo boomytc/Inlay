@@ -7,6 +7,7 @@ use crate::tools::shell::Shell;
 use crate::tools::shell::process::{self, Cancel, RunError};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// 在文件开头多少行内找 `% !TEX` 指令。
 pub const MAGIC_LINES: usize = 20;
@@ -449,13 +450,13 @@ pub fn out_dir(cache: &Path, root: &Path) -> PathBuf {
     cache.join("latex").join(format!("{stem}-{hash:016x}"))
 }
 
-/// 编译没有任何输出多久后停下。测试中取 1 秒，要明显长于机器繁忙时启动脚本的时间
-/// 和测试脚本两次输出的间隔。
-const STALL: std::time::Duration = if cfg!(test) {
-    std::time::Duration::from_secs(1)
-} else {
-    std::time::Duration::from_secs(300)
-};
+/// 编译没有任何输出多久后停下。测试也使用相同的上限。
+const STALL: Duration = Duration::from_secs(300);
+
+fn stalled_since(last: Instant, now: Instant) -> bool {
+    now.duration_since(last) > STALL
+}
+
 /// 一次编译最长运行的时间。
 const COMPILE_LIMIT: std::time::Duration = std::time::Duration::from_secs(3600);
 
@@ -541,15 +542,25 @@ impl Reader {
 }
 
 /// 运行编译 `job` 并读出错误，进度交给 `progress`；被 `cancel` 取消时返回 `None`。
-#[allow(
-    clippy::disallowed_methods,
-    reason = "编译只在本机进行，见 `compiles_here`"
-)]
 pub fn compile(
     shell: &Shell,
     job: &Job,
     cancel: &Cancel,
     progress: impl Fn(Progress) + Send + Sync + 'static,
+) -> Option<Compiled> {
+    compile_with_clock(shell, job, cancel, progress, Instant::now)
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "编译只在本机进行，见 `compiles_here`"
+)]
+fn compile_with_clock(
+    shell: &Shell,
+    job: &Job,
+    cancel: &Cancel,
+    progress: impl Fn(Progress) + Send + Sync + 'static,
+    now: impl Fn() -> Instant + Clone + Send + Sync + 'static,
 ) -> Option<Compiled> {
     let started = std::time::SystemTime::now();
     if let Some(out) = job.pdf.parent() {
@@ -562,11 +573,16 @@ pub fn compile(
         .current_dir(&job.dir)
         .stderr(std::process::Stdio::piped());
     let reader = std::sync::Mutex::new(Reader::default());
-    let heard = Arc::new(Mutex::new(std::time::Instant::now()));
+    let heard = Arc::new(Mutex::new(now()));
+    let output_time = now.clone();
+    #[cfg(test)]
+    let timer = Instant::now();
     let last = Arc::clone(&heard);
     let watch: process::Watch = Arc::new(move |bytes: &[u8]| {
         if let Ok(mut at) = last.lock() {
-            *at = std::time::Instant::now();
+            *at = output_time();
+            #[cfg(test)]
+            eprintln!("TeX +{:?} output {} bytes", timer.elapsed(), bytes.len());
         }
         let found = (reader.lock().ok()).and_then(|mut r| r.feed(&String::from_utf8_lossy(bytes)));
         if let Some(found) = found {
@@ -587,7 +603,7 @@ pub fn compile(
                     inner.cancel();
                     return;
                 }
-                if heard.lock().is_ok_and(|at| at.elapsed() > STALL) {
+                if heard.lock().is_ok_and(|at| stalled_since(*at, now())) {
                     stalled.store(true, Ordering::Relaxed);
                     inner.cancel();
                     return;
@@ -595,8 +611,16 @@ pub fn compile(
             }
         })
     };
+    #[cfg(test)]
+    eprintln!("TeX +{:?} starting {:?}", timer.elapsed(), job.program);
     let run = process::run_watched(&mut command, Vec::new(), COMPILE_LIMIT, &inner, Some(watch));
     drop(finished);
+    #[cfg(test)]
+    eprintln!(
+        "TeX +{:?} finished {:?}",
+        timer.elapsed(),
+        run.as_ref().err()
+    );
     let _ = watchdog.join();
     let output = match run {
         Ok(output) => output,

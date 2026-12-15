@@ -30,6 +30,8 @@ impl App {
         inlay_backend::testing::write_script(&script, &body);
         let client = Client::start(&script, || {});
         self.terminal.client = Some(client.expect("启动记录消息的脚本"));
+        // 启动进程不代表脚本已打开记录文件。等第一条记号落盘后才允许测试使用或清理目录。
+        assert!(self.sent_to_helper(&log).is_empty());
         self.terminal.ready = true;
         let t = &mut self.terminal;
         t.next_id = t.tabs.iter().map(|tab| tab.id).fold(t.next_id, u16::max);

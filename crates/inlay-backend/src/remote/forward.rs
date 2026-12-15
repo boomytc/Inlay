@@ -208,14 +208,17 @@ fn lock() -> std::sync::MutexGuard<'static, Vec<Forward>> {
 ///
 /// 没有 IPv6 时只看 IPv4。端口在检查之后、`ssh` 监听之前被占用时，转发失败并报告原因。
 fn free_port(preferred: u16) -> io::Result<u16> {
-    let free = |port: u16| -> io::Result<u16> {
+    choose_port(preferred, |port| {
         let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         let port = v4.local_addr()?.port();
         match TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
             Err(error) if error.kind() == io::ErrorKind::AddrInUse => Err(error),
             _ => Ok(port),
         }
-    };
+    })
+}
+
+fn choose_port(preferred: u16, free: impl Fn(u16) -> io::Result<u16>) -> io::Result<u16> {
     // 系统另选的端口在 IPv6 上可能已被占用：多试几次。
     free(preferred).or_else(|_| {
         (0..8)
