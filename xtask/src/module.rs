@@ -9,6 +9,42 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
             inlay_host::check().map_err(|e| format!("模块契约错误 {e:?}"))?;
             println!("模块依赖和文件规模检查通过");
         }
+        [cmd] if cmd == "test" => {
+            dev::check()?;
+            for args in [
+                &[
+                    "-p",
+                    "inlay-host",
+                    "-p",
+                    "inlay-components",
+                    "-p",
+                    "inlay-extensions",
+                    "-p",
+                    "inlay-process",
+                ][..],
+                &[
+                    "-p",
+                    "inlay-app",
+                    "--lib",
+                    "--",
+                    "optional_resources",
+                    "notebook",
+                    "extension",
+                    "terminal::helper",
+                    "lsp::hub",
+                ],
+            ] {
+                let status = std::process::Command::new(env!("CARGO"))
+                    .args(["test", "--locked"])
+                    .args(args)
+                    .current_dir(root())
+                    .status()
+                    .map_err(|e| e.to_string())?;
+                if !status.success() {
+                    return Ok(false);
+                }
+            }
+        }
         [cmd, ..] if cmd == "size" && args.len() <= 2 => {
             let here = root();
             let before = args.get(1).map(|s| here.join(s));
@@ -86,7 +122,7 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
         }
         _ => {
             return Err(
-                "用法：cargo xtask module check | cargo xtask module size [对照工作区根目录]"
+                "用法：cargo xtask module check | cargo xtask module test | cargo xtask module size [对照工作区根目录]"
                     .into(),
             );
         }

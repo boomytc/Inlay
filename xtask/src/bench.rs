@@ -185,6 +185,31 @@ pub fn bench(runs: usize) -> Result<bool, String> {
         }
     }
 
+    // 静默基准不读取用户的显示偏好。同一份字节按 JSON 源码和默认阅读模式分别打开。
+    if cfg!(target_os = "macos") {
+        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let json = tmp.path().join("log.json");
+        let log = dir.join("log.ipynb");
+        std::fs::copy(&log, &json).map_err(|e| e.to_string())?;
+        if let (Some((source, _)), Some((preview, _))) = (
+            memory_once(&exe, &json, "idle")?,
+            memory_once(&exe, &log, "idle")?,
+        ) {
+            let delta = preview - source;
+            let review = if delta > 15.0 {
+                "超过 15 MB 优化目标，须复测"
+            } else {
+                "在 15 MB 目标内"
+            };
+            println!(
+                "Notebook 12000 行日志  JSON {source:.1} MB  预览 {preview:.1} MB  增量 {delta:+.1} MB  {review}"
+            );
+            if std::env::var_os("INLAY_TREND").is_some() {
+                println!("TREND notebook_log_delta_MB {delta:.4}");
+            }
+        }
+    }
+
     // 打开本仓库后在全部文件中搜索、建立 ⌘P 的文件表：仓库会变大，只列出，不对照预算。
     for (name, mode) in [
         ("搜索「fn」后物理内存（本仓库，仅供参考）", "search:fn"),
@@ -216,7 +241,7 @@ fn report(name: &str, value: f64, budget: f64, unit: &str) -> bool {
     }
     let pass = value <= budget;
     println!(
-        "{name:<34} {value:>8.1}{unit} {budget:>8.0}{unit}  {}",
+        "{name:<34} {value:>8.3}{unit} {budget:>8.0}{unit}  {}",
         if pass { "✓" } else { "✗ 超出" }
     );
     pass
@@ -330,16 +355,13 @@ fn memory_once(exe: &Path, path: &Path, mode: &str) -> Result<Option<(f64, f64)>
     std::thread::sleep(Duration::from_millis(2500));
 
     let pid = child.id().to_string();
-    let footprint = Command::new("footprint")
-        .args(["-p", &pid])
-        .output()
-        .map_err(|e| e.to_string())?;
-    let rss = Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid])
-        .output()
-        .map_err(|e| e.to_string())?;
+    let footprint = Command::new("footprint").args(["-p", &pid]).output();
+    let rss = Command::new("ps").args(["-o", "rss=", "-p", &pid]).output();
+    // 采样工具不可用时同样回收静默窗口。
     let _ = child.kill();
-    let _ = child.wait();
+    child.wait().map_err(|e| e.to_string())?;
+    let footprint = footprint.map_err(|e| e.to_string())?;
+    let rss = rss.map_err(|e| e.to_string())?;
 
     let footprint = parse_footprint(&String::from_utf8_lossy(&footprint.stdout))
         .ok_or("无法解析 footprint 输出")?;

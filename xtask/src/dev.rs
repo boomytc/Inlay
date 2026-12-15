@@ -166,6 +166,7 @@ const LAYERS: &[(&str, &[&str])] = &[
         "xtask",
         &[
             "inlay-host",
+            "inlay-json",
             "inlay-config",
             "inlay-preview",
             "inlay-syntax",
@@ -277,45 +278,98 @@ fn layer_violations(members: &[Member]) -> Vec<String> {
             }
         }
     }
+    // 白名单约束每条边。额外检查经基础设施间接引入业务实现的情形。
+    for start in members {
+        let mut queue = vec![start];
+        let mut seen = HashSet::new();
+        while let Some(parent) = queue.pop() {
+            if !seen.insert(&parent.name) {
+                continue;
+            }
+            for dep in &parent.deps {
+                if dep == &start.name {
+                    violations.push(format!("循环依赖经过 {}", start.name));
+                } else if start.name == "inlay-editor"
+                    && matches!(
+                        dep.as_str(),
+                        "inlay-app"
+                            | "inlay-lsp"
+                            | "inlay-preview"
+                            | "inlay-git"
+                            | "inlay-pty"
+                            | "inlay-components"
+                            | "inlay-tools"
+                            | "inlay-extensions"
+                    )
+                {
+                    violations.push(format!("编辑器经 {} 引入 {dep}", parent.name));
+                } else if let Some(child) = members.iter().find(|m| &m.name == dep) {
+                    queue.push(child);
+                }
+            }
+        }
+    }
     violations
 }
 
-/// 读出 workspace 的成员：`crates/` 下的每个目录和 `xtask`。
-///
-/// 依赖取每行第一个以 `inlay-` 开头、且不同于包自身的标识符；写成 `名字.workspace = true` 或
-/// `名字 = …` 都能识别。
-///
-/// # Errors
-///
-/// 读不到 `crates/` 或某个 `Cargo.toml`、包里没有包名时返回原因。
+/// 使用 Cargo 解析后的包名和依赖边，包含重命名、可选、平台及构建依赖。
 fn members(root: &Path) -> Result<Vec<Member>, String> {
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root.join("crates"))
-        .map_err(|e| format!("无法读取 crates/：{e}"))?
-        .flatten()
-        .map(|e| PathBuf::from("crates").join(e.file_name()))
-        .filter(|d| root.join(d).join("Cargo.toml").is_file())
-        .collect();
-    dirs.push(PathBuf::from("xtask"));
-    dirs.sort();
-
+    let output = Command::new(env!("CARGO"))
+        .args([
+            "metadata",
+            "--no-deps",
+            "--format-version",
+            "1",
+            "--offline",
+            "--locked",
+        ])
+        .current_dir(root)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    let text = std::str::from_utf8(&output.stdout).map_err(|e| e.to_string())?;
+    let meta = inlay_json::Value::parse(text).ok_or("Cargo 元数据无效")?;
+    let base = PathBuf::from(
+        meta.field("workspace_root")
+            .and_then(inlay_json::Value::text)
+            .ok_or("缺少工作区根目录")?,
+    );
+    let packages = meta
+        .field("packages")
+        .and_then(inlay_json::Value::array)
+        .ok_or("缺少工作区包")?;
     let mut members = Vec::new();
-    for dir in dirs {
-        let manifest = std::fs::read_to_string(root.join(&dir).join("Cargo.toml"))
-            .map_err(|e| format!("无法读取 {}/Cargo.toml：{e}", dir.display()))?;
-        let name = manifest
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("name = "))
-            .map(|n| n.trim_matches('"').to_owned())
-            .ok_or_else(|| format!("{}/Cargo.toml 里没有包名", dir.display()))?;
-        let deps = manifest
-            .lines()
-            .filter_map(|l| {
-                let key = l.split(['=', '.', ' ']).next()?.trim();
-                (key.starts_with("inlay-") && key != name).then(|| key.to_owned())
-            })
+    for pkg in packages {
+        let string = |key| {
+            pkg.field(key)
+                .and_then(inlay_json::Value::text)
+                .ok_or_else(|| format!("缺少包字段 {key}"))
+        };
+        let name = string("name")?;
+        let path = PathBuf::from(string("manifest_path")?);
+        let dir = path
+            .strip_prefix(&base)
+            .ok()
+            .and_then(Path::parent)
+            .ok_or("包不在工作区中")?
+            .to_owned();
+        let deps = pkg
+            .field("dependencies")
+            .and_then(inlay_json::Value::array)
+            .ok_or("缺少依赖列表")?
+            .filter_map(|d| d.field("name")?.text())
             .collect();
         members.push(Member { name, dir, deps });
     }
+    let names: HashSet<_> = members.iter().map(|m| m.name.clone()).collect();
+    for m in &mut members {
+        m.deps.retain(|name| names.contains(name));
+        m.deps.sort();
+        m.deps.dedup();
+    }
+    members.sort_by(|a, b| a.dir.cmp(&b.dir));
     Ok(members)
 }
 

@@ -50,6 +50,26 @@ fn workspace_dependencies_follow_the_layers() {
 }
 
 #[test]
+fn cycles_and_indirect_implementation_dependencies_are_reported() {
+    let graph = [
+        member("inlay-editor", "editor", &["inlay-platform"]),
+        member("inlay-platform", "platform", &["inlay-git"]),
+        member("inlay-git", "git", &["inlay-platform"]),
+    ];
+    let violations = layer_violations(&graph);
+    assert!(
+        violations
+            .iter()
+            .any(|s| s.contains("编辑器经 inlay-platform 引入 inlay-git"))
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|s| s.contains("循环依赖经过 inlay-platform"))
+    );
+}
+
+#[test]
 fn source_files_stay_within_the_size_limit() {
     let root = root();
     let sizes = source_sizes(&root, &members(&root).unwrap()).unwrap();

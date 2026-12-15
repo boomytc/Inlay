@@ -14,6 +14,7 @@ default-run = "xtask"
 default = ["full"]
 full = [
     "dep:inlay-host",
+    "dep:inlay-json",
     "dep:inlay-config",
     "dep:inlay-version",
     "dep:inlay-preview",
@@ -37,6 +38,7 @@ test = false
 bench = false
 
 [dependencies]
+inlay-json = { workspace = true, optional = true }
 inlay-host = { workspace = true, optional = true }
 inlay-config = { workspace = true, optional = true }
 inlay-version = { workspace = true, optional = true }

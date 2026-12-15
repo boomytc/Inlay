@@ -4141,6 +4141,7 @@ dependencies = [
  "cpui-icons",
  "inlay-config",
  "inlay-host",
+ "inlay-json",
  "inlay-preview",
  "inlay-syntax",
  "inlay-version",
