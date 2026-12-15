@@ -759,6 +759,7 @@ impl App {
     ///
     /// 范围的光标停在起点：范围比窗口高时，显示的是起点而不是终点。
     pub(in crate::app) fn go_to_target(&mut self, target: TargetPos) {
+        self.reveal_notebook_json();
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -773,6 +774,7 @@ impl App {
     ///
     /// 先滚动（展开所在的折叠）再选中：选中时只需横向滚动，使选区的末端可见。
     pub(in crate::app) fn go_to(&mut self, line: usize, col: usize, len: usize) {
+        self.reveal_notebook_json();
         let Some(doc) = self.editor.active() else {
             return;
         };

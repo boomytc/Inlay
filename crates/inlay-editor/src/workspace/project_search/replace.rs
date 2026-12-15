@@ -79,7 +79,7 @@ pub fn replace_in_file(
     let gate = target_gate(&target);
     let _permit = gate.lock().unwrap_or_else(PoisonError::into_inner);
     let mut doc = Document::open(DocumentId(u64::MAX), target.clone())
-        .map_err(|e| Into::<crate::Unsupported>::into(e).to_string())?;
+        .map_err(|e| Into::<crate::FileView>::into(e).to_string())?;
     let count =
         replace_in_document(&mut doc, query, replacement, matches).map_err(str::to_owned)?;
 

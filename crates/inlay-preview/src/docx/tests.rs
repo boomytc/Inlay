@@ -2,6 +2,7 @@
 //! Markdown 标点的转义，以及损坏的文件。
 
 use super::*;
+use std::path::Path;
 
 const W: &str = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
     xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" \

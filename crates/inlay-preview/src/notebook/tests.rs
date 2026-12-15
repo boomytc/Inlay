@@ -1,0 +1,107 @@
+use super::*;
+
+fn index(source: &str) -> Notebook {
+    Notebook::parse(format!(r#"{{"nbformat":4,"cells":[{source}]}}"#)).unwrap()
+}
+
+#[test]
+fn rejects_other_formats_and_malformed_json() {
+    for input in [
+        "{}",
+        r#"{"nbformat":3,"cells":[]}"#,
+        r#"{"nbformat":4,"cells":[0]}"#,
+        r#"{"nbformat":4,"cells":["#,
+    ] {
+        assert!(Notebook::parse(input.to_owned()).is_err());
+    }
+}
+
+#[test]
+fn outputs_do_not_turn_into_markup_or_cross_cell_boundaries() {
+    let doc = index(
+        r##"
+        {"cell_type":"markdown","source":"~~~"},
+        {"cell_type":"code","source":["print(","42)"],"execution_count":17,
+            "outputs":[{"output_type":"execute_result","data":{"text/html":"<aside>hidden</aside>","text/plain":["line\n","one"]}},
+            {"output_type":"error","traceback":["\u001b[31mOops\u001b[0m","error"]},
+            {"output_type":"display_data","data":{"application/javascript":"hidden()"}}]},
+        {"cell_type":"raw","source":"# plain"}
+        "##,
+    );
+    let result = doc.render(&View::default());
+    let code: Vec<_> = result
+        .parsed
+        .blocks
+        .iter()
+        .filter_map(|block| {
+            if let Block::Code { text, .. } = block {
+                Some(text.as_str())
+            } else {
+                None
+            }
+        })
+        .collect();
+    for text in ["print(42)", "line\none", "Oops\nerror", "# plain"] {
+        assert!(code.contains(&text), "{code:?}");
+    }
+    assert!(!format!("{:?}", result.parsed).contains("hidden"));
+    assert_eq!(result.parsed.blocks.len(), result.parsed.ranges.len());
+    assert_eq!(result.parsed.blocks.len(), result.parsed.hashes.len());
+}
+
+#[test]
+fn truncates_at_whole_characters_and_stops_on_the_first_limit() {
+    let text = "中".repeat(PAGE_BYTES / 3 + 1);
+    let source = format!(
+        r#"{{"cell_type":"code","source":"","outputs":[{{"output_type":"stream","text":"{text}"}}]}}"#
+    );
+    let doc = index(&source);
+    let mut view = View::default();
+    let shown = doc.render(&view);
+    assert!(shown.actions.contains(&Action::More(1)));
+    assert!(
+        shown
+            .parsed
+            .blocks
+            .iter()
+            .any(|b| matches!(b,Block::Code{text,..} if text.len()==PAGE_BYTES-1))
+    );
+    view.apply(Action::More(1));
+    assert!(!doc.render(&view).actions.contains(&Action::More(1)));
+    view.apply(Action::Toggle(1));
+    assert_eq!(doc.render(&view).parsed.blocks.len(), 3);
+    let log = "x\\n".repeat(12_000);
+    let doc = index(&source.replace(&text, &log));
+    let size = |v: &View| {
+        doc.render(v)
+            .parsed
+            .blocks
+            .iter()
+            .filter_map(|b| {
+                if let Block::Code { text, .. } = b {
+                    Some(text.lines().count())
+                } else {
+                    None
+                }
+            })
+            .sum::<usize>()
+    };
+    let mut view = View::default();
+    assert_eq!(size(&view), 200);
+    view.apply(Action::More(1));
+    assert_eq!(size(&view), 400);
+}
+
+#[test]
+fn resources_bind_only_to_their_own_cell() {
+    let doc = index(
+        r#"
+        {"cell_type":"markdown","source":"![x](attachment:a.png)","attachments":{"a.png":{"image/png":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"}}},
+        {"cell_type":"markdown","source":"![x](attachment:a.png)\n![x](file:/example.png)\n![x](https://example.com/a.png)\n[run](file:/example)"}
+    "#,
+    );
+    let shown = doc.render(&View::default());
+    assert_eq!(shown.images.len(), 1);
+    assert!(shown.images.values().next().unwrap().bytes().is_some());
+    assert!(!format!("{:?}", shown.parsed).contains("example"));
+}

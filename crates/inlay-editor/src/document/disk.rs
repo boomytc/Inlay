@@ -201,16 +201,8 @@ impl Opened {
 
 /// 打开时读到了什么。
 enum OpenedContent {
-    /// 图片：只有修改时间，解码另外做。
-    Image(Option<Stamp>),
-    /// xlsx 工作簿：只有修改时间，读取另外做。
-    Workbook(Option<Stamp>),
-    /// docx 文字文档：只有修改时间，读取和转换另外做。
-    Docx(Option<Stamp>),
-    /// EPUB 电子书：只有修改时间，读取和转换另外做。
-    Epub(Option<Stamp>),
-    /// PDF：只有修改时间，读取和渲染另外做。
-    Pdf(Option<Stamp>),
+    /// 专用预览器按需读取。
+    Preview(FilePreview, Option<Stamp>),
     /// 音视频文件：只有修改时间和大小，在用户要求下载时才读取。
     Media(Option<Stamp>, u64),
     /// 十六进制视图：打开的文件，字节按需读取。
@@ -550,15 +542,8 @@ impl Document {
         // 那次读取结果被丢弃（见 `set_picture`、`set_table`），工作簿随后按新版本重新读
         // （`table_to_load`），docx、EPUB、PDF 由界面按新版本重新转换、渲染。
         if matches!(
-            self.unsupported,
-            Some(
-                Unsupported::Image
-                    | Unsupported::Workbook
-                    | Unsupported::Docx
-                    | Unsupported::Epub
-                    | Unsupported::Pdf
-                    | Unsupported::Media(_)
-            )
+            self.file_view,
+            Some(FileView::Preview(_) | FileView::Media(_))
         ) {
             let mtime = metadata.and_then(|m| m.modified);
             if mtime.is_none() || mtime == self.disk_mtime {
@@ -566,17 +551,16 @@ impl Document {
             }
             self.disk_mtime = mtime;
             self.revision += 1;
-            if let (Some(Unsupported::Media(size)), Some(meta)) = (&mut self.unsupported, metadata)
-            {
+            if let (Some(FileView::Media(size)), Some(meta)) = (&mut self.file_view, metadata) {
                 *size = meta.len;
             }
-            if self.unsupported == Some(Unsupported::Image) {
+            if self.file_view == Some(FileView::Preview(FilePreview::Image)) {
                 self.picture = Some(PictureState::Loading);
             }
             return DiskSync::Done(DiskChange::Reloaded);
         }
         // 无法打开的文件在用户点「重试」后才读取；尚未读取的文档在切换到对应标签时才读取。
-        if self.unsupported.is_some() || self.pending {
+        if self.file_view.is_some() || self.pending {
             return DiskSync::Done(DiskChange::Unchanged);
         }
 
@@ -803,7 +787,7 @@ impl Document {
 
     /// 文本是否就是文件的内容：已经读取，不是十六进制视图，也不是打不开的文件的占位标签。
     pub fn holds_file_text(&self) -> bool {
-        !self.pending && self.hex.is_none() && self.unsupported.is_none()
+        !self.pending && self.hex.is_none() && self.file_view.is_none()
     }
 
     /// 用户通过「通过编码重新打开」选的编码（见 `Document::chosen`），没有选时为 `None`：
@@ -842,6 +826,11 @@ impl Document {
 
     /// 记录路径并按文件名和已有的首行内容识别语言。
     pub(super) fn set_file_path(&mut self, path: PathBuf) {
+        if self.preview_kind() == Some(PreviewKind::Notebook)
+            && PreviewKind::of("json", Some(&path)).is_none()
+        {
+            self.set_preview_mode(PreviewMode::Source);
+        }
         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
             self.set_language(name);
         }
@@ -888,20 +877,9 @@ impl Document {
                 .and_then(|m| m.modified)
         };
         let content = || {
-            if !as_text && inlay_preview::image::is_image(path) {
-                OpenedContent::Image(mtime())
-            } else if !as_text && inlay_preview::table::is_workbook(path) {
-                OpenedContent::Workbook(mtime())
-            } else if !as_text && inlay_preview::docx::is_docx(path) {
-                OpenedContent::Docx(mtime())
-            } else if !as_text && inlay_preview::epub::is_epub(path) {
-                OpenedContent::Epub(mtime())
-            } else if !as_text
-                && inlay_preview::pdf::supported()
-                && inlay_preview::pdf::is_pdf(path)
-            {
-                OpenedContent::Pdf(mtime())
-            } else if !as_text && inlay_preview::media::is_media(path) {
+            if !as_text && let Some(kind) = FilePreview::detect(path) {
+                OpenedContent::Preview(kind, mtime())
+            } else if !as_text && inlay_formats::media::is_media(path) {
                 let meta = inlay_backend::fs::metadata(path).ok();
                 let mtime = meta.as_ref().and_then(|m| m.modified);
                 let size = meta.map_or(0, |m| m.len);
@@ -924,36 +902,21 @@ impl Document {
         let mut document = Document::empty(id);
         document.editorconfig = opened.config;
         match opened.content {
-            OpenedContent::Image(mtime) => {
+            OpenedContent::Preview(kind, mtime) => {
                 document.readonly = true;
-                document.unsupported = Some(Unsupported::Image);
-                document.picture = Some(PictureState::Loading);
+                document.file_view = Some(FileView::Preview(kind));
                 document.disk_mtime = mtime;
-            }
-            OpenedContent::Workbook(mtime) => {
-                document.readonly = true;
-                document.unsupported = Some(Unsupported::Workbook);
-                document.table = Some(TableView::loading(document.revision));
-                document.disk_mtime = mtime;
-            }
-            OpenedContent::Docx(mtime) => {
-                document.readonly = true;
-                document.unsupported = Some(Unsupported::Docx);
-                document.disk_mtime = mtime;
-            }
-            OpenedContent::Epub(mtime) => {
-                document.readonly = true;
-                document.unsupported = Some(Unsupported::Epub);
-                document.disk_mtime = mtime;
-            }
-            OpenedContent::Pdf(mtime) => {
-                document.readonly = true;
-                document.unsupported = Some(Unsupported::Pdf);
-                document.disk_mtime = mtime;
+                match kind {
+                    FilePreview::Image => document.picture = Some(PictureState::Loading),
+                    FilePreview::Workbook => {
+                        document.table = Some(TableView::loading(document.revision))
+                    }
+                    FilePreview::Reading(_) | FilePreview::Pdf => {}
+                }
             }
             OpenedContent::Media(mtime, size) => {
                 document.readonly = true;
-                document.unsupported = Some(Unsupported::Media(size));
+                document.file_view = Some(FileView::Media(size));
                 document.disk_mtime = mtime;
             }
             OpenedContent::Hex(view) => {
@@ -963,7 +926,7 @@ impl Document {
             OpenedContent::Text(Ok(loaded)) => document.set_content(loaded),
             OpenedContent::Text(Err(e)) => {
                 document.readonly = true;
-                document.unsupported = Some(e.into());
+                document.file_view = Some(e.into());
             }
         }
         document.set_file_path(path);
@@ -977,9 +940,15 @@ impl Document {
         // 正在预览时与进入预览时一样（见 `Document::set_preview_mode`）：Markdown 的预览可以直接
         // 编辑，不改只读状态，其余预览仍保持只读。种类只按语言判断，不受换入前后的文本是否为
         // 大文件影响。切回源代码时恢复为新读取内容对应的 `readonly`。
+        if self.preview_kind() == Some(PreviewKind::Notebook)
+            && matches!(loaded.text, Content::Large(_))
+        {
+            self.readonly_before_preview = self.readonly;
+            self.set_preview_mode(PreviewMode::Source);
+        }
         if self.previewing() {
             self.readonly_before_preview = self.readonly;
-            let kind = PreviewKind::of(self.highlighter.language());
+            let kind = PreviewKind::of(self.highlighter.language().id, self.path.as_deref());
             self.readonly |= kind != Some(PreviewKind::Markdown);
         }
         self.anchors.invalidate();

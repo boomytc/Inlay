@@ -86,7 +86,12 @@ fn epub_books_open_as_a_reading_view_with_their_contents() {
     let path = dir.join("旅行记.epub");
     let mut app = open_book(&path, false);
     let doc = app.editor.active().unwrap();
-    assert_eq!(doc.unsupported, Some(inlay_editor::Unsupported::Epub));
+    assert_eq!(
+        doc.file_view,
+        Some(inlay_editor::FileView::Preview(
+            inlay_editor::FilePreview::Reading(inlay_editor::ReadingKind::Epub)
+        ))
+    );
     assert!(doc.readonly);
     assert_eq!(app.preview.markdown.area, app.layout.editor);
     assert!(app.preview.markdown.failed.is_none());

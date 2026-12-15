@@ -296,8 +296,8 @@ fn images_open_as_previews_decoded_in_the_background() {
     let doc = app.editor.active().unwrap();
     assert!(doc.picture.is_none());
     assert!(matches!(
-        &doc.unsupported,
-        Some(inlay_editor::Unsupported::Unreadable(r)) if r.contains("无法解码")
+        &doc.file_view,
+        Some(inlay_editor::FileView::Unreadable(r)) if r.contains("无法解码")
     ));
 
     // 切换到其他标签：缩放后的缓存图不保留。
@@ -390,7 +390,7 @@ fn svg_opens_as_source_and_toggles_to_a_preview() {
     app.run_action(Action::TogglePreview);
     assert_eq!(
         app.status.message.as_deref(),
-        Some("仅支持预览 SVG、Markdown、CSV 和 TSV 文件")
+        Some(inlay_i18n::t!("preview-mode-unsupported"))
     );
 
     let _ = std::fs::remove_dir_all(&dir);

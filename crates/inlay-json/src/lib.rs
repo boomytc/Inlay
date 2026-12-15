@@ -5,14 +5,13 @@ use std::fmt::Write as _;
 
 /// 借用消息缓冲区中的一个完整 JSON 值。
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Value<'a>(
+pub struct Value<'a>(
     /// 包含外层定界符的值原文。
     pub &'a str,
 );
 
 impl<'a> Value<'a> {
     /// 校验完整的 JSON 文本。只允许值前后的 JSON 空白，正文有多余内容时返回 `None`。
-    #[cfg(test)]
     pub fn parse(input: &'a str) -> Option<Self> {
         Self::parse_fields(input, |_, _| {})
     }
@@ -261,14 +260,14 @@ fn digits(rest: &str) -> Option<&str> {
 }
 
 /// 向输出追加带引号的 JSON 字符串。
-pub(crate) fn string(out: &mut String, value: &str) {
+pub fn string(out: &mut String, value: &str) {
     out.push('"');
     escape(out, value);
     out.push('"');
 }
 
 /// 追加字符串内的转义文本，不写外层引号。调用方可用它逐块编码全文。
-pub(crate) fn escape(out: &mut String, value: &str) {
+pub fn escape(out: &mut String, value: &str) {
     let mut start = 0;
     for (at, b) in value.bytes().enumerate() {
         let escaped = match b {

@@ -1046,6 +1046,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "ino",
     "ipp",
     "ipr",
+    "ipynb",
     "ixx",
     "jai",
     "java",

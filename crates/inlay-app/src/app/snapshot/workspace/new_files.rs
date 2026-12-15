@@ -59,7 +59,7 @@ fn other_ways_of_opening_still_report_missing_files() {
     let mut app = app_with(&dir, false);
     app.open_path(&dir.join("gone.txt"));
     wait_loaded(&mut app);
-    assert!(app.editor.active().unwrap().unsupported.is_some());
+    assert!(app.editor.active().unwrap().file_view.is_some());
     assert_ne!(app.status.message.as_deref(), Some(t!("editor-new-file")));
     let _ = std::fs::remove_dir_all(&dir);
 }

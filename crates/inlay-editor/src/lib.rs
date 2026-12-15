@@ -33,9 +33,10 @@ pub use document::large::LargeText;
 pub use document::lsp::{Inlay, ProblemLines};
 pub use document::progress::ReadProgress;
 pub use document::{
-    ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, LARGE_FILE, OpenError,
-    PictureState, PreviewKind, PreviewMode, Reading, TableState, TableView, TextAnchor,
-    Unsupported, line_highlight_tokens, looks_binary, opens_as_large, size_text,
+    ByteEdit, COPY_LIMIT, DiskChange, Document, DocumentId, EDIT_LIMIT, FilePreview, FileView,
+    LARGE_FILE, OpenError, PictureState, PreviewKind, PreviewMode, Reading, ReadingKind,
+    TableState, TableView, TextAnchor, line_highlight_tokens, looks_binary, opens_as_large,
+    size_text,
 };
 pub use document::{editorconfig, encoding};
 pub use editing::command::Command;
@@ -122,7 +123,7 @@ impl Default for Editor {
             diff_collapse: true,
             bookmarks: BookmarkMap::new(),
             folds: FoldMap::new(),
-            preview_defaults: [PreviewMode::Source; PreviewKind::ALL.len()],
+            preview_defaults: PreviewKind::ALL.map(|k| k.descriptor().default_mode),
             next_id: 0,
         }
     }
@@ -211,8 +212,8 @@ impl Editor {
     pub fn open_tab_or_new(&mut self, path: &Path) -> usize {
         let index = self.open_tab(path);
         let unreadable = matches!(
-            self.documents[index].unsupported,
-            Some(Unsupported::Unreadable(_))
+            self.documents[index].file_view,
+            Some(FileView::Unreadable(_))
         );
         if unreadable {
             self.reopen(index, false);
@@ -333,7 +334,7 @@ impl Editor {
         let Some(doc) = self.documents.get_mut(index) else {
             return false;
         };
-        let (Some(path), Some(_)) = (doc.path.clone(), &doc.unsupported) else {
+        let (Some(path), Some(_)) = (doc.path.clone(), &doc.file_view) else {
             return false;
         };
         let fresh = if as_text {
@@ -751,7 +752,7 @@ impl Editor {
         let mut all = self.bookmarks.clone();
         for doc in &self.documents {
             if let Some(path) = &doc.path
-                && doc.unsupported.is_none()
+                && doc.file_view.is_none()
                 && !doc.is_pending()
             {
                 if doc.bookmarks().is_empty() {
@@ -769,7 +770,7 @@ impl Editor {
         let mut all = self.folds.clone();
         for doc in &self.documents {
             if let Some(path) = &doc.path
-                && doc.unsupported.is_none()
+                && doc.file_view.is_none()
                 && !doc.is_pending()
             {
                 keep_folds(&mut all, path, doc.folded());
@@ -818,7 +819,7 @@ impl Editor {
 /// 占位标签（无法打开的文件、图片）的文本为空，移入的书签会被限制到第 0 行，原有行号随之丢失，
 /// 因此书签保留在 `bookmarks` 中。
 fn adopt_bookmarks(bookmarks: &mut BookmarkMap, document: &mut Document) {
-    if document.unsupported.is_some() {
+    if document.file_view.is_some() {
         return;
     }
     if let Some(marks) = document.path.as_ref().and_then(|p| bookmarks.remove(p)) {
@@ -832,7 +833,7 @@ pub type FoldMap = std::collections::BTreeMap<PathBuf, Vec<(usize, usize)>>;
 /// 文档 `document` 能显示文本时，把 `folds` 中该文件折叠的块移入文档（见
 /// [`Document::restore_folds`]）。
 fn adopt_folds(folds: &mut FoldMap, document: &mut Document, tab_width: usize) {
-    if document.unsupported.is_some() {
+    if document.file_view.is_some() {
         return;
     }
     if let Some(saved) = document.path.as_ref().and_then(|p| folds.remove(p)) {

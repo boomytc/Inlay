@@ -13,6 +13,61 @@ pub fn runs_in_terminal(lang: &str) -> bool {
 }
 
 impl Cx<'_, '_> {
+    /// 只测量视口外的代码块。保留精确折行高度和可查找的文字，不着色、不生成绘制项。
+    pub fn measure_code(&mut self, text: &str, width: f32) -> LaidBlock {
+        let (row, _, _) = self.code_row(text, width);
+        let mut normalized = text.replace('\t', " ");
+        let mut height = self.base;
+        for line in normalized.split('\n') {
+            let widths = self
+                .frame
+                .advances_in(Font::mono(row.size), line, 0..line.len());
+            let mut pen = 0.0;
+            height += row.line_h;
+            for &w in widths.iter() {
+                if pen + w > row.room && pen > 0.0 {
+                    height += row.line_h;
+                    pen = 0.0;
+                }
+                pen += w;
+            }
+        }
+        normalized.push('\n');
+        let chars = normalized.chars().count();
+        let mut block = LaidBlock::new(
+            height + self.base,
+            Vec::new(),
+            Vec::new(),
+            normalized.into(),
+            chars,
+            Box::default(),
+        );
+        block.shed = Some(Box::default());
+        block
+    }
+
+    fn code_row(&mut self, text: &str, width: f32) -> (Row, f32, f32) {
+        let pad = self.base;
+        let size = self.base * 0.85;
+        let line_h = (size * 1.45).round();
+        let m = self.frame.metrics(Font::mono(size));
+        // 行号栏：容得下最大行号的位数，与代码之间隔一个字宽。
+        let count = text.split('\n').count();
+        let gutter = match self.line_numbers {
+            true => (count.to_string().len() + 1) as f32 * m.cell,
+            false => 0.0,
+        };
+        let room = (width - pad * 2.0 - gutter).max(size);
+        let row = Row {
+            room,
+            size,
+            line_h,
+            ascent: m.ascent,
+            descent: m.descent,
+        };
+        (row, gutter, m.cell)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn code(
         &mut self,
@@ -25,28 +80,13 @@ impl Cx<'_, '_> {
         out: &mut Vec<Item>,
     ) -> Flow {
         let pad = self.base;
-        let size = self.base * 0.85;
-        let line_h = (size * 1.45).round();
-        let m = self.frame.metrics(Font::mono(size));
-        // 行号栏：容得下最大行号的位数，与代码之间隔一个字宽。
-        let count = text.split('\n').count();
-        let gutter = match self.line_numbers {
-            true => (count.to_string().len() + 1) as f32 * m.cell,
-            false => 0.0,
-        };
-        let room = (width - pad * 2.0 - gutter).max(size);
+        let (row, gutter, cell) = self.code_row(text, width);
+        let size = row.size;
         let language = inlay_syntax::find(lang);
         let tokens = language.map_or_else(Vec::new, |l| inlay_syntax::highlight_block(l, text));
         let bg_at = out.len();
         let mut top = y + pad;
         let mut first_baseline = None;
-        let row = Row {
-            room,
-            size,
-            line_h,
-            ascent: m.ascent,
-            descent: m.descent,
-        };
         let mut line_start = 0;
         for (n, line) in text.split('\n').enumerate() {
             let source = map.source(line_start).and_then(|s| u32::try_from(s).ok());
@@ -58,9 +98,9 @@ impl Cx<'_, '_> {
             if self.line_numbers {
                 // 行号右对齐，不属于块文字：不能选中，也不随复制带出。
                 let number = (n + 1).to_string();
-                let w = number.len() as f32 * m.cell;
+                let w = number.len() as f32 * cell;
                 out.push(Item::Text {
-                    x: x + pad + gutter - m.cell - w,
+                    x: x + pad + gutter - cell - w,
                     baseline,
                     text: number.into(),
                     font: Font::mono(size),

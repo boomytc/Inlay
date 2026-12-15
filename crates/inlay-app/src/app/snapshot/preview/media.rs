@@ -11,8 +11,8 @@ fn local_audio_offers_external_open_without_starting_a_player() {
     let mut app = app_with(&path, false);
     paint(&mut app);
     assert!(matches!(
-        app.editor.active().unwrap().unsupported,
-        Some(inlay_editor::Unsupported::Media(4))
+        app.editor.active().unwrap().file_view,
+        Some(inlay_editor::FileView::Media(4))
     ));
     assert!(
         app.hits
@@ -43,8 +43,8 @@ fn remote_media_shows_prompt_without_auto_downloading() {
     app.open_path(&remote_mp4);
     paint(&mut app);
     assert!(matches!(
-        app.editor.active().unwrap().unsupported,
-        Some(inlay_editor::Unsupported::Media(8))
+        app.editor.active().unwrap().file_view,
+        Some(inlay_editor::FileView::Media(8))
     ));
     assert_eq!(
         app.hits

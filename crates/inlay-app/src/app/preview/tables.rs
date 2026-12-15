@@ -61,7 +61,7 @@ impl App {
             return;
         }
         let path = doc.path.clone();
-        let job: Box<dyn FnOnce() -> Result<Table, String> + Send> = if doc.unsupported.is_some() {
+        let job: Box<dyn FnOnce() -> Result<Table, String> + Send> = if doc.file_view.is_some() {
             let Some(path) = path else {
                 return;
             };

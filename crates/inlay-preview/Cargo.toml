@@ -9,6 +9,8 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+inlay-formats.workspace = true
+inlay-json.workspace = true
 memchr.workspace = true
 png.workspace = true
 zune-jpeg.workspace = true

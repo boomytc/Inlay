@@ -18,6 +18,7 @@ mod markdown;
 mod media;
 mod navigation;
 mod new_paragraphs;
+mod notebook;
 mod options;
 mod pdf;
 #[cfg(any(target_os = "macos", windows))]
@@ -576,7 +577,8 @@ fn each_kind_of_file_keeps_its_own_preview_mode() {
             PreviewMode::Preview,
             PreviewMode::Source,
             PreviewMode::Source,
-            PreviewMode::Source
+            PreviewMode::Source,
+            PreviewMode::Preview
         ]
     );
 

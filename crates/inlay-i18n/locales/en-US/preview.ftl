@@ -2,7 +2,7 @@
 
 ## Preview mode
 
-preview-mode-unsupported = Only SVG, Markdown, CSV, and TSV files can be previewed
+preview-mode-unsupported = Preview is unavailable for this file or mode.
 preview-mode-source = Source
 preview-mode-split = Split
 preview-mode-preview = Preview
@@ -188,3 +188,18 @@ preview-tool-link = Link
 
 preview-media-remote-url-video = Video · Open link
 preview-media-remote-url-audio = Audio · Open link
+
+## Jupyter notebooks
+
+preview-notebook-invalid = Invalid notebook. Showing the JSON source.
+preview-notebook-version = Only v4 notebooks are supported. Showing the JSON source.
+preview-notebook-limit = Notebook is too large to preview. Showing the JSON source.
+preview-notebook-empty = Empty notebook
+preview-notebook-error = Error
+preview-notebook-output = Output
+preview-notebook-more = Show more
+preview-notebook-continue = Load more cells
+preview-notebook-image = Embedded image
+preview-notebook-unsupported = This output has no supported static representation.
+preview-notebook-external = This notebook has unsaved changes. The default application can only open the last saved version.
+preview-notebook-open-saved = Open saved version

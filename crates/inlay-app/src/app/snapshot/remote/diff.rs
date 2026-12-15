@@ -50,7 +50,7 @@ fn a_remote_diff_keeps_its_working_tree_side() {
     let source = (app.editor.documents.iter())
         .find(|d| d.path.as_deref() == Some(file.as_path()))
         .unwrap();
-    assert!(source.unsupported.is_none());
+    assert!(source.file_view.is_none());
     assert_eq!(
         source.text_range(0, usize::MAX).unwrap(),
         "xone\ntwo\nthree\n"

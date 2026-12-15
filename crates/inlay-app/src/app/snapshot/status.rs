@@ -329,14 +329,20 @@ fn breadcrumb_visibility_matches_view_types_and_setting() {
 
     // 图片、PDF 与音视频文件预览均显示顶部路径栏。
     for (name, unsupported) in [
-        ("pic.png", inlay_editor::Unsupported::Image),
-        ("doc.pdf", inlay_editor::Unsupported::Pdf),
-        ("clip.mp4", inlay_editor::Unsupported::Media(1024)),
+        (
+            "pic.png",
+            inlay_editor::FileView::Preview(inlay_editor::FilePreview::Image),
+        ),
+        (
+            "doc.pdf",
+            inlay_editor::FileView::Preview(inlay_editor::FilePreview::Pdf),
+        ),
+        ("clip.mp4", inlay_editor::FileView::Media(1024)),
     ] {
         app.new_file();
         let doc = app.editor.active_mut().unwrap();
         doc.path = Some(root.join(name));
-        doc.unsupported = Some(unsupported);
+        doc.file_view = Some(unsupported);
         app.relayout();
         paint(&mut app);
         assert_eq!(
@@ -849,7 +855,9 @@ fn breadcrumb_scroll_shadow_tracks_preview_and_split_modes_accurately() {
     app.new_file();
     let pdf_doc = app.editor.active_mut().unwrap();
     pdf_doc.path = Some(root.join("other.pdf"));
-    pdf_doc.unsupported = Some(inlay_editor::Unsupported::Pdf);
+    pdf_doc.file_view = Some(inlay_editor::FileView::Preview(
+        inlay_editor::FilePreview::Pdf,
+    ));
     app.preview.pdf.scroll = 120.0;
     assert!(
         !app.breadcrumb_scrolled(),

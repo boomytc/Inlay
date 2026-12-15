@@ -10,15 +10,19 @@
 // 测试直接在本机的临时目录中准备和检查文件。
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod base64;
 mod convert;
 pub mod docx;
 pub mod epub;
 pub mod image;
 pub mod latex;
 pub mod markdown;
-pub mod media;
+pub use inlay_formats as formats;
+pub use inlay_formats::media;
+pub mod notebook;
 mod ooxml;
 pub mod pdf;
+pub mod reading;
 pub mod svg;
 pub mod synctex;
 pub mod table;

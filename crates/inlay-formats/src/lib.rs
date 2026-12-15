@@ -1,0 +1,268 @@
+//! 文件识别、预览能力和持久化键。与解析实现和编辑器均无关。
+use std::path::Path;
+pub mod media;
+
+/// 是否按扩展名识别为可直接预览的图片。
+///
+/// SVG 是文本，仍按文本打开，见 [`is_svg`]。
+pub fn is_image(path: &Path) -> bool {
+    format_of(path).is_some()
+}
+
+/// 是否为 SVG 文件（按扩展名判断）；SVG 按文本打开，可切换到预览。
+pub fn is_svg(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+}
+
+/// 按文件名识别图片格式。
+pub fn format_of(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "png" | "apng" => "PNG",
+        "jpg" | "jpeg" | "jpe" | "jfif" => "JPEG",
+        "gif" => "GIF",
+        "webp" => "WebP",
+        "bmp" | "dib" => "BMP",
+        "ico" => "ICO",
+        "cur" => "CUR",
+        _ => return None,
+    })
+}
+
+/// 当前平台能否预览 PDF：macOS 与 Windows 能，其他平台不能。
+pub fn pdf_supported() -> bool {
+    cfg!(any(target_os = "macos", windows))
+}
+
+/// `path` 是否是 PDF 文件（按扩展名判断）。
+pub fn is_pdf(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+
+/// `path` 是否是 docx 文字文档（按扩展名判断，含启用宏的 docm 和模板 dotx、dotm）。
+pub fn is_docx(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["docx", "docm", "dotx", "dotm"]
+            .iter()
+            .any(|known| e.eq_ignore_ascii_case(known))
+    })
+}
+
+/// `path` 是否是 EPUB 电子书（按扩展名判断）。
+pub fn is_epub(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
+}
+
+/// `path` 是否是 xlsx 工作簿（按扩展名，不区分大小写）。
+///
+/// 这类文件以表格打开。
+pub fn is_workbook(path: &Path) -> bool {
+    extension(path).is_some_and(|e| matches!(e.as_str(), "xlsx" | "xlsm"))
+}
+
+/// 小写的扩展名。
+pub fn extension(path: &Path) -> Option<String> {
+    Some(path.extension()?.to_str()?.to_ascii_lowercase())
+}
+
+/// 与文本源文件关联的预览器。顺序对应每种格式独立的首选模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PreviewKind {
+    /// SVG 的矢量图。
+    Svg,
+    /// 可编辑的原生 Markdown 预览。
+    Markdown,
+    /// CSV 和 TSV。
+    Table,
+    /// LaTeX。
+    Latex,
+    /// Mermaid 图。
+    Mermaid,
+    /// Jupyter 笔记本。
+    Notebook,
+}
+
+/// 文本文件的显示方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewMode {
+    /// 原文。
+    Source,
+    /// 分栏。
+    Split,
+    /// 预览。
+    Preview,
+}
+
+/// 预览能从何处取得资源。内嵌模式从不把引用解析为磁盘路径或网址。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResourcePolicy {
+    /// 仅使用本次解析产生的资源。
+    Embedded,
+    /// 允许相对路径，网络由用户设置决定。
+    Document,
+}
+
+/// 一种可切换到预览的文本格式的静态声明。
+#[derive(Debug)]
+pub struct PreviewDescriptor {
+    /// 持久化首选模式的键。
+    pub key: &'static str,
+    /// 不指定偏好时采用的显示方式。
+    pub default_mode: PreviewMode,
+    /// 支持的模式，按选择控件中的次序。
+    pub modes: &'static [PreviewMode],
+    /// 是否使用文档排版。
+    pub typeset: bool,
+    /// 图片和链接的访问策略。
+    pub resources: ResourcePolicy,
+}
+
+const TEXT: PreviewDescriptor = PreviewDescriptor {
+    key: "",
+    default_mode: PreviewMode::Source,
+    modes: &[
+        PreviewMode::Source,
+        PreviewMode::Split,
+        PreviewMode::Preview,
+    ],
+    typeset: false,
+    resources: ResourcePolicy::Document,
+};
+
+impl PreviewKind {
+    /// 全部可切换模式的格式。
+    pub const ALL: [Self; 6] = [
+        Self::Svg,
+        Self::Markdown,
+        Self::Table,
+        Self::Latex,
+        Self::Mermaid,
+        Self::Notebook,
+    ];
+
+    /// 各类文件的显示与资源策略。
+    pub const fn descriptor(self) -> &'static PreviewDescriptor {
+        match self {
+            Self::Svg => &PreviewDescriptor { key: "svg", ..TEXT },
+            Self::Markdown => &PreviewDescriptor {
+                key: "markdown",
+                typeset: true,
+                ..TEXT
+            },
+            Self::Table => &PreviewDescriptor {
+                key: "table",
+                ..TEXT
+            },
+            Self::Latex => &PreviewDescriptor {
+                key: "latex",
+                typeset: true,
+                ..TEXT
+            },
+            Self::Mermaid => &PreviewDescriptor {
+                key: "mermaid",
+                typeset: true,
+                ..TEXT
+            },
+            Self::Notebook => &PreviewDescriptor {
+                key: "notebook",
+                typeset: true,
+                default_mode: PreviewMode::Preview,
+                modes: &[PreviewMode::Source, PreviewMode::Preview],
+                resources: ResourcePolicy::Embedded,
+            },
+        }
+    }
+
+    /// 是否交由原生文档排版引擎处理。
+    pub const fn typeset(self) -> bool {
+        self.descriptor().typeset
+    }
+
+    /// 由语言和文件名确定。普通 JSON 没有预览，只有 .ipynb 才使用笔记本阅读器。
+    pub fn of(language: &str, path: Option<&Path>) -> Option<Self> {
+        match language {
+            "svg" => Some(Self::Svg),
+            "markdown" => Some(Self::Markdown),
+            "csv" | "tsv" => Some(Self::Table),
+            "latex" => Some(Self::Latex),
+            "mermaid" => Some(Self::Mermaid),
+            "json"
+                if path
+                    .and_then(Path::extension)
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("ipynb")) =>
+            {
+                Some(Self::Notebook)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// 必须由专用预览器打开的文件，没有文本源代码。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilePreview {
+    /// 位图。
+    Image,
+    /// 电子表格。
+    Workbook,
+    /// 文档阅读器。
+    Reading(ReadingKind),
+    /// PDF 逐页渲染。
+    Pdf,
+}
+
+/// 交给文档排版引擎的非文本格式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadingKind {
+    /// Word 文档。
+    Docx,
+    /// EPUB 电子书。
+    Epub,
+}
+
+impl FilePreview {
+    /// 选择当前平台支持的文件预览器。
+    pub fn detect(path: &Path) -> Option<Self> {
+        if is_image(path) {
+            Some(Self::Image)
+        } else if is_workbook(path) {
+            Some(Self::Workbook)
+        } else if is_docx(path) {
+            Some(Self::Reading(ReadingKind::Docx))
+        } else if is_epub(path) {
+            Some(Self::Reading(ReadingKind::Epub))
+        } else if pdf_supported() && is_pdf(path) {
+            Some(Self::Pdf)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_preview_has_one_key_and_valid_defaults() {
+        let mut keys = std::collections::HashSet::new();
+        for (index, kind) in PreviewKind::ALL.into_iter().enumerate() {
+            let desc = kind.descriptor();
+            assert_eq!(index, kind as usize);
+            assert!(keys.insert(desc.key));
+            assert!(desc.modes.contains(&desc.default_mode));
+            assert!(desc.modes.contains(&PreviewMode::Source));
+        }
+        assert_eq!(
+            PreviewKind::of("json", Some(Path::new("x.IPYNB"))),
+            Some(PreviewKind::Notebook)
+        );
+        assert_eq!(PreviewKind::of("json", Some(Path::new("x.json"))), None);
+    }
+}

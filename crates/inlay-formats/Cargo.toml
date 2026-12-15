@@ -1,0 +1,12 @@
+[package]
+name = "inlay-formats"
+description = "原生预览格式、资源策略与显示模式。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lints]
+workspace = true

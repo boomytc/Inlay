@@ -91,6 +91,7 @@ fn the_linux_desktop_entry_declares_types_outside_plain_text() {
         "application/pdf",
         "application/epub+zip",
         "application/x-inlay-project",
+        "application/x-ipynb+json",
     ];
     let common = ["text/plain", "inode/directory", "application/json"];
     for common in common.into_iter().chain(documents) {

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 
 use cpui_render::Rect;
-use inlay_editor::{DocumentId, Unsupported};
+use inlay_editor::{DocumentId, FileView};
 use inlay_preview::image::Pixels;
 use inlay_preview::pdf::{Document, OutlineItem, PageSize};
 use winit::keyboard::{Key, NamedKey};
@@ -417,7 +417,7 @@ impl App {
         let active = self
             .editor
             .active()
-            .filter(|d| d.unsupported == Some(Unsupported::Pdf))
+            .filter(|d| d.file_view == Some(FileView::Preview(inlay_editor::FilePreview::Pdf)))
             .map(|d| (d.id, d.revision, d.path.clone()))
             .or_else(|| (self.latex_pdf()).map(|(id, path, serial)| (id, serial, Some(path))));
         let pdf = &mut self.preview.pdf;
@@ -637,8 +637,9 @@ impl App {
     /// `Home`、`End` 到开头、结尾。返回是否处理；当前标签不是 PDF 时返回 `false`。
     pub(in crate::app) fn pdf_key(&mut self, key: &Key) -> bool {
         // 分栏时键盘编辑左侧的源码；窄窗口临时退回预览时同样作用于 PDF。
-        let whole = (self.editor.active()).is_some_and(|d| d.unsupported == Some(Unsupported::Pdf))
-            || self.effective_preview_mode() == Some(inlay_editor::PreviewMode::Preview);
+        let whole = (self.editor.active()).is_some_and(|d| {
+            d.file_view == Some(FileView::Preview(inlay_editor::FilePreview::Pdf))
+        }) || self.effective_preview_mode() == Some(inlay_editor::PreviewMode::Preview);
         if self.preview.pdf.doc.is_none() || !whole {
             return false;
         }
@@ -690,11 +691,9 @@ impl App {
         up: Option<bool>,
         anchor: Option<(f32, f32)>,
     ) -> bool {
-        let shown = self
-            .editor
-            .active()
-            .is_some_and(|d| d.unsupported == Some(Unsupported::Pdf))
-            || self.latex_pdf().is_some();
+        let shown = self.editor.active().is_some_and(|d| {
+            d.file_view == Some(FileView::Preview(inlay_editor::FilePreview::Pdf))
+        }) || self.latex_pdf().is_some();
         if !shown {
             return false;
         }

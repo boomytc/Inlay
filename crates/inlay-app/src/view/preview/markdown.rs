@@ -280,7 +280,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         (f32::NAN, f32::NAN)
     };
     // 代码块的运行按钮把命令送到终端：终端模块关着时不出。
-    let runnable = app.terminal_enabled();
+    let notebook = app.notebook_preview();
+    let runnable = app.terminal_enabled() && !notebook;
     // 分栏时编辑区光标在预览上的位置。
     let mirrored = (area != app.layout.editor)
         .then(|| app.markdown_caret_source())
@@ -560,7 +561,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             app.hits.markdown_images.push(image);
                         }
                         let scale = frame.scale();
-                        let size = ((r.w * scale).round() as u32, (r.h * scale).round() as u32);
+                        let logical = ((r.w * scale).round() as u32, (r.h * scale).round() as u32);
+                        let size = if notebook {
+                            notebook_size(logical)
+                        } else {
+                            logical
+                        };
                         let drawn = match md.images.get(path) {
                             Some(ImageSlot::Ready { pixels, .. }) => {
                                 pixels.iter().find(|px| (px.width, px.height) == size)
@@ -569,6 +575,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         };
                         let ready = matches!(md.images.get(path), Some(ImageSlot::Ready { .. }));
                         match drawn {
+                            Some(px) if size != logical => {
+                                frame.pixels_scaled(r, px.width, px.height, &px.rgba, area)
+                            }
                             Some(px) => {
                                 frame.pixels((r.x, r.y), px.width, px.height, &px.rgba, area)
                             }
@@ -616,7 +625,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         }
                         images.push(path.clone());
                         // 本地图片可从右键菜单在新标签中打开。
-                        if md.urls.get(path).is_none_or(|u| !u.contains("://")) {
+                        if !notebook && md.urls.get(path).is_none_or(|u| !u.contains("://")) {
                             app.hits.markdown_pictures.push((r, path.clone()));
                         }
                     }
@@ -637,7 +646,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         draw_check(frame, p, r, *checked, area);
                         // 可点击范围比框向外扩展一圈，较小的框也易于点中。
                         let hit = r.inset(-3.0, -3.0).intersect(area);
-                        if hit.w > 0.0 && hit.h > 0.0 {
+                        if !notebook && hit.w > 0.0 && hit.h > 0.0 {
                             let start = laid.ranges.get(i).map_or(0, |r| r.start);
                             let at = start.saturating_add(*source as usize);
                             app.hits
@@ -865,10 +874,15 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         app.caret_hidden();
     }
     let missing: Vec<_> = wanted.iter().map(|(path, _)| path.clone()).collect();
+    if notebook {
+        app.release_markdown_images(&images, &missing);
+    }
     for (path, size) in wanted {
         app.request_markdown_pixels(&path, size);
     }
-    app.release_markdown_images(&images, &missing);
+    if !notebook {
+        app.release_markdown_images(&images, &missing);
+    }
     super::media::draw_links(app, frame, area, media_items);
     draw_table_scrollbar(app, frame, chosen, area);
     let (arrows, covered) = draw_heading_folds(app, frame, area, caret_bar);
@@ -1464,3 +1478,10 @@ fn draw_check(frame: &mut Frame<'_>, p: &Palette, r: Rect, checked: bool, clip: 
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+/// 笔记本嵌入图片的预览缓存只保留一个绘制尺寸。超限时按比例取样。
+fn notebook_size((w, h): (u32, u32)) -> (u32, u32) {
+    let ratio = 2048f32 / w.max(h).max(2048) as f32;
+    let side = |value| (value as f32 * ratio).round().clamp(1.0, 2048.0) as u32;
+    (side(w), side(h))
+}

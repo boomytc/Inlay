@@ -13,7 +13,12 @@ fn docx_files_open_as_a_reading_view() {
     let mut app = app_with(&path, false);
     settle(&mut app);
     let doc = app.editor.active().unwrap();
-    assert_eq!(doc.unsupported, Some(inlay_editor::Unsupported::Docx));
+    assert_eq!(
+        doc.file_view,
+        Some(inlay_editor::FileView::Preview(
+            inlay_editor::FilePreview::Reading(inlay_editor::ReadingKind::Docx)
+        ))
+    );
     assert!(doc.readonly);
     assert_eq!(app.preview.markdown.area, app.layout.editor);
     assert!(app.preview.markdown.failed.is_none());

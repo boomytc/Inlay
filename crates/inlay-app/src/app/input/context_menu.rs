@@ -1207,10 +1207,12 @@ impl MarkdownMenuLink {
             .or_else(|| url.strip_prefix("#fnref-"))
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
         let book_anchor = url.starts_with('#')
-            && app
-                .editor
-                .active()
-                .is_some_and(|doc| doc.unsupported == Some(inlay_editor::Unsupported::Epub));
+            && app.editor.active().is_some_and(|doc| {
+                doc.file_view
+                    == Some(inlay_editor::FileView::Preview(
+                        inlay_editor::FilePreview::Reading(inlay_editor::ReadingKind::Epub),
+                    ))
+            });
         let url = url
             .strip_prefix(inlay_preview::markdown::syntax::WIKI)
             .unwrap_or(url);

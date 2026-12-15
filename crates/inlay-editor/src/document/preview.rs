@@ -26,7 +26,7 @@ impl Document {
     ///
     /// 光标、查找、折叠等只对文本有意义。
     pub fn shows_text(&self) -> bool {
-        self.unsupported.is_none()
+        self.file_view.is_none()
             && self.picture.is_none()
             && (self.table.is_none() || self.split)
             && !self.rendered
@@ -43,22 +43,22 @@ impl Document {
     /// 编辑命令、粘贴、查找按它判断；只与编辑区的文本区有关的（折叠、粘滞滚动、逐行追溯）
     /// 仍按 [`Document::shows_text`]。
     pub fn edits_text(&self) -> bool {
-        self.shows_text() || self.rendered
+        self.shows_text() || (self.rendered && self.preview_kind() == Some(PreviewKind::Markdown))
     }
 
-    /// 是否可以切换到预览：语言是 SVG、Markdown、LaTeX、Mermaid、CSV 或 TSV 的文本，且不是大文件。
+    /// 当前文档能否切换到预览。大文件只有可从磁盘分块加载的表格可用。
     pub fn can_preview(&self) -> bool {
         self.preview_kind().is_some()
     }
 
     /// 能预览时是哪一种；不能预览时返回 `None`（见 [`Document::can_preview`]）。
     ///
-    /// 按文档当前的语言判断，与文件名无关：未保存的新文件和扩展名不符的文件选择语言后同样可以预览。
+    /// 按当前语言判断，JSON 另根据路径区分笔记本：未保存的新文件和扩展名不符的文件选择语言后同样可以预览。
     pub fn preview_kind(&self) -> Option<PreviewKind> {
-        if self.unsupported.is_some() || self.title.is_some() {
+        if self.file_view.is_some() || self.title.is_some() {
             return None;
         }
-        let kind = PreviewKind::of(self.highlighter.language())?;
+        let kind = PreviewKind::of(self.highlighter.language().id, self.path.as_deref())?;
         // 大文件的原文不在内存中：只有表格可以预览，内容取自磁盘上的文件。
         (!self.is_large() || kind == PreviewKind::Table).then_some(kind)
     }
@@ -102,6 +102,9 @@ impl Document {
         let Some(kind) = self.preview_kind() else {
             return false;
         };
+        if !kind.descriptor().modes.contains(&mode) {
+            return false;
+        }
         if self.previewing() {
             self.picture = None;
             self.rendered = false;
@@ -120,9 +123,10 @@ impl Document {
             }
             match kind {
                 PreviewKind::Svg => self.picture = Some(PictureState::Loading),
-                PreviewKind::Markdown | PreviewKind::Latex | PreviewKind::Mermaid => {
-                    self.rendered = true
-                }
+                PreviewKind::Markdown
+                | PreviewKind::Latex
+                | PreviewKind::Mermaid
+                | PreviewKind::Notebook => self.rendered = true,
                 PreviewKind::Table => self.table = Some(TableView::loading(self.revision)),
             }
         }
@@ -162,9 +166,9 @@ impl Document {
         }
         match result {
             Ok(picture) => self.picture = Some(PictureState::Ready(Arc::new(picture))),
-            Err(reason) if self.unsupported.is_some() => {
+            Err(reason) if self.file_view.is_some() => {
                 self.picture = None;
-                self.unsupported = Some(Unsupported::Unreadable(reason));
+                self.file_view = Some(FileView::Unreadable(reason));
             }
             Err(reason) => self.picture = Some(PictureState::Failed(reason)),
         }

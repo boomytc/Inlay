@@ -10,6 +10,7 @@ homepage.workspace = true
 
 [dependencies]
 inlay-language.workspace = true
+inlay-json.workspace = true
 globset.workspace = true
 notify.workspace = true
 ropey.workspace = true

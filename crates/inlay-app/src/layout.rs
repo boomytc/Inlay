@@ -302,15 +302,21 @@ pub const PREVIEW_GROUP_W: f32 = BUTTON * 3.0 + PREVIEW_SEG_GAP * 2.0 + PREVIEW_
 ///
 /// 无论 `group` 处于纯图标紧凑宽度、带短标签展开宽度，还是出现/消失的过渡宽度，三段始终
 /// 等宽排布在底槽内，切换模式时按钮位置不漂移。
+#[cfg(test)]
 pub fn preview_segments(group: Rect) -> [Rect; 3] {
+    preview_buttons(group, 3)
+}
+
+/// 返回源代码、分栏（如可用）与预览的按钮，前 count 个有效。
+pub fn preview_buttons(group: Rect, count: usize) -> [Rect; 3] {
     if group.w <= 0.0 {
         return [Rect::default(); 3];
     }
     let scale = (group.w / PREVIEW_GROUP_W).min(1.0);
     let pad = PREVIEW_TRACK_PAD * scale;
     let gap = PREVIEW_SEG_GAP * scale;
-    let inner_w = (group.w - pad * 2.0 - gap * 2.0).max(0.0);
-    let w = inner_w / 3.0;
+    let inner_w = (group.w - pad * 2.0 - gap * (count - 1) as f32).max(0.0);
+    let w = inner_w / count as f32;
     let h = (group.h - pad * 2.0).max(0.0);
     let y = group.y + pad;
     [0.0, 1.0, 2.0].map(|i| Rect::new(group.x + pad + (w + gap) * i, y, w, h))

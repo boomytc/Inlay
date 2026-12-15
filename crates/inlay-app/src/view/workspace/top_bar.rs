@@ -489,13 +489,23 @@ fn draw_terminal_return(app: &App, frame: &mut Frame<'_>) {
 /// 绘制标签栏右端的「在浏览器中打开」按钮（`Layout::browser`）：出现、消失时随按钮宽度淡入
 /// 淡出并缩放，同预览切换。
 fn draw_browser_button(app: &App, frame: &mut Frame<'_>) {
-    let present = app.browser_page().is_some();
+    let present = app.external_button();
     let fx = &app.motion.module_fx.browser;
     let hovered = present && app.pointer.hover == Hover::Browser;
     let p = &*app.palette;
     let color = if hovered { p.text } else { p.text_muted };
     let look = (fx.share(present), fx.opacity(present), hovered, color);
-    draw_tab_button(app, frame, app.layout.browser, look, icons::globe);
+    draw_tab_button(
+        app,
+        frame,
+        app.layout.browser,
+        look,
+        if app.external_notebook().is_some() {
+            |frame, center, _, color, clip| icons::external(frame, center, color, clip)
+        } else {
+            icons::globe
+        },
+    );
 }
 
 /// 绘制标签栏右端的「运行当前文件」按钮（`Layout::run_file`），图标与终端面板的运行按钮同色；
@@ -550,7 +560,8 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
     let p = &*app.palette;
     let share = app.motion.module_fx.preview.share(present);
     let opacity = app.motion.module_fx.preview.opacity(present);
-    let segments = crate::layout::preview_segments(group);
+    let modes = app.preview_modes();
+    let segments = crate::layout::preview_buttons(group, modes.len());
     let rows = app.split_position().vertical();
     let hover = app.pointer.hover;
     let show_labels = app.preview.preview_labels && share > 0.92;
@@ -559,11 +570,12 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
         .then_some(app.preview.preview_focus_index)
         .flatten();
     let top_clip = app.layout.top_bar;
-    let labels = [
-        t!("preview-mode-source"),
-        t!("preview-mode-split"),
-        t!("preview-mode-preview"),
-    ];
+    let label = |mode| match mode {
+        Source if modes.len() == 2 => "JSON",
+        Source => t!("preview-mode-source"),
+        Split => t!("preview-mode-split"),
+        Preview => t!("preview-mode-preview"),
+    };
     // 底槽与三段内容一同淡入淡出，避免出现/消失途中出现漂移底色。
     frame.with_opacity(opacity, |frame| {
         frame.rect_clipped(group, RADIUS_TAB, p.hover, top_clip);
@@ -574,12 +586,8 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
             p.border.alpha(0.65),
             top_clip,
         );
-        for (idx, ((mode, button), text)) in [Source, Split, Preview]
-            .into_iter()
-            .zip(segments)
-            .zip(labels)
-            .enumerate()
-        {
+        for (idx, (&mode, button)) in modes.iter().zip(segments).enumerate() {
+            let text = label(mode);
             let hovered = present && hover == Hover::Preview(mode);
             let on = current == mode;
             let clip = button.intersect(top_clip);

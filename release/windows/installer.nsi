@@ -150,6 +150,7 @@ LangString InlayRunning ${LANG_SIMPCHINESE} "Inlay 正在运行。请关闭所�
   !insertmacro ${Action} INO c
   !insertmacro ${Action} IPP c
   !insertmacro ${Action} IPR project
+  !insertmacro ${Action} IPYNB json
   !insertmacro ${Action} IXX c
   !insertmacro ${Action} JAI code
   !insertmacro ${Action} JAVA code

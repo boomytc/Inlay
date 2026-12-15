@@ -5,6 +5,56 @@ use super::*;
 use crate::app::NoticeKind;
 use inlay_preview::markdown::syntax::WIKI;
 
+/// 只有宿主绘制的控件才能产生操作。正文链接即使含有与内部操作相同的字符串也只作为地址。
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Address(&'a str),
+    Expand,
+    Image,
+    Copy,
+    Run,
+    Table(&'a str),
+    Task(usize),
+    Fold(&'a str),
+    Details(u64),
+    Notebook(&'a str),
+}
+
+impl<'a> Target<'a> {
+    fn of(url: &'a str, prose: bool, notebook: bool) -> Self {
+        if notebook && let Some(index) = url.strip_prefix(inlay_preview::notebook::CONTROL) {
+            return Self::Notebook(index);
+        }
+        if prose {
+            return Self::Address(url);
+        }
+        if let Some(key) = url.strip_prefix(laid::FOLD) {
+            return Self::Fold(key);
+        }
+        if let Some(id) = url
+            .strip_prefix(laid::DETAILS)
+            .and_then(|id| u64::from_str_radix(id, 16).ok())
+        {
+            return Self::Details(id);
+        }
+        if !notebook {
+            if let Some(op) = url.strip_prefix(laid::TABLE) {
+                return Self::Table(op);
+            }
+            if let Some(pos) = url.strip_prefix(laid::TASK).and_then(|n| n.parse().ok()) {
+                return Self::Task(pos);
+            }
+        }
+        match url {
+            laid::EXPAND => Self::Expand,
+            laid::IMAGE_EXPAND => Self::Image,
+            laid::COPY => Self::Copy,
+            laid::RUN if !notebook => Self::Run,
+            _ => Self::Address(url),
+        }
+    }
+}
+
 /// 正文链接无法打开的原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Broken {
@@ -55,6 +105,9 @@ impl LinkChecks {
 impl App {
     /// 返回正文链接 `url` 无法打开的原因，结果按文档版本号缓存；网址、脚注和远端文件不检查。
     pub(crate) fn check_markdown_link(&mut self, url: &str) -> Option<Broken> {
+        if self.notebook_preview() && !url.starts_with('#') {
+            return None;
+        }
         let doc = self.editor.active()?;
         let of = Some((doc.id, doc.revision, self.preview.markdown.checked));
         if self.preview.markdown.links.of != of {
@@ -101,85 +154,67 @@ impl App {
     /// 第 `index` 个链接是否为预览自身的控件（代码块的复制、运行按钮，图的全屏按钮、折叠块的
     /// 标题、勾选框），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
-        use crate::app::preview::markdown::laid::{
-            COPY, DETAILS, EXPAND, FOLD, IMAGE_EXPAND, RUN, TABLE, TASK,
-        };
-        self.hits
-            .markdown_links
-            .get(index)
-            .is_some_and(|(_, url, _)| {
-                [COPY, DETAILS, EXPAND, IMAGE_EXPAND, FOLD, RUN, TABLE, TASK]
-                    .iter()
-                    .any(|prefix| url.starts_with(prefix))
-            })
+        self.markdown_target(index)
+            .is_some_and(|target| !matches!(target, Target::Address(_)))
     }
 
-    /// 第 `index` 个链接是否为只读/非跳转预览控件（图片放大、mermaid 全屏、代码块复制）：
-    /// 点击这类控件时保留原预览的焦点与文字选区。
+    fn markdown_target(&self, index: usize) -> Option<Target<'_>> {
+        let (_, url, text) = self.hits.markdown_links.get(index)?;
+        Some(Target::of(url, text.is_some(), self.notebook_preview()))
+    }
+
+    /// 这些控件保留焦点和选择。
     pub(crate) fn markdown_link_preserves_preview(&self, index: usize) -> bool {
-        use crate::app::preview::markdown::laid::{COPY, EXPAND, IMAGE_EXPAND};
-        self.hits
-            .markdown_links
-            .get(index)
-            .is_some_and(|(_, url, _)| matches!(url.as_str(), IMAGE_EXPAND | EXPAND | COPY))
+        matches!(
+            self.markdown_target(index),
+            Some(Target::Image | Target::Expand | Target::Copy)
+        )
     }
 
-    /// 处理预览中链接的点击：网址交给浏览器，`#标题` 滚动到该标题，本地文件在编辑器中打开。
+    /// 操作分发与可用性共用同一套类型判定。
     pub(crate) fn open_markdown_link(&mut self, index: usize) {
-        let Some((_, url, _)) = self.hits.markdown_links.get(index).cloned() else {
+        let Some((_, url, text)) = self.hits.markdown_links.get(index).cloned() else {
             return;
         };
-        if url == crate::app::preview::markdown::laid::EXPAND {
-            self.open_diagram_view();
-            return;
-        }
-        if url == crate::app::preview::markdown::laid::IMAGE_EXPAND {
-            self.open_image_view();
-            return;
-        }
-        if url == crate::app::preview::markdown::laid::COPY {
-            let Some(code) = self.hits.markdown_copy.clone() else {
-                return;
-            };
-            self.set_clipboard(code.to_string(), false);
-            self.flash(t!("preview-markdown-code-copied"));
-            return;
-        }
-        if url == crate::app::preview::markdown::laid::RUN {
-            if let Some(code) = self.hits.markdown_copy.clone() {
-                self.run_in_terminal(&code, false);
+        match Target::of(&url, text.is_some(), self.notebook_preview()) {
+            Target::Expand => self.open_diagram_view(),
+            Target::Image => self.open_image_view(),
+            Target::Copy => {
+                if let Some(code) = self.hits.markdown_copy.clone() {
+                    self.set_clipboard(code.to_string(), false);
+                    self.flash(t!("preview-markdown-code-copied"));
+                }
             }
-            return;
-        }
-        if let Some(op) = url.strip_prefix(crate::app::preview::markdown::laid::TABLE) {
-            self.live_table_tool(op);
-            return;
-        }
-        if let Some(at) = url.strip_prefix(crate::app::preview::markdown::laid::TASK) {
-            if let Ok(at) = at.parse() {
-                self.toggle_markdown_task(at, true);
+            Target::Run => {
+                if self.terminal_enabled()
+                    && let Some(code) = self.hits.markdown_copy.clone()
+                {
+                    self.run_in_terminal(&code, false);
+                }
             }
-            return;
-        }
-        if let Some(key) = url.strip_prefix(crate::app::preview::markdown::laid::FOLD) {
-            self.toggle_heading_fold(key);
-            return;
-        }
-        if let Some(id) = url.strip_prefix(crate::app::preview::markdown::laid::DETAILS) {
-            if let Ok(id) = u64::from_str_radix(id, 16)
-                && !self.preview.markdown.toggled.remove(&id)
-            {
-                self.preview.markdown.toggled.insert(id);
+            Target::Table(op) => {
+                self.live_table_tool(op);
             }
-            self.preview.markdown.toggled_now = Some(url);
-            return;
+            Target::Task(at) => self.toggle_markdown_task(at, true),
+            Target::Fold(key) => self.toggle_heading_fold(key),
+            Target::Details(id) => {
+                if !self.preview.markdown.toggled.remove(&id) {
+                    self.preview.markdown.toggled.insert(id);
+                }
+                self.preview.markdown.toggled_now = Some(url);
+            }
+            Target::Notebook(index) => self.notebook_control(index),
+            Target::Address(url) if !url.starts_with('\u{1}') => self.open_link(url),
+            Target::Address(_) => {}
         }
-        self.open_link(&url);
     }
 
     /// 打开地址 `url`：维基链接按名字查找文件，`#标题` 跳到该标题，本地文件在编辑器中打开，
     /// 其余交给系统。
     pub(crate) fn open_link(&mut self, url: &str) {
+        if self.notebook_preview() && !inlay_preview::notebook::allowed_link(url) {
+            return;
+        }
         if let Some(name) = url.strip_prefix(WIKI) {
             match self.wiki_target(name) {
                 Some(path) => self.open_markdown_file(&path, name),

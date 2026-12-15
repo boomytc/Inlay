@@ -1,0 +1,255 @@
+//! 笔记本按文本打开，同一个缓冲区派生只读预览。
+use super::*;
+use crate::app::preview::markdown::{ImageSlot, laid};
+use inlay_editor::{Command, PreviewKind};
+use inlay_preview::notebook::CONTROL;
+
+const SAMPLE: &str = r##"{
+  "nbformat":4, "nbformat_minor":4,
+  "metadata":{"language_info":{"name":"python"}},
+  "cells":[
+    {"cell_type":"markdown","source":["# 季度报告\n","公式 $x^2$"]},
+    {"cell_type":"code","execution_count":1,"source":"print(9)","outputs":[
+        {"output_type":"stream","text":["saved: 9\n"]},
+        {"output_type":"display_data","data":{"image/png":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"}}
+    ]}
+  ]
+}"##;
+
+fn open_sample(name: &str, text: &str) -> (App, PathBuf) {
+    let dir = sample_folder(name);
+    let file = dir.join("example.ipynb");
+    std::fs::write(&file, text).unwrap();
+    let mut app = app_with(&file, false);
+    settle(&mut app);
+    (app, dir)
+}
+
+#[test]
+fn notebook_reading_uses_one_edit_history_and_the_current_buffer() {
+    let (mut app, dir) = open_sample("nb-source", SAMPLE);
+    let doc = app.editor.active().unwrap();
+    let id = doc.id;
+    assert_eq!(doc.highlighter.language().id, "json");
+    assert_eq!(doc.preview_kind(), Some(PreviewKind::Notebook));
+    assert_eq!(doc.preview_mode(), PreviewMode::Preview);
+    assert!(doc.readonly && !doc.edits_text() && doc.text_editable());
+    assert_eq!(
+        app.preview_modes(),
+        [PreviewMode::Source, PreviewMode::Preview]
+    );
+    assert!(app.external_notebook().is_some());
+    let shown = laid::full_text(&app).unwrap();
+    for s in ["季度报告", "print(9)", "saved: 9", "In [1]"] {
+        assert!(shown.contains(s), "{shown}");
+    }
+    assert!(app.markdown_find_doc().is_some());
+    assert!(
+        app.preview
+            .markdown
+            .images
+            .values()
+            .any(|s| matches!(s,ImageSlot::Ready{pixels,..} if !pixels.is_empty()))
+    );
+    app.choose_preview_mode(PreviewMode::Source);
+    assert_eq!(
+        app.state.preview_modes.get("notebook").map(String::as_str),
+        Some("source")
+    );
+    let n = SAMPLE[..SAMPLE.find("print(9)").unwrap()].chars().count();
+    app.select(n, n + "print(9)".len());
+    app.run(Command::Insert("print(100)".into()));
+    let selection = app.editor.active().unwrap().selection;
+    app.choose_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    assert!(laid::full_text(&app).unwrap().contains("print(100)"));
+    assert_eq!(app.editor.active().unwrap().id, id);
+    assert!(app.editor.active().unwrap().is_dirty());
+    app.reveal_notebook_json();
+    assert_eq!(app.editor.active().unwrap().selection, selection);
+    app.run(Command::Undo);
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        SAMPLE
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("example.ipynb")).unwrap(),
+        SAMPLE
+    );
+    assert_eq!(
+        app.state.preview_modes.get("notebook").map(String::as_str),
+        Some("preview")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn notebook_invalid_input_falls_back_without_setting_a_preference() {
+    let (mut app, dir) = open_sample("nb-bad", "{");
+    assert!(app.active_shows_text());
+    assert!(!app.state.preview_modes.contains_key("notebook"));
+    let other = dir.join("ok.IPYNB");
+    std::fs::write(&other, SAMPLE).unwrap();
+    app.open_path(&other);
+    settle(&mut app);
+    assert!(app.notebook_preview());
+    app.go_to(3, 2, 5);
+    assert!(app.active_shows_text());
+    assert!(!app.state.preview_modes.contains_key("notebook"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn notebook_untrusted_markdown_never_runs_or_resolves_files() {
+    let sample = r#"{"nbformat":4,"cells":[{"cell_type":"markdown","source":"![disk](external.png) ![net](https://example.invalid/pixel.png)\n\n[file](file:/a)\n\n~~~bash\necho ok\n~~~\n\n- [ ] task"}]}"#;
+    let (mut app, dir) = open_sample("nb-trust", sample);
+    app.config.terminal_enabled = Some(true);
+    app.config.markdown_remote_images = Some(true);
+    settle(&mut app);
+    assert!(app.preview.markdown.images.is_empty() && app.preview.markdown.urls.is_empty());
+    assert!(
+        app.hits
+            .markdown_links
+            .iter()
+            .all(|(_, url, _)| url.starts_with(CONTROL))
+    );
+    app.hits
+        .markdown_links
+        .push((Rect::default(), laid::RUN.to_owned(), None));
+    let attempted = app.hits.markdown_links.len() - 1;
+    assert!(!app.markdown_link_is_control(attempted));
+    app.open_markdown_link(attempted);
+    assert!(!app.editor.active().unwrap().is_dirty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn notebook_control_changes_only_the_selected_output() {
+    let (mut app, dir) = open_sample("nb-fold", SAMPLE);
+    let toggle = |a: &mut App| {
+        let i = a
+            .hits
+            .markdown_links
+            .iter()
+            .position(|(_, url, _)| *url == format!("{CONTROL}2"))
+            .unwrap();
+        a.open_markdown_link(i);
+        settle(a);
+    };
+    toggle(&mut app);
+    let text = laid::full_text(&app).unwrap();
+    assert!(!text.contains("saved: 9") && text.contains("print(9)"));
+    toggle(&mut app);
+    assert!(laid::full_text(&app).unwrap().contains("saved: 9"));
+    assert!(!app.editor.active().unwrap().is_dirty());
+    app.open_path(&dir.join("a.txt"));
+    settle(&mut app);
+    let md = &app.preview.markdown;
+    assert!(md.images.is_empty() && md.parsed.is_none() && md.layout.is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn notebook_remote_uses_the_same_snapshot_without_external_open() {
+    use crate::app::snapshot::remote::{loopback, remote_test};
+    use std::os::unix::ffi::OsStrExt;
+    let _guard = remote_test();
+    let dir = sample_folder("remote-notebook");
+    std::fs::write(dir.join("demo.ipynb"), SAMPLE).unwrap();
+    let target = loopback("app-remote-notebook");
+    let root = inlay_backend::virtual_path(&target, dir.as_os_str().as_bytes());
+    let mut app = blank_app(true);
+    app.config.remote_enabled = Some(true);
+    app.open_folder(&root);
+    app.open_path(&root.join("demo.ipynb"));
+    settle(&mut app);
+    assert!(app.notebook_preview());
+    assert!(laid::full_text(&app).unwrap().contains("print(9)"));
+    assert!(app.external_notebook().is_none());
+    inlay_backend::remote::disconnect(&target);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn notebook_large_inputs_use_the_large_text_path_and_backups_restore_in_place() {
+    let (mut app, dir) = open_sample("nb-backup", SAMPLE);
+    let doc = app.editor.active_mut().unwrap();
+    let original = doc.id;
+    let selected = doc.selection;
+    let replacement = SAMPLE.replace("print(9)", "print(44)");
+    assert!(
+        doc.restore_unsaved(&replacement, None, selected, false)
+            .is_some()
+    );
+    assert_eq!(doc.id, original);
+    assert!(doc.shows_text() && doc.is_dirty());
+    assert_eq!(doc.text().rope().unwrap().to_string(), replacement);
+    let giant = dir.join("large.ipynb");
+    let mut data = SAMPLE.to_owned();
+    data.push_str(&" ".repeat(inlay_editor::LARGE_FILE as usize));
+    std::fs::write(&giant, data).unwrap();
+    app.open_path(&giant);
+    settle(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert!(doc.is_large() && doc.shows_text() && !doc.can_preview());
+    assert!(!app.state.preview_modes.contains_key("notebook"));
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn notebook_nonvisible_images_and_code_are_materialized_on_demand() {
+    let cells=(0..130).map(|i|format!(r#"{{"cell_type":"code","source":"print({i})","outputs":[{{"output_type":"display_data","data":{{"image/png":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"}}}}]}}"#)).collect::<Vec<_>>();
+    let json = format!(r#"{{"nbformat":4,"cells":[{}]}}"#, cells.join(","));
+    let (mut app, dir) = open_sample("nb-many", &json);
+    let md = &app.preview.markdown;
+    let laid = md.layout.as_ref().unwrap();
+    let shown = laid.text(0, laid.chars());
+    assert!(shown.contains("print(129)"));
+    assert!(
+        laid.blocks
+            .iter()
+            .any(|b| b.block.is_shed() && b.block.text.contains("print(129)"))
+    );
+    assert!(
+        md.images
+            .values()
+            .filter(|entry| matches!(entry,ImageSlot::Ready{pixels,..} if !pixels.is_empty()))
+            .count()
+            < 12
+    );
+    let bottom = md.max_scroll();
+    app.preview.markdown.scroll_to(bottom);
+    settle(&mut app);
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert!(
+        laid.blocks
+            .iter()
+            .any(|b| !b.block.is_shed() && b.block.text.contains("print(129)"))
+    );
+    assert_eq!(laid.text(0, laid.chars()), shown);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn notebook_repeated_closing_drops_derived_views() {
+    let (mut app, dir) = open_sample("nb-reload", SAMPLE);
+    for _ in 0..100 {
+        let idx = app.editor.active.unwrap();
+        app.editor.close(idx);
+        app.advance_markdown();
+        assert!(app.preview.markdown.parsed.is_none());
+        assert!(app.preview.markdown.images.is_empty());
+        app.open_path(&dir.join("example.ipynb"));
+        app.wait_for_markdown();
+        assert!(app.preview.markdown.parsed.is_some());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

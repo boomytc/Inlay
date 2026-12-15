@@ -394,7 +394,7 @@ impl App {
             Target::NewTab => self.press_new_tab(),
             Target::TabList => self.open_tab_list_menu(),
             Target::Preview(mode) => self.choose_preview_mode(mode),
-            Target::Browser => self.open_in_browser(),
+            Target::Browser => self.open_external_button(),
             Target::RunFile => self.run_active_file(),
             Target::MarkdownLink(link) => self.open_markdown_link(link),
             Target::MarkdownToc(target) => self.press_toc(target),

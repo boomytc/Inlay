@@ -56,11 +56,8 @@ pub(crate) use viewer::{
 };
 pub(crate) use writing::paragraph_lines;
 
-/// docx、EPUB 包中的图片：Markdown 中引用的地址和图片文件的内容。
-type Media = Vec<(String, Arc<[u8]>)>;
-
-/// 转换 docx、EPUB 的结果：解析好的 Markdown、包中的图片和书的目录（docx 没有目录）。
-type Converted = (Markdown, Media, Option<Arc<[TocEntry]>>);
+use inlay_preview::reading::PreviewResult;
+mod notebook;
 
 /// 后台任务的结果。
 enum Done {
@@ -75,13 +72,15 @@ enum Done {
         Option<LineMap>,
     ),
     /// docx、EPUB 文档、所依据的文档版本、转换并解析的结果或失败的原因。
-    Converted(DocumentId, u64, Result<Converted, String>),
+    Converted(DocumentId, u64, Result<PreviewResult, String>),
+    /// 笔记本的索引、读取状态和排版块。
+    Notebook(Box<notebook::Loaded>),
     /// 图片（解析后的本地路径）、读取结果。
-    Loaded(PathBuf, Result<Arc<Picture>, String>),
+    Loaded(u64, PathBuf, Result<Arc<Picture>, String>),
     /// 图片、按显示大小（物理像素）绘制的像素。
-    Drawn(PathBuf, Arc<Pixels>),
+    Drawn(u64, PathBuf, Arc<Pixels>),
     /// 图片、未能绘制的大小（物理像素）：重新读取图片失败。
-    Undrawn(PathBuf, (u32, u32)),
+    Undrawn(u64, PathBuf, (u32, u32)),
 }
 
 pub(crate) use inlay_typeset::ImageSlot;
@@ -172,6 +171,8 @@ pub(crate) struct MarkdownPreview {
     pub doc: Option<DocumentId>,
     /// 最近一次解析的结果。
     pub parsed: Option<Arc<Markdown>>,
+    /// 仅查看笔记本时保留原文索引和内嵌图片引用。
+    notebook: Option<Box<notebook::Reader>>,
     /// `parsed` 的序号：每次换上新的解析结果或就地重新解析其中的块都加 1，排版据此判断结果
     /// 是否变了（见 [`laid::Laid::source`]）。
     pub(crate) parse_serial: usize,
@@ -412,6 +413,7 @@ impl Default for MarkdownPreview {
         Self {
             doc: None,
             parsed: None,
+            notebook: None,
             audit_ticket: 0,
             parse_serial: 0,
             lines: None,
@@ -528,6 +530,7 @@ impl MarkdownPreview {
         self.images.clear();
         self.urls.clear();
         self.images_version += 1;
+        self.register_notebook_images();
     }
 
     /// 将预览切换为文档 `doc`（不再显示预览时为 `None`）。
@@ -539,6 +542,7 @@ impl MarkdownPreview {
         self.leave_book();
         self.doc = doc;
         self.parsed = None;
+        self.notebook = None;
         self.parse_serial = self.parse_serial.wrapping_add(1);
         self.lines = None;
         self.checked = None;
@@ -625,8 +629,9 @@ pub(crate) fn shown_area(app: &App) -> Option<cpui_render::Rect> {
     let doc = app.editor.active()?;
     // docx、EPUB 和内容已取回的阅读标签没有源代码可切换，总是以整个编辑区显示阅读视图。
     let reading = matches!(doc.reading, Some(inlay_editor::Reading::Ready(_)));
-    let converted =
-        (doc.unsupported.as_ref()).is_some_and(inlay_editor::Unsupported::reads_as_markdown);
+    let converted = (doc.file_view.as_ref())
+        .and_then(inlay_editor::FileView::reading)
+        .is_some();
     if converted || reading {
         return Some(app.layout.editor);
     }
@@ -690,21 +695,18 @@ impl App {
             return;
         };
         let md = &mut self.preview.markdown;
-        if let Some(kind) = doc.unsupported.clone().filter(|u| u.reads_as_markdown()) {
+        if let Some(kind) = doc
+            .file_view
+            .as_ref()
+            .and_then(inlay_editor::FileView::reading)
+        {
             let Some(path) = doc.path.clone() else {
                 return;
             };
             md.pending = Some(revision);
             let (sender, proxy) = (md.sender.clone(), self.link.proxy.clone());
             inlay_editor::background::spawn(move || {
-                let result = match kind {
-                    inlay_editor::Unsupported::Epub => inlay_preview::epub::load(&path).map(|b| {
-                        let contents = Some(Arc::from(b.contents));
-                        (markdown::parse(&b.markdown), b.media, contents)
-                    }),
-                    _ => inlay_preview::docx::load(&path)
-                        .map(|c| (markdown::parse(&c.markdown), c.media, None)),
-                };
+                let result = inlay_preview::reading::load(kind, &path);
                 if sender.send(Done::Converted(id, revision, result)).is_ok()
                     && let Some(proxy) = proxy
                 {
@@ -717,6 +719,10 @@ impl App {
         let Some(rope) = doc.text().rope().cloned() else {
             return;
         };
+        if doc.preview_kind() == Some(PreviewKind::Notebook) {
+            self.parse_notebook(id, revision, rope);
+            return;
+        }
         // 阅读标签的原文不在文档的文本中。
         let reading = match &doc.reading {
             Some(inlay_editor::Reading::Ready(text)) => Some(Arc::clone(text)),
@@ -812,6 +818,7 @@ impl App {
         while let Ok(done) = self.preview.markdown.receiver.try_recv() {
             let md = &mut self.preview.markdown;
             match done {
+                Done::Notebook(loaded) => self.install_notebook(*loaded),
                 Done::DropChecked(result) => {
                     self.complete_markdown_drop(*result);
                 }
@@ -836,7 +843,11 @@ impl App {
                     md.forget_images();
                     md.embedded.clear();
                     match result {
-                        Ok((parsed, media, contents)) => {
+                        Ok(PreviewResult {
+                            parsed,
+                            media,
+                            contents,
+                        }) => {
                             // 本次打开后尚未滚动过的书，排版后回到记下的阅读位置。
                             let path = self.editor.active().and_then(|d| d.path.clone());
                             if contents.is_some() {
@@ -861,7 +872,10 @@ impl App {
                         }
                     }
                 }
-                Done::Loaded(path, result) => {
+                Done::Loaded(epoch, path, result) => {
+                    if epoch != md.images_version {
+                        continue;
+                    }
                     // 读取期间图片已作废（切换了文档或联网设置变化），丢弃结果。
                     if !matches!(md.images.get(&path), Some(ImageSlot::Loading)) {
                         continue;
@@ -880,7 +894,10 @@ impl App {
                     md.images.insert(path.clone(), slot);
                     md.loaded.push(path);
                 }
-                Done::Drawn(path, drawn) => {
+                Done::Drawn(epoch, path, drawn) => {
+                    if epoch != md.images_version {
+                        continue;
+                    }
                     if let Some(ImageSlot::Ready {
                         pixels, drawing, ..
                     }) = md.images.get_mut(&path)
@@ -892,8 +909,15 @@ impl App {
                         pixels.truncate(SIZES);
                     }
                 }
-                Done::Undrawn(path, size) => {
-                    if let Some(ImageSlot::Ready { drawing, .. }) = md.images.get_mut(&path) {
+                Done::Undrawn(epoch, path, size) => {
+                    if epoch != md.images_version {
+                        continue;
+                    }
+                    if md.notebook.is_some() {
+                        md.images.insert(path.clone(), ImageSlot::Failed);
+                        md.loaded.push(path);
+                    } else if let Some(ImageSlot::Ready { drawing, .. }) = md.images.get_mut(&path)
+                    {
                         drawing.retain(|&d| d != size);
                     }
                 }
@@ -1159,7 +1183,9 @@ impl App {
     fn current_source_at(&self, x: f32, y: f32) -> Option<usize> {
         let doc = self.editor.active()?;
         // docx、LaTeX 的预览由转换得到，位置不对应文档中的文字。
-        let converted = doc.unsupported.is_some() || self.preview.markdown.lines.is_some();
+        let converted = doc.file_view.is_some()
+            || self.preview.markdown.lines.is_some()
+            || self.preview.markdown.notebook.is_some();
         if converted || self.preview.markdown.checked != Some(doc.revision) {
             return None;
         }
@@ -1378,7 +1404,10 @@ impl App {
         let doc = self.editor.active()?;
         self.preview.markdown.followed = None;
         self.preview.markdown.editing = None;
-        if old == mode || !doc.preview_kind().is_some_and(PreviewKind::typeset) {
+        if old == mode
+            || !doc.preview_kind().is_some_and(PreviewKind::typeset)
+            || doc.preview_kind() == Some(PreviewKind::Notebook)
+        {
             return None;
         }
         if mode == PreviewMode::Preview {

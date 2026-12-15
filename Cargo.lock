@@ -1444,6 +1444,7 @@ dependencies = [
  "inlay-backend",
  "inlay-config",
  "inlay-core",
+ "inlay-formats",
  "inlay-i18n",
  "inlay-language",
  "inlay-modules",
@@ -1473,6 +1474,10 @@ dependencies = [
  "sha2",
  "tempfile",
 ]
+
+[[package]]
+name = "inlay-formats"
+version = "0.0.0"
 
 [[package]]
 name = "inlay-git"
@@ -1509,6 +1514,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "inlay-json"
+version = "0.0.0"
+
+[[package]]
 name = "inlay-language"
 version = "0.0.0"
 dependencies = [
@@ -1520,6 +1529,7 @@ name = "inlay-lsp"
 version = "0.0.0"
 dependencies = [
  "globset",
+ "inlay-json",
  "inlay-language",
  "inlay-process",
  "notify",
@@ -1551,7 +1561,9 @@ dependencies = [
  "gif",
  "image-webp",
  "inlay-backend",
+ "inlay-formats",
  "inlay-i18n",
+ "inlay-json",
  "memchr",
  "miniz_oxide 0.8.9",
  "objc2-core-foundation",

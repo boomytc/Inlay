@@ -828,10 +828,18 @@ impl App {
                         .is_some_and(|ws| ws.current_path().is_some());
             }
             Action::RunCurrentFile if !self.may_run_active_file() => return false,
-            Action::ShowPreviewSource
-            | Action::ShowPreviewSplit
-            | Action::ShowPreviewOnly
-            | Action::FocusPreviewMode => {
+            Action::ShowPreviewSplit => {
+                return self
+                    .editor
+                    .active()
+                    .and_then(|d| d.preview_kind())
+                    .is_some_and(|k| {
+                        k.descriptor()
+                            .modes
+                            .contains(&inlay_editor::PreviewMode::Split)
+                    });
+            }
+            Action::ShowPreviewSource | Action::ShowPreviewOnly | Action::FocusPreviewMode => {
                 return self.editor.active().is_some_and(|doc| doc.can_preview());
             }
             Action::MoveTerminalToEditor

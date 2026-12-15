@@ -519,7 +519,16 @@ fn preview_modes_are_read_per_kind() {
             .collect::<Vec<_>>()
     };
     let pair = |kind: &str, mode: &str| (kind.to_owned(), mode.to_owned());
-    // 字符串用于全部种类。
+    assert_eq!(
+        modes(r#"{"previewMode":{"notebook":"source"}}"#),
+        [pair("notebook", "source")]
+    );
+    assert_eq!(
+        modes(r#"{"previewMode":{"notebook":"preview"}}"#),
+        [pair("notebook", "preview")]
+    );
+    assert!(modes(r#"{"previewMode":{"notebook":"split"}}"#).is_empty());
+    // 旧的字符串形式仅影响原先五种格式。
     assert_eq!(
         modes(r#"{"previewMode": "split"}"#),
         [

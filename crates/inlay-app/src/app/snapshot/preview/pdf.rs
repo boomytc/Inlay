@@ -15,7 +15,12 @@ fn pdf_files_render_only_the_pages_in_view() {
     std::fs::write(&path, sample_pdf(30)).unwrap();
     let mut app = open_pdf(&path, false);
     let doc = app.editor.active().unwrap();
-    assert_eq!(doc.unsupported, Some(inlay_editor::Unsupported::Pdf));
+    assert_eq!(
+        doc.file_view,
+        Some(inlay_editor::FileView::Preview(
+            inlay_editor::FilePreview::Pdf
+        ))
+    );
     assert!(doc.readonly);
     assert_eq!(app.preview.pdf.area, app.layout.editor);
     assert_eq!(

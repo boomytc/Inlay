@@ -917,6 +917,7 @@ impl App {
             let Some((line, cols)) = target else {
                 return;
             };
+            app.reveal_notebook_json();
             app.center_line(line);
 
             if let Some(doc) = app.editor.active() {

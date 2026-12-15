@@ -93,10 +93,14 @@ const LAYERS: &[(&str, &[&str])] = &[
         ],
     ),
     ("inlay-process", &["inlay-backend", "inlay-i18n"]),
-    ("inlay-lsp", &["inlay-process", "inlay-language"]),
+    (
+        "inlay-lsp",
+        &["inlay-process", "inlay-language", "inlay-json"],
+    ),
     (
         "inlay-editor",
         &[
+            "inlay-formats",
             "inlay-platform",
             "inlay-modules",
             "inlay-backend",
@@ -128,7 +132,10 @@ const LAYERS: &[(&str, &[&str])] = &[
         "inlay-extensions",
         &["inlay-config", "inlay-syntax", "inlay-modules"],
     ),
-    ("inlay-preview", &["inlay-backend", "inlay-i18n"]),
+    (
+        "inlay-preview",
+        &["inlay-backend", "inlay-i18n", "inlay-json", "inlay-formats"],
+    ),
     ("inlay-syntax", &["inlay-core"]),
     ("inlay-vim", &["inlay-core"]),
     ("inlay-pty", &["inlay-emoji", "inlay-version"]),

@@ -34,8 +34,8 @@ use std::sync::Arc;
 
 use inlay_core::text::{self, Columns, MAX_LINE_BYTES, MAX_LINE_CHARS};
 use inlay_core::{Indent, Lines, Selection, movement};
+use inlay_editor::FileView;
 use inlay_editor::PictureState;
-use inlay_editor::Unsupported;
 use inlay_i18n::t;
 use inlay_preview::image::Source;
 use inlay_syntax::TokenKind;
@@ -150,8 +150,9 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         return None;
     }
     // docx、EPUB：显示转换成 Markdown 后排版的阅读视图；读取或转换失败时说明原因。
-    if (app.editor.documents[index].unsupported.as_ref())
-        .is_some_and(Unsupported::reads_as_markdown)
+    if (app.editor.documents[index].file_view.as_ref())
+        .and_then(FileView::reading)
+        .is_some()
     {
         match app.preview.markdown.failed.clone() {
             Some(reason) => {
@@ -200,7 +201,9 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         return None;
     }
     // PDF：逐页显示；打开失败时说明原因。
-    if app.editor.documents[index].unsupported == Some(Unsupported::Pdf) {
+    if app.editor.documents[index].file_view
+        == Some(FileView::Preview(inlay_editor::FilePreview::Pdf))
+    {
         match app.preview.pdf.pages.clone() {
             Some(Err(reason)) => {
                 use PlaceholderAction::*;
@@ -224,7 +227,7 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         .as_deref()
         .filter(|_| app.shown_table_area() == Some(app.layout.editor))
     {
-        let workbook = doc.unsupported.is_some();
+        let workbook = doc.file_view.is_some();
         match &view.state {
             inlay_editor::TableState::Ready(_) => {
                 let area = app.layout.editor;
@@ -292,10 +295,10 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         }
         return None;
     }
-    if let Some(reason) = app.editor.documents[index].unsupported.clone() {
+    if let Some(reason) = app.editor.documents[index].file_view.clone() {
         use PlaceholderAction::*;
         let actions: &[(PlaceholderAction, &str)] = match reason {
-            Unsupported::Media(_)
+            FileView::Media(_)
                 if app.editor.documents[index]
                     .path
                     .as_deref()
@@ -303,32 +306,27 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
             {
                 &[(Download, t!("menu-download"))]
             }
-            Unsupported::Media(_) => &[
+            FileView::Media(_) => &[
                 (OpenWithDefaultApp, t!("common-open-with-default-app")),
                 (Reveal, system::reveal_label()),
             ],
-            Unsupported::Binary(_) => &[
+            FileView::Binary(_) => &[
                 (ShowHex, t!("editor-show-hex")),
                 (OpenAsText, t!("editor-open-anyway")),
                 (OpenWithDefaultApp, t!("common-open-with-default-app")),
                 (Reveal, system::reveal_label()),
             ],
-            Unsupported::TooLarge(_) => &[
+            FileView::TooLarge(_) => &[
                 (ShowHex, t!("editor-show-hex")),
                 (OpenWithDefaultApp, t!("common-open-with-default-app")),
                 (Reveal, system::reveal_label()),
             ],
-            Unsupported::Unreadable(_)
-            | Unsupported::Image
-            | Unsupported::Workbook
-            | Unsupported::Docx
-            | Unsupported::Epub
-            | Unsupported::Pdf => &[
+            FileView::Unreadable(_) | FileView::Preview(_) => &[
                 (Retry, t!("editor-retry")),
                 (Reveal, system::reveal_label()),
             ],
         };
-        let message = if let Unsupported::Media(size) = reason {
+        let message = if let FileView::Media(size) = reason {
             let format = app.editor.documents[index]
                 .path
                 .as_deref()

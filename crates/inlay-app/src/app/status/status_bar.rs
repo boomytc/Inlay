@@ -407,7 +407,8 @@ impl App {
         // 预览或分栏中换成预览方式不同的语言时，先回到源代码。
         let leaves = self.editor.active().is_some_and(|doc| {
             doc.preview_mode() != PreviewMode::Source
-                && inlay_editor::PreviewKind::of(language) != doc.preview_kind()
+                && inlay_editor::PreviewKind::of(language.id, doc.path.as_deref())
+                    != doc.preview_kind()
         });
         if leaves {
             self.set_preview_mode(PreviewMode::Source);

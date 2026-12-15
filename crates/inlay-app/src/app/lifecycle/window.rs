@@ -249,7 +249,7 @@ impl App {
     /// 粘滞滚动固定行、十六进制列标题、表格固定表头与三栏合并标题栏本身紧贴编辑区顶部静止不动，
     /// 不在其上方叠加路径栏滚动阴影；左右分栏时仅在已滚动且顶部无固定表头的那一侧绘制。
     pub(crate) fn breadcrumb_shadow_range(&self) -> Option<(f32, f32)> {
-        use inlay_editor::{PreviewKind, PreviewMode, Unsupported};
+        use inlay_editor::{FileView, PreviewKind, PreviewMode};
 
         let doc = self.editor.active()?;
         if self.preview.markdown.diagram.is_some() || self.git.merge.pane_rects[0].w > 0.0 {
@@ -272,7 +272,9 @@ impl App {
                         md_scrolled
                     }
                 }
-                Some(PreviewKind::Markdown | PreviewKind::Mermaid) => md_scrolled,
+                Some(PreviewKind::Markdown | PreviewKind::Mermaid | PreviewKind::Notebook) => {
+                    md_scrolled
+                }
                 // 表格顶部有固定列标题栏，SVG 无纵向滚动，不绘制路径栏下沿阴影。
                 Some(PreviewKind::Table | PreviewKind::Svg) | None => false,
             };
@@ -303,10 +305,13 @@ impl App {
         if doc.shows_text() {
             return source_scrolled.then_some(full);
         }
-        if doc.unsupported == Some(Unsupported::Pdf) {
+        if doc.file_view == Some(FileView::Preview(inlay_editor::FilePreview::Pdf)) {
             return pdf_scrolled.then_some(full);
         }
-        if (doc.unsupported.as_ref()).is_some_and(Unsupported::reads_as_markdown) {
+        if (doc.file_view.as_ref())
+            .and_then(FileView::reading)
+            .is_some()
+        {
             return md_scrolled.then_some(full);
         }
         None
@@ -672,14 +677,15 @@ impl App {
     fn place_preview_button(&mut self) {
         let present = self.editor.active().is_some_and(|d| d.can_preview());
         let share = self.motion.module_fx.preview.share(present);
+        let scale = self.preview_modes().len() as f32 / 3.0;
         let l = &mut self.layout;
         l.preview = Rect::default();
-        let compact = crate::layout::PREVIEW_GROUP_W;
+        let compact = crate::layout::PREVIEW_GROUP_W * scale;
         if share <= 0.0 || l.tabs.w < compact * 2.0 {
             self.preview.preview_labels = false;
             return;
         }
-        let labeled = crate::app::preview::preview_labeled_group_width(self.fonts.ui_small);
+        let labeled = crate::app::preview::preview_labeled_group_width(self.fonts.ui_small) * scale;
         let tab_count = self.editor.documents.len().max(1);
         let tabs_min = (tab_count.min(4) as f32 * 116.0).max(160.0) + BUTTON + TAB_GAP * 2.0;
         let show_labels = if self.preview.preview_labels {
@@ -703,7 +709,7 @@ impl App {
     /// 让出该处；出现、消失的动画同预览切换。
     fn place_browser_button(&mut self) {
         let fx = &self.motion.module_fx;
-        let share = fx.browser.share(self.browser_page().is_some());
+        let share = fx.browser.share(self.external_button());
         self.layout.browser = self.take_tab_button(share);
     }
 

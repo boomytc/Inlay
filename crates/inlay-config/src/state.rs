@@ -1208,9 +1208,13 @@ fn preview_modes(json: Option<&Json>) -> BTreeMap<String, String> {
     let valid = |mode: &&str| matches!(*mode, "split" | "preview");
     match json {
         Some(Json::Object(modes)) => (modes.iter())
-            .filter(|(kind, _)| KINDS.contains(&kind.as_str()))
             .filter_map(|(kind, mode)| {
-                Some((kind.clone(), mode.as_str().filter(valid)?.to_owned()))
+                let mode = mode.as_str()?;
+                let supported = match kind.as_str() {
+                    "notebook" => matches!(mode, "source" | "preview"),
+                    key => KINDS.contains(&key) && valid(&mode),
+                };
+                supported.then(|| (kind.clone(), mode.to_owned()))
             })
             .collect(),
         Some(Json::String(mode)) if valid(&mode.as_str()) => {

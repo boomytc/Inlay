@@ -6,7 +6,6 @@
 //! 格式依据 EPUB 3.3 与 OPF 2.0.1 规范。
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 
 use inlay_i18n::t;
@@ -16,9 +15,6 @@ use crate::ooxml::resolve;
 use crate::zip::{self, Archive};
 
 mod xhtml;
-
-/// 能读的 EPUB 文件的大小上限（字节）：与 docx、xlsx 预览相同，三者都把整个压缩包读入内存。
-const MAX_FILE: u64 = crate::table::MAX_FILE;
 
 /// 目录最多列出的条数：再多在侧栏中也无法逐条查看，防止伪造的文件让列表无限增长。
 const MAX_ENTRIES: usize = 10_000;
@@ -54,27 +50,7 @@ pub struct TocEntry {
     pub anchor: Option<String>,
 }
 
-/// `path` 是否是 EPUB 电子书（按扩展名判断）。
-pub fn is_epub(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
-}
-
-/// 读取 EPUB 文件 `path` 并转换成 Markdown。应在后台线程调用：读入整个文件并逐章转换。
-///
-/// # Errors
-///
-/// 文件无法读取、超过大小上限（256 MiB）、受数字版权保护，或内容不是有效的 EPUB 时返回给
-/// 用户看的原因。
-pub fn load(path: &Path) -> Result<Book, String> {
-    let metadata = inlay_backend::fs::metadata(path).map_err(|e| e.to_string())?;
-    if metadata.len > MAX_FILE {
-        return Err(t!("preview-epub-too-large").to_owned());
-    }
-    let bytes = inlay_backend::fs::read(path).map_err(|e| e.to_string())?;
-    convert(&bytes)
-}
+pub use inlay_formats::is_epub;
 
 /// 把内存中的 EPUB 文件 `bytes` 转换成 Markdown。
 ///

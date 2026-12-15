@@ -200,33 +200,8 @@ impl Picture {
     }
 }
 
-/// 是否按扩展名识别为可直接预览的图片。
-///
-/// SVG 是文本，仍按文本打开，见 [`is_svg`]。
-pub fn is_image(path: &Path) -> bool {
-    format_of(path).is_some()
-}
-
-/// 是否为 SVG 文件（按扩展名判断）；SVG 按文本打开，可切换到预览。
-pub fn is_svg(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
-}
-
-fn format_of(path: &Path) -> Option<&'static str> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    Some(match ext.as_str() {
-        "png" | "apng" => "PNG",
-        "jpg" | "jpeg" | "jpe" | "jfif" => "JPEG",
-        "gif" => "GIF",
-        "webp" => "WebP",
-        "bmp" | "dib" => "BMP",
-        "ico" => "ICO",
-        "cur" => "CUR",
-        _ => return None,
-    })
-}
+use inlay_formats::format_of;
+pub use inlay_formats::{is_image, is_svg};
 
 /// 读取并解码一张图片。
 ///
@@ -712,8 +687,21 @@ fn decode_jpeg_fitted(bytes: &[u8], max: u32) -> Result<(Pixels, (u32, u32)), St
     Ok((shrink(pixels, max), size))
 }
 
+/// 内嵌 PNG/JPEG 的布局只读文件头。只在图像进入视口后解码像素。
+pub(crate) fn attachment_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let (width, height) = match sniff(bytes)? {
+        "PNG" if bytes.get(12..16)? == b"IHDR" => (
+            u32::from_be_bytes(bytes.get(16..20)?.try_into().ok()?),
+            u32::from_be_bytes(bytes.get(20..24)?.try_into().ok()?),
+        ),
+        "JPEG" => jpeg_size(bytes).ok()?,
+        _ => return None,
+    };
+    check_size(width, height).ok()?;
+    Some((width, height))
+}
+
 /// 只读 JPEG 的头，返回图片大小；大小不合要求（见 [`check_size`]）时返回原因。
-#[cfg(target_os = "macos")]
 fn jpeg_size(bytes: &[u8]) -> Result<(u32, u32), String> {
     use zune_jpeg::zune_core::bytestream::ZCursor;
 

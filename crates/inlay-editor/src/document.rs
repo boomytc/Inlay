@@ -180,79 +180,13 @@ pub enum Reading {
     Failed,
 }
 
-/// 可预览文件的种类，见 `Document::preview_kind`。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PreviewKind {
-    /// SVG：预览为绘制出的图像（`Document::picture`）。
-    Svg,
-    /// Markdown：预览为排版后的文档，由界面解析和排版。
-    Markdown,
-    /// csv、tsv：预览为表格（`Document::table`）。
-    Table,
-    /// LaTeX：预览只读。
-    Latex,
-    /// Mermaid：整个文件按一张图排版，预览只读。
-    Mermaid,
-}
+pub use inlay_formats::{FilePreview, PreviewKind, PreviewMode, ReadingKind};
 
-impl PreviewKind {
-    /// 全部种类。
-    pub const ALL: [PreviewKind; 5] = [
-        PreviewKind::Svg,
-        PreviewKind::Markdown,
-        PreviewKind::Table,
-        PreviewKind::Latex,
-        PreviewKind::Mermaid,
-    ];
-
-    /// 是否按 Markdown 预览排版（Markdown，以及转换成 Markdown 的 LaTeX、Mermaid）。
-    pub fn typeset(self) -> bool {
-        matches!(
-            self,
-            PreviewKind::Markdown | PreviewKind::Latex | PreviewKind::Mermaid
-        )
-    }
-
-    /// 返回语言 `language` 的文本可以预览成哪一种；不能预览的语言返回 `None`。
-    pub fn of(language: &inlay_syntax::Language) -> Option<PreviewKind> {
-        match language.id {
-            "svg" => Some(PreviewKind::Svg),
-            "markdown" => Some(PreviewKind::Markdown),
-            "csv" | "tsv" => Some(PreviewKind::Table),
-            "latex" => Some(PreviewKind::Latex),
-            "mermaid" => Some(PreviewKind::Mermaid),
-            _ => None,
-        }
-    }
-}
-
-/// 可预览文件（SVG、Markdown）的显示方式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PreviewMode {
-    /// 只显示源代码。
-    Source,
-    /// 左侧显示源代码（可以继续编辑），右侧随文字实时预览。
-    Split,
-    /// 只显示预览，文档暂时只读。
-    Preview,
-}
-
-/// 没有文本内容的标签：图片，或无法作为文本显示的文件。
-///
-/// 图片在编辑区显示预览；其余文件在编辑区说明原因，并给出可执行的操作。
+/// 无文本源文件的专用展示状态。成功识别的预览和错误占位互斥。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Unsupported {
-    /// 图片：编辑区显示预览图（见 `Document::picture`）。
-    Image,
-    /// xlsx 工作簿：编辑区显示表格（见 `Document::table`）。
-    Workbook,
-    /// docx 文字文档：编辑区显示转换成 Markdown 后排版的阅读视图，由界面读取和转换。
-    Docx,
-    /// EPUB 电子书：与 [`Unsupported::Docx`] 相同，显示转换成 Markdown 后排版的阅读视图。
-    Epub,
-    /// PDF（只在能预览 PDF 的平台上，见 `inlay_preview::pdf::supported`）：
-    /// 编辑区逐页显示，由界面读取和渲染。
-    Pdf,
+pub enum FileView {
+    /// 文件具有原生阅读器。
+    Preview(FilePreview),
     /// 音视频文件（mp4、m4v、mov、webm、mkv、avi、mp3、wav、m4a、flac、ogg 等），值为文件大小（字节）。
     Media(u64),
     /// 二进制文件或不支持的文本编码，值为文件大小（字节）。
@@ -263,19 +197,22 @@ pub enum Unsupported {
     Unreadable(String),
 }
 
-impl Unsupported {
-    /// 是否显示转换成 Markdown 后排版的阅读视图（docx、EPUB）。
-    pub fn reads_as_markdown(&self) -> bool {
-        matches!(self, Unsupported::Docx | Unsupported::Epub)
+impl FileView {
+    /// 需要后台转换的文档类型。
+    pub fn reading(&self) -> Option<ReadingKind> {
+        match self {
+            Self::Preview(FilePreview::Reading(kind)) => Some(*kind),
+            _ => None,
+        }
     }
 }
 
-impl From<OpenError> for Unsupported {
+impl From<OpenError> for FileView {
     fn from(error: OpenError) -> Self {
         match error {
-            OpenError::Binary(size) => Unsupported::Binary(size),
-            OpenError::TooLarge(size) => Unsupported::TooLarge(size),
-            OpenError::Io(e) => Unsupported::Unreadable(match e.kind() {
+            OpenError::Binary(size) => FileView::Binary(size),
+            OpenError::TooLarge(size) => FileView::TooLarge(size),
+            OpenError::Io(e) => FileView::Unreadable(match e.kind() {
                 io::ErrorKind::NotFound => t!("editor-unreadable-not-found").to_owned(),
                 io::ErrorKind::PermissionDenied => t!("editor-unreadable-permission").to_owned(),
                 _ => t!("editor-unreadable-failed", error = e.to_string()),
@@ -284,24 +221,30 @@ impl From<OpenError> for Unsupported {
     }
 }
 
-impl std::fmt::Display for Unsupported {
+impl std::fmt::Display for FileView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Unsupported::Image => f.write_str(t!("editor-unsupported-image")),
-            Unsupported::Workbook => f.write_str(t!("editor-unsupported-workbook")),
-            Unsupported::Docx => f.write_str(t!("editor-unsupported-docx")),
-            Unsupported::Epub => f.write_str(t!("editor-unsupported-epub")),
-            Unsupported::Pdf => f.write_str(t!("editor-unsupported-pdf")),
-            Unsupported::Media(_) => f.write_str(t!("editor-unsupported-media")),
-            Unsupported::Binary(size) => {
+            FileView::Preview(FilePreview::Image) => f.write_str(t!("editor-unsupported-image")),
+            FileView::Preview(FilePreview::Workbook) => {
+                f.write_str(t!("editor-unsupported-workbook"))
+            }
+            FileView::Preview(FilePreview::Reading(ReadingKind::Docx)) => {
+                f.write_str(t!("editor-unsupported-docx"))
+            }
+            FileView::Preview(FilePreview::Reading(ReadingKind::Epub)) => {
+                f.write_str(t!("editor-unsupported-epub"))
+            }
+            FileView::Preview(FilePreview::Pdf) => f.write_str(t!("editor-unsupported-pdf")),
+            FileView::Media(_) => f.write_str(t!("editor-unsupported-media")),
+            FileView::Binary(size) => {
                 f.write_str(&t!("editor-unsupported-binary", size = size_text(*size)))
             }
-            Unsupported::TooLarge(size) => f.write_str(&t!(
+            FileView::TooLarge(size) => f.write_str(&t!(
                 "editor-unsupported-too-large",
                 size = format!("{:.1}", *size as f64 / (1u64 << 30) as f64),
                 limit = OPEN_LIMIT >> 30
             )),
-            Unsupported::Unreadable(reason) => {
+            FileView::Unreadable(reason) => {
                 f.write_str(&t!("editor-unsupported-unreadable", reason = reason))
             }
         }
@@ -511,10 +454,10 @@ pub struct Document {
     locked: bool,
     /// 所在的窗口是否把全部文档设为只读（见 [`Editor::set_all_locked`](crate::Editor)）。
     all_locked: bool,
-    /// 无法显示的文件：标签中只显示原因。
+    /// 专用预览或无法读取文件的占位视图。
     ///
     /// 此时文本为空，文档只读。
-    pub unsupported: Option<Unsupported>,
+    pub file_view: Option<FileView>,
     /// 编辑区显示图像而不是文本时的图像：图片文件，或切换到预览的 SVG。
     pub picture: Option<PictureState>,
     /// 编辑区显示的表格：xlsx 工作簿，或仅预览的 csv、tsv；分栏时表格显示在右侧。
@@ -671,7 +614,7 @@ impl Document {
             readonly: false,
             locked: false,
             all_locked: false,
-            unsupported: None,
+            file_view: None,
             picture: None,
             table: None,
             diff: None,
@@ -1070,11 +1013,11 @@ impl Document {
     }
 
     /// 创建无法打开的文件对应的文档：只记录路径和原因 `reason`，文本为空，文档只读。
-    pub fn unsupported(id: DocumentId, path: PathBuf, reason: Unsupported) -> Self {
+    pub fn unsupported(id: DocumentId, path: PathBuf, reason: FileView) -> Self {
         let mut document = Document::empty(id);
         document.set_path(path);
         document.readonly = true;
-        document.unsupported = Some(reason);
+        document.file_view = Some(reason);
         document
     }
 
@@ -1135,7 +1078,7 @@ impl Document {
         match &self.text {
             _ if !self.readonly => None,
             _ if self.pending => Some(t!("editor-readonly-pending")),
-            _ if self.unsupported.is_some() => Some(t!("editor-readonly-unsupported")),
+            _ if self.file_view.is_some() => Some(t!("editor-readonly-unsupported")),
             _ if self.previewing() => Some(t!("editor-readonly-previewing")),
             _ if self.title.is_some() => Some(t!("editor-readonly-tab")),
             _ if self.hex.is_some() => Some(t!("editor-readonly-hex")),
@@ -1293,7 +1236,7 @@ impl Document {
     pub fn choose_language(&mut self, language: &'static inlay_syntax::Language) {
         self.language_chosen = true;
         if self.preview_mode() != PreviewMode::Source
-            && PreviewKind::of(language) != self.preview_kind()
+            && PreviewKind::of(language.id, self.path.as_deref()) != self.preview_kind()
         {
             self.set_preview_mode(PreviewMode::Source);
         }
@@ -1352,6 +1295,10 @@ impl Document {
         selection: Selection,
         conflict: bool,
     ) -> Option<bool> {
+        // 恢复的是未保存的源文件。即使默认只读预览也应就地恢复到同一个标签。
+        if self.preview_kind() == Some(PreviewKind::Notebook) {
+            self.set_preview_mode(PreviewMode::Source);
+        }
         let Content::Rope(rope) = &self.text else {
             return None;
         };

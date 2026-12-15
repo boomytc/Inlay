@@ -20,6 +20,8 @@ inlay-process = { path = "crates/inlay-process", default-features = false }
 inlay-modules = { path = "crates/inlay-modules" }
 inlay-host = { path = "crates/inlay-host" }
 inlay-extensions = { path = "crates/inlay-extensions" }
+inlay-formats = { path = "crates/inlay-formats" }
+inlay-json = { path = "crates/inlay-json" }
 inlay-config = { path = "crates/inlay-config" }
 inlay-core = { path = "crates/inlay-core" }
 inlay-emoji = { path = "crates/inlay-emoji" }

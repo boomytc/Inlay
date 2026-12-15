@@ -1,3 +1,9 @@
+## 0.0.063 · 2026-12-16
+
+### Improvements
+
+- Read notebooks natively, fold cells and long outputs, copy code, and switch back to the same JSON buffer. Previews use only content embedded in the notebook.
+
 ## 0.0.062 · 2026-12-16
 
 ### Improvements

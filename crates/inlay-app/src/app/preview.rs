@@ -183,28 +183,40 @@ impl App {
         handle_hit.contains(x, y)
     }
 
+    /// 当前文档的预览模式。键盘、鼠标和绘制使用同一份顺序。
+    pub(crate) fn preview_modes(&self) -> &'static [PreviewMode] {
+        self.editor
+            .active()
+            .and_then(|doc| doc.preview_kind())
+            .unwrap_or(PreviewKind::Markdown)
+            .descriptor()
+            .modes
+    }
+
+    fn preview_index_for_mode(&self) -> usize {
+        self.preview_modes()
+            .iter()
+            .position(|&mode| Some(mode) == self.effective_preview_mode())
+            .unwrap_or_default()
+    }
+
     /// 处理标签栏右端「源代码 / 分栏 / 预览」模式切换组的键盘导航。
     pub(crate) fn on_key_preview_mode(&mut self, key: &winit::keyboard::Key) {
         use winit::keyboard::{Key, NamedKey};
-        let modes = [
-            PreviewMode::Source,
-            PreviewMode::Split,
-            PreviewMode::Preview,
-        ];
-        let current = self.preview.preview_focus_index.unwrap_or_else(|| {
-            match self.effective_preview_mode().unwrap_or(PreviewMode::Source) {
-                PreviewMode::Source => 0,
-                PreviewMode::Split => 1,
-                PreviewMode::Preview => 2,
-            }
-        });
+        let modes = self.preview_modes();
+        let last = modes.len() - 1;
+        let current = self
+            .preview
+            .preview_focus_index
+            .unwrap_or_else(|| self.preview_index_for_mode())
+            .min(last);
         match key {
             Key::Named(NamedKey::ArrowLeft) => {
                 self.preview.preview_focus_index = Some(current.saturating_sub(1));
                 self.request_redraw();
             }
             Key::Named(NamedKey::ArrowRight) => {
-                self.preview.preview_focus_index = Some((current + 1).min(2));
+                self.preview.preview_focus_index = Some((current + 1).min(last));
                 self.request_redraw();
             }
             Key::Named(NamedKey::Home) => {
@@ -212,7 +224,7 @@ impl App {
                 self.request_redraw();
             }
             Key::Named(NamedKey::End) => {
-                self.preview.preview_focus_index = Some(2);
+                self.preview.preview_focus_index = Some(last);
                 self.request_redraw();
             }
             Key::Named(NamedKey::Enter | NamedKey::Space) => {
@@ -235,11 +247,7 @@ impl App {
         if !self.editor.active().is_some_and(|d| d.can_preview()) || self.layout.preview.w <= 0.0 {
             return false;
         }
-        let idx = match self.effective_preview_mode().unwrap_or(PreviewMode::Source) {
-            PreviewMode::Source => 0,
-            PreviewMode::Split => 1,
-            PreviewMode::Preview => 2,
-        };
+        let idx = self.preview_index_for_mode();
         self.preview.preview_focus_index = Some(idx);
         self.focus = crate::app::Focus::PreviewMode;
         self.pointer.keyboard_focus = true;
@@ -247,12 +255,36 @@ impl App {
         true
     }
 
+    /// Notebook 提供系统默认应用入口。未映射的远端路径不能交给本机程序。
+    pub(crate) fn external_notebook(&self) -> Option<&Path> {
+        let doc = self.editor.active()?;
+        let path = doc.path.as_deref()?;
+        (PreviewKind::of("json", Some(path)) == Some(PreviewKind::Notebook)
+            && !doc.is_pending()
+            && !doc.is_new_file()
+            && (!inlay_backend::is_remote(path) || self.local_folder(path).is_some()))
+        .then_some(path)
+    }
+
+    /// 复用网页的外部打开按钮，两个目标不会同时出现。
+    pub(crate) fn external_button(&self) -> bool {
+        self.external_notebook().is_some() || self.browser_page().is_some()
+    }
+
+    pub(in crate::app) fn open_external_button(&mut self) {
+        if let Some(path) = self.external_notebook().map(Path::to_owned) {
+            self.open_with_default_app(&path);
+        } else {
+            self.open_in_browser();
+        }
+    }
+
     /// 当前标签是本机磁盘上的网页文件时返回它的路径（标签栏右端显示「在浏览器中打开」）。
     ///
     /// 远端主机上的文件没有本机浏览器可以打开的地址。
     pub(crate) fn browser_page(&self) -> Option<&Path> {
         let doc = self.editor.active()?;
-        if doc.unsupported.is_some() || doc.title.is_some() {
+        if doc.file_view.is_some() || doc.title.is_some() {
             return None;
         }
         let path = doc

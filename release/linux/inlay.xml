@@ -10,4 +10,10 @@
     <icon name="application-x-inlay-project"/>
     <glob pattern="*.inlay-project"/>
   </mime-type>
+  <mime-type type="application/x-ipynb+json">
+    <comment>Jupyter notebook</comment>
+    <comment xml:lang="zh_CN">Jupyter 笔记本</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.ipynb"/>
+  </mime-type>
 </mime-info>

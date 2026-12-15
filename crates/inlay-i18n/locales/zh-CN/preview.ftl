@@ -2,7 +2,7 @@
 
 ## 预览模式
 
-preview-mode-unsupported = 仅支持预览 SVG、Markdown、CSV 和 TSV 文件
+preview-mode-unsupported = 当前文件不支持这种预览方式
 preview-mode-source = 代码
 preview-mode-split = 分栏
 preview-mode-preview = 预览
@@ -184,3 +184,18 @@ preview-tool-link = 链接
 
 preview-media-remote-url-video = 视频 · 打开链接
 preview-media-remote-url-audio = 音频 · 打开链接
+
+## Jupyter 笔记本
+
+preview-notebook-invalid = 笔记本格式无效，已切换到 JSON 源文件
+preview-notebook-version = 仅支持 v4 笔记本，已切换到 JSON 源文件
+preview-notebook-limit = 内容过多，已切换到 JSON 源文件
+preview-notebook-empty = 空白笔记本
+preview-notebook-error = 错误
+preview-notebook-output = 输出
+preview-notebook-more = 展开更多
+preview-notebook-continue = 载入后续单元格
+preview-notebook-image = 内嵌图片
+preview-notebook-unsupported = 此输出没有可安全显示的静态内容
+preview-notebook-external = 笔记本有未保存的修改。默认应用只能打开上次保存的版本。
+preview-notebook-open-saved = 打开已保存的版本

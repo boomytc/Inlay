@@ -520,6 +520,7 @@ pub(super) static JSON: Language = Language {
     name: "JSON",
     extensions: &[
         "json",
+        "ipynb",
         "jsonc",
         "json5",
         "jsonl",

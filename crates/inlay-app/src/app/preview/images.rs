@@ -196,8 +196,7 @@ impl App {
             return;
         }
         // 位图按路径读取；SVG 使用文档当前文本渲染，因此包含未保存的修改。
-        let job: Box<dyn FnOnce() -> Result<Picture, String> + Send> = if doc.unsupported.is_none()
-        {
+        let job: Box<dyn FnOnce() -> Result<Picture, String> + Send> = if doc.file_view.is_none() {
             let Some(rope) = doc.text().rope() else {
                 return;
             };
@@ -453,11 +452,12 @@ impl App {
         };
         self.editor.preview_defaults[kind as usize] = mode;
         let saved = match mode {
+            PreviewMode::Source if kind.descriptor().default_mode != mode => Some("source"),
             PreviewMode::Source => None,
             PreviewMode::Split => Some("split"),
             PreviewMode::Preview => Some("preview"),
         };
-        let key = preview_key(kind).to_owned();
+        let key = kind.descriptor().key.to_owned();
         self.update_state(move |state| match saved {
             Some(mode) => _ = state.preview_modes.insert(key, mode.to_owned()),
             None => _ = state.preview_modes.remove(&key),
@@ -570,25 +570,17 @@ pub(crate) fn preview_defaults(
     PreviewKind::ALL.map(|kind| {
         match state
             .preview_modes
-            .get(preview_key(kind))
+            .get(kind.descriptor().key)
             .map(String::as_str)
         {
-            Some("split") => PreviewMode::Split,
+            Some("split") if kind.descriptor().modes.contains(&PreviewMode::Split) => {
+                PreviewMode::Split
+            }
             Some("preview") => PreviewMode::Preview,
-            _ => PreviewMode::Source,
+            Some("source") => PreviewMode::Source,
+            _ => kind.descriptor().default_mode,
         }
     })
-}
-
-/// 返回 `state.json` 中记录种类 `kind` 显示方式的键。
-fn preview_key(kind: PreviewKind) -> &'static str {
-    match kind {
-        PreviewKind::Svg => "svg",
-        PreviewKind::Markdown => "markdown",
-        PreviewKind::Table => "table",
-        PreviewKind::Latex => "latex",
-        PreviewKind::Mermaid => "mermaid",
-    }
 }
 
 #[cfg(test)]

@@ -8,7 +8,6 @@
 //! 元素与属性按本地名称识别，不区分命名空间前缀，ECMA-376 的过渡与严格两种命名空间都适用。
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 
 use inlay_i18n::t;
@@ -20,10 +19,6 @@ use crate::zip::{self, Archive};
 
 /// 包关系中没有主文档时的默认位置。
 const DEFAULT_DOCUMENT: &str = "word/document.xml";
-
-/// 能读的 docx 文件的大小上限（字节）：与 xlsx 预览使用同一上限，两种 Office 文档包的读取
-/// 方式相同。
-const MAX_FILE: u64 = crate::table::MAX_FILE;
 
 /// 转换为表格的图表最多的分类数：超过时表格过长，改为只列出标题和数据组。
 ///
@@ -47,29 +42,7 @@ pub struct Converted {
     pub media: Vec<(String, Arc<[u8]>)>,
 }
 
-/// `path` 是否是 docx 文字文档（按扩展名判断，含启用宏的 docm 和模板 dotx、dotm）。
-pub fn is_docx(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        ["docx", "docm", "dotx", "dotm"]
-            .iter()
-            .any(|known| e.eq_ignore_ascii_case(known))
-    })
-}
-
-/// 读取 docx 文件 `path` 并转换成 Markdown。
-///
-/// # Errors
-///
-/// 文件无法读取、超过大小上限（与 xlsx 预览相同，256 MiB），或内容不是有效的 docx 时返回
-/// 给用户看的原因。
-pub fn load(path: &Path) -> Result<Converted, String> {
-    let metadata = inlay_backend::fs::metadata(path).map_err(|e| e.to_string())?;
-    if metadata.len > MAX_FILE {
-        return Err(t!("preview-docx-too-large").to_owned());
-    }
-    let bytes = inlay_backend::fs::read(path).map_err(|e| e.to_string())?;
-    convert(&bytes)
-}
+pub use inlay_formats::is_docx;
 
 /// 把内存中的 docx 文件 `bytes` 转换成 Markdown。
 ///

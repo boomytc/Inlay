@@ -194,11 +194,11 @@ fn features_work_in_a_remote_workspace() {
     let missing = app.editor.active().unwrap();
     assert!(
         matches!(
-            missing.unsupported,
-            Some(inlay_editor::Unsupported::Unreadable(_))
+            missing.file_view,
+            Some(inlay_editor::FileView::Unreadable(_))
         ),
         "{:?}",
-        missing.unsupported
+        missing.file_view
     );
 
     remote::disconnect(&target);

@@ -467,7 +467,8 @@ pub(crate) fn lay_out(
     let sections = parsed.sections();
     let folded = (app.editor.active()).and_then(|d| app.preview.markdown.folds.get(&d.id));
     let hidden = hidden_blocks(&sections, folded, live.map(|l| l.block));
-    let near = near.filter(|_| parsed.blocks.len() > SHED_BLOCKS);
+    let notebook = app.notebook_preview();
+    let near = near.filter(|_| notebook || parsed.blocks.len() > SHED_BLOCKS);
     let (blocks, tops, starts, chars, y, stale, wanted) = with_cx(app, frame, key, |cx, env| {
         let mut blocks = Vec::with_capacity(parsed.blocks.len());
         let mut tops = Vec::with_capacity(parsed.blocks.len());
@@ -531,6 +532,17 @@ pub(crate) fn lay_out(
             let reused = reuse.get(&hash).filter(|laid| wanted(laid)).cloned();
             let kept = kept.filter(|laid| wanted(laid));
             let laid = reused.or(kept).unwrap_or_else(|| {
+                if notebook
+                    && let Some(window) = near.as_ref()
+                    && !window.holds(i, top, 0.0)
+                    && let inlay_preview::markdown::Block::Code { text, lang, .. } = block
+                    && lang != "mermaid"
+                {
+                    let measured = cx.measure_code(text, key.width);
+                    if !window.holds(i, top, measured.height) {
+                        return Arc::new(measured);
+                    }
+                }
                 // 很长的文档每排完 [`SHED_BLOCKS`] 块清空一次排版缓存，排版期间缓存不随文档增长。
                 fresh += 1;
                 if near.is_some() && fresh.is_multiple_of(SHED_BLOCKS) {

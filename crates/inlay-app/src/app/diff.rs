@@ -576,7 +576,7 @@ impl App {
             self.editor.load(index);
         }
         let doc = &self.editor.documents[index];
-        if doc.is_pending() || doc.unsupported.is_some() {
+        if doc.is_pending() || doc.file_view.is_some() {
             return None;
         }
         (found.is_some() || doc.text_editable()).then_some(index)

@@ -5,7 +5,9 @@ use super::*;
 impl App {
     /// 请求图片 `path`（文件中写的地址为 `url`）：尚未读取时交给后台读取，网址的图片先下载。
     pub(crate) fn request_markdown_image(&mut self, path: &Path, url: &str) {
-        if self.preview.markdown.images.contains_key(path) {
+        if self.preview.markdown.notebook.is_some()
+            || self.preview.markdown.images.contains_key(path)
+        {
             return;
         }
         let md = &mut self.preview.markdown;
@@ -16,10 +18,11 @@ impl App {
             self.link.proxy.clone(),
             path.to_path_buf(),
         );
+        let epoch = md.images_version;
         let read = self.markdown_image_reader(&path, url);
         let load = move || {
             if sender
-                .send(Done::Loaded(path, read().map(Arc::new)))
+                .send(Done::Loaded(epoch, path, read().map(Arc::new)))
                 .is_ok()
                 && let Some(proxy) = proxy
             {
@@ -44,17 +47,30 @@ impl App {
     ) -> impl FnOnce() -> Result<Picture, String> + Send + 'static {
         let path = path.to_path_buf();
         let remote = is_remote(url).then(|| url.to_owned());
-        let embedded = self.preview.markdown.embedded.get(&path).cloned();
-        move || match (&remote, embedded) {
-            (_, Some(bytes)) if image::is_svg(&path) => std::str::from_utf8(&bytes)
-                .map_err(|e| e.to_string())
-                .and_then(|text| svg::load(text, None, Some(system_glyphs()))),
-            (_, Some(bytes)) => image::load_bytes(&bytes),
-            (Some(url), None) => download(url, &path).and_then(|()| load_downloaded(&path)),
-            (None, None) if image::is_svg(&path) => inlay_backend::fs::read_to_string(&path)
-                .map_err(|e| e.to_string())
-                .and_then(|text| svg::load(&text, path.parent(), Some(system_glyphs()))),
-            (None, None) => image::load(&path),
+        let md = &self.preview.markdown;
+        let embedded = md.embedded.get(&path).cloned();
+        let notebook = md
+            .notebook
+            .as_ref()
+            .map(|reader| reader.images.get(url).cloned());
+        move || {
+            if let Some(attachment) = notebook {
+                let bytes = attachment
+                    .and_then(|img| img.bytes())
+                    .ok_or_else(|| t!("preview-notebook-image").to_string())?;
+                return image::load_bytes(&bytes);
+            }
+            match (&remote, embedded) {
+                (_, Some(bytes)) if image::is_svg(&path) => std::str::from_utf8(&bytes)
+                    .map_err(|e| e.to_string())
+                    .and_then(|text| svg::load(text, None, Some(system_glyphs()))),
+                (_, Some(bytes)) => image::load_bytes(&bytes),
+                (Some(url), None) => download(url, &path).and_then(|()| load_downloaded(&path)),
+                (None, None) if image::is_svg(&path) => inlay_backend::fs::read_to_string(&path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|text| svg::load(&text, path.parent(), Some(system_glyphs()))),
+                (None, None) => image::load(&path),
+            }
         }
     }
 
@@ -64,6 +80,10 @@ impl App {
     /// 当前尺寸完成后界面重绘，届时仍缺的尺寸再提交。解码后的图片已经释放时
     /// （见 [`Self::release_markdown_images`]）先重新读取。
     pub(crate) fn request_markdown_pixels(&mut self, path: &Path, size: (u32, u32)) {
+        let notebook = self.preview.markdown.notebook.is_some();
+        if !self.preview.markdown.fits_notebook_cache(path, size) {
+            return;
+        }
         let Some(ImageSlot::Ready {
             picture,
             pixels,
@@ -75,6 +95,9 @@ impl App {
         };
         if pixels.iter().any(|p| (p.width, p.height) == size) || !drawing.is_empty() {
             return;
+        }
+        if notebook {
+            pixels.clear();
         }
         drawing.push(size);
         let picture = picture.clone();
@@ -89,6 +112,7 @@ impl App {
             path.to_path_buf(),
         );
         let remote = reread.as_ref().is_some_and(|(remote, _)| *remote);
+        let epoch = self.preview.markdown.images_version;
         let draw = move || {
             let picture = match (picture, reread) {
                 (Some(picture), _) => Ok(picture),
@@ -96,8 +120,8 @@ impl App {
                 (None, None) => Err(String::new()),
             };
             let done = match picture {
-                Ok(picture) => Done::Drawn(path, Arc::new(picture.render(size.0, size.1))),
-                Err(_) => Done::Undrawn(path, size),
+                Ok(picture) => Done::Drawn(epoch, path, Arc::new(picture.render(size.0, size.1))),
+                Err(_) => Done::Undrawn(epoch, path, size),
             };
             if sender.send(done).is_ok()
                 && let Some(proxy) = proxy

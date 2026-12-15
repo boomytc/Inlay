@@ -11,6 +11,7 @@ homepage.workspace = true
 [dependencies]
 inlay-platform.workspace = true
 inlay-modules.workspace = true
+inlay-formats.workspace = true
 inlay-backend.workspace = true
 inlay-core.workspace = true
 inlay-language.workspace = true

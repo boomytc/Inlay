@@ -85,6 +85,7 @@ pub(super) const FILE_TYPES: &[&str] = &[
     "INO",
     "IPP",
     "IPR",
+    "IPYNB",
     "IXX",
     "JAI",
     "JAVA",

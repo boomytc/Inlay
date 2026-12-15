@@ -165,7 +165,7 @@ impl App {
         if self.may_run_active_file() {
             controls.push(l.run_file);
         }
-        if self.browser_page().is_some() {
+        if self.external_button() {
             controls.push(l.browser);
         }
         if l.terminal_return.w > 0.0 {
@@ -590,17 +590,17 @@ impl App {
         }
         // 切换到不可预览的文件后，三段切换收起的动画过程中不响应点击。
         if l.preview.contains(x, y) && self.editor.active().is_some_and(|d| d.can_preview()) {
-            use inlay_editor::PreviewMode::*;
-            let segments = crate::layout::preview_segments(l.preview);
+            let modes = self.preview_modes();
+            let segments = crate::layout::preview_buttons(l.preview, modes.len());
             // 按钮之间的空隙归属于距离较近的一段，否则点击空隙时没有响应。
             let gap = |s: &cpui_render::Rect| (s.x - x).max(x - s.right()).max(0.0);
-            let at = (0..3)
+            let at = (0..modes.len())
                 .min_by(|&a, &b| gap(&segments[a]).total_cmp(&gap(&segments[b])))
                 .unwrap_or(0);
-            return Target::Preview([Source, Split, Preview][at]);
+            return Target::Preview(modes[at]);
         }
         // 切换到非网页文件后，按钮收起的动画过程中不响应点击。
-        if l.browser.contains(x, y) && self.browser_page().is_some() {
+        if l.browser.contains(x, y) && self.external_button() {
             return Target::Browser;
         }
         if l.run_file.contains(x, y) && self.may_run_active_file() {

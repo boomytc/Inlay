@@ -312,23 +312,14 @@ pub struct Table {
     pub sheets: Vec<Sheet>,
 }
 
-/// `path` 是否是 xlsx 工作簿（按扩展名，不区分大小写）。
-///
-/// 这类文件以表格打开。
-pub fn is_workbook(path: &Path) -> bool {
-    extension(path).is_some_and(|e| matches!(e.as_str(), "xlsx" | "xlsm"))
-}
+pub use inlay_formats::is_workbook;
 
+use inlay_formats::extension;
 /// `path` 是否是以分隔符分列的文本（csv、tsv）。
 ///
 /// 这类文件按文本打开，可以切换到表格预览。
 pub fn is_delimited(path: &Path) -> bool {
     extension(path).is_some_and(|e| matches!(e.as_str(), "csv" | "tsv" | "tab"))
-}
-
-/// 小写的扩展名。
-fn extension(path: &Path) -> Option<String> {
-    Some(path.extension()?.to_str()?.to_ascii_lowercase())
 }
 
 /// 读 xlsx 工作簿 `path`。

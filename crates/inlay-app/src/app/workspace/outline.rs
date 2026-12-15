@@ -341,7 +341,10 @@ impl App {
         if self.panels.outline.source == Some((id, revision)) {
             return None;
         }
-        let pdf = doc.unsupported == Some(inlay_editor::Unsupported::Pdf);
+        let pdf = doc.file_view
+            == Some(inlay_editor::FileView::Preview(
+                inlay_editor::FilePreview::Pdf,
+            ));
         if pdf && inlay_preview::pdf::supported() {
             let path = doc.path.clone();
             let o = &mut self.panels.outline;
@@ -360,7 +363,11 @@ impl App {
             self.apply_outline(Some(id), contents_symbols(entries), empty);
             return None;
         }
-        if doc.unsupported == Some(inlay_editor::Unsupported::Epub) {
+        if doc.file_view
+            == Some(inlay_editor::FileView::Preview(
+                inlay_editor::FilePreview::Reading(inlay_editor::ReadingKind::Epub),
+            ))
+        {
             let o = &mut self.panels.outline;
             o.source = Some((id, revision));
             o.anchor_tops.replace(None);

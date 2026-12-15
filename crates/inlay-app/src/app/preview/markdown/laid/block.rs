@@ -97,10 +97,16 @@ pub(super) fn with_cx<R>(
     let p = &*app.palette;
     let doc = app.editor.active().and_then(|d| d.path.clone());
     let remote = app.config.markdown_remote_images != Some(false);
-    let image_path =
-        |url: &str| crate::app::preview::markdown::image_path(doc.as_deref(), url, remote);
+    let image_path = |url: &str| {
+        if let Some(reader) = markdown.notebook.as_ref() {
+            return reader
+                .images
+                .contains_key(url)
+                .then(|| std::path::PathBuf::from(url));
+        }
+        crate::app::preview::markdown::image_path(doc.as_deref(), url, remote)
+    };
     let token = |kind| p.token(kind);
-    let markdown = &mut app.preview.markdown;
     let mut cx = Cx {
         frame,
         base: key.base,

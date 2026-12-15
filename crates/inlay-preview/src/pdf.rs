@@ -42,17 +42,7 @@ pub const MAX_SIDE: u32 = 16384;
 /// 读进内存的 PDF 的大小上限（256 MiB），同 `table::MAX_FILE`。
 const MAX_FILE: u64 = crate::table::MAX_FILE;
 
-/// 当前平台能否预览 PDF：macOS 与 Windows 能，其他平台不能。
-pub fn supported() -> bool {
-    cfg!(any(target_os = "macos", windows))
-}
-
-/// `path` 是否是 PDF 文件（按扩展名判断）。
-pub fn is_pdf(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
-}
+pub use inlay_formats::{is_pdf, pdf_supported as supported};
 
 /// 读入整个 PDF 文件 `path`，供 [`Document::from_bytes`] 打开。应在后台线程调用。
 ///

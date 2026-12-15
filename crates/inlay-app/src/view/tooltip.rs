@@ -161,19 +161,33 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
             app.layout.sidebar_button,
             crate::layout::with_key(t!("cmd-toggle-sidebar"), Some(Action::ToggleSidebar)),
         ),
-        Hover::Browser => (app.layout.browser, t!("preview-browser-open").to_owned()),
+        Hover::Browser => (
+            app.layout.browser,
+            if app.external_notebook().is_some() {
+                t!("common-open-with-default-app")
+            } else {
+                t!("preview-browser-open")
+            }
+            .to_owned(),
+        ),
         Hover::RunFile => (
             app.layout.run_file,
             crate::layout::with_key(t!("cmd-run-current-file"), Some(Action::RunCurrentFile)),
         ),
         Hover::Preview(mode) => {
             use inlay_editor::PreviewMode::*;
-            let [source, split, preview] = crate::layout::preview_segments(app.layout.preview);
+            let count = app.preview_modes().len();
+            let [source, split, third] = crate::layout::preview_buttons(app.layout.preview, count);
+            let preview = if count == 2 { split } else { third };
             match mode {
                 Source => (
                     source,
                     crate::layout::with_key(
-                        t!("preview-mode-source"),
+                        if count == 2 {
+                            "JSON"
+                        } else {
+                            t!("preview-mode-source")
+                        },
                         Some(Action::ShowPreviewSource),
                     ),
                 ),

@@ -37,7 +37,7 @@ fn bookmarks_survive_a_placeholder_tab_until_the_file_opens() {
     let mut editor = Editor::default();
     editor.bookmarks.insert(path.clone(), marks.clone());
     let index = editor.open(&path);
-    assert!(editor.documents[index].unsupported.is_some());
+    assert!(editor.documents[index].file_view.is_some());
     assert_eq!(editor.all_bookmarks().get(&path), Some(&marks));
 
     // 文件回来了，「重试」打开后书签移进文档。
@@ -349,9 +349,9 @@ fn unopenable_files_get_a_placeholder_tab() {
     let mut editor = Editor::default();
     let index = editor.open(&binary);
     let doc = &mut editor.documents[index];
-    assert_eq!(doc.unsupported, Some(Unsupported::Binary(3)));
+    assert_eq!(doc.file_view, Some(FileView::Binary(3)));
     assert_eq!(
-        doc.unsupported.as_ref().unwrap().to_string(),
+        doc.file_view.as_ref().unwrap().to_string(),
         "二进制文件或不支持的文本编码（3 字节），无法显示预览"
     );
     assert_eq!(inlay_core::Lines::end_pos(doc.text()), 0);
@@ -364,22 +364,22 @@ fn unopenable_files_get_a_placeholder_tab() {
     let (id, revision) = (doc.id, doc.revision);
     assert!(editor.reopen(index, true) && editor.load(index));
     let doc = &editor.documents[index];
-    assert_eq!((doc.id, doc.unsupported.clone()), (id, None));
+    assert_eq!((doc.id, doc.file_view.clone()), (id, None));
     assert!(doc.revision > revision);
     assert_eq!(doc.encoding, Encoding::Binary);
     assert!(doc.readonly);
 
     // 文件不存在：占位标签记录原因；重试仍然失败时原因不变。
     let missing = editor.open(&dir.join("missing.txt"));
-    let reason = Some(Unsupported::Unreadable("文件不存在".into()));
-    assert_eq!(editor.documents[missing].unsupported, reason);
+    let reason = Some(FileView::Unreadable("文件不存在".into()));
+    assert_eq!(editor.documents[missing].file_view, reason);
     // 不存在的文件，路径由规范化后的所在目录与文件名拼成。
     let expected = inlay_config::files::canonicalize(&dir)
         .unwrap()
         .join("missing.txt");
     assert_eq!(editor.documents[missing].path, Some(expected));
     assert!(editor.reopen(missing, false) && editor.load(missing));
-    assert_eq!(editor.documents[missing].unsupported, reason);
+    assert_eq!(editor.documents[missing].file_view, reason);
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -650,7 +650,7 @@ fn missing_files_from_the_command_line_open_as_new_files() {
     let index = editor.open_tab_or_new(&path);
     assert!(editor.load(index));
     let doc = &mut editor.documents[index];
-    assert!(doc.is_new_file() && doc.unsupported.is_none() && !doc.readonly);
+    assert!(doc.is_new_file() && doc.file_view.is_none() && !doc.readonly);
     assert!(!doc.is_dirty() && doc.text().rope().is_some_and(|r| r.len_chars() == 0));
     assert_eq!(doc.highlighter.language().id, "rust");
     assert_eq!(doc.line_ending, inlay_core::text::LineEnding::CrLf);
@@ -663,7 +663,7 @@ fn missing_files_from_the_command_line_open_as_new_files() {
 
     // 其他入口打开不存在的文件仍是说明原因的占位标签。
     let other = editor.open(&base.join("other.txt"));
-    assert!(editor.documents[other].unsupported.is_some());
+    assert!(editor.documents[other].file_view.is_some());
     // 命令行再给出同一个文件时改为新文件。
     let again = editor.open_tab_or_new(&base.join("other.txt"));
     assert_eq!(again, other);
@@ -684,7 +684,7 @@ fn a_path_under_a_file_does_not_open_as_a_new_file() {
     let index = editor.open_tab_or_new(&path);
     assert!(editor.load(index));
     let doc = &editor.documents[index];
-    assert!(doc.unsupported.is_some() && !doc.is_new_file());
+    assert!(doc.file_view.is_some() && !doc.is_new_file());
 
     let _ = std::fs::remove_dir_all(&base);
 }
