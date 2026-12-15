@@ -1,7 +1,7 @@
 //! 文档内联提示的位置跟踪、显示列换算与自动换行的测试。
 
 use inlay_core::{Lines, Selection};
-use inlay_lsp::{InlayHint, Position, PositionEncoding, SyncKind};
+use inlay_language::{InlayHint, Position, PositionEncoding, SyncKind};
 
 use crate::{Command, Document, DocumentId};
 

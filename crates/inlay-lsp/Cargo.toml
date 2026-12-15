@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+inlay-language.workspace = true
 globset.workspace = true
 notify.workspace = true
 ropey.workspace = true

@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use inlay_core::text::{Gaps, MAX_LINE_CHARS, text_cells};
-use inlay_lsp::InlayHint;
+use inlay_language::InlayHint;
 use ropey::Rope;
 
 /// 显示提示的行的字符数上限（字符）：超过时该行不显示提示。

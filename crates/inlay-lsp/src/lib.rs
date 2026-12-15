@@ -2,13 +2,12 @@
 
 mod client;
 mod json;
-mod position;
 mod protocol;
 mod server;
 mod transport;
 
-pub use client::{Client, DocumentChanges, Event, Request, RequestError, RequestId, Response};
-pub use position::{Change, Position, PositionEncoding, Range};
+pub use client::{Client, Event, Request, RequestError, RequestId, Response};
+pub use inlay_language::*;
 pub use protocol::*;
 pub use server::{
     RootFs, SERVERS, Server, auto_servers, file_path, file_uri, language_id, path_uri, root_for,

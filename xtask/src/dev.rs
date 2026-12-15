@@ -92,7 +92,7 @@ const LAYERS: &[(&str, &[&str])] = &[
         ],
     ),
     ("inlay-process", &["inlay-backend", "inlay-i18n"]),
-    ("inlay-lsp", &["inlay-process"]),
+    ("inlay-lsp", &["inlay-process", "inlay-language"]),
     (
         "inlay-editor",
         &[
@@ -102,8 +102,7 @@ const LAYERS: &[(&str, &[&str])] = &[
             "inlay-config",
             "inlay-core",
             "inlay-i18n",
-            // 编辑器使用协议位置、诊断和文档同步类型。
-            "inlay-lsp",
+            "inlay-language",
             "inlay-preview",
             "inlay-search",
             "inlay-syntax",

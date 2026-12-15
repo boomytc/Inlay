@@ -21,7 +21,10 @@ pub(super) fn encode(out: &mut String, id: RequestId, uri: &str, request: &Inter
         Q::SemanticRange(_) => "textDocument/semanticTokens/range",
         Q::InlayHints(_) => "textDocument/inlayHint",
         Q::ResolveInlay(hint) => {
-            if let Some(original) = &hint.original {
+            if let Some(original) = &hint.original
+                && crate::json::Value::parse_fields(original, |_, _| {})
+                    .is_some_and(|v| v.0.starts_with('{'))
+            {
                 let _ = write!(
                     out,
                     r#"{{"jsonrpc":"2.0","id":{id},"method":"inlayHint/resolve","params":{original}}}"#

@@ -7,40 +7,7 @@ pub use interactive::*;
 use std::sync::Arc;
 
 use crate::json::Value;
-use crate::{Position, PositionEncoding, Range};
-
-/// 服务器报告的一条诊断。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Diagnostic {
-    /// 协议范围。
-    pub range: Range,
-    /// 服务器给出的级别。
-    pub severity: Option<Severity>,
-    /// 诊断说明。
-    pub message: String,
-    /// 诊断来源。
-    pub source: Option<String>,
-    /// 诊断编号的显示文本。
-    pub code: Option<String>,
-    /// 服务器附加的标记。
-    pub tags: DiagnosticTags,
-}
-
-impl Diagnostic {
-    /// 客户端用于呈现和统计的级别，服务器未标明级别时按警告处理。
-    pub fn effective_severity(&self) -> Severity {
-        self.severity.unwrap_or(Severity::Warning)
-    }
-}
-
-/// 诊断的附加标记，对应协议的 `DiagnosticTag`。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DiagnosticTags {
-    /// 范围内的代码未被使用（协议值 1）。
-    pub unnecessary: bool,
-    /// 范围内的代码已弃用（协议值 2）。
-    pub deprecated: bool,
-}
+use inlay_language::*;
 
 /// 同一文档的一次诊断发布。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,28 +20,6 @@ pub struct Diagnostics {
     pub items: Vec<Diagnostic>,
 }
 
-/// 定义或引用所在的位置。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Location {
-    /// 目标文档 URI。
-    pub uri: String,
-    /// 目标范围。
-    pub range: Range,
-    /// 跳转后应选中的范围。
-    pub selection: Range,
-    /// 定义链接的来源范围。
-    pub origin: Option<Range>,
-}
-
-/// 响应中的普通文本或带标记的文本。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Markup {
-    /// 文本格式。
-    pub kind: MarkupKind,
-    /// 原文。
-    pub value: String,
-}
-
 /// 悬停请求的内容。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hover {
@@ -82,15 +27,6 @@ pub struct Hover {
     pub contents: Vec<Markup>,
     /// 悬停内容适用的范围。
     pub range: Option<Range>,
-}
-
-/// 替换一个协议范围的修改。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextEdit {
-    /// 要替换的范围。
-    pub range: Range,
-    /// 替换文字。
-    pub new_text: String,
 }
 
 /// 补全候选列表。
@@ -233,30 +169,6 @@ impl std::fmt::Debug for OriginalItem {
     }
 }
 
-/// 诊断级别，从重到轻排序。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Severity {
-    /// 错误。
-    Error,
-    /// 警告。
-    Warning,
-    /// 信息。
-    Information,
-    /// 提示。
-    Hint,
-}
-
-/// 文本格式。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MarkupKind {
-    /// 纯文本。
-    PlainText,
-    /// Markdown。
-    Markdown,
-    /// 指定语言的源码。
-    Code(String),
-}
-
 /// 补全的主要编辑。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompletionEdit {
@@ -282,17 +194,6 @@ pub enum CompletionTrigger {
     Character(String),
     /// 继续请求不完整的补全列表。
     Incomplete,
-}
-
-/// 服务器允许的文档变更通知。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SyncKind {
-    /// 不发送变更通知。
-    None,
-    /// 每次发送全文。
-    Full,
-    /// 按顺序发送编辑范围。
-    Incremental,
 }
 
 /// 工作进度的协议标识。

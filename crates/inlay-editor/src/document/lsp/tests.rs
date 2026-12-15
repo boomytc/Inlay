@@ -4,7 +4,7 @@ use super::*;
 use crate::{Command, DocumentId, Encoding};
 use inlay_core::Selection;
 use inlay_core::text::EditBuffer;
-use inlay_lsp::{Position, Severity};
+use inlay_language::{Position, Severity};
 
 /// 测试中服务器的标识。
 const SERVER: u64 = 1;
@@ -102,7 +102,7 @@ fn utf16_insertion_emits_identical_endpoints_after_a_surrogate_pair() {
     assert_eq!(
         apply_changes(&mut doc, &mut shadow, encoding),
         [Change {
-            range: inlay_lsp::Range {
+            range: inlay_language::Range {
                 start: position,
                 end: position,
             },
@@ -178,7 +178,7 @@ fn reload_supersedes_pending_edits_and_diagnostics() {
 /// 构造带指定范围和说明的警告。
 fn item(line: usize, start: usize, last: usize, end: usize, message: &str) -> Diagnostic {
     Diagnostic {
-        range: inlay_lsp::Range {
+        range: inlay_language::Range {
             start: Position {
                 line,
                 character: start,

@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use inlay_core::text::Gaps;
-use inlay_lsp::{Change, Diagnostic, DocumentChanges, PositionEncoding, Severity, SyncKind};
+use inlay_language::{Change, Diagnostic, DocumentChanges, PositionEncoding, Severity, SyncKind};
 use ropey::Rope;
 
 use super::Document;
@@ -108,7 +108,7 @@ impl Link {
                 } else {
                     self.encoding.position(text, start + removed)?
                 };
-                Some(inlay_lsp::Range {
+                Some(inlay_language::Range {
                     start: from,
                     end: to,
                 })
@@ -359,7 +359,12 @@ impl Document {
 
     /// 以服务器补充了说明和位置的 `hint` 更新第 `line` 行第 `nth` 条内联提示（序号同
     /// [`Document::inlays`]）；提示已不存在或文字有变化时返回 `false`。
-    pub fn resolve_inlay(&mut self, line: usize, nth: usize, hint: inlay_lsp::InlayHint) -> bool {
+    pub fn resolve_inlay(
+        &mut self,
+        line: usize,
+        nth: usize,
+        hint: inlay_language::InlayHint,
+    ) -> bool {
         (self.lsp.as_mut()).is_some_and(|lsp| lsp.inlays.resolve(line, nth, hint))
     }
 

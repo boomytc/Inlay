@@ -1,0 +1,15 @@
+[package]
+name = "inlay-language"
+description = "编辑器和语言工具共享的坐标、文本修改、诊断与内联提示。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+ropey.workspace = true
+
+[lints]
+workspace = true

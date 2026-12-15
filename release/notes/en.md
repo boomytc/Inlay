@@ -1,3 +1,9 @@
+## 0.0.061 · 2026-12-16
+
+### Improvements
+
+- Diagnostics, inlay hints and position conversion are now independent of server processes.
+
 ## 0.0.060 · 2026-12-16
 
 ### Improvements

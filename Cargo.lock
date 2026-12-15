@@ -1444,7 +1444,7 @@ dependencies = [
  "inlay-config",
  "inlay-core",
  "inlay-i18n",
- "inlay-lsp",
+ "inlay-language",
  "inlay-modules",
  "inlay-platform",
  "inlay-preview",
@@ -1497,10 +1497,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "inlay-language"
+version = "0.0.0"
+dependencies = [
+ "ropey",
+]
+
+[[package]]
 name = "inlay-lsp"
 version = "0.0.0"
 dependencies = [
  "globset",
+ "inlay-language",
  "inlay-process",
  "notify",
  "ropey",

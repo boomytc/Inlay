@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use inlay_lsp::Diagnostic;
+use inlay_language::Diagnostic;
 
 /// 诊断按起点排序。端点各自按位置建索引，同一段端点可以整体移动或合并。
 #[derive(Default)]

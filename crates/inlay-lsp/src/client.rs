@@ -13,12 +13,15 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+use inlay_language::Change;
+use inlay_language::DocumentChanges;
 use ropey::Rope;
 
 use crate::transport::{Launch, Setup};
 use crate::{
-    Capabilities, Change, Completion, CompletionItem, CompletionTrigger, Diagnostics, Hover,
-    Location, LogMessage, Position, Progress, RpcError,
+    Capabilities, Completion, CompletionItem, CompletionTrigger, Diagnostics, Hover, Location,
+    LogMessage, Position, Progress, RpcError,
 };
 
 /// 初始化握手的最长等待时间（15 秒），从创建客户端时算起。
@@ -37,15 +40,6 @@ const LOG_BYTES: usize = 64 << 10;
 
 /// 客户端为协议请求分配的标识。
 pub type RequestId = i32;
-
-/// 一次文档变更要传给服务器的内容。
-#[derive(Debug)]
-pub enum DocumentChanges {
-    /// 按实际编辑顺序排列的增量修改。
-    Incremental(Vec<Change>),
-    /// 当前版本的全文，由后台线程编码。
-    Full(Rope),
-}
 
 /// 应用可发起的文档请求。
 #[derive(Debug)]
