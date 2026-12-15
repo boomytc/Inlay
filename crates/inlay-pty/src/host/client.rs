@@ -2,18 +2,19 @@
 //!
 //! 读和写各一个线程：主线程发消息只编码进待写的缓冲，辅助进程无响应时也不阻塞界面线程；收到的
 //! 消息放进队列，并调用一次 `wake` 唤醒事件循环，主程序取完以后再收到消息才再次唤醒。辅助进程
-//! 退出、读到结束时，读线程回收它。
+//! 由连接持有。销毁连接时关闭写管道并限时回收进程。
 //!
 //! 收发各用一个带锁的队列而不用 `std::sync::mpsc`：通道每种元素类型都要带上一整套实现，本模块的
 //! 用法简单，自己实现的代码更少。
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
+
+use inlay_process::{Control, Process};
 
 use crate::protocol::{Decoder, FromHelper, Message, ToHelper};
 
@@ -43,6 +44,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 ///
 /// 丢弃连接时关闭辅助进程的 stdin，辅助进程挂断所有终端后退出。
 pub struct Client {
+    process: Option<Process>,
+    started: Instant,
     outbox: Arc<(Mutex<Outbox>, Condvar)>,
     inbox: Arc<Mutex<Inbox>>,
     woken: Arc<AtomicBool>,
@@ -60,38 +63,29 @@ pub enum Poll {
 }
 
 impl Client {
-    /// 启动 `program`（辅助进程 `inlay-pty`），收到消息时在读线程里调用 `wake`。
+    /// 接管经宿主核验并启动的终端组件，收到消息时在读线程里调用 `wake`。
     ///
     /// # Errors
     ///
-    /// 程序不存在、不能执行，或者创建读、写线程失败时返回对应的错误。
-    ///
-    /// # Panics
-    ///
-    /// 启动子进程后取不到 stdin 或 stdout 时 panic；两者都设成了管道，正常情况下不会发生。
-    pub fn start(program: &Path, wake: impl Fn() + Send + 'static) -> io::Result<Client> {
-        let mut command = Command::new(program);
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
-        // Windows 上图形程序启动命令行程序时会弹出控制台窗口：`CREATE_NO_WINDOW`（0x0800_0000）
-        // 让辅助进程在后台运行，终端中的程序用的是辅助进程建的伪终端。
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-        let mut child = command.spawn()?;
-        let stdin = child.stdin.take().expect("stdin 是管道");
-        let stdout = child.stdout.take().expect("stdout 是管道");
-
+    /// 缺少管道或无法创建线程时返回错误，已启动的进程和线程一并停止。
+    pub fn attach(mut process: Process, wake: impl Fn() + Send + 'static) -> io::Result<Client> {
+        let stdin = process.take_stdin().ok_or(io::ErrorKind::BrokenPipe)?;
+        let stdout = process.take_stdout().ok_or(io::ErrorKind::BrokenPipe)?;
         let outbox = Arc::new((Mutex::new(Outbox::default()), Condvar::new()));
-        let pending = Arc::clone(&outbox);
+        let inbox = Arc::new(Mutex::new(Inbox::default()));
+        let woken = Arc::new(AtomicBool::new(false));
+        let client = Client {
+            process: Some(process),
+            started: Instant::now(),
+            outbox,
+            inbox: inbox.clone(),
+            woken: woken.clone(),
+        };
+        let pending = Arc::clone(&client.outbox);
         thread::Builder::new()
             .name("inlay-pty 写".into())
             .spawn(move || write_messages(stdin, &pending))?;
-
-        let inbox = Arc::new(Mutex::new(Inbox::default()));
-        let woken = Arc::new(AtomicBool::new(false));
-        let (received, flag) = (Arc::clone(&inbox), Arc::clone(&woken));
+        let (received, flag) = (inbox, woken);
         thread::Builder::new()
             .name("inlay-pty 读".into())
             .spawn(move || {
@@ -99,14 +93,14 @@ impl Client {
                 // 辅助进程退出了（或者数据不对）：再唤醒一次，让主程序发现并回收辅助进程。
                 lock(&received).closed = true;
                 wake();
-                let _ = child.wait();
             })?;
 
-        Ok(Client {
-            outbox,
-            inbox,
-            woken,
-        })
+        Ok(client)
+    }
+
+    /// 握手截止时间。跨平台首次启动可能需要系统验证程序，预留 10 秒。
+    pub fn handshake_deadline(&self) -> Instant {
+        self.started + Duration::from_secs(10)
     }
 
     /// 发一条消息。
@@ -150,6 +144,18 @@ impl Drop for Client {
         let (outbox, ready) = &*self.outbox;
         lock(outbox).closed = true;
         ready.notify_one();
+        // 辅助进程用最多 1 秒保留输出并回收终端。允许它自行结束，超时再由
+        // Process 的析构函数终止进程组。启动失败时同样自动释放进程。
+        if let Some(mut process) = self.process.take() {
+            let _ = thread::Builder::new()
+                .name("inlay-pty 回收".into())
+                .spawn(move || {
+                    let until = Instant::now() + Duration::from_secs(2);
+                    while Instant::now() < until && matches!(process.try_wait(), Ok(None)) {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                });
+        }
     }
 }
 

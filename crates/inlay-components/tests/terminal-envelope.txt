@@ -1,0 +1,6 @@
+inlay-component-v1
+inlay-pty
+0.1.012
+Darwin-arm64
+6
+e81d3b0e9d82feaaf5f6e55bdff24731d7eee08632ffa63801e6397290c5d20a

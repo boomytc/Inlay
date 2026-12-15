@@ -1,3 +1,9 @@
+## 0.0.064 · 2026-12-16
+
+### Improvements
+
+- Verify the terminal helper in official packages, stop unresponsive helpers, and reuse verified remote servers for the selected target.
+
 ## 0.0.063 · 2026-12-16
 
 ### Improvements

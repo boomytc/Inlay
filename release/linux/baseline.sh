@@ -16,7 +16,7 @@ rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
 # Only what the build reads is passed on; signing keys stay outside.
 passed=()
 for name in CARGO_INCREMENTAL RUSTUP_TOOLCHAIN TARGET INLAY_UPDATE_CHANNELS INLAY_UPDATE_PUBLIC_KEY \
-  INLAY_REMOTE_SERVERS; do
+  INLAY_REMOTE_SERVERS INLAY_COMPONENT_KEY_HEX; do
   [[ -n "${!name+set}" ]] && passed+=(--env "$name")
 done
 exec docker run --rm --user "$(id -u):$(id -g)" \

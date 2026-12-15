@@ -15,7 +15,8 @@ fn a_helper_that_goes_away_reads_as_closed() {
         .join(r"System32\hostname.exe");
     #[cfg(not(windows))]
     let program = std::path::PathBuf::from("/usr/bin/true");
-    let client = Client::start(&program, move || {
+    let process = Process::spawn(&mut std::process::Command::new(&program)).unwrap();
+    let client = Client::attach(process, move || {
         flag.store(true, Ordering::Release);
     })
     .unwrap();
@@ -30,4 +31,22 @@ fn a_helper_that_goes_away_reads_as_closed() {
     // 断开以后发送消息不返回错误，也不阻塞线程。
     client.send(&ToHelper::Credit { tab: 1 });
     drop(client);
+}
+
+/// 辅助进程忽略 stdin 关闭时仍要回收，不让读取线程永久等待。
+#[cfg(unix)]
+#[test]
+fn dropping_an_unresponsive_helper_closes_the_transport() {
+    let process =
+        Process::spawn(std::process::Command::new("/bin/sh").args(["-c", "exec sleep 30"]))
+            .unwrap();
+    let (notify, closed) = std::sync::mpsc::channel();
+    let client = Client::attach(process, move || {
+        let _ = notify.send(());
+    })
+    .unwrap();
+    drop(client);
+    closed
+        .recv_timeout(Duration::from_secs(8))
+        .expect("未能回收无响应的辅助进程");
 }

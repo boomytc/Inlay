@@ -36,6 +36,8 @@ pub use running::{Feed, Running, Stopper, spawn};
 pub use server::{Builtin, register_builtin};
 pub use server::{answer_from_server, serve};
 pub(crate) use wire::MAX_READ;
+/// 应用和远端服务进程握手时必须完全一致的协议版本。
+pub const PROTOCOL_VERSION: u32 = wire::VERSION;
 use wire::{Frame, Reader, Writer, kind};
 
 use crate::Target;

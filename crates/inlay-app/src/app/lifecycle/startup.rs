@@ -277,7 +277,6 @@ impl App {
         if needs_rescan {
             app.rescan_tree(|_| {});
         }
-        crate::app::remote::programs::maintain();
         app
     }
 

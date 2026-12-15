@@ -13,6 +13,7 @@ name = "inlay-pty"
 path = "src/main.rs"
 
 [dependencies]
+inlay-process.workspace = true
 inlay-emoji.workspace = true
 inlay-version.workspace = true
 unicode-width.workspace = true

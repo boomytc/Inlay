@@ -7,6 +7,14 @@ use std::time::{Duration, Instant};
 
 use inlay_pty::protocol::Decoder;
 
+fn test_client(path: &Path) -> std::io::Result<Client> {
+    let child = inlay_components::Process::spawn_with_stderr(
+        &mut std::process::Command::new(path),
+        std::process::Stdio::inherit(),
+    )?;
+    Client::attach(child, || {})
+}
+
 impl App {
     fn test_client(&self, client: Client) -> inlay_host::ResourceLease<Client> {
         let h = self
@@ -29,7 +37,7 @@ impl App {
     }
     /// 测试用：接上一个什么也不做的「辅助进程」，发出去的消息不处理，标签当作已经可以用了。
     pub(crate) fn attach_idle_helper(&mut self) {
-        self.terminal.client = Client::start(std::path::Path::new("/usr/bin/true"), || {})
+        self.terminal.client = test_client(std::path::Path::new("/usr/bin/true"))
             .ok()
             .map(|c| self.test_client(c));
         self.terminal.ready = true;
@@ -49,7 +57,7 @@ impl App {
         let script = dir.join("record.sh");
         let body = format!("#!/bin/sh\nexec cat > '{}'\n", log.display());
         inlay_backend::testing::write_script(&script, &body);
-        let client = Client::start(&script, || {});
+        let client = test_client(&script);
         self.terminal.client = Some(self.test_client(client.expect("启动记录消息的脚本")));
         // 启动进程不代表脚本已打开记录文件。等第一条记号落盘后才允许测试使用或清理目录。
         assert!(self.sent_to_helper(&log).is_empty());
@@ -470,4 +478,76 @@ fn a_windows_host_gets_a_command_its_login_shell_understands() {
         command(Shell::PowerShell, bash),
         r"Set-Location -LiteralPath 'C:\Users\me\My App'; & 'C:\Program Files\Git\bin\bash.exe' '--login' '-i'"
     );
+}
+
+/// 即使终端已启用，组件第一帧仍须验证。握手成功前禁止发送主题或终端数据。
+#[cfg(unix)]
+#[test]
+fn terminal_startup_checks_the_first_message_and_times_out() {
+    use inlay_pty::protocol::Message;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::for_test(
+        inlay_editor::Editor::default(),
+        inlay_config::Config::default(),
+    );
+    let hello = |version| FromHelper::Hello {
+        magic: MAGIC,
+        version,
+        build: TERMINAL.version().into(),
+    };
+    let fixture = |messages: &[FromHelper]| {
+        let mut bytes = Vec::new();
+        for message in messages {
+            message.encode(&mut bytes);
+        }
+        let file = dir.path().join("incoming");
+        std::fs::write(&file, bytes).unwrap();
+        let mut command = std::process::Command::new("/bin/sh");
+        command
+            .args(["-c", r#"cat "$1"; cat >/dev/null; exit 0"#, "sh"])
+            .arg(&file);
+        let proc = inlay_components::Process::spawn_with_stderr(
+            &mut command,
+            std::process::Stdio::inherit(),
+        )
+        .unwrap();
+        Client::attach(proc, || {}).unwrap()
+    };
+    app.terminal.client = Some(app.test_client(fixture(&[])));
+    let due = app.terminal_resize_tick(Instant::now()).unwrap();
+    assert!(!app.terminal.ready);
+    assert_eq!(app.terminal_resize_tick(due), None);
+    assert!(app.terminal.client.is_none());
+    assert_eq!(
+        app.terminal.error.as_deref(),
+        Some(inlay_i18n::t!("terminal-helper-timeout"))
+    );
+
+    for (messages, ready) in [
+        (vec![hello(VERSION + 1)], false),
+        (vec![FromHelper::Exited { tab: 1, code: 0 }], false),
+        (vec![hello(VERSION), hello(VERSION)], false),
+        (vec![hello(VERSION)], true),
+    ] {
+        app.terminal.client = Some(app.test_client(fixture(&messages)));
+        app.terminal.error = None;
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            app.poll_terminal();
+            if app.terminal.client.is_none() || (ready && app.terminal.ready) {
+                break;
+            }
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(
+            app.terminal.ready, ready,
+            "messages {messages:?}, error {:?}",
+            app.terminal.error
+        );
+        assert_eq!(app.terminal.client.is_some(), ready);
+        assert_eq!(app.terminal.error.is_none(), ready);
+    }
+    app.stop_terminal();
+    assert!(!app.terminal.ready && app.terminal.client.is_none());
 }

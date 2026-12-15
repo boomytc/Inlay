@@ -34,6 +34,10 @@ New-Item -Force -Path "$classes\SystemFileAssociations\.json\shell\inlay\command
 try {
     $process = Start-Process -FilePath $setup -ArgumentList "/S /D=$directory" -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "$kind installation failed: $($process.ExitCode)" }
+    if ($env:INLAY_COMPONENT_KEY_HEX) {
+        & node "$PSScriptRoot/../common/components.mjs" verify $Target "$directory/inlay-pty.exe" "$directory/inlay-pty.sig"
+        if ($LASTEXITCODE -ne 0) { throw 'terminal helper verification failed' }
+    }
     foreach ($file in @('inlay.exe', 'inlay-pty.exe', 'conpty.dll', 'OpenConsole.exe', 'inlay-installation', 'inlay-watch', 'bin/inlay', 'bin/inlay.cmd')) {
         if (-not (Test-Path "$directory/$file")) { throw "${kind}: missing $file" }
     }

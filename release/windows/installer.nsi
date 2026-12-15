@@ -477,6 +477,9 @@ Section "Inlay" SEC_MAIN
   AllowSkipFiles off
   File "${SOURCE}\inlay.exe"
   File "${SOURCE}\inlay-pty.exe"
+  !ifdef SIGNED_COMPONENTS
+    File "${SOURCE}\inlay-pty.sig"
+  !endif
   AllowSkipFiles on
   !insertmacro InstallRetrying "OpenConsole.exe"
   !insertmacro InstallRetrying "conpty.dll"
@@ -598,6 +601,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Inlay.lnk"
   Delete "$INSTDIR\inlay.exe"
   Delete "$INSTDIR\inlay-pty.exe"
+  Delete "$INSTDIR\inlay-pty.sig"
   !insertmacro DeleteRetrying "OpenConsole.exe"
   !insertmacro DeleteRetrying "conpty.dll"
   !insertmacro DeleteRetrying "inlay-watch"

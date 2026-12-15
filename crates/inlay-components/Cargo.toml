@@ -1,0 +1,23 @@
+[package]
+name = "inlay-components"
+description = "官方组件的版本、签名、安装、回退与独立进程通信。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+inlay-process.workspace = true
+inlay-version.workspace = true
+sha2 = { version = "0.10", default-features = false }
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+tempfile = "3"
+
+[[test]]
+name = "transport"
+harness = false
+
+[lints]
+workspace = true

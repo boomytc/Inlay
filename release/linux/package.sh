@@ -21,10 +21,17 @@ install -m644 "$bundle/icons/inlay.png" "$appdir/usr/share/icons/hicolor/256x256
 install -m644 release/linux/inlay.desktop "$appdir/usr/share/applications/inlay.desktop"
 desktop-file-validate "$appdir/usr/share/applications/inlay.desktop"
 
+sign_helper() {
+  [[ -n "${INLAY_COMPONENT_KEY_HEX:-}" ]] || return 0
+  mkdir -p "$1/usr/lib/inlay"
+  node release/common/components.mjs sign "$target" "$1/usr/bin/inlay-pty" "$1/usr/lib/inlay/inlay-pty.sig"
+}
+
 # Keep the deb independent of AppImage's patched RPATHs and bundled libraries.
 deb="$workdir/deb"
 mkdir -p "$deb/DEBIAN" "$bundle/deb" "$bundle/appimage"
 cp -a "$appdir/usr" "$deb/"
+sign_helper "$deb"
 # File manager context menus and the inlay:// link handler belong to the installed package only: the
 # AppImage installs nothing.
 install -m644 release/linux/inlay-url-handler.desktop "$deb/usr/share/applications/"
@@ -56,6 +63,7 @@ APPIMAGE_EXTRACT_AND_RUN=1 "$tools/linuxdeploy.AppImage" --appimage-extract-and-
   --desktop-file "$appdir/usr/share/applications/inlay.desktop" \
   --icon-file "$appdir/usr/share/icons/hicolor/256x256/apps/inlay.png" \
   --exclude-library 'libwayland-*' 2>&1 | tee "${LINUXDEPLOY_DEBUG_LOG:-$workdir/linuxdeploy.log}"
+sign_helper "$appdir"
 rm -f "$appdir/AppRun"
 install -m755 release/linux/AppRun "$appdir/AppRun"
 # The architecture of the AppImage is named rather than inferred from the files in the AppDir.

@@ -12,6 +12,8 @@ terminal-module-disabled = The terminal module isn’t enabled
 
 ## Terminal helper
 
+terminal-helper-verification-failed = The terminal helper failed verification. Reinstall Inlay.
+terminal-helper-timeout = The terminal helper did not respond. Reopen the terminal to retry.
 terminal-helper-missing = Couldn’t find the terminal helper; reinstall Inlay
 terminal-helper-start-failed = Couldn’t start the terminal helper: { $error }
 terminal-start-not-found = Couldn’t find the program “{ $program }”

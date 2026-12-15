@@ -1364,6 +1364,7 @@ dependencies = [
  "cpui-render",
  "ed25519-dalek",
  "inlay-backend",
+ "inlay-components",
  "inlay-config",
  "inlay-core",
  "inlay-editor",
@@ -1412,6 +1413,17 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "inlay-components"
+version = "0.0.0"
+dependencies = [
+ "ed25519-dalek",
+ "inlay-process",
+ "inlay-version",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]
@@ -1592,6 +1604,7 @@ name = "inlay-pty"
 version = "0.0.0"
 dependencies = [
  "inlay-emoji",
+ "inlay-process",
  "inlay-version",
  "libc",
  "unicode-width",

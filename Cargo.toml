@@ -16,6 +16,7 @@ inlay-language = { path = "crates/inlay-language" }
 inlay-git = { path = "crates/inlay-git" }
 inlay-tools = { path = "crates/inlay-tools" }
 inlay-platform = { path = "crates/inlay-platform" }
+inlay-components = { path = "crates/inlay-components" }
 inlay-process = { path = "crates/inlay-process", default-features = false }
 inlay-modules = { path = "crates/inlay-modules" }
 inlay-host = { path = "crates/inlay-host" }

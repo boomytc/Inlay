@@ -11,7 +11,7 @@ pub(crate) mod mounts;
 pub(crate) mod passwords;
 pub(crate) mod picker;
 pub(crate) mod ports;
-pub(super) mod programs;
+mod programs;
 mod shell_setup;
 
 use std::collections::HashMap;

@@ -53,6 +53,11 @@ sign_external() {
     bash -c "$(cat "$helper")" -- "$1" "$2"
 }
 
+component() {
+  [[ -n "${INLAY_COMPONENT_KEY_HEX:-}" ]] || return 0
+  node release/common/components.mjs "$1" "$target" "$app/Contents/MacOS/inlay-pty" "$app/Contents/Resources/inlay-pty.sig"
+}
+
 case "$phase" in
   app)
     cargo xtask app --target "$target" --no-build
@@ -69,10 +74,15 @@ case "$phase" in
       while IFS= read -r -d '' nested; do
         codesign --force --options runtime --sign "$APPLE_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$nested"
       done < <(find "$app/Contents" -depth -type d \( -name '*.xpc' -o -name '*.app' -o -name '*.framework' \) -print0)
+      component sign
       codesign --force --options runtime --sign "$APPLE_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$app"
       ditto -c -k --keepParent "$app" "$workdir/app.zip"
       xcrun notarytool submit "$workdir/app.zip" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
       xcrun stapler staple "$app"
+    elif [[ -n "${INLAY_COMPONENT_KEY_HEX:-}" ]]; then
+      component sign
+      # Seal the detached signature in the bundle's Resources.
+      codesign --force --sign - "$app"
     fi
     ;;
   sign-app)
@@ -93,6 +103,7 @@ case "$phase" in
     ;;
   dmg)
     [[ -d "$app" ]] || fail "missing $app"
+    component verify
     mkdir -p "$bundle/dmg"
     cargo xtask dmg --app "$app" --output "$dmg"
     ;;

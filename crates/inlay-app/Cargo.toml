@@ -15,6 +15,7 @@ inlay-tools.workspace = true
 inlay-modules.workspace = true
 inlay-host.workspace = true
 inlay-extensions.workspace = true
+inlay-components.workspace = true
 inlay-emoji.workspace = true
 inlay-backend.workspace = true
 inlay-config.workspace = true
@@ -36,7 +37,7 @@ notify.workspace = true
 unicode-segmentation.workspace = true
 roxmltree.workspace = true
 tempfile = "3"
-# SHA-256：核对下载的远端服务进程（remote/programs.rs）和 Windows 的更新包。签名库已经带着这个
+# SHA-256：编辑历史、更新检查和 Windows 的更新包。签名库已经带着这个
 # 包，版本与它保持一致。
 sha2 = { version = "0.10", default-features = false }
 

@@ -3,6 +3,9 @@
 use super::*;
 use crate::app::NoticeKind;
 use crate::app::terminal::python::TermPython;
+use inlay_components::{Bundled, Component, Protocol};
+
+const TERMINAL: Component = Component::terminal(VERSION);
 
 impl App {
     /// 竖向终端列表的区域，包含新建入口和终端条目；分栏时是正在用的一栏的。
@@ -145,22 +148,27 @@ impl App {
             self.terminal.error = Some(inlay_i18n::t!("terminal-needs-conpty").into());
             return;
         }
-        let Some(path) = helper_path() else {
-            eprintln!("inlay: 未找到 inlay-pty（开发环境下请先运行 cargo build -p inlay-pty）");
-            self.terminal.error = Some(inlay_i18n::t!("terminal-helper-missing").into());
-            return;
-        };
+        let process = Bundled::current().and_then(|bundle| bundle.launch(TERMINAL));
         let proxy = self.link.proxy.clone();
         let wake = move || {
             if let Some(proxy) = &proxy {
                 let _ = proxy.send_event(UserEvent::Terminal);
             }
         };
-        match Client::start(&path, wake) {
+        match process.and_then(|child| Client::attach(child, wake)) {
             Ok(client) => {
-                client.send(&ToHelper::Theme(theme_colors(&self.palette)));
                 self.terminal.client = Some(owner.own(client, |_| {}));
+                self.terminal.ready = false;
                 self.terminal.error = None;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                owner.fail(error.to_string());
+                self.terminal.error = Some(inlay_i18n::t!("terminal-helper-missing").into());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                owner.fail(error.to_string());
+                self.terminal.error =
+                    Some(inlay_i18n::t!("terminal-helper-verification-failed").into());
             }
             Err(error) => {
                 let error = error.to_string();
@@ -176,6 +184,18 @@ impl App {
     /// 把等着发出去的新尺寸发出去（上一个尺寸的帧回来了，或者等待时间已到）；返回下一次
     /// 需要唤醒的时刻。
     pub(crate) fn terminal_resize_tick(&mut self, now: Instant) -> Option<Instant> {
+        if !self.terminal.ready
+            && let Some(client) = &self.terminal.client
+        {
+            let deadline = client.handshake_deadline();
+            if now < deadline {
+                return Some(deadline);
+            }
+            self.terminal_helper_gone();
+            self.terminal.error = Some(inlay_i18n::t!("terminal-helper-timeout").into());
+            self.request_redraw();
+            return None;
+        }
         let due = self.terminal.resize_due?;
         if now < due {
             return Some(due);
@@ -407,7 +427,9 @@ impl App {
 
     /// 主题变了：告诉辅助进程，程序再来问颜色时答新的。
     pub(crate) fn terminal_theme_changed(&mut self) {
-        if let Some(client) = &self.terminal.client {
+        if self.terminal.ready
+            && let Some(client) = &self.terminal.client
+        {
             client.send(&ToHelper::Theme(theme_colors(&self.palette)));
         }
     }
@@ -787,6 +809,13 @@ impl App {
             };
             match client.poll() {
                 Poll::Message(message) => {
+                    if self.terminal.ready == matches!(message, FromHelper::Hello { .. }) {
+                        self.terminal_helper_gone();
+                        self.terminal.error =
+                            Some(inlay_i18n::t!("terminal-helper-version-mismatch").into());
+                        shown = true;
+                        break;
+                    }
                     shown |= self.terminal.message_is_shown(&message);
                     self.terminal_message(message);
                 }
@@ -817,11 +846,20 @@ impl App {
         }
         let t = &mut self.terminal;
         match message {
-            FromHelper::Hello { magic, version, .. } => {
-                if magic == MAGIC && version == VERSION {
+            FromHelper::Hello {
+                magic,
+                version,
+                build,
+            } => {
+                if magic == MAGIC
+                    && TERMINAL.accepts(Protocol::Pty(version))
+                    && build == TERMINAL.version()
+                {
                     t.ready = true;
+                    self.terminal_theme_changed();
                     self.relayout();
                 } else {
+                    t.ready = false;
                     t.client = None;
                     t.error = Some(inlay_i18n::t!("terminal-helper-version-mismatch").into());
                 }
@@ -1032,23 +1070,6 @@ impl App {
             }
         }
     }
-}
-
-/// 辅助进程的路径：环境变量 `INLAY_PTY` 指定的，否则是和主程序放在一起的 `inlay-pty`（Windows 上
-/// 是 `inlay-pty.exe`；安装包中是 `Contents/MacOS/inlay-pty`，开发时是 `target/debug/inlay-pty`）。
-#[allow(
-    clippy::disallowed_methods,
-    reason = "只访问本机：辅助进程与主程序在同一目录"
-)]
-fn helper_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("INLAY_PTY") {
-        return Some(path.into());
-    }
-    let exe = std::env::current_exe().ok()?;
-    let path = exe
-        .parent()?
-        .join(format!("inlay-pty{}", std::env::consts::EXE_SUFFIX));
-    path.exists().then_some(path)
 }
 
 /// 设置中的默认 shell 是否用于在目录 `dir` 新建的终端：目录在远端主机上，或在 Windows 上位于

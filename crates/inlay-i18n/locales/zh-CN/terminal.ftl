@@ -12,6 +12,8 @@ terminal-module-disabled = 终端模块未启用
 
 ## 终端组件
 
+terminal-helper-verification-failed = 终端组件校验失败，请重新安装 Inlay。
+terminal-helper-timeout = 终端组件未响应，请重新打开终端。
 terminal-helper-missing = 未找到终端组件，请重新安装 Inlay
 terminal-helper-start-failed = 无法启动终端组件：{ $error }
 terminal-start-not-found = 未找到程序「{ $program }」
