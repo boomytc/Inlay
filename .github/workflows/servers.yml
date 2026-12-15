@@ -1,0 +1,116 @@
+name: Remote Servers
+
+on:
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      stage:
+        required: true
+        type: boolean
+      reuse:
+        required: true
+        type: boolean
+      candidate:
+        required: true
+        type: string
+    outputs:
+      manifest:
+        value: ${{ jobs.servers-manifest.outputs.manifest }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  servers:
+    name: Build Remote Servers (${{ matrix.label }})
+    if: ${{ !inputs.reuse && (inputs.stage || vars.INLAY_SERVER_MODE != 'rebuild') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux
+            os: ubuntu-latest
+            filter: linux
+          - label: macos
+            os: macos-latest
+            filter: darwin
+          - label: windows
+            os: windows-latest
+            filter: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: inlay-server-${{ matrix.label }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build remote server binaries
+        run: cargo run --locked -p xtask --no-default-features --bin xtask-server -- ${{ matrix.filter }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: remote-servers-source-${{ matrix.label }}
+          path: target/remote-server/inlay-server-*
+          if-no-files-found: error
+          overwrite: true
+
+  servers-manifest:
+    name: Generate Remote Server Manifest
+    needs: servers
+    if: ${{ !cancelled() && (needs.servers.result == 'success' || (inputs.reuse && needs.servers.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    outputs:
+      manifest: ${{ steps.manifest.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ${{ inputs.reuse && 'remote-servers-verified' || 'remote-servers-source-*' }}
+          path: target/remote-server
+          merge-multiple: true
+
+      - name: Record main push provenance
+        if: ${{ !inputs.stage }}
+        run: node release/common/prebuild.mjs record target/remote-server
+      - uses: actions/upload-artifact@v7
+        if: ${{ !inputs.stage }}
+        with:
+          name: inlay-servers-${{ github.run_attempt }}
+          path: target/remote-server/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Check client manifest and stage versioned servers
+        if: inputs.stage
+        id: manifest
+        env:
+          REUSED: ${{ inputs.reuse && 'true' || 'false' }}
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          node release/common/prebuild.mjs collect target/remote-server
+          node release/common/servers.mjs stage --dir target/remote-server --out staged-servers
+      - uses: actions/upload-artifact@v7
+        if: inputs.stage
+        with:
+          name: staged-servers
+          path: staged-servers/*
+          if-no-files-found: error
+          overwrite: true

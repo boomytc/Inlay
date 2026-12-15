@@ -6,6 +6,11 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
+      servers:
+        description: "Remote servers (shadow compares without reuse)"
+        type: choice
+        options: [shadow, reuse, rebuild]
+        default: shadow
       publish_r2:
         description: "Upload release assets to Cloudflare R2"
         type: boolean
@@ -29,6 +34,11 @@ env:
 jobs:
   verify-ci:
     name: Verify Release Commit
+    env:
+      SERVER_MODE: ${{ inputs.servers || vars.INLAY_SERVER_MODE || 'reuse' }}
+    outputs:
+      candidate: ${{ steps.validate.outputs.manifest }}
+      reuse: ${{ steps.transfer.outcome == 'success' }}
     permissions:
       actions: read
       contents: read
@@ -43,6 +53,44 @@ jobs:
       - run: node release/common/ci.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Locate immutable prebuild for this commit
+        if: env.SERVER_MODE != 'rebuild'
+        id: candidate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node release/common/prebuild.mjs lookup
+      - name: Download candidate into isolation
+        if: steps.candidate.outputs.id != ''
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.candidate.outputs.run }}
+          artifact-ids: ${{ steps.candidate.outputs.id }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+      - name: Verify producer and all six server binaries
+        if: steps.download.outcome == 'success'
+        id: validate
+        env:
+          SOURCE_RUN: ${{ steps.candidate.outputs.run }}
+          SOURCE_ATTEMPT: ${{ steps.candidate.outputs.attempt }}
+        run: node release/common/prebuild.mjs validate "$RUNNER_TEMP/candidate"
+      - name: Transfer only validated binaries to this run
+        if: env.SERVER_MODE == 'reuse' && steps.validate.outputs.manifest != ''
+        id: transfer
+        uses: actions/upload-artifact@v7
+        with:
+          name: remote-servers-verified
+          path: ${{ runner.temp }}/candidate/inlay-server-*
+          if-no-files-found: error
+          overwrite: true
+      - name: Report download failure
+        if: steps.download.outcome == 'failure'
+        run: echo "::warning::Unable to verify prebuild download. Rebuilding from source."
 
   prepare:
     needs: verify-ci
@@ -90,74 +138,16 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: build-config
+          overwrite: true
           path: ${{ runner.temp }}/build-config.json
 
-  servers:
-    name: Build Remote Servers (${{ matrix.label }})
-    needs: prepare
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - label: linux
-            os: ubuntu-latest
-            filter: linux
-          - label: macos
-            os: macos-latest
-            filter: darwin
-          - label: windows
-            os: windows-latest
-            filter: windows
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: 1.99.1
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build remote server binaries
-        run: cargo run --locked -p xtask --no-default-features --bin xtask-server -- ${{ matrix.filter }}
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: remote-servers-${{ matrix.label }}
-          path: target/remote-server/inlay-server-*
-
   servers-manifest:
-    name: Generate Remote Server Manifest
-    needs: [prepare, servers]
-    runs-on: ubuntu-latest
-    outputs:
-      manifest: ${{ steps.manifest.outputs.manifest }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: remote-servers-*
-          path: target/remote-server
-          merge-multiple: true
-
-      - name: Build manifest and stage versioned servers
-        id: manifest
-        run: |
-          set -euo pipefail
-          line="$(node release/common/servers.mjs manifest --dir target/remote-server)"
-          echo "manifest=${line#INLAY_REMOTE_SERVERS=}" >> "$GITHUB_OUTPUT"
-          node release/common/servers.mjs stage --dir target/remote-server --out staged-servers
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: staged-servers
-          path: staged-servers/*
+    needs: verify-ci
+    uses: ./.github/workflows/servers.yml
+    with:
+      stage: true
+      reuse: ${{ needs.verify-ci.outputs.reuse == 'true' }}
+      candidate: ${{ needs.verify-ci.outputs.candidate }}
 
   package-macos:
     name: Package (${{ matrix.platform }})
@@ -192,6 +182,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: inlay-release-macos-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build app binaries
         run: cargo build --release --locked --target ${{ matrix.target }} -p inlay -p inlay-pty
@@ -235,6 +226,8 @@ jobs:
         with:
           name: staged-${{ matrix.platform }}
           path: staged/*
+          if-no-files-found: error
+          overwrite: true
 
   package-linux:
     name: Package (${{ matrix.platform }})
@@ -264,6 +257,9 @@ jobs:
         with:
           toolchain: 1.99.1
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: inlay-release-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Linux packaging packages
         uses: ./.github/actions/apt-install
@@ -300,6 +296,8 @@ jobs:
         with:
           name: staged-${{ matrix.platform }}
           path: staged/*
+          if-no-files-found: error
+          overwrite: true
 
   package-windows:
     name: Package (${{ matrix.platform }})
@@ -332,6 +330,9 @@ jobs:
           toolchain: 1.99.1
           targets: ${{ matrix.target }},${{ matrix.watch_target }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: inlay-release-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/download-artifact@v8
         with:
@@ -361,9 +362,11 @@ jobs:
         shell: pwsh
         run: |
           cargo build --release --locked --target ${{ matrix.target }} -p inlay -p inlay-pty
+          if ($LASTEXITCODE -ne 0) { throw "Windows build failed" }
           $envName = "CARGO_TARGET_$('${{ matrix.watch_target }}'.ToUpper().Replace('-', '_'))_LINKER"
           [Environment]::SetEnvironmentVariable($envName, "rust-lld")
           cargo build --release --locked --target ${{ matrix.watch_target }} -p inlay-watch
+          if ($LASTEXITCODE -ne 0) { throw "WSL helper build failed" }
           & release/windows/conpty.ps1 -Destination target/${{ matrix.target }}/release -Target ${{ matrix.target }}
 
       - name: Package NSIS installer and appcast
@@ -386,6 +389,8 @@ jobs:
         with:
           name: staged-${{ matrix.platform }}
           path: staged/*
+          if-no-files-found: error
+          overwrite: true
 
   verify-assets:
     name: Verify Packages and Optional R2 Upload
