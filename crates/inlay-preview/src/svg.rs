@@ -85,6 +85,24 @@ pub struct Drawing {
     pub missing: Vec<&'static str>,
 }
 
+impl crate::image::Vector for Drawing {
+    fn natural_size(&self) -> (f32, f32) {
+        (self.width, self.height)
+    }
+
+    fn render(&self, width: u32, height: u32) -> Pixels {
+        Drawing::render(self, width, height)
+    }
+
+    fn render_region(&self, size: (u32, u32), region: [u32; 4]) -> Pixels {
+        Drawing::render_region(self, size, region)
+    }
+
+    fn missing(&self) -> &[&'static str] {
+        &self.missing
+    }
+}
+
 /// 读取一张 SVG 用于预览。
 ///
 /// `base` 是 SVG 文件所在的目录，`<image>` 引用同目录的位图时从这里查找；

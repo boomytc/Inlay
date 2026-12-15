@@ -18,7 +18,6 @@ inlay-language.workspace = true
 inlay-search.workspace = true
 inlay-syntax.workspace = true
 inlay-config.workspace = true
-inlay-preview.workspace = true
 inlay-i18n.workspace = true
 ropey.workspace = true
 memchr.workspace = true

@@ -36,8 +36,8 @@ use edits::EditLog;
 pub(crate) use edits::TextAnchors;
 pub use edits::{ByteEdit, TextAnchor};
 use encoding::{self as charset, Encoding, UTF8_BOM, utf16_text, utf16_unmarked};
-use inlay_preview::image::Picture;
-use inlay_preview::table::Table;
+use inlay_formats::image::Picture;
+use inlay_formats::table::Table;
 use large::LargeText;
 
 mod brackets;

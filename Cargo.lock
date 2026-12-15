@@ -1461,7 +1461,6 @@ dependencies = [
  "inlay-language",
  "inlay-modules",
  "inlay-platform",
- "inlay-preview",
  "inlay-search",
  "inlay-syntax",
  "libc",

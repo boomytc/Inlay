@@ -548,9 +548,14 @@ fn a_rendered_region_equals_the_same_part_of_the_whole() {
 <path d="M30 29L34 20L38 29" fill="none" stroke="#08f" stroke-width="2" stroke-miterlimit="10"/>
 <g opacity="0.5"><path d="M4 6H12" stroke="#000" stroke-width="2" stroke-linecap="square"/></g>
 </svg>"##;
-    let drawing = Drawing::parse(svg, None, None).unwrap();
+    let picture = load(svg, None, None).unwrap();
     let size = (160, 120);
-    let whole = drawing.render(size.0, size.1);
+    let whole = picture.render(size.0, size.1);
+    let Source::Vector(drawing) = &picture.source else {
+        panic!("矢量图应能按显示大小绘制");
+    };
+    assert_eq!(drawing.natural_size(), (40., 30.));
+    assert_eq!(picture.missing(), drawing.missing());
     // 后两个区域只含尖角和方形线帽伸出路径外框的部分。
     let regions = [
         [0, 0, 160, 120],

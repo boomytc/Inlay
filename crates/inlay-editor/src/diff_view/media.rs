@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use inlay_preview::image::Picture;
+use inlay_formats::image::Picture;
 
 use super::{LEFT, RIGHT};
 

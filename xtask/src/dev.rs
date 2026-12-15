@@ -110,7 +110,6 @@ const LAYERS: &[(&str, &[&str])] = &[
             "inlay-core",
             "inlay-i18n",
             "inlay-language",
-            "inlay-preview",
             "inlay-search",
             "inlay-syntax",
         ],

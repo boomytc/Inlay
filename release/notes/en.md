@@ -1,3 +1,9 @@
+## 0.0.065 · 2026-12-16
+
+### Improvements
+
+- Image and table views now use data models independent of the decoders. The editor no longer depends on preview parsers or language server processes.
+
 ## 0.0.064 · 2026-12-16
 
 ### Improvements

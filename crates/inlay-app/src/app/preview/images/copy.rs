@@ -115,7 +115,7 @@ fn pixels_of(origin: Origin) -> Result<Pixels, String> {
                 }
                 _ => Ok(pixels.clone()),
             },
-            Source::Vector(drawing) => Ok(render(drawing)),
+            Source::Vector(drawing) => Ok(render(drawing.as_ref())),
         },
         Origin::File(path) if image::is_svg(&path) => {
             let drawing = read_svg(&path)?;
@@ -142,8 +142,9 @@ fn read_svg(path: &Path) -> Result<Drawing, String> {
 }
 
 /// 按声明的大小绘制 SVG；长边超过 [`svg::MAX_EDGE`] 时按比例缩小到该长度。
-fn render(drawing: &Drawing) -> Pixels {
-    let (width, height) = (drawing.width.max(1.0), drawing.height.max(1.0));
+fn render(drawing: &dyn image::Vector) -> Pixels {
+    let (width, height) = drawing.natural_size();
+    let (width, height) = (width.max(1.0), height.max(1.0));
     let scale = (svg::MAX_EDGE as f32 / width.max(height)).min(1.0);
     let size = |edge: f32| ((edge * scale).round() as u32).max(1);
     drawing.render(size(width), size(height))

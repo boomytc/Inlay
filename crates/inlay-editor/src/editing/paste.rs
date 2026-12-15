@@ -29,7 +29,7 @@ const DATE: &str = "${date}";
 
 /// 文件 `path` 粘贴到 Markdown 时是否写成图片（按扩展名判断，不区分大小写）。
 ///
-/// 与 [`inlay_preview::image::is_image`]（编辑器能否作为图片预览）不同：这里还包括 SVG、AVIF、
+/// 与 [`inlay_formats::is_image`]（编辑器能否作为图片预览）不同：这里还包括 SVG、AVIF、
 /// HEIC、TIFF 等编辑器自己不作预览、但写进 Markdown 后能显示成图片的格式。
 fn is_markdown_image(path: &Path) -> bool {
     path.extension()

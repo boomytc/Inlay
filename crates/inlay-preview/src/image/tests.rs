@@ -302,59 +302,6 @@ fn big_pngs_shrink_row_by_row_like_the_whole_picture() {
     assert!(decode_png(&bytes[..bytes.len() / 2], KEEP_MAX).is_err());
 }
 
-#[test]
-fn bilinear_regions_interpolate_alpha_at_the_same_positions_as_the_full_image() {
-    let pixels = Pixels {
-        width: 2,
-        height: 2,
-        rgba: vec![0, 255, 0, 0, 0, 0, 255, 0, 255, 0, 0, 255, 255, 0, 0, 255],
-    };
-    let full = pixels.bilinear_region((3, 3), [0, 0, 3, 3]);
-    let part = pixels.bilinear_region((3, 3), [1, 1, 2, 1]);
-    assert_eq!(part.rgba, full.rgba[16..24]);
-    assert_eq!(part.rgba, [255, 0, 0, 128, 255, 0, 0, 128]);
-}
-
-#[test]
-fn shrinking_averages_and_keeps_transparent_edges_clean() {
-    // 2×1：一个不透明的红、一个全透明的黑。缩成 1×1：颜色是红（全透明的像素不参与颜色平均），
-    // 不透明度为一半。
-    let pixels = Pixels {
-        width: 2,
-        height: 1,
-        rgba: vec![255, 0, 0, 255, 0, 0, 0, 0],
-    };
-    assert_eq!(resize(&pixels, 1, 1).rgba, [255, 0, 0, 127]);
-    // 放大取最近的像素。
-    assert_eq!(
-        resize(&pixels, 4, 1).rgba[..8],
-        [255, 0, 0, 255, 255, 0, 0, 255]
-    );
-    // 长边超过上限时按比例缩小，分段并行与单段处理的结果相同。
-    let (width, height) = (KEEP_MAX * 2, 64);
-    let big = Pixels {
-        width,
-        height,
-        rgba: (0..width * height * 4)
-            .map(|i| (i * 7 % 251) as u8)
-            .collect(),
-    };
-    let small = shrink(big.clone(), KEEP_MAX);
-    assert_eq!((small.width, small.height), (KEEP_MAX, height / 2));
-    let mut whole = vec![0; small.rgba.len()];
-    resize_rows(
-        &big,
-        KEEP_MAX as usize,
-        (height / 2) as usize,
-        0,
-        &mut whole,
-    );
-    assert!(whole == small.rgba);
-    assert_eq!(size_label(245 * 1024), "245 KB");
-    assert_eq!(size_label(1_468_006), "1.4 MB");
-    assert_eq!(size_label(3 << 30), "3.0 GB");
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn big_jpegs_decode_scaled_like_the_whole_picture() {

@@ -375,14 +375,14 @@ fn delimited_files_read_in_pieces_match_the_whole_text() {
         let text = String::from_utf8_lossy(bytes);
         assert!(read == read_delimited(&text, false), "{name}");
         // 原来的解析不记数据行与源文本行的对应，只比较单元格。
-        let cells = Sheet {
-            shifts: Vec::new(),
-            ..read.clone()
-        };
-        assert!(
-            cells == reference_delimited(&text, false),
-            "{name}：与原来的解析不同"
-        );
+        let reference = reference_delimited(&text, false);
+        assert_eq!(read.row_count(), reference.row_count(), "{name}");
+        assert_eq!(read.columns, reference.columns, "{name}");
+        assert_eq!(read.delimiter, reference.delimiter, "{name}");
+        assert_eq!(read.truncated, reference.truncated, "{name}");
+        for row in 0..read.row_count() {
+            assert!(read.row(row).eq(reference.row(row)), "{name}：数据行 {row}");
+        }
         read
     };
 
@@ -431,7 +431,7 @@ fn rows_and_cells_written_out_of_order_keep_their_places() {
     assert!(sheet.row(1).next().is_none());
     assert_eq!(sheet.row(2).collect::<Vec<_>>(), ["三甲", "三乙"]);
     assert_eq!(sheet.cell(5, 0), "<六>");
-    assert_eq!(sheet.merges.len(), 1);
+    assert_eq!(sheet.merges().len(), 1);
 }
 
 #[test]
@@ -549,10 +549,8 @@ fn a_worksheet_listed_twice_is_read_once() {
 #[test]
 #[ignore = "测量用"]
 fn merge_lookup_cost() {
-    let mut sheet = Sheet {
-        columns: 200,
-        ..Sheet::default()
-    };
+    let mut sheet = Sheet::default();
+    sheet.columns = 200;
     // 一万个互不重叠的小合并区域，铺在 5000 行里：每行两个。
     let merges = (0..10_000)
         .map(|i| {

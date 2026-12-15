@@ -1,6 +1,15 @@
-//! 文件识别、预览能力和持久化键。与解析实现和编辑器均无关。
+//! 文件识别、预览能力、持久化键和显示数据。与解析实现和编辑器均无关。
 use std::path::Path;
+pub mod image;
 pub mod media;
+pub mod table;
+
+/// `path` 是否是以分隔符分列的文本（csv、tsv）。
+///
+/// 这类文件按文本打开，可以切换到表格预览。
+pub fn is_delimited(path: &Path) -> bool {
+    extension(path).is_some_and(|e| matches!(e.as_str(), "csv" | "tsv" | "tab"))
+}
 
 /// 是否按扩展名识别为可直接预览的图片。
 ///
