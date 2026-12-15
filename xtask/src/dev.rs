@@ -358,24 +358,7 @@ pub fn test(args: &[String]) -> Result<bool, String> {
     }
 
     let members = members(&root)?;
-    let violations = layer_violations(&members);
-    if !violations.is_empty() {
-        return Err(format!(
-            "依赖不符合分层规则（见 `LAYERS`）：{}",
-            violations.join("、")
-        ));
-    }
-    let violations = size_violations(&source_sizes(&root, &members)?);
-    if !violations.is_empty() {
-        return Err(format!("文件不符合规模约定：{}", violations.join("、")));
-    }
-    let (violations, _) = clippy_violations(&root, &members)?;
-    if !violations.is_empty() {
-        return Err(format!(
-            "crate 的 clippy.toml 缺少根目录的设置：{}",
-            violations.join("、")
-        ));
-    }
+    check_members(&root, &members)?;
     let packages = if all {
         members.iter().map(|m| m.name.clone()).collect()
     } else {
@@ -480,10 +463,47 @@ pub fn tidy() -> Result<(), String> {
 ///
 /// 目录、`.d` 依赖文件、库不算。
 fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.extension().is_none()
-        && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.extension().is_none()
+            && std::fs::metadata(path)
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 #[cfg(test)]
 mod tests;
+
+/// 只检查工作区约束，不运行测试或删除目标文件。
+pub(crate) fn check() -> Result<(), String> {
+    let root = root();
+    check_members(&root, &members(&root)?)
+}
+
+fn check_members(root: &Path, members: &[Member]) -> Result<(), String> {
+    let violations = layer_violations(members);
+    if !violations.is_empty() {
+        return Err(format!(
+            "依赖不符合分层规则（见 `LAYERS`）：{}",
+            violations.join("、")
+        ));
+    }
+    let violations = size_violations(&source_sizes(root, members)?);
+    if !violations.is_empty() {
+        return Err(format!("文件不符合规模约定：{}", violations.join("、")));
+    }
+    let (violations, _) = clippy_violations(root, members)?;
+    if !violations.is_empty() {
+        return Err(format!(
+            "crate 的 clippy.toml 缺少根目录的设置：{}",
+            violations.join("、")
+        ));
+    }
+    Ok(())
+}

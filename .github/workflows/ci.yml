@@ -80,6 +80,7 @@ jobs:
 
       - name: Check generated syntax & UI icons
         run: |
+          cargo xtask module check
           cargo xtask syntax --check
           cargo xtask ui-icons --check
 

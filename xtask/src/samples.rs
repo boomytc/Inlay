@@ -24,7 +24,10 @@ pub fn samples() -> std::io::Result<()> {
     let dir = samples_dir();
     std::fs::create_dir_all(&dir)?;
 
-    let jobs: [(&str, Writer); 6] = [
+    let jobs: [(&str, Writer); 9] = [
+        ("log.ipynb", |p| notebook(p, 12000, 0)),
+        ("images.ipynb", |p| notebook(p, 0, 160)),
+        ("short.ipynb", |p| notebook(p, 200, 0)),
         ("medium.rs", |p| write_source(p, 24_000)),
         ("large.rs", |p| write_source(p, 100_000)),
         ("huge.txt", |p| write_huge(p, 100)),
@@ -211,5 +214,26 @@ fn write_minified(path: &Path, megabytes: usize) -> std::io::Result<()> {
     }
 
     out.write_all(b"\n")?;
+    out.flush()
+}
+
+/// 相同的正文搭配长短日志、图片。固定样本可用于比较等价文本和阅读页。
+fn notebook(path: &Path, lines: usize, images: usize) -> std::io::Result<()> {
+    let mut out = BufWriter::new(File::create(path)?);
+    out.write_all(br##"{"nbformat":4,"nbformat_minor":4,"metadata":{"language_info":{"name":"python"}},"cells":[{"cell_type":"markdown","source":"# Training","metadata":{}},{"cell_type":"code","source":"print(loss)","metadata":{},"execution_count":1,"outputs":[{"output_type":"stream","name":"stdout","text":["##)?;
+    for i in 0..lines {
+        if i != 0 {
+            write!(out, ",")?;
+        }
+        writeln!(
+            out,
+            r#""epoch {i:05} / 12000, validation loss = 0.522, accuracy = 0.832, time = 13.2 seconds\n""#
+        )?;
+    }
+    out.write_all(b"]}")?;
+    for _ in 0..images {
+        out.write_all(br#",{"output_type":"display_data","metadata":{},"data":{"image/png":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"}}"#)?;
+    }
+    out.write_all(b"]}]}")?;
     out.flush()
 }

@@ -33,7 +33,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 mod bench;
-#[cfg(unix)]
 mod dev;
 mod dmg;
 mod feed;
@@ -42,6 +41,7 @@ mod file_types;
 mod icons;
 #[cfg(test)]
 mod linux_baseline;
+mod module;
 mod samples;
 mod server;
 mod sparkle;
@@ -78,9 +78,8 @@ fn main() -> ExitCode {
             println!("{}", dir.display());
             true
         }),
-        #[cfg(unix)]
+        Some("module") => module::run(&args[1..]),
         Some("test") => dev::test(&args[1..]),
-        #[cfg(unix)]
         Some("tidy") => dev::tidy().map(|()| true),
         Some("vim-fixtures") => vim::fixtures(&args[1..]),
         Some("syntax") => syntax::run(&args[1..]),
@@ -97,7 +96,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "用法：cargo xtask samples | bench [次数] | trend [秒数] [--desktop] | app [--target 目标] [--no-build] | icons 目录 | server [目标…] | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | test [--all] [--base 提交] [-- 参数] | tidy | syntax [--check] [--bless] | ui-icons [--check] [--preview [路径]] | vim-fixtures [--check] [--full] [--vim 路径]"
+                "用法：cargo xtask module check | module size [对照目录] | samples | bench [次数] | trend [秒数] [--desktop] | app [--target 目标] [--no-build] | icons 目录 | server [目标…] | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | test [--all] [--base 提交] [-- 参数] | tidy | syntax [--check] [--bless] | ui-icons [--check] [--preview [路径]] | vim-fixtures [--check] [--full] [--vim 路径]"
             );
             return ExitCode::from(2);
         }
