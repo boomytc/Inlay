@@ -1,98 +1,17 @@
 ## 0.0.072 · 2026-12-16
 
-### Improvements
+### New features
 
-- Source, split and preview now share one display state. Hidden tabs release their image and table data while retaining selections and reading positions.
-
-## 0.0.071 · 2026-12-16
-
-### Improvements
-
-- Reuse validated extension resources and release syntax caches when disabled. If an upgrade is damaged, restore the previously enabled version after revalidating it.
-
-## 0.0.070 · 2026-12-16
+- **Read Jupyter notebooks**. Open an `.ipynb` file to view Markdown, equations, code, saved outputs, and embedded images. No Python installation is required. Preview never runs code or automatically loads external resources.
+- **Switch between preview and JSON**. Choose JSON in the tab bar to edit the source. Switch back to preview to see unsaved changes without losing undo history. Inlay remembers your preferred view.
+- **Install extensions offline**. Go to Settings → Modules → Extensions to install themes, file icons, syntax rules, and keymaps from a local folder. Review conflicts before installing. Your personal settings take priority. You can disable, roll back, or uninstall an extension at any time.
 
 ### Improvements
 
-- Scope previews to their visible panes and documents. Discard parsing, image, and table results after their originating preview has closed.
-
-## 0.0.069 · 2026-12-16
-
-### Improvements
-
-- Notebook windows share a 32 MiB bitmap budget. Decode escaped text in pages and copy whole code cells even when only the first page is visible.
-
-## 0.0.068 · 2026-12-16
-
-### Improvements
-
-- Keep terminal tabs as independent panels. Tool output can no longer replace an identically named terminal session or Git log.
-
-## 0.0.067 · 2026-12-16
-
-### Improvements
-
-- Route document views, reading conversions, command availability, log panels, and service startup through typed module interfaces.
-
-## 0.0.066 · 2026-12-16
-
-### Improvements
-
-- Reduce input latency during Vim searches by reusing character offsets for dense matches.
-
-## 0.0.065 · 2026-12-16
-
-### Improvements
-
-- Image and table views now use data models independent of the decoders. The editor no longer depends on preview parsers or language server processes.
-
-## 0.0.064 · 2026-12-16
-
-### Improvements
-
-- Verify the terminal helper in official packages, stop unresponsive helpers, and reuse verified remote servers for the selected target.
-
-## 0.0.063 · 2026-12-16
-
-### Improvements
-
-- Read notebooks natively, fold cells and long outputs, copy code, and switch back to the same JSON buffer. Previews use only content embedded in the notebook.
-
-## 0.0.062 · 2026-12-16
-
-### Improvements
-
-- Install, manage and roll back local theme, icon, syntax and keymap extensions in Settings → Modules. Review contributions and conflicts before installation.
-
-## 0.0.061 · 2026-12-16
-
-### Improvements
-
-- Diagnostics, inlay hints and position conversion are now independent of server processes.
-
-## 0.0.060 · 2026-12-16
-
-### Improvements
-
-- Git now owns repository operations and log views. The current history view moves with its tab.
-
-## 0.0.059 · 2026-12-16
-
-### Improvements
-
-- External tools and workspace file services are isolated. Cancelled formatting jobs can no longer replace results from a later request.
-
-## 0.0.058 · 2026-12-16
-
-### Improvements
-
-- Language servers and external tools share process management for cancellation and cleanup.
-
-## 0.0.057 · 2026-12-16
-
-### Improvements
-
-- Optional modules now share activation and resource tracking across commands, settings and windows.
+- **Long outputs**. Collapse notebook cells and outputs independently. Expand long logs in pages and copy complete code cells. Notebook windows share a 32 MiB cache for displayed images.
+- **Faster searches**. Vim search responds faster in large files with many matches.
+- **Tabs and modules**. Hidden tabs release image and table data while retaining selections and reading positions. Disabling a module cancels its background work. Tool output preserves terminal tabs and Git logs with the same title.
+- **Component verification**. Official packages verify the terminal helper signature before launch. Remote connections fetch the server for the target platform and reuse verified copies.
 
 ## 0.0.056 · 2026-12-15
 
