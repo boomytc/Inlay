@@ -105,3 +105,28 @@ fn resources_bind_only_to_their_own_cell() {
     assert!(shown.images.values().next().unwrap().bytes().is_some());
     assert!(!format!("{:?}", shown.parsed).contains("example"));
 }
+
+#[test]
+fn streamed_escapes_page_without_losing_full_copy_or_markdown_fence_boundaries() {
+    let log = "\\ud83d\\ude03\\n".repeat(12_000);
+    let doc = index(&format!(
+        r#"{{"cell_type":"markdown","source":"intro\n~~~python\nprint(1)\n~~~"}},
+        {{"cell_type":"code","source":"a\n","outputs":[{{"output_type":"stream","text":"{log}"}}]}}"#
+    ));
+    let rendered = doc.render(&View::default());
+    assert!(rendered.actions.contains(&Action::More(2)));
+    assert_eq!(
+        doc.copy_block(doc.parts[0].range.start, "print(1)")
+            .unwrap(),
+        "print(1)"
+    );
+    assert_eq!(
+        doc.copy_block(doc.parts[1].range.start, "a").unwrap(),
+        "a\n"
+    );
+    assert_eq!(
+        doc.copy_block(doc.parts[2].range.start, "first page")
+            .unwrap(),
+        "😃\n".repeat(12_000)
+    );
+}

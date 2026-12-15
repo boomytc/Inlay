@@ -241,6 +241,8 @@ pub struct Shared {
     /// 剪贴板的写入序号（见 `Clipboard::share_writes`）：在一个窗口中复制的内容使其他窗口中
     /// 尚未完成的复制图片失效，所以各窗口共用。
     pub clipboard_writes: Arc<AtomicU64>,
+    /// 各窗口共享的 Notebook 预览像素占用。首次请求内嵌图片时才分配计数器。
+    pub(crate) notebook_pixels: std::cell::OnceCell<Arc<AtomicU64>>,
     /// 最近一次连接时在后台读好的远端项目文件；界面线程上不读取远端文件（见
     /// `App::folder_target`）。
     ///

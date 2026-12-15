@@ -58,6 +58,7 @@ pub(crate) use writing::paragraph_lines;
 
 use inlay_preview::reading::PreviewResult;
 mod notebook;
+pub(crate) use notebook::CodeCopy;
 
 /// 后台任务的结果。
 enum Done {
@@ -902,6 +903,9 @@ impl App {
                         pixels, drawing, ..
                     }) = md.images.get_mut(&path)
                     {
+                        if let Some(reader) = &mut md.notebook {
+                            reader.ready(&path);
+                        }
                         let size = (drawn.width, drawn.height);
                         drawing.retain(|&d| d != size);
                         pixels.retain(|p| (p.width, p.height) != size);
@@ -913,7 +917,8 @@ impl App {
                     if epoch != md.images_version {
                         continue;
                     }
-                    if md.notebook.is_some() {
+                    if let Some(reader) = &mut md.notebook {
+                        reader.failed(&path);
                         md.images.insert(path.clone(), ImageSlot::Failed);
                         md.loaded.push(path);
                     } else if let Some(ImageSlot::Ready { drawing, .. }) = md.images.get_mut(&path)

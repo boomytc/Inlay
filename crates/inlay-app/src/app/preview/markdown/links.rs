@@ -180,15 +180,16 @@ impl App {
             Target::Expand => self.open_diagram_view(),
             Target::Image => self.open_image_view(),
             Target::Copy => {
-                if let Some(code) = self.hits.markdown_copy.clone() {
-                    self.set_clipboard(code.to_string(), false);
+                if let Some(code) = self.copied_code() {
+                    self.set_clipboard(code, false);
                     self.flash(t!("preview-markdown-code-copied"));
                 }
             }
             Target::Run => {
                 if self.terminal_enabled()
-                    && let Some(code) = self.hits.markdown_copy.clone()
+                    && let Some(CodeCopy::Literal(code)) = &self.hits.markdown_copy
                 {
+                    let code = Arc::clone(code);
                     self.run_in_terminal(&code, false);
                 }
             }

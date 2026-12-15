@@ -93,6 +93,21 @@ impl<'a> Value<'a> {
         Some(Cow::Owned(out))
     }
 
+    /// 逐字符读取已校验的 JSON 字符串，迭代器停止时不再解码其余转义字符。
+    pub fn string_chars(self) -> Option<impl Iterator<Item = char> + 'a> {
+        let mut rest = self.0.strip_prefix('"')?.strip_suffix('"')?;
+        Some(std::iter::from_fn(move || {
+            let mut chars = rest.chars();
+            let ch = chars.next()?;
+            rest = chars.as_str();
+            if ch == '\\' {
+                unescape(&mut rest)
+            } else {
+                Some(ch)
+            }
+        }))
+    }
+
     /// 解出字符串内容，供结果在消息缓冲区释放后继续使用。
     pub fn text(self) -> Option<String> {
         Some(self.string()?.into_owned())

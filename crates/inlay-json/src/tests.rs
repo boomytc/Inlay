@@ -12,6 +12,11 @@ fn borrowed_strings_and_escaped_unicode_round_trip() {
     let value = Value::parse(r#""\ud83d\ude42\u4e2d\"\\\/\b\f\n\r\t\u0000""#).unwrap();
     let expected = "🙂中\"\\/\u{8}\u{c}\n\r\t\0";
     assert_eq!(value.string().as_deref(), Some(expected));
+    assert!(value.string_chars().unwrap().eq(expected.chars()));
+    assert_eq!(
+        value.string_chars().unwrap().take(2).collect::<String>(),
+        "🙂中"
+    );
     let mut output = String::new();
     string(&mut output, expected);
     assert_eq!(

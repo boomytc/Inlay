@@ -80,10 +80,6 @@ impl App {
     /// 当前尺寸完成后界面重绘，届时仍缺的尺寸再提交。解码后的图片已经释放时
     /// （见 [`Self::release_markdown_images`]）先重新读取。
     pub(crate) fn request_markdown_pixels(&mut self, path: &Path, size: (u32, u32)) {
-        let notebook = self.preview.markdown.notebook.is_some();
-        if !self.preview.markdown.fits_notebook_cache(path, size) {
-            return;
-        }
         let Some(ImageSlot::Ready {
             picture,
             pixels,
@@ -96,9 +92,15 @@ impl App {
         if pixels.iter().any(|p| (p.width, p.height) == size) || !drawing.is_empty() {
             return;
         }
-        if notebook {
+        let size = if let Some(reader) = &mut self.preview.markdown.notebook {
+            let Some(reserved) = reader.reserve(&self.link.shared, path, size) else {
+                return;
+            };
             pixels.clear();
-        }
+            reserved
+        } else {
+            size
+        };
         drawing.push(size);
         let picture = picture.clone();
         let url = self.preview.markdown.urls.get(path).cloned();
@@ -144,6 +146,9 @@ impl App {
     /// 的图片；在绘制范围内、像素已经齐全的图片只释放解码后的图片。占用的内存因此只取决于
     /// 屏幕上的图片，与文档中图片的数量无关；图片再次进入绘制范围时重新读取。
     pub(crate) fn release_markdown_images(&mut self, shown: &[PathBuf], wanted: &[PathBuf]) {
+        if self.preview.markdown.release_notebook_pixels(shown) {
+            return;
+        }
         for (path, slot) in &mut self.preview.markdown.images {
             let ImageSlot::Ready {
                 picture,

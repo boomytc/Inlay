@@ -563,7 +563,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         let scale = frame.scale();
                         let logical = ((r.w * scale).round() as u32, (r.h * scale).round() as u32);
                         let size = if notebook {
-                            notebook_size(logical)
+                            md.notebook_raster_size(path, notebook_size(logical))
                         } else {
                             logical
                         };
@@ -696,7 +696,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             app.hits
                                 .markdown_links
                                 .push((button, COPY.to_owned(), None));
-                            app.hits.markdown_copy = Some(text.clone());
+                            app.hits.markdown_copy = Some(md.code_copy(i, text));
                             // 图的复制按钮左侧另有全屏查看按钮。
                             if *diagram {
                                 let expand = Rect {

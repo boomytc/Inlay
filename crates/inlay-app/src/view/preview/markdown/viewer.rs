@@ -131,7 +131,9 @@ fn draw_image_content(
     let raw_w = (w * frame_scale).round().max(1.0) as u32;
     let raw_h = (h * frame_scale).round().max(1.0) as u32;
     let target = if app.notebook_preview() {
-        super::notebook_size((raw_w, raw_h))
+        app.preview
+            .markdown
+            .notebook_raster_size(path, super::notebook_size((raw_w, raw_h)))
     } else if raw_w.max(raw_h) > MAX_RASTER_EDGE {
         let ratio = MAX_RASTER_EDGE as f32 / raw_w.max(raw_h) as f32;
         (

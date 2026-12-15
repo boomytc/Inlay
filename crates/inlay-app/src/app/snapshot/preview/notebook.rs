@@ -253,3 +253,90 @@ fn notebook_repeated_closing_drops_derived_views() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn notebook_windows_share_one_pixel_budget_and_return_it_on_close() {
+    use crate::inlay::Inlay;
+    use std::sync::atomic::Ordering;
+
+    let dir = sample_folder("nb-budget");
+    let mut inlay = Inlay::new(None, None);
+    let mut owners = Vec::new();
+    let mut total = 0;
+    for number in 0..3 {
+        let window = inlay.add_detached(blank_app(false));
+        let app = inlay.app(window);
+        let path = dir.join(format!("demo-{number}.ipynb"));
+        std::fs::write(&path, SAMPLE).unwrap();
+        app.open_path(&path);
+        app.wait_for_markdown();
+        let asset = app.preview.markdown.images.keys().next().unwrap().clone();
+        let requested = (2048, 2048);
+        app.request_markdown_pixels(&asset, requested);
+        let actual = app.preview.markdown.notebook_raster_size(&asset, requested);
+        let counter = app.link.shared.notebook_pixels.get().unwrap();
+        let claimed = u64::from(actual.0) * u64::from(actual.1) * 4;
+        assert!(claimed > 0);
+        total += claimed;
+        assert!(total <= 32 << 20);
+        assert_eq!(counter.load(Ordering::Relaxed), total);
+        app.wait_for_markdown();
+        let ImageSlot::Ready { pixels, .. } = &app.preview.markdown.images[&asset] else {
+            panic!("内嵌图片应可绘制");
+        };
+        assert_eq!(pixels.len(), 1);
+        assert_eq!(pixels[0].rgba.len() as u64, claimed);
+        // 正文复用同一张图，不和放大查看反复争用缓存。
+        assert_eq!(
+            actual,
+            app.preview.markdown.notebook_raster_size(&asset, (16, 16))
+        );
+        owners.push((window, claimed));
+    }
+    let counter = inlay
+        .app(owners[0].0)
+        .link
+        .shared
+        .notebook_pixels
+        .get()
+        .unwrap()
+        .clone();
+    let first = inlay.app(owners[0].0);
+    first.release_markdown_images(&[], &[]);
+    total -= owners[0].1;
+    assert_eq!(counter.load(Ordering::Relaxed), total);
+    let second = inlay.app(owners[1].0);
+    second.set_preview_mode(PreviewMode::Source);
+    second.advance_markdown();
+    assert_eq!(counter.load(Ordering::Relaxed), owners[2].1);
+    drop(inlay);
+    assert_eq!(counter.load(Ordering::Relaxed), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn notebook_copy_uses_the_index_for_code_beyond_the_first_page() {
+    let lines = "print(123)\\n".repeat(204);
+    let book = format!(
+        r#"{{"nbformat":4,"cells":[{{"cell_type":"code","source":["{lines}","print(\"end\")\n"]}}]}}"#
+    );
+    let (mut app, dir) = open_sample("nb-copy", &book);
+    assert!(!laid::full_text(&app).unwrap().contains("end"));
+    let block = app.hits.markdown_codes[0];
+    app.on_mouse_move(block.x + 8., block.y + 8.);
+    paint(&mut app);
+    let (rect, ..) = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, url, _)| url == laid::COPY)
+        .unwrap();
+    let point = (rect.x + rect.w / 2., rect.y + rect.h / 2.);
+    click(&mut app, point);
+    assert_eq!(
+        app.clipboard_text(),
+        Some(format!("{}print(\"end\")\n", "print(123)\n".repeat(204)))
+    );
+    assert!(!app.editor.active().unwrap().is_dirty());
+    std::fs::remove_dir_all(dir).unwrap();
+}

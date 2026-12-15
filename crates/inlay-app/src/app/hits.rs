@@ -174,7 +174,7 @@ pub struct Hits {
     /// 文字。
     ///
     /// 与排版结果共用同一段文字：鼠标停在代码块上时每帧都要绘制按钮，无需每帧复制整块。
-    pub(crate) markdown_copy: Option<std::sync::Arc<str>>,
+    pub(crate) markdown_copy: Option<crate::app::preview::markdown::CodeCopy>,
     /// 上一帧绘制了全屏按钮的图的源码。
     ///
     /// `links` 中的按钮只记录 `EXPAND`，点击时从这里取源码，绘制时不必复制源码。

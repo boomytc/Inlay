@@ -265,6 +265,29 @@ impl Notebook {
         })
     }
 
+    /// 复制时才解出整个单元格或输出，保留结尾换行。Markdown 内的围栏按独立代码块复制，
+    /// 不用 Markdown 单元格的全部文字替换它。
+    pub fn copy_block(&self, start: usize, visible: &str) -> Option<String> {
+        let i = self
+            .parts
+            .binary_search_by_key(&start, |part| part.range.start)
+            .ok()?;
+        let part = &self.parts[i];
+        if part.kind == Kind::Markdown && part.value.len() <= MAX_MARKUP {
+            return Some(visible.to_owned());
+        }
+        if matches!(part.kind, Kind::Image | Kind::Unsupported) {
+            return None;
+        }
+        let value = Value(&self.text[part.value.clone()]);
+        let text = multiline(value, usize::MAX, usize::MAX, part.kind == Kind::Error).0;
+        Some(if part.kind == Kind::Error {
+            strip_color(&text)
+        } else {
+            text
+        })
+    }
+
     /// 按当前折叠状态产生阅读块。重排共用原有索引，输出只读到本次展开的范围。
     pub fn render(&self, view: &View) -> Rendered {
         let mut result = Rendered::default();
@@ -492,22 +515,25 @@ fn restrict(blocks: &mut [Block], attach: &mut impl FnMut(&str) -> Option<String
 fn multiline(value: Value<'_>, max_lines: usize, max_bytes: usize, frames: bool) -> (String, bool) {
     let mut out = String::new();
     let mut lines = 0;
-    let mut append = |s: &str| {
-        for ch in s.chars() {
-            if lines == max_lines || out.len() + ch.len_utf8() > max_bytes {
-                return false;
-            }
-            lines += usize::from(ch == '\n');
-            out.push(ch);
+    let mut append = |ch: char| {
+        if lines == max_lines || out.len() + ch.len_utf8() > max_bytes {
+            return false;
         }
+        lines += usize::from(ch == '\n');
+        out.push(ch);
         true
     };
+    let mut truncated = |s: Value<'_>, separator| {
+        (separator && !append('\n'))
+            || s.string_chars()
+                .is_some_and(|mut chars| chars.any(|ch| !append(ch)))
+    };
     let truncated = if let Some(items) = value.array() {
-        items.enumerate().any(|(i, item)| {
-            (frames && i != 0 && !append("\n")) || item.string().is_some_and(|s| !append(&s))
-        })
+        items
+            .enumerate()
+            .any(|(i, item)| truncated(item, frames && i != 0))
     } else {
-        value.string().is_some_and(|s| !append(&s))
+        truncated(value, false)
     };
     (out, truncated)
 }

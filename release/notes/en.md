@@ -1,3 +1,9 @@
+## 0.0.069 · 2026-12-16
+
+### Improvements
+
+- Notebook windows share a 32 MiB bitmap budget. Decode escaped text in pages and copy whole code cells even when only the first page is visible.
+
 ## 0.0.068 · 2026-12-16
 
 ### Improvements
