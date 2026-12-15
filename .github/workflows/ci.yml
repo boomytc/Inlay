@@ -7,6 +7,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -15,15 +18,36 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  scope:
+    name: Inspect pull request
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      light: ${{ steps.plan.outputs.light }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Check docs and classify the entire PR
+        id: plan
+        env:
+          AUDITED_DOCS_PRS: ${{ vars.INLAY_DOCS_PR_AUDITED }}
+        run: node .github/ci/scope.mjs
+
   lint:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.light != 'true' }}
     name: Format, Clippy & Docs
     runs-on: ubuntu-latest
     steps:
-      - name: Preserve LF line endings on Windows
-        if: runner.os == 'Windows'
-        run: git config --global core.autocrlf false
-
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Install Linux system libraries
         uses: ./.github/actions/apt-install
@@ -44,8 +68,12 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Check release router and update signatures
-        run: node --test release/common/*.test.mjs release/infra/*.test.mjs
+      - name: Inspect the complete push and check documentation
+        if: github.event_name != 'pull_request'
+        run: node .github/ci/scope.mjs
+
+      - name: Check CI policies, release router and signatures
+        run: node --test .github/ci/*.test.mjs release/common/*.test.mjs release/infra/*.test.mjs
 
       - name: Check formatting
         run: cargo fmt --all --check
@@ -66,6 +94,8 @@ jobs:
         run: cargo doc --workspace --no-deps --locked
 
   test:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.light != 'true' }}
     name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -78,6 +108,8 @@ jobs:
         run: git config --global core.autocrlf false
 
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install Linux system libraries
         if: runner.os == 'Linux'
@@ -107,3 +139,27 @@ jobs:
       - name: Run workspace tests (Windows)
         if: runner.os == 'Windows'
         run: cargo test --workspace --locked
+
+  result:
+    name: CI result
+    if: always()
+    needs: [scope, lint, test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the selected checks, including the full test matrix
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          LIGHT: ${{ needs.scope.outputs.light }}
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+        run: |
+          set -eu
+          expected=success
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            [[ "$SCOPE" == success ]] || exit 1
+            if [[ "$LIGHT" == true ]]; then expected=skipped; fi
+          else
+            [[ "$SCOPE" == skipped ]] || exit 1
+          fi
+          echo "Expected $expected, lint $LINT, tests $TEST"
+          [[ "$LINT" == "$expected" && "$TEST" == "$expected" ]] || exit 1
