@@ -109,6 +109,12 @@ Designed for daily programming, technical writing, multi-format document reading
 
 ---
 
+### Notebooks and local extensions
+
+Opening an `.ipynb` file shows a read-only preview by default. Choose JSON in the tab bar to edit the same buffer. Returning to preview uses unsaved changes. Inlay remembers your preferred view. Reading only uses embedded content and requires no Python installation. To run code, save the changes you want to share and open the file in its default application.
+
+In Settings → Modules → Extensions, select the local folder containing `manifest.json`. Review contributions and conflicts before enabling the extension. Themes, file icons, syntax rules and keymaps work offline. See [the specification and four installable examples](extensions/README.md) and [the module development guide](docs/modules.md).
+
 ### Working with external tools
 
 Select files or folders in the file tree and choose **Copy as Prompt** to put Markdown on the clipboard. Paste it into a tool of your choice or run external tools in the integrated terminal. Copying does not contact a model. Check for sensitive information before pasting.
@@ -220,6 +226,11 @@ cargo xtask server
 | Path | Responsibility |
 | :--- | :--- |
 | `crates/inlay` / `crates/inlay-app` | Application entry point, UI shell, workflows, themes, and updater |
+| `crates/inlay-modules` / `crates/inlay-host` | Module contracts, switches, permissions, resource ownership and task generations |
+| `crates/inlay-extensions` / `crates/inlay-components` | Declarative packages, official components and transport |
+| `crates/inlay-platform` / `crates/inlay-process` | Paths, environment, background work and child processes |
+| `crates/inlay-git` / `crates/inlay-tools` | Repository operations, log panels, formatters and external tools |
+| `crates/inlay-formats` / `crates/inlay-json` / `crates/inlay-language` | View models, file detection, borrowed JSON and language data |
 | `crates/inlay-editor` / `crates/inlay-vim` | Text engine, multi-cursor editing, and Vim modal state machine |
 | `crates/inlay-typeset` / `crates/inlay-preview` | Markdown / TeX typesetting and PDF / EPUB / Office / media viewers |
 | `crates/inlay-syntax` / `crates/inlay-lsp` / `crates/inlay-search` | Syntax lexing, LSP client, and workspace regex search |

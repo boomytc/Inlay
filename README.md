@@ -109,6 +109,12 @@
 
 ---
 
+### Notebook 与本地扩展
+
+打开 `.ipynb` 默认进入只读预览，点标签栏中的 JSON 可以直接编辑同一份源文件。再次切回预览会读取未保存的修改。个人打开方式会被记住。阅读时只使用内嵌内容，无需 Python。执行代码请用默认应用打开，先保存希望外部应用读取的修改。
+
+进入「设置 → 模块 → 扩展管理」，选择含 `manifest.json` 的本地文件夹，检查贡献和冲突后启用。支持离线管理主题、文件图标、语法和快捷键。[四份可安装示例与规范](extensions/README.md) · [模块开发与验收](docs/modules.md)
+
 ### 与外部工具协作
 
 在文件树中选择文件或目录，右键「复制为提示词」即可将内容整理为 Markdown。可直接粘贴到自行选择的工具中，也可在集成终端中运行外部工具。复制不会请求模型。剪贴板内容可能包含敏感信息，粘贴前请检查。
@@ -220,6 +226,11 @@ cargo xtask server
 | 路径 | 职责 |
 | :--- | :--- |
 | `crates/inlay` / `crates/inlay-app` | 桌面入口、主界面编排、工作流、主题与自动更新 |
+| `crates/inlay-modules` / `crates/inlay-host` | 模块契约、开关、权限、资源与任务代号 |
+| `crates/inlay-extensions` / `crates/inlay-components` | 本地声明式扩展、官方组件交付与协议 |
+| `crates/inlay-platform` / `crates/inlay-process` | 路径、运行环境、后台任务和子进程 |
+| `crates/inlay-git` / `crates/inlay-tools` | 仓库操作、日志面板、格式化、编译与外部工具 |
+| `crates/inlay-formats` / `crates/inlay-json` / `crates/inlay-language` | 视图模型与文件识别、借用式 JSON、语言数据契约 |
 | `crates/inlay-editor` / `crates/inlay-vim` | 文本引擎、编辑操作、多光标与 Vim 键位状态机 |
 | `crates/inlay-typeset` / `crates/inlay-preview` | Markdown / TeX 公式排版及 PDF / EPUB / Office 预览 |
 | `crates/inlay-syntax` / `crates/inlay-lsp` / `crates/inlay-search` | 词法高亮、语言服务客户端与全局正则搜索 |

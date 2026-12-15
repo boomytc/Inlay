@@ -81,6 +81,7 @@ jobs:
       - name: Check generated syntax & UI icons
         run: |
           cargo xtask module check
+          cargo test --locked -p inlay-preview --example tally
           for extension in extensions/examples/*; do cargo xtask extension check "$extension"; done
           cargo xtask syntax --check
           cargo xtask ui-icons --check
