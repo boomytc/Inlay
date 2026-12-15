@@ -349,7 +349,7 @@ fn askpass_variables_cross_into_the_distribution_and_back() {
     for name in ["GIT_ASKPASS/pu", "SSH_ASKPASS/pu", "SSH_ASKPASS_PROMPT/w"] {
         assert!(names.contains(&name), "{name}");
     }
-    assert!(names.contains(&crate::git::ASKPASS_ENDPOINT));
+    assert!(names.contains(&process::ASKPASS_ENDPOINT));
 }
 
 #[cfg(windows)]

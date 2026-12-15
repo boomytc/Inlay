@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+inlay-process = { workspace = true, features = ["commands"] }
 inlay-backend.workspace = true
 inlay-core.workspace = true
 inlay-lsp.workspace = true

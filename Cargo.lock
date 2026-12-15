@@ -1443,6 +1443,7 @@ dependencies = [
  "inlay-i18n",
  "inlay-lsp",
  "inlay-preview",
+ "inlay-process",
  "inlay-search",
  "inlay-syntax",
  "libc",
@@ -1479,10 +1480,9 @@ name = "inlay-lsp"
 version = "0.0.0"
 dependencies = [
  "globset",
- "libc",
+ "inlay-process",
  "notify",
  "ropey",
- "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1509,6 +1509,17 @@ dependencies = [
  "windows",
  "zeno",
  "zune-jpeg",
+]
+
+[[package]]
+name = "inlay-process"
+version = "0.0.0"
+dependencies = [
+ "inlay-backend",
+ "inlay-i18n",
+ "libc",
+ "tempfile",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

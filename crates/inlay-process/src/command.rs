@@ -12,10 +12,42 @@ use std::time::{Duration, Instant};
 
 use inlay_i18n::t;
 
+/// 本机 askpass 程序监听的端点。转发命令到远端时移除此变量。
+pub const ASKPASS_ENDPOINT: &str = "INLAY_GIT_ASKPASS";
+
+/// 从 `command` 的 `WSLENV` 中去掉命令上没有设置的变量，使发行版只收到有值的变量。
+///
+/// `wsl.exe` 把列出而未设置的变量在发行版内设为空字符串，与未设置的含义不同：`GIT_INDEX_FILE`
+/// 为空时 `git` 读取空的暂存区，干净的仓库显示为跟踪的文件全部删除。各处按用途列出可能传递的
+/// 变量（`GIT_ENV` 等），启动程序时去掉本次没有设置的；只从发行版传回的项（`/w`）保留。命令
+/// 的环境由 `Shell::command` 整体给出（先清空再逐项设置），因此只看命令上显式设置的值。
+pub fn drop_unset(command: &mut Command) {
+    let Some(list) = command
+        .get_envs()
+        .find(|(name, _)| *name == "WSLENV")
+        .and_then(|(_, value)| value)
+        .map(|value| value.to_string_lossy().into_owned())
+    else {
+        return;
+    };
+    let set = |name: &str| command.get_envs().any(|(k, v)| k == name && v.is_some());
+    let kept: Vec<&str> = list
+        .split(':')
+        .filter(|entry| {
+            let (name, flags) = entry.split_once('/').unwrap_or((entry, ""));
+            !name.is_empty() && (flags.contains('w') || set(name))
+        })
+        .collect();
+    let kept = kept.join(":");
+    if kept != list {
+        command.env("WSLENV", kept);
+    }
+}
+
 /// 标准输出、标准错误各自允许收集的最大字节数（64 MiB，取自调参）。
 ///
 /// 任一路超过该值即视为失败（[`RunError::TooLarge`]）并终止进程组，防止失控的程序耗尽内存。
-pub(crate) const MAX_OUTPUT: usize = 64 << 20;
+pub const MAX_OUTPUT: usize = 64 << 20;
 /// 程序退出后，等待其遗留的子进程释放输出管道的时长（200 毫秒，取自调参）；超时后终止进程组。
 const GRACE: Duration = Duration::from_millis(200);
 /// 启动程序最多尝试的次数（次，取自调参）。
@@ -23,7 +55,7 @@ const SPAWN_TRIES: u32 = 5;
 
 /// 程序的运行结果：退出状态和捕获的输出。
 #[derive(Debug)]
-pub(crate) struct Output {
+pub struct Output {
     /// 程序的退出状态。
     pub status: ExitStatus,
     /// 标准输出的内容（字节）。
@@ -34,7 +66,7 @@ pub(crate) struct Output {
 
 /// 运行外部程序时的失败原因。
 #[derive(Debug)]
-pub(crate) enum RunError {
+pub enum RunError {
     /// 无法启动程序（如找不到、没有执行权限），或无法获取退出状态。
     Spawn(io::Error),
     /// 超过限定时间仍未结束。
@@ -107,14 +139,14 @@ impl Cancel {
 
 /// 启动 `command`；程序文件暂时被占用（`ETXTBSY`）时稍等再试，最多试 [`SPAWN_TRIES`] 次。
 ///
-/// 启动前去掉 `WSLENV` 中命令上没有设置的变量（见 `wsl::drop_unset`）。
+/// 启动前去掉 `WSLENV` 中命令上没有设置的变量（见 [`drop_unset`]）。
 ///
 /// 程序文件刚写完时，同时启动的另一个进程可能在 exec 之前仍继承着它的可写描述符。这种占用
 /// 只持续片刻，不能当作程序无法运行。
 fn spawn(command: &mut Command) -> std::io::Result<Child> {
     /// Unix 上 `ETXTBSY` 的错误码。
     const TEXT_BUSY: i32 = 26;
-    crate::wsl::drop_unset(command);
+    drop_unset(command);
     let mut tries = 1;
     loop {
         match command.spawn() {
@@ -130,13 +162,13 @@ fn spawn(command: &mut Command) -> std::io::Result<Child> {
 /// 运行 `command`，最多等待 `timeout`，返回退出状态和捕获的输出。
 ///
 /// 标准输入不继承 inlay 自己的；程序自成一个进程组，超时、取消、输出过多时终止整个进程组。
-/// `command` 的工作目录在远端主机上时，命令在该主机上运行（见 [`run_remote`]）。
+/// `command` 的工作目录在远端主机上时，命令在该主机上运行。
 ///
 /// # Errors
 ///
 /// 无法启动、超时、输出超过 [`MAX_OUTPUT`]、已取消时，分别返回 [`RunError::Spawn`]、
 /// [`RunError::Timeout`]、[`RunError::TooLarge`]、[`RunError::Cancelled`]。
-pub(crate) fn run(
+pub fn run(
     command: &mut Command,
     input: Vec<u8>,
     timeout: Duration,
@@ -146,7 +178,11 @@ pub(crate) fn run(
 }
 
 /// 和 [`run`] 相同，但允许调用方指定每路输出上限 `max_output`（字节）。
-pub(crate) fn run_capped(
+///
+/// # Errors
+///
+/// 启动、读写、取消或执行失败时返回相应错误。
+pub fn run_capped(
     command: &mut Command,
     input: Vec<u8>,
     max_output: usize,
@@ -157,12 +193,16 @@ pub(crate) fn run_capped(
 }
 
 /// 命令运行途中每读到一段输出（标准输出或标准错误）就调用一次，在读取的线程上。
-pub(crate) type Watch = Arc<dyn Fn(&[u8]) + Send + Sync>;
+pub type Watch = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
 /// 和 [`run`] 相同，另外把运行途中读到的输出随时交给 `watch`。
 ///
 /// 在远端运行的命令结束后才取回输出，途中不调用 `watch`。
-pub(crate) fn run_watched(
+///
+/// # Errors
+///
+/// 启动、读写、取消或执行失败时返回相应错误。
+pub fn run_watched(
     command: &mut Command,
     input: Vec<u8>,
     timeout: Duration,
@@ -339,7 +379,7 @@ const ASKPASS_VARS: [&str; 4] = [
     "GIT_ASKPASS",
     "SSH_ASKPASS",
     "SSH_ASKPASS_REQUIRE",
-    crate::git::ASKPASS_ENDPOINT,
+    ASKPASS_ENDPOINT,
 ];
 
 /// `command` 上设置的本机 askpass 程序及其端点：远端运行的命令需要用户输入时，由它在本机
@@ -358,7 +398,7 @@ impl Askpass {
         };
         Some(Self {
             program: value("GIT_ASKPASS")?,
-            endpoint: value(crate::git::ASKPASS_ENDPOINT)?,
+            endpoint: value(ASKPASS_ENDPOINT)?,
         })
     }
 
@@ -368,7 +408,7 @@ impl Askpass {
         let mut program = Command::new(&self.program);
         program
             .arg(String::from_utf8_lossy(&ask.prompt).as_ref())
-            .env(crate::git::ASKPASS_ENDPOINT, &self.endpoint)
+            .env(ASKPASS_ENDPOINT, &self.endpoint)
             .stdin(Stdio::null())
             .stderr(Stdio::null());
         // Windows 上图形程序启动命令行工具时默认弹出控制台窗口：`CREATE_NO_WINDOW`
@@ -519,7 +559,11 @@ fn kill_group(pid: u32) {
 ///
 /// `cancel` 被置位时立即终止子进程（或通知远端终止命令）并返回 [`StreamWriteError::Cancelled`]；
 /// 退出码非 0 时返回标准错误（[`StreamWriteError::Exited`]）。工作目录在远端主机上时在该主机运行。
-pub(crate) fn stream_to_writer(
+///
+/// # Errors
+///
+/// 启动、读写、取消或执行失败时返回相应错误。
+pub fn stream_to_writer(
     command: &mut Command,
     dest: &mut impl Write,
     cancel: &AtomicBool,
@@ -689,7 +733,7 @@ pub(crate) fn stream_to_writer(
 
 /// [`stream_to_writer`] 的失败原因。
 #[derive(Debug)]
-pub(crate) enum StreamWriteError {
+pub enum StreamWriteError {
     /// 启动程序或读取管道失败。
     Spawn(io::Error),
     /// 写入目标失败。
@@ -701,7 +745,7 @@ pub(crate) enum StreamWriteError {
 }
 
 mod stream;
-pub(crate) use stream::{Stream, StreamError};
+pub use stream::{Stream, StreamError};
 
 #[cfg(all(test, unix))]
 mod tests;

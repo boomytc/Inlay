@@ -2,8 +2,6 @@
 //! 返回、输出超过上限即停止。
 
 use super::*;
-use crate::test_util::scratch;
-use crate::tools::format::tests::fake_tool;
 
 fn sh(script: &str) -> Command {
     let mut command = Command::new("/bin/sh");
@@ -54,8 +52,8 @@ fn large_input_and_output_do_not_deadlock() {
 
 #[test]
 fn timeouts_kill_the_whole_group() {
-    let dir = scratch("timeout");
-    let pid = dir.join("pid");
+    let dir = tempfile::tempdir().unwrap();
+    let pid = dir.path().join("pid");
     let script = format!("sleep 30 & echo $! > '{}'; wait", pid.display());
     let started = Instant::now();
     let result = run(
@@ -76,8 +74,8 @@ fn timeouts_kill_the_whole_group() {
 fn leftover_children_do_not_hold_the_output() {
     // 程序已退出，遗留在后台的子进程仍占用输出管道：仍应很快（3 秒内）返回结果，且该子进程
     // 被终止。
-    let dir = scratch("leftover");
-    let pid = dir.join("pid");
+    let dir = tempfile::tempdir().unwrap();
+    let pid = dir.path().join("pid");
     let script = format!("cat; sleep 30 & echo $! > '{}'", pid.display());
     let started = Instant::now();
     let output = run(
@@ -96,8 +94,8 @@ fn leftover_children_do_not_hold_the_output() {
 fn output_held_by_an_escaped_process_times_out_and_forgets_the_pid() {
     // 遗留的子进程不在程序的进程组中（终止进程组时影响不到它），并仍占用输出管道：到期限即
     // 放弃等待，并且清除已被回收的进程号（之后取消不会去终止可能已被复用的进程组）。
-    let dir = scratch("escaped");
-    let pid = dir.join("pid");
+    let dir = tempfile::tempdir().unwrap();
+    let pid = dir.path().join("pid");
     // `set -m` 使后台任务自成进程组，`&` 返回前已设好，不必等子进程启动；`dash` 不支持，
     // 因此用 `bash`。
     let script = format!("set -m; sleep 30 & echo $! > '{}'", pid.display());
@@ -160,10 +158,8 @@ fn cancel_stops_a_running_program() {
 
 #[test]
 fn runaway_output_is_cut_off() {
-    let dir = scratch("runaway");
-    let tool = fake_tool(&dir, "yes", "exec yes inlay");
     let result = run(
-        &mut Command::new(&tool),
+        &mut sh("exec yes inlay"),
         Vec::new(),
         Duration::from_secs(30),
         &Cancel::default(),
@@ -189,7 +185,7 @@ fn remote_questions_are_answered_by_the_local_askpass_program() {
         .env("GIT_ASKPASS", &program)
         .env("SSH_ASKPASS", &program)
         .env("SSH_ASKPASS_REQUIRE", "force")
-        .env(crate::git::ASKPASS_ENDPOINT, "the-endpoint");
+        .env(ASKPASS_ENDPOINT, "the-endpoint");
     let askpass = Askpass::of(&command).unwrap();
     let ask = |mode: &str, prompt: &str| inlay_backend::remote::Ask {
         mode: mode.into(),

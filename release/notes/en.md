@@ -1,3 +1,9 @@
+## 0.0.058 · 2026-12-16
+
+### Improvements
+
+- Language servers and external tools share process management for cancellation and cleanup.
+
 ## 0.0.057 · 2026-12-16
 
 ### Improvements

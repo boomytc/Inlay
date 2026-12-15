@@ -108,9 +108,9 @@ pub(super) fn process(
 /// 进程缺少某个管道时返回错误。
 fn local(mut process: Process) -> io::Result<Spawned> {
     let missing = |name: &str| io::Error::other(format!("Missing server {name}"));
-    let stdin = process.0.stdin.take().ok_or_else(|| missing("stdin"))?;
-    let stdout = process.0.stdout.take().ok_or_else(|| missing("stdout"))?;
-    let stderr = process.0.stderr.take().ok_or_else(|| missing("stderr"))?;
+    let stdin = process.take_stdin().ok_or_else(|| missing("stdin"))?;
+    let stdout = process.take_stdout().ok_or_else(|| missing("stdout"))?;
+    let stderr = process.take_stderr().ok_or_else(|| missing("stderr"))?;
     Ok(Spawned {
         stdin: Box::new(stdin),
         stdout: Box::new(stdout),

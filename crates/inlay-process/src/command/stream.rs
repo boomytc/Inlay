@@ -19,7 +19,7 @@ use super::{MAX_OUTPUT, RunError, kill_group, remote_exec};
 
 /// [`Stream::read_records`] 失败的原因。
 #[derive(Debug)]
-pub(crate) enum StreamError {
+pub enum StreamError {
     /// 没能运行完：启动失败、读管道出错，或者超时被终止。
     Run(RunError),
     /// 程序退出了，退出码不是 0；内容是它的标准错误。
@@ -27,7 +27,7 @@ pub(crate) enum StreamError {
 }
 
 /// 一直开着、按需读输出的程序。
-pub(crate) struct Stream {
+pub struct Stream {
     source: Source,
     /// 标准输出读完了。
     eof: bool,
@@ -78,12 +78,12 @@ fn read_some(
 impl Stream {
     /// 启动 `command`：标准输入接空设备，标准输出、标准错误接管道；进程自成一个进程组
     /// （与 [`super::run`] 相同）。启动前去掉 `WSLENV` 中命令上没有设置的变量（见
-    /// `wsl::drop_unset`）。工作目录在远端主机上时在那台主机上启动。
+    /// [`super::drop_unset`]）。工作目录在远端主机上时在那台主机上启动。
     ///
     /// # Errors
     ///
     /// 程序无法启动时返回 [`RunError::Spawn`]。
-    pub(crate) fn spawn(command: &mut Command) -> Result<Self, RunError> {
+    pub fn spawn(command: &mut Command) -> Result<Self, RunError> {
         if let Some(dir) = command.get_current_dir()
             && inlay_backend::is_remote(dir)
         {
@@ -98,13 +98,13 @@ impl Stream {
         std::os::unix::process::CommandExt::process_group(command, 0);
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
-        crate::wsl::drop_unset(command);
-        let mut child = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(RunError::Spawn)?;
+        let mut child = super::spawn(
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        )
+        .map_err(RunError::Spawn)?;
         let stdout =
             BufReader::new(child.stdout.take().ok_or_else(|| {
                 RunError::Spawn(io::Error::other(t!("editor-process-no-stdout")))
@@ -134,7 +134,7 @@ impl Stream {
     ///
     /// 超时（终止程序）返回 [`RunError::Timeout`]，读管道出错返回 [`RunError::Spawn`]，程序失败时
     /// 返回 [`StreamError::Exited`]。
-    pub(crate) fn read_records(
+    pub fn read_records(
         &mut self,
         separator: u8,
         count: usize,

@@ -699,8 +699,7 @@ struct Control {
 /// askpass 程序作为凭据助手运行时的第一个参数，其后是 `git` 给出的动作。
 pub const CREDENTIAL_HELPER_ARG: &str = "git-credential";
 
-/// 传递 [`Askpass::endpoint`] 的环境变量名。
-pub const ASKPASS_ENDPOINT: &str = "INLAY_GIT_ASKPASS";
+pub use inlay_process::command::ASKPASS_ENDPOINT;
 
 /// `git`、`ssh` 需要用户输入时运行的 askpass 程序。
 #[derive(Debug, Clone)]
