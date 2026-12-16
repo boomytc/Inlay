@@ -2,6 +2,17 @@
 
 use super::*;
 
+#[test]
+fn changing_pdf_disconnects_queued_pages_and_rejects_late_outline() {
+    let mut preview = PdfPreview::default();
+    let tx = preview.results.sender();
+    let generation = preview.generation;
+    assert!(tx.send(Done::Opened(generation, Ok(Vec::new()))).is_ok());
+    preview.reset();
+    assert!(!preview.results.opened());
+    assert!(tx.send(Done::Outline(generation, Vec::new())).is_err());
+}
+
 fn request(page: usize, width: u32, thumb: bool) -> Request {
     Request {
         page,

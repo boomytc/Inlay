@@ -203,6 +203,7 @@ pub(crate) struct MarkdownPreview {
     pub memo: crate::app::preview::markdown::laid::Memo,
     /// 用到的图片，键为解析后的本地路径。
     pub images: HashMap<PathBuf, ImageSlot>,
+    downloads: HashMap<PathBuf, inlay_host::Cleanup>,
     /// 各图片在文件中写的地址，键同 `images`：解码后的图片释放之后据此重新读取。
     pub(crate) urls: HashMap<PathBuf, String>,
     /// docx 包中的图片：键与 `images` 相同（按文档所在目录解析后的路径），值是图片文件的
@@ -431,6 +432,7 @@ impl Default for MarkdownPreview {
             last_table: None,
             memo: Default::default(),
             images: HashMap::new(),
+            downloads: HashMap::new(),
             urls: HashMap::new(),
             embedded: HashMap::new(),
             failed: None,
@@ -531,6 +533,7 @@ impl MarkdownPreview {
 
     /// 丢弃已读取的图片（联网设置改变时调用）：下次绘制时重新排版并重新读取。
     pub fn forget_images(&mut self) {
+        self.downloads.clear();
         self.images.clear();
         self.urls.clear();
         self.images_version += 1;
@@ -557,6 +560,7 @@ impl MarkdownPreview {
         self.find_doc = None;
         self.motion = None;
         self.drag = drag::DragState::default();
+        self.results = Default::default();
         self.forget_images();
         self.embedded.clear();
         self.failed = None;
@@ -886,6 +890,7 @@ impl App {
                     if epoch != md.images_version {
                         continue;
                     }
+                    md.downloads.remove(&path);
                     // 读取期间图片已作废（切换了文档或联网设置变化），丢弃结果。
                     if !matches!(md.images.get(&path), Some(ImageSlot::Loading)) {
                         continue;
@@ -908,6 +913,7 @@ impl App {
                     if epoch != md.images_version {
                         continue;
                     }
+                    md.downloads.remove(&path);
                     if let Some(ImageSlot::Ready {
                         pixels, drawing, ..
                     }) = md.images.get_mut(&path)
@@ -926,6 +932,7 @@ impl App {
                     if epoch != md.images_version {
                         continue;
                     }
+                    md.downloads.remove(&path);
                     if let Some(reader) = &mut md.notebook {
                         reader.failed(&path);
                         md.images.insert(path.clone(), ImageSlot::Failed);

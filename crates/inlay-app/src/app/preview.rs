@@ -16,6 +16,7 @@ pub(crate) mod latex;
 pub(crate) mod markdown;
 pub(crate) mod pdf;
 pub(crate) mod tables;
+mod work;
 
 /// 能在浏览器中打开的网页文件的扩展名（小写）。
 const PAGE_EXTENSIONS: &[&str] = &["html", "htm", "xhtml"];
@@ -494,6 +495,7 @@ impl App {
             self.preview.split = Default::default();
             self.preview.table_layout = Default::default();
             self.preview.markdown.reset(None);
+            self.preview.pdf.leave();
             self.keep_markdown_drag_current();
         }
         if let Some(key @ (id, module, window)) = key

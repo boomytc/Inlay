@@ -44,7 +44,7 @@ impl App {
             old.sticky_scroll != new.sticky_scroll,
         );
         let align = (old.align_columns != new.align_columns).then_some(new.align_columns);
-        let images = old.markdown_remote_images != new.markdown_remote_images;
+        let images = old.markdown_network_allowed() != new.markdown_network_allowed();
         let minimap = old.minimap != new.minimap
             || old.line_numbers != new.line_numbers
             || old.status_bar != new.status_bar
@@ -148,7 +148,7 @@ impl App {
             inlay_tools::proxy::configure(&self.config);
         }
         if images {
-            self.preview.markdown.forget_images();
+            self.refresh_markdown_images();
         }
         self.apply_module_changes(modules);
         if modules.git == self.git_enabled() && self.git_enabled() {

@@ -3,6 +3,46 @@
 #[cfg(any(target_os = "macos", windows))]
 use super::*;
 
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn pdf_worker_scope_follows_visibility_and_can_reopen_after_revocation() {
+    use inlay_modules::{Builtin, Scope};
+    use std::time::{Duration, Instant};
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("short.pdf");
+    std::fs::write(&file, sample_pdf(3)).unwrap();
+    let mut app = open_pdf(&file, false);
+    let host = app.link.shared.modules.clone();
+    let module = Builtin::Pdf.spec().id.clone();
+    let scope = Scope::Document(app.module_window(), app.editor.active().unwrap().id.0);
+    let active = || {
+        host.diagnostics("test")
+            .into_iter()
+            .find(|d| d.id == module && d.scope == scope)
+    };
+    assert!(active().is_some_and(|d| d.resources > 0));
+    // 撤销时线程可能正在等下一次翻页。不要靠重绘来关闭请求通道。
+    host.revoke(&module, scope);
+    let wait = || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while active().is_some() {
+            assert!(Instant::now() < deadline, "{:?}", active());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait();
+    for _ in 0..3 {
+        app.wait_for_pdf();
+        paint(&mut app);
+    }
+    assert!(app.preview.pdf.rendered.contains_key(&0));
+    app.new_file();
+    app.advance_previews();
+    paint(&mut app);
+    assert!(app.preview.pdf.rendered.is_empty());
+    wait();
+}
+
 /// PDF 打开后逐页显示：只渲染视口附近的页，缓存中只保留这几页；滚动到结尾后，前面的页从缓存中
 /// 移除。文件损坏时显示原因，以及「重试」「用默认应用打开」两个按钮。
 #[cfg(any(target_os = "macos", windows))]

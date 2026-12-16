@@ -53,7 +53,7 @@ impl App {
             Setting::TreeDetails => self.tree_details(),
             Setting::AutoReveal => self.auto_reveal(),
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
-            Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
+            Setting::RemoteImages => self.config.markdown_network_allowed(),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers != Some(false),
             Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks == Some(true),
             Setting::MarkdownOutline => self.config.markdown_outline != Some(false),
@@ -303,7 +303,7 @@ impl App {
             self.apply_tree_details();
         }
         if setting == Setting::RemoteImages {
-            self.preview.markdown.forget_images();
+            self.refresh_markdown_images();
         }
         self.apply_module_changes(modules);
         if setting == Setting::GitTrustAllRepositories {

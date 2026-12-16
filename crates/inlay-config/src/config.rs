@@ -211,7 +211,7 @@ pub struct Config {
     pub dark_theme: Option<String>,
     /// 界面语言：`auto` 跟随系统的首选语言，或语言标签（如 `en-US`）指定一种语言。
     pub language: Option<LocaleChoice>,
-    /// Markdown 预览是否联网加载网址的图片（README 里的徽章、截图），默认为是。
+    /// Markdown 预览是否联网加载网址的图片（README 里的徽章、截图），默认关闭。
     pub markdown_remote_images: Option<bool>,
     /// Markdown 预览正文的最大宽度，默认为 [`TextWidth::Standard`]。
     pub markdown_text_width: Option<TextWidth>,
@@ -891,6 +891,11 @@ pub enum ThemeChoice {
 }
 
 impl Config {
+    /// 只有用户明确允许后，Markdown 预览才能联网获取图片。
+    pub fn markdown_network_allowed(&self) -> bool {
+        self.markdown_remote_images == Some(true)
+    }
+
     /// 编辑区字号的合法范围（点）。
     ///
     /// 超出范围的值在读入时忽略并报告；上下限取自调参。

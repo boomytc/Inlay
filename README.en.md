@@ -131,6 +131,8 @@ To remove old credentials, check `config.json`, the original local backup `confi
 
 ### Markdown writing
 
+Markdown previews show alt text for remote images by default. Turn on **Remote Images** (`markdown.remoteImages`) to download images or display cached copies. Turning it off cancels downloads in all panes. Inlay keeps your existing explicit setting. Notebooks only display embedded images.
+
 Run **Check Workspace Markdown Links** in the command palette to check files, images, wiki links and heading anchors. Select a result to jump to the reference. Checks respect workspace ignore rules and unsaved text. External URLs are skipped and anchors are checked within indexed documents. Incomplete results are flagged.
 
 **Markdown Go to Heading** lists headings by level. **Markdown Move Section Up** and **Markdown Move Section Down** move a section with its children in one undo step. The status bar shows reading time. **Markdown Writing Statistics and Reading Time** includes selection statistics. Estimates use 250 words per minute, counting CJK characters individually.

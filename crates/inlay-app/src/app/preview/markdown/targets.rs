@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use inlay_i18n::t;
 use inlay_preview::image::{self, Picture};
 use inlay_preview::svg;
+use inlay_tools::shell::{Cancel, run_quiet};
 
 use crate::app::preview::images::system_glyphs;
 
@@ -13,7 +14,7 @@ use crate::app::preview::images::system_glyphs;
 #[derive(Clone, Copy)]
 pub(super) struct Access {
     local: bool,
-    network: bool,
+    pub(super) network: bool,
 }
 
 impl crate::app::App {
@@ -34,8 +35,7 @@ impl crate::app::App {
         };
         Access {
             local: allowed(Permission::File),
-            network: allowed(Permission::Network)
-                && self.config.markdown_remote_images != Some(false),
+            network: allowed(Permission::Network) && self.config.markdown_network_allowed(),
         }
     }
 
@@ -74,10 +74,10 @@ impl Access {
 const REMOTE_CACHE: &str = "inlay-markdown-images";
 
 /// 下载一张图片的最长等待时间（秒），传给 `curl` 的 `--max-time`。
-const REMOTE_TIMEOUT: &str = "20";
+const REMOTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// 单张图片的最大下载大小（字节，20 MB），传给 `curl` 的 `--max-filesize`。
-const REMOTE_MAX: &str = "20000000";
+const REMOTE_MAX: u64 = 20_000_000;
 
 /// 下载一张图片时最多跟随的重定向次数，传给 `curl` 的 `--max-redirs`。
 ///
@@ -122,24 +122,45 @@ const CACHE_MAX: u64 = 200 * 1024 * 1024;
 /// 文件，下载完成后再改名，中途失败不会留下不完整的文件。每次启动后首次下载前清理一次缓存
 /// （[`clean_cache`]）。
 #[allow(clippy::disallowed_methods, reason = "只访问本机：图片缓存在本机")]
-pub(super) fn download(url: &str, path: &Path) -> Result<(), String> {
+pub(super) fn download(url: &str, path: &Path, cancel: &Cancel) -> Result<(), String> {
+    if cancel.is_cancelled() || !is_remote(url) || url.chars().any(char::is_control) {
+        return Err(t!("preview-markdown-download-failed").to_owned());
+    }
     let dir = path
         .parent()
         .ok_or(t!("preview-markdown-cache-folder-invalid"))?;
     static CLEANED: std::sync::Once = std::sync::Once::new();
     CLEANED.call_once(|| clean_cache(dir, std::time::SystemTime::now()));
     if path.is_file() {
+        if !path.metadata().is_ok_and(|m| m.len() <= REMOTE_MAX) {
+            return Err(t!("preview-markdown-download-failed").to_owned());
+        }
         if let Ok(file) = std::fs::File::options().write(true).open(path) {
             let _ = file.set_modified(std::time::SystemTime::now());
         }
         return Ok(());
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let part = path.with_extension(format!("part{}", std::process::id()));
-    let mut command = download_curl_command(url, &part);
-    let status = command.status().map_err(|e| e.to_string())?;
-    if !status.success() {
-        let _ = std::fs::remove_file(&part);
+    receive(dir, path, cancel, |part| download_curl_command(url, part))
+}
+
+#[allow(clippy::disallowed_methods, reason = "只访问本机：图片缓存在本机")]
+fn receive(
+    dir: &Path,
+    path: &Path,
+    cancel: &Cancel,
+    command: impl FnOnce(&Path) -> std::process::Command,
+) -> Result<(), String> {
+    // 多窗格同时请求相同图片时，各自拥有可独立撤销的临时文件。
+    let part = tempfile::Builder::new()
+        .suffix(".part")
+        .tempfile_in(dir)
+        .map_err(|e| e.to_string())?
+        .into_temp_path();
+    if !run_quiet(&mut command(&part), REMOTE_TIMEOUT, cancel)?
+        || !part.metadata().is_ok_and(|m| m.len() <= REMOTE_MAX)
+        || cancel.is_cancelled()
+    {
         return Err(t!("preview-markdown-download-failed").to_owned());
     }
     inlay_config::files::replace_file(&part, path).map_err(|e| e.to_string())
@@ -157,8 +178,11 @@ fn download_curl_command(url: &str, part: &Path) -> std::process::Command {
             "=http,https",
         ])
         .args(["--max-redirs", REMOTE_REDIRECTS])
-        .args(["--max-time", REMOTE_TIMEOUT])
-        .args(["--max-filesize", REMOTE_MAX, "-o"])
+        .arg("--max-time")
+        .arg(REMOTE_TIMEOUT.as_secs().to_string())
+        .arg("--max-filesize")
+        .arg(REMOTE_MAX.to_string())
+        .arg("-o")
         .arg(part)
         .arg("--")
         .arg(url)
@@ -316,10 +340,57 @@ mod tests {
             args.windows(2)
                 .any(|w| w == ["--max-redirs", REMOTE_REDIRECTS])
         );
-        assert!(args.windows(2).any(|w| w == ["--max-filesize", REMOTE_MAX]));
+        assert!(args.windows(2).any(|w| w == ["--max-filesize", "20000000"]));
+        assert!(args.windows(2).any(|w| w == ["--max-time", "20"]));
         assert!(
             args.windows(2)
                 .any(|w| w == ["--", "https://example.invalid/img.png"])
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelling_one_download_stops_its_process_and_preserves_another_panes_copy() {
+        use std::time::{Duration, Instant};
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("badge.png");
+        let marker = folder.path().join("started");
+        let cancel = Cancel::default();
+        let signal = cancel.clone();
+        let target = path.clone();
+        let ready = marker.clone();
+        let task = std::thread::spawn(move || {
+            receive(target.parent().unwrap(), &target, &signal, |part| {
+                let mut program = std::process::Command::new("/bin/sh");
+                program
+                    .args([
+                        "-c",
+                        r#"printf partial > "$1"; printf started > "$2"; exec sleep 15"#,
+                        "download",
+                    ])
+                    .arg(part)
+                    .arg(ready);
+                program
+            })
+        });
+        let limit = Instant::now() + Duration::from_secs(5);
+        while !marker.exists() && Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(marker.exists());
+        receive(folder.path(), &path, &Cancel::default(), |part| {
+            let mut program = std::process::Command::new("/bin/sh");
+            program
+                .args(["-c", r#"printf complete > "$1""#, "other"])
+                .arg(part);
+            program
+        })
+        .unwrap();
+        let now = Instant::now();
+        cancel.cancel();
+        assert!(task.join().unwrap().is_err());
+        assert!(now.elapsed() < Duration::from_secs(5));
+        assert_eq!(std::fs::read(path).unwrap(), b"complete");
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);
     }
 }

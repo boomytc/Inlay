@@ -39,7 +39,7 @@ fn split_sides_scroll_together() {
 }
 
 #[test]
-fn remote_images_come_from_the_cache_and_can_be_turned_off() {
+fn remote_images_need_explicit_permission_even_when_cached() {
     use crate::app::preview::markdown::{ImageSlot, image_path};
     use crate::layout::Setting;
 
@@ -56,6 +56,14 @@ fn remote_images_come_from_the_cache_and_can_be_turned_off() {
     let mut app = app_with(&path, false);
     paint(&mut app);
     app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    assert_eq!(app.config.markdown_remote_images, None);
+    assert!(app.preview.markdown.images.is_empty());
+    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    assert_eq!(laid.text(0, laid.chars()), "徽章\n");
+
+    app.settings_toggle(Setting::RemoteImages);
+    assert_eq!(app.config.markdown_remote_images, Some(true));
     settle(&mut app);
     assert!(matches!(
         app.preview.markdown.images.get(&cached),

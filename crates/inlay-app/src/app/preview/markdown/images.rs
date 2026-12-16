@@ -3,6 +3,43 @@
 use super::*;
 
 impl App {
+    /// 联网权限变更立即使所有窗格中的未完成请求失效。
+    pub(in crate::app) fn refresh_markdown_images(&mut self) {
+        self.preview.markdown.forget_images();
+        for pane in self.parked_previews_mut() {
+            pane.markdown.forget_images();
+        }
+    }
+
+    fn preview_download(&mut self, path: &Path) -> Option<super::super::work::Work> {
+        if !self.preview_access().network {
+            return None;
+        }
+        let session = self.preview.session.as_ref()?;
+        let (doc, module, window) = session.key;
+        let (owner, _) = self
+            .link
+            .shared
+            .modules
+            .acquire(
+                self.settings_modules(),
+                module,
+                inlay_modules::Scope::Document(window, doc.0),
+                inlay_modules::Capability::Preview,
+                inlay_modules::Permission::Network,
+            )
+            .ok()?;
+        if !owner.accepts(&session.handle.ticket(0), 0) {
+            return None;
+        }
+        let (release, work) = session.work(self.link.proxy.clone(), || {})?;
+        self.preview
+            .markdown
+            .downloads
+            .insert(path.to_owned(), release);
+        Some(work)
+    }
+
     /// 请求图片 `path`（文件中写的地址为 `url`）：尚未读取时交给后台读取，网址的图片先下载。
     pub(crate) fn request_markdown_image(&mut self, path: &Path, url: &str) {
         if self.preview.markdown.notebook.is_some()
@@ -41,7 +78,7 @@ impl App {
     /// 返回在后台线程上读取并解码图片 `path`（文件中写的地址为 `url`）的函数：文档内嵌的图片
     /// 取内嵌的数据，网址的图片先下载，其余从磁盘读取。
     pub(super) fn markdown_image_reader(
-        &self,
+        &mut self,
         path: &Path,
         url: &str,
     ) -> impl FnOnce() -> Result<Picture, String> + Send + 'static {
@@ -64,6 +101,9 @@ impl App {
             .notebook
             .as_ref()
             .map(|reader| reader.images.get(url).cloned());
+        let job = (authorized && remote.is_some() && embedded.is_none() && notebook.is_none())
+            .then(|| self.preview_download(&path))
+            .flatten();
         move || {
             if !authorized {
                 return Err(t!("preview-notebook-image").to_string());
@@ -79,7 +119,11 @@ impl App {
                     .map_err(|e| e.to_string())
                     .and_then(|text| svg::load(text, None, Some(system_glyphs()))),
                 (_, Some(bytes)) => image::load_bytes(&bytes),
-                (Some(url), None) => download(url, &path).and_then(|()| load_downloaded(&path)),
+                (Some(url), None) => {
+                    let job = job.ok_or_else(String::new)?;
+                    download(url, &path, &job.cancel)?;
+                    load_downloaded(&path)
+                }
                 (None, None) if image::is_svg(&path) => inlay_backend::fs::read_to_string(&path)
                     .map_err(|e| e.to_string())
                     .and_then(|text| svg::load(&text, path.parent(), Some(system_glyphs()))),
@@ -184,5 +228,57 @@ impl App {
                 *picture = None;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn active_preview() -> App {
+        let mut app = App::for_test(Default::default(), Default::default());
+        app.new_file();
+        app.use_language(inlay_syntax::by_id("markdown").unwrap());
+        app.set_preview_mode(PreviewMode::Preview);
+        app.sync_preview_session();
+        app
+    }
+
+    #[test]
+    fn turning_off_remote_images_cancels_all_panes_and_respects_explicit_preferences() {
+        let mut app = active_preview();
+        let path = Path::new("badge");
+        assert!(app.preview_download(path).is_none());
+        app.settings_toggle(crate::layout::Setting::RemoteImages);
+        let first = app.preview_download(path).unwrap();
+        app.split_editor(inlay_editor::panes::Axis::Row);
+        app.sync_preview_session();
+        let second = app.preview_download(path).unwrap();
+        assert!(!first.cancel.is_cancelled() && !second.cancel.is_cancelled());
+        let mut config = app.config.clone();
+        config.markdown_remote_images = None;
+        app.adopt_config(config);
+        assert!(first.cancel.is_cancelled() && second.cancel.is_cancelled());
+        assert!(app.preview_download(path).is_none());
+    }
+
+    #[test]
+    fn switching_to_source_disconnects_late_results_and_waits_for_download_reaping() {
+        let mut app = active_preview();
+        let path = Path::new("badge");
+        app.settings_toggle(crate::layout::Setting::RemoteImages);
+        let job = app.preview_download(path).unwrap();
+        let tx = app.preview.markdown.results.sender();
+        app.set_preview_mode(PreviewMode::Source);
+        app.sync_preview_session();
+        assert!(job.cancel.is_cancelled());
+        assert!(tx.send(Done::Undrawn(1, path.to_owned(), (4, 4))).is_err());
+        assert!(!app.preview.markdown.results.opened());
+        app.set_preview_mode(PreviewMode::Preview);
+        app.sync_preview_session();
+        assert!(app.preview.session.is_none());
+        drop(job);
+        app.sync_preview_session();
+        assert!(app.preview.session.is_some());
     }
 }

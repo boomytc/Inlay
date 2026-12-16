@@ -91,17 +91,27 @@ fn at_start((page, at): Place) -> bool {
 /// 无法重新生成它。读不进内存（超过大小上限等）时仍按路径打开，打不开的原因由系统给出。
 fn open_document(
     path: &Path,
+    work: super::work::Work,
     outline: impl FnOnce(Vec<OutlineItem>) + Send + 'static,
 ) -> Result<Document, String> {
-    let spawn = |task: Box<dyn FnOnce() + Send>| {
+    let cancelled = work.cancel.clone();
+    let spawn = move |task: Box<dyn FnOnce() + Send>| {
         let _ = (std::thread::Builder::new())
             .name("inlay-pdf-outline".to_owned())
-            .spawn(task);
+            .spawn(move || {
+                let job = work;
+                if !job.cancel.is_cancelled() {
+                    task();
+                }
+            });
     };
     let remote = inlay_backend::is_remote(path);
     if remote || cfg!(windows) {
         match inlay_preview::pdf::read(path) {
             Ok(bytes) => {
+                if cancelled.is_cancelled() {
+                    return Err(String::new());
+                }
                 // 转为 `Arc<[u8]>` 会复制一份。
                 let bytes = Arc::new(bytes);
                 let shared = Arc::clone(&bytes);
@@ -198,10 +208,7 @@ pub(crate) struct PdfPreview {
     /// 当前打开的序号，每次重新打开加一，用来丢弃旧线程送回的结果。
     generation: u64,
     /// 向渲染线程发请求；丢弃时线程结束，文档随之关闭。
-    requests: Option<mpsc::Sender<Request>>,
-    /// 当前需要的（页号，位图宽度）及其次序（从 0 起，越小越先渲染）：渲染线程每次取次序最小的
-    /// 请求，不在其中的请求跳过（见 [`take_next`]）。每帧绘制时更新。
-    wanted: Arc<Mutex<HashMap<(usize, u32), usize>>>,
+    requests: Option<Requests>,
     /// 已发给渲染线程、尚未送回的（页号，位图宽度）。
     requested: HashSet<(usize, u32)>,
     results: crate::app::mailbox::Mailbox<Done>,
@@ -242,6 +249,14 @@ pub(crate) struct PdfPreview {
     pub(crate) tools: tools::Tools,
 }
 
+/// 宿主或当前窗格任一方释放使用权时断开请求通道。不同代之间不共用渲染优先级。
+struct Requests {
+    sender: std::rc::Weak<mpsc::Sender<Request>>,
+    wanted: Arc<Mutex<HashMap<(usize, u32), usize>>>,
+    _render: inlay_host::Cleanup,
+    outline: Option<inlay_host::Cleanup>,
+}
+
 impl Default for PdfPreview {
     fn default() -> Self {
         PdfPreview {
@@ -252,7 +267,6 @@ impl Default for PdfPreview {
             places: HashMap::new(),
             generation: 0,
             requests: None,
-            wanted: Arc::default(),
             requested: HashSet::new(),
             results: Default::default(),
             pages: None,
@@ -298,11 +312,9 @@ impl PdfPreview {
         self.restore = None;
         self.doc = None;
         self.requests = None;
+        self.results = Default::default();
         self.generation += 1;
         self.requested.clear();
-        if let Ok(mut wanted) = self.wanted.lock() {
-            wanted.clear();
-        }
         self.pages = None;
         self.outline = None;
         self.rendered.clear();
@@ -317,6 +329,12 @@ impl PdfPreview {
         self.strip_height = 0.0;
         self.current = 0;
         self.tools = tools::Tools::default();
+    }
+
+    pub(super) fn leave(&mut self) {
+        if self.doc.is_some() {
+            self.reset();
+        }
     }
 
     /// 文件 `path` 的目录：正在预览的就是它、并且已经读完时才有。
@@ -419,14 +437,28 @@ impl App {
             .or_else(|| (self.latex_pdf()).map(|(id, path, serial)| (id, serial, Some(path))));
         let pdf = &mut self.preview.pdf;
         let Some((id, revision, Some(path))) = active else {
-            if pdf.doc.is_some() {
-                pdf.reset();
-            }
+            pdf.leave();
+            return;
+        };
+        let Some(session) = self.preview.session.as_ref().filter(|s| s.key.0 == id) else {
+            pdf.leave();
             return;
         };
         if pdf.doc == Some((id, revision)) {
             return;
         }
+        let (requests, queue) = mpsc::channel::<Request>();
+        let requests = std::rc::Rc::new(requests);
+        let channel = std::rc::Rc::downgrade(&requests);
+        let Some((render_guard, render)) =
+            session.work(self.link.proxy.clone(), move || drop(requests))
+        else {
+            return;
+        };
+        let Some((outline_guard, outline_work)) = session.work(self.link.proxy.clone(), || {})
+        else {
+            return;
+        };
         // 同一文档的版本改变（磁盘上的文件被修改）时保留滚动位置；换文档时回到该文件上次的
         // 阅读位置，本次运行中没有预览过的文件取上次记下的位置。
         let scroll = (pdf.doc.map(|(d, _)| d) == Some(id)).then_some(pdf.scroll);
@@ -444,12 +476,16 @@ impl App {
             self.reveal_pdf_tools();
         }
         let pdf = &mut self.preview.pdf;
-        let (requests, queue) = mpsc::channel::<Request>();
-        pdf.requests = Some(requests);
-        let (generation, sender, wanted, proxy) = (
+        let wanted = Arc::<Mutex<HashMap<(usize, u32), usize>>>::default();
+        pdf.requests = Some(Requests {
+            sender: channel,
+            wanted: wanted.clone(),
+            _render: render_guard,
+            outline: Some(outline_guard),
+        });
+        let (generation, sender, proxy) = (
             pdf.generation,
             pdf.results.sender(),
-            Arc::clone(&pdf.wanted),
             self.link.proxy.clone(),
         );
         let notify = move || {
@@ -458,10 +494,12 @@ impl App {
             }
         };
         let (outline_sender, outline_notify) = (pdf.results.sender(), notify.clone());
+        let stopped = outline_work.cancel.clone();
         let outline = move |items| {
-            if outline_sender
-                .send(Done::Outline(generation, items))
-                .is_ok()
+            if !stopped.is_cancelled()
+                && outline_sender
+                    .send(Done::Outline(generation, items))
+                    .is_ok()
             {
                 outline_notify();
             }
@@ -470,21 +508,30 @@ impl App {
         let spawned = std::thread::Builder::new()
             .name("inlay-pdf".to_owned())
             .spawn(move || {
-                let document = match open_document(&path, outline) {
+                if render.cancel.is_cancelled() {
+                    return;
+                }
+                let document = match open_document(&path, outline_work, outline) {
                     Ok(document) => document,
                     Err(reason) => {
-                        let _ = sender.send(Done::Opened(generation, Err(reason)));
-                        notify();
+                        if !render.cancel.is_cancelled()
+                            && sender.send(Done::Opened(generation, Err(reason))).is_ok()
+                        {
+                            notify();
+                        }
                         return;
                     }
                 };
+                if render.cancel.is_cancelled() {
+                    return;
+                }
                 let pages = document.pages().to_vec();
                 if sender.send(Done::Opened(generation, Ok(pages))).is_err() {
                     return;
                 }
                 notify();
                 let mut pending: VecDeque<Request> = VecDeque::new();
-                loop {
+                while !render.cancel.is_cancelled() {
                     if pending.is_empty() {
                         match queue.recv() {
                             Ok(request) => pending.push_back(request),
@@ -504,7 +551,7 @@ impl App {
                         .map(Arc::new);
                     let (page, width, thumb) = (request.page, request.width, request.thumb);
                     let done = Done::Rendered(generation, page, width, thumb, pixels);
-                    if sender.send(done).is_err() {
+                    if render.cancel.is_cancelled() || sender.send(done).is_err() {
                         return;
                     }
                     notify();
@@ -548,6 +595,9 @@ impl App {
                     changed = true;
                 }
                 Done::Outline(generation, items) if generation == pdf.generation => {
+                    if let Some(requests) = &mut pdf.requests {
+                        requests.outline = None;
+                    }
                     pdf.outline = Some(Arc::from(items));
                     self.outline_source_changed();
                     changed = true;
@@ -603,8 +653,11 @@ impl App {
         }
         pdf.requested.retain(|key| ranks.contains_key(key));
         pdf.failed.retain(|key, _| ranks.contains_key(key));
-        *pdf.wanted.lock().unwrap_or_else(PoisonError::into_inner) = ranks;
-        let Some(requests) = pdf.requests.as_ref() else {
+        let Some(active) = pdf.requests.as_ref() else {
+            return;
+        };
+        *active.wanted.lock().unwrap_or_else(PoisonError::into_inner) = ranks;
+        let Some(requests) = active.sender.upgrade() else {
             return;
         };
         let all = (pages.iter().map(|page| (page, false))).chain(thumbs.iter().map(|t| (t, true)));
@@ -846,7 +899,10 @@ impl App {
     /// 测试中返回渲染线程此刻要渲染的（页号，位图宽度），按渲染的先后排列。
     #[cfg(all(test, any(target_os = "macos", windows)))]
     pub(crate) fn pdf_render_order(&self) -> Vec<(usize, u32)> {
-        let wanted = self.preview.pdf.wanted.lock();
+        let Some(active) = self.preview.pdf.requests.as_ref() else {
+            return Vec::new();
+        };
+        let wanted = active.wanted.lock();
         let wanted = wanted.unwrap_or_else(PoisonError::into_inner);
         let mut order: Vec<_> = wanted.iter().map(|(&key, &rank)| (rank, key)).collect();
         order.sort_unstable();
@@ -865,8 +921,20 @@ impl App {
     /// 测试中等渲染线程完成打开和已发出的渲染请求，并收下结果；目录也一并等到。
     #[cfg(all(test, any(target_os = "macos", windows)))]
     pub(crate) fn wait_for_pdf(&mut self) {
-        self.advance_pdf();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        self.sync_preview_session();
+        while self.preview.session.is_none()
+            && self
+                .editor
+                .active()
+                .and_then(|d| d.active_preview())
+                .is_some()
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            self.sync_preview_session();
+        }
+        self.advance_pdf();
         let busy =
             |pdf: &PdfPreview| pdf.is_busy() || (pdf.requests.is_some() && pdf.outline.is_none());
         while busy(&self.preview.pdf) && std::time::Instant::now() < deadline {

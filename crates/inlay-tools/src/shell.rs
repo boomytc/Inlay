@@ -19,6 +19,20 @@ pub use lsp::{
 };
 pub use process::Cancel;
 
+/// 运行结果由退出码表示的工具。限制异常输出，取消或超时时回收整个进程组。
+///
+/// # Errors
+/// 程序无法启动、输出超限、超时或取消时返回原因。
+pub fn run_quiet(
+    command: &mut Command,
+    timeout: std::time::Duration,
+    cancel: &Cancel,
+) -> Result<bool, String> {
+    process::run_capped(command, Vec::new(), 64 * 1024, timeout, cancel)
+        .map(|result| result.status.success())
+        .map_err(|error| error.to_string())
+}
+
 use std::ffi::{OsStr, OsString};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::ErrorKind;
