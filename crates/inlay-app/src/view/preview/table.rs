@@ -59,7 +59,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     let (id, sheet_index, scroll) = (doc.id, view.sheet, view.scroll);
     let (selection, card_scroll, card_closed) =
         (view.selection, view.card_scroll, view.card_closed);
-    let Some(table) = view.table().map(Arc::clone) else {
+    let Some(table) = view.table() else {
         return;
     };
     let Some(sheet) = table.sheets.get(sheet_index) else {

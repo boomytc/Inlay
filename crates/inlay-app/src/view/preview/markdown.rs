@@ -281,7 +281,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     };
     // 代码块的运行按钮把命令送到终端：终端模块关着时不出。
     let notebook = app.notebook_preview();
-    let runnable = app.terminal_enabled() && !notebook;
+    let runnable = app.terminal_enabled() && !app.embedded_preview();
     // 分栏时编辑区光标在预览上的位置。
     let mirrored = (area != app.layout.editor)
         .then(|| app.markdown_caret_source())

@@ -152,17 +152,7 @@ impl From<OpenError> for FileView {
 impl std::fmt::Display for FileView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            FileView::Preview(FilePreview::Image) => f.write_str(t!("editor-unsupported-image")),
-            FileView::Preview(FilePreview::Workbook) => {
-                f.write_str(t!("editor-unsupported-workbook"))
-            }
-            FileView::Preview(FilePreview::Reading(ReadingKind::Docx)) => {
-                f.write_str(t!("editor-unsupported-docx"))
-            }
-            FileView::Preview(FilePreview::Reading(ReadingKind::Epub)) => {
-                f.write_str(t!("editor-unsupported-epub"))
-            }
-            FileView::Preview(FilePreview::Pdf) => f.write_str(t!("editor-unsupported-pdf")),
+            FileView::Preview(kind) => f.write_str(kind.title()),
             FileView::Media(_) => f.write_str(t!("editor-unsupported-media")),
             FileView::Binary(size) => {
                 f.write_str(&t!("editor-unsupported-binary", size = size_text(*size)))
@@ -1198,7 +1188,10 @@ impl Document {
         conflict: bool,
     ) -> Option<bool> {
         // 恢复的是未保存的源文件。即使默认只读预览也应就地恢复到同一个标签。
-        if self.preview_kind() == Some(PreviewKind::Notebook) {
+        if self
+            .preview_kind()
+            .is_some_and(|k| k.descriptor().restore_source)
+        {
             self.set_preview_mode(PreviewMode::Source);
         }
         let Content::Rope(rope) = &self.text else {

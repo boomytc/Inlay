@@ -110,7 +110,7 @@ pub(super) fn resolve_layout(
             });
             // 文字变了：选区、查找用的文字作废。只是重排（宽度、图片变了）时选区留着。
             let source_changed = old.as_ref().is_none_or(|l| l.source != source);
-            if source_changed {
+            if source_changed && !app.preview.markdown.turning_page() {
                 app.preview.markdown.selection = None;
             }
             // 拖动块放下后按新顺序排版时，各块从换序前的位置滑到新位置。解析在后台进行时，
@@ -124,7 +124,9 @@ pub(super) fn resolve_layout(
                 app.preview.markdown.drag.slide = None;
             }
             if !resumed {
-                app.preview.markdown.find_doc = None;
+                if app.preview.markdown.notebook_text().is_none() {
+                    app.preview.markdown.find_doc = None;
+                }
                 let clicked = app.preview.markdown.clicked.take();
                 still = old_caret(app, old.as_ref(), source, live_key, clicked);
                 let slide = std::mem::take(&mut app.preview.markdown.slide) || reordered;
@@ -211,6 +213,13 @@ pub(super) fn resolve_layout(
             if laid.near.is_some() {
                 let used = laid.blocks.iter().map(|entry| &*entry.block.memo);
                 app.preview.markdown.memo.keep_only(used);
+            }
+            let shifted = app.preview.markdown.place_notebook(&mut laid, pad);
+            if shifted.abs() > 0.5 {
+                let mut next = near;
+                next.rows.0 += shifted;
+                next.rows.1 += shifted;
+                laid.refresh_near(app, frame, parsed, live, next);
             }
             laid.hscroll = hscroll;
             laid.followed = followed;

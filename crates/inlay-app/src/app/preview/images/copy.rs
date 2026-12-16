@@ -42,7 +42,6 @@ impl App {
         let Some((picture, _)) = self.shown_picture() else {
             return;
         };
-        let picture = Arc::clone(picture);
         let path = self.editor.active().and_then(|doc| doc.path.clone());
         self.copy_image(Origin::Shown(picture, path));
     }

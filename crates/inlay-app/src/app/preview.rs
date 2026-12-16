@@ -433,6 +433,30 @@ impl PreviewState {
 pub(super) struct PreviewSession {
     key: (DocumentId, inlay_modules::Builtin, u64),
     handle: inlay_host::ModuleHandle,
+    /// 宿主撤销或离开当前视图时释放最后一份解码数据。
+    asset: Option<inlay_host::Cleanup>,
+    /// 同一文档可出现在多个窗格，离开一个窗格时只取消它自己的后台工作。
+    pane: std::sync::Arc<()>,
+}
+
+impl PreviewSession {
+    /// 拆分窗格可同时显示同一文档。已有解码结果时各使用者都持有它。
+    fn join(&mut self, doc: &inlay_editor::Document) {
+        if self.asset.is_none() {
+            if let Some(value) = doc.picture() {
+                self.publish(value);
+            } else if let Some(value) = doc.presentation.table().and_then(|view| view.table()) {
+                self.publish(value);
+            }
+        }
+    }
+
+    /// 返回给文档的只是一份弱引用，布局或绘制时可以临时借用资源。
+    fn publish<T: 'static>(&mut self, value: std::sync::Arc<T>) -> Option<std::sync::Weak<T>> {
+        let weak = std::sync::Arc::downgrade(&value);
+        self.asset = Some(self.handle.on_release(move || drop(value)).ok()?);
+        Some(weak)
+    }
 }
 
 impl App {
@@ -440,15 +464,37 @@ impl App {
         let key = self
             .editor
             .active()
-            .and_then(|doc| Some((doc.id, doc.active_preview()?, self.module_window())));
-        if self.preview.session.as_ref().map(|s| s.key) == key {
+            .and_then(|doc| Some((doc.id, doc.active_preview()?.module, self.module_window())));
+        if self.preview.session.as_ref().map(|s| s.key) == key
+            && self
+                .preview
+                .session
+                .as_ref()
+                .is_none_or(|s| s.handle.phase() == inlay_host::Phase::Running)
+        {
+            if let Some(session) = &mut self.preview.session
+                && let Some(doc) = self.editor.active()
+            {
+                session.join(doc);
+            }
             return;
         }
-        if let Some(stale) = self.preview.session.take()
-            && key.is_some_and(|(id, _, _)| id == stale.key.0)
-        {
-            // 同一文档改选语言或迁移到另一个窗口，同版本的等待项也必须撤下。
+        if let Some(stale) = self.preview.session.take() {
+            if !self
+                .editor
+                .panes
+                .others
+                .iter()
+                .any(|p| p.active == Some(stale.key.0))
+                && let Some(i) = self.editor.index_of(stale.key.0)
+            {
+                self.editor.documents[i].presentation.release_hidden();
+            }
+            self.preview.picture_cache = None;
+            self.preview.split = Default::default();
+            self.preview.table_layout = Default::default();
             self.preview.markdown.reset(None);
+            self.keep_markdown_drag_current();
         }
         if let Some(key @ (id, module, window)) = key
             && let Ok((handle, _)) = self.link.shared.modules.activate(
@@ -460,7 +506,16 @@ impl App {
             )
         {
             handle.ready();
-            self.preview.session = Some(PreviewSession { key, handle });
+            let mut session = PreviewSession {
+                key,
+                handle,
+                asset: None,
+                pane: std::sync::Arc::new(()),
+            };
+            if let Some(doc) = self.editor.active() {
+                session.join(doc);
+            }
+            self.preview.session = Some(session);
         }
     }
 }

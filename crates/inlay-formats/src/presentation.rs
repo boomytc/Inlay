@@ -1,6 +1,6 @@
 //! 预览模型与切换规则。位图、表格互斥，阅读排版由当前可见的窗格持有。
 use crate::{FilePreview, PreviewKind, PreviewMode, image::Picture, table::Table};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 /// 编辑区中显示的图像的状态：解码或绘制中、已就绪，或失败原因。
 #[derive(Debug, Clone)]
@@ -8,7 +8,7 @@ pub enum PictureState {
     /// 已交给后台线程解码（图片）或绘制（SVG）。
     Loading,
     /// 已生成可直接显示的位图。
-    Ready(Arc<Picture>),
+    Ready(Weak<Picture>),
     /// 生成失败的原因（例如 SVG 语法错误）。
     Failed(String),
 }
@@ -19,7 +19,7 @@ pub enum TableState {
     /// 已交给后台线程读取。
     Loading,
     /// 已读取的表格。
-    Ready(Arc<Table>),
+    Ready(Weak<Table>),
     /// 读取失败的原因（例如文件损坏）。
     Failed(String),
 }
@@ -67,9 +67,9 @@ impl TableView {
     }
 
     /// 返回已读取的表格；尚未读完或读取失败时返回 `None`。
-    pub fn table(&self) -> Option<&Arc<Table>> {
+    pub fn table(&self) -> Option<Arc<Table>> {
         match &self.state {
-            TableState::Ready(table) => Some(table),
+            TableState::Ready(table) => table.upgrade(),
             _ => None,
         }
     }
@@ -93,7 +93,8 @@ enum Model {
     Table(Box<TableView>),
 }
 
-/// 一份文档的显示状态，默认无派生模型、无堆分配。
+/// 文档只记录模式、交互位置和对当前预览资源的弱引用。
+/// 位图、工作簿内容由预览使用者持有，最后一个使用者离开后即使文档仍打开也会释放。
 #[derive(Debug, Default)]
 pub struct Presentation {
     display: Display,
@@ -173,10 +174,12 @@ impl Presentation {
 
     /// 当前图像和错误状态。
     pub fn picture(&self) -> Option<&PictureState> {
-        if let Model::Picture(ref picture) = self.model {
-            Some(picture)
-        } else {
-            None
+        match &self.model {
+            Model::Picture(PictureState::Ready(p)) if p.strong_count() == 0 => {
+                Some(&PictureState::Loading)
+            }
+            Model::Picture(picture) => Some(picture),
+            _ => None,
         }
     }
     /// 使上一版的位图或错误失效。
@@ -223,7 +226,12 @@ impl Presentation {
     /// 未加载或快照已过期时，请求按当前版本重新生成表格。
     pub fn table_to_load(&self, revision: u64) -> Option<u64> {
         let view = self.table()?;
-        (matches!(view.state, TableState::Loading) || view.revision != revision).then_some(revision)
+        let missing = match &view.state {
+            TableState::Loading => true,
+            TableState::Ready(weak) => weak.strong_count() == 0,
+            TableState::Failed(_) => false,
+        };
+        (missing || view.revision != revision).then_some(revision)
     }
 
     /// 只有当前模型与文档版本都匹配时才接纳表格。
@@ -231,7 +239,7 @@ impl Presentation {
         &mut self,
         current: u64,
         revision: u64,
-        result: Result<Table, String>,
+        result: Result<Weak<Table>, String>,
     ) -> bool {
         if current != revision {
             return false;
@@ -241,9 +249,12 @@ impl Presentation {
         };
         view.revision = revision;
         view.state = match result {
-            Ok(table) => {
+            Ok(resource) => {
+                let Some(table) = resource.upgrade() else {
+                    return false;
+                };
                 view.sheet = view.sheet.min(table.sheets.len().saturating_sub(1));
-                TableState::Ready(Arc::new(table))
+                TableState::Ready(resource)
             }
             Err(reason) => TableState::Failed(reason),
         };
@@ -275,9 +286,12 @@ mod tests {
         view.table_mut().unwrap().selection = ((1, 2), (3, 4));
         assert!(!view.set_table(2, 1, Err("stale".into())));
         assert_eq!(view.table_to_load(2), Some(2));
-        assert!(view.set_table(2, 2, Ok(Table { sheets: Vec::new() })));
-        let weak = Arc::downgrade(view.table().unwrap().table().unwrap());
+        let table = Arc::new(Table { sheets: Vec::new() });
+        let weak = Arc::downgrade(&table);
+        assert!(view.set_table(2, 2, Ok(weak.clone())));
         assert_eq!(view.table_to_load(2), None);
+        drop(table);
+        assert_eq!(view.table_to_load(2), Some(2));
         view.release_hidden();
         assert!(weak.upgrade().is_none());
         assert_eq!(view.table().unwrap().selection, ((1, 2), (3, 4)));

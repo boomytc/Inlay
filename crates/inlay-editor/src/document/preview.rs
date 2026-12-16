@@ -19,9 +19,9 @@ impl Document {
     }
 
     /// 返回编辑区显示的图；尚未解码完成或没有图时返回 `None`。
-    pub fn picture(&self) -> Option<&Arc<Picture>> {
+    pub fn picture(&self) -> Option<Arc<Picture>> {
         match self.presentation.picture() {
-            Some(PictureState::Ready(picture)) => Some(picture),
+            Some(PictureState::Ready(picture)) => picture.upgrade(),
             _ => None,
         }
     }
@@ -54,14 +54,14 @@ impl Document {
         self.preview_kind().is_some()
     }
 
-    /// 含不可切换的阅读标签。普通源码通过状态位直接返回，不做文件类型查找。
-    pub fn active_preview(&self) -> Option<inlay_modules::Builtin> {
+    /// 当前显示的预览描述，含不可切换的阅读标签。普通源码按显示状态直接返回。
+    pub fn active_preview(&self) -> Option<&'static inlay_formats::PreviewDescriptor> {
         if let Some(FileView::Preview(view)) = &self.file_view {
-            Some(view.module())
+            Some(view.descriptor())
         } else if matches!(self.reading, Some(Reading::Ready(_))) {
-            Some(inlay_modules::Builtin::Markdown)
+            Some(PreviewKind::Markdown.descriptor())
         } else if self.presentation.mode() != PreviewMode::Source {
-            Some(self.preview_kind()?.descriptor().module)
+            Some(self.preview_kind()?.descriptor())
         } else {
             None
         }
@@ -134,16 +134,18 @@ impl Document {
     /// `revision` 是生成该结果所依据的文档版本。版本已变化（例如文件被重新读取），或当前不在
     /// [`PictureState::Loading`] 状态时丢弃结果并返回 `false`。图片文件解码失败时，文档转为
     /// 无法读取的文件（`unsupported`），用户可以「重试」。
-    pub fn set_picture(&mut self, revision: u64, result: Result<Picture, String>) -> bool {
+    pub fn set_picture(
+        &mut self,
+        revision: u64,
+        result: Result<std::sync::Weak<Picture>, String>,
+    ) -> bool {
         if revision != self.revision
             || !matches!(self.presentation.picture(), Some(PictureState::Loading))
         {
             return false;
         }
         match result {
-            Ok(picture) => self
-                .presentation
-                .set_picture(PictureState::Ready(Arc::new(picture))),
+            Ok(picture) => self.presentation.set_picture(PictureState::Ready(picture)),
             Err(reason) if self.file_view.is_some() => {
                 self.presentation = Presentation::default();
                 self.file_view = Some(FileView::Unreadable(reason));

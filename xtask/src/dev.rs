@@ -30,7 +30,7 @@ struct Member {
 const LAYERS: &[(&str, &[&str])] = &[
     ("inlay", &["inlay-app"]),
     ("inlay-host", &["inlay-modules"]),
-    ("inlay-formats", &["inlay-modules"]),
+    ("inlay-formats", &["inlay-modules", "inlay-i18n"]),
     (
         "inlay-app",
         &[

@@ -194,3 +194,26 @@ fn shoot_docx() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[test]
+fn a_missing_embedded_resource_never_falls_back_to_a_neighboring_file() {
+    let dir = sample_folder("reading-embedded-only");
+    let path = dir.join("read.docx");
+    let other = dir.join("other.jpg");
+    std::fs::write(&path, sample_docx()).unwrap();
+    std::fs::write(
+        &other,
+        include_bytes!("../../../../../inlay-preview/testdata/red-8x8.jpg"),
+    )
+    .unwrap();
+    let mut app = app_with(&path, false);
+    settle(&mut app);
+    assert!(app.embedded_preview());
+    app.request_markdown_image(&other, "other.jpg");
+    app.wait_for_markdown();
+    assert!(!matches!(
+        app.preview.markdown.images.get(&other),
+        Some(crate::app::preview::markdown::ImageSlot::Ready { .. })
+    ));
+    std::fs::remove_dir_all(dir).unwrap();
+}

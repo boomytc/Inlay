@@ -211,13 +211,11 @@ fn notebook_nonvisible_images_and_code_are_materialized_on_demand() {
     let (mut app, dir) = open_sample("nb-many", &json);
     let md = &app.preview.markdown;
     let laid = md.layout.as_ref().unwrap();
-    let shown = laid.text(0, laid.chars());
-    assert!(shown.contains("print(129)"));
-    assert!(
-        laid.blocks
-            .iter()
-            .any(|b| b.block.is_shed() && b.block.text.contains("print(129)"))
-    );
+    let first = laid.text(0, laid.chars());
+    assert!(first.contains("print(0)"));
+    assert!(!first.contains("print(129)"));
+    assert!(md.notebook_text().is_none());
+    assert!(md.images.len() < 130);
     assert!(
         md.images
             .values()
@@ -226,6 +224,9 @@ fn notebook_nonvisible_images_and_code_are_materialized_on_demand() {
             < 12
     );
     let bottom = md.max_scroll();
+    let search = app.markdown_find_doc().unwrap().id;
+    let shown = laid::full_text(&app).unwrap();
+    assert!(shown.contains("print(129)"));
     app.preview.markdown.scroll_to(bottom);
     settle(&mut app);
     let laid = app.preview.markdown.layout.as_ref().unwrap();
@@ -234,7 +235,9 @@ fn notebook_nonvisible_images_and_code_are_materialized_on_demand() {
             .iter()
             .any(|b| !b.block.is_shed() && b.block.text.contains("print(129)"))
     );
-    assert_eq!(laid.text(0, laid.chars()), shown);
+    assert!(!laid.text(0, laid.chars()).contains("print(0)"));
+    assert_eq!(app.markdown_find_doc().unwrap().id, search);
+    assert_eq!(laid::full_text(&app).unwrap(), shown);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -376,5 +379,84 @@ fn notebook_rich_outputs_use_their_text_fallback_in_the_reading_view() {
     settle(&mut app);
     assert!(app.active_shows_text());
     shoot_if_asked(&mut app, "notebook-json");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn notebook_dense_windows_keep_folding_search_and_global_copy() {
+    let cells = (0..10_000)
+        .map(|i| {
+            format!(
+                r#"{{"cell_type":"code","source":"print({i})","execution_count":{i},"outputs":[]}}"#
+            )
+        })
+        .collect::<Vec<_>>();
+    let json = format!(r#"{{"nbformat":4,"cells":[{}]}}"#, cells.join(","));
+    let (mut app, dir) = open_sample("nb-dense", &json);
+    let bounds = |a: &App| {
+        let md = &a.preview.markdown;
+        let parsed = md.parsed.as_ref().unwrap();
+        let laid = md.layout.as_ref().unwrap();
+        assert!(parsed.blocks.len() <= 256);
+        assert_eq!(parsed.blocks.len(), laid.blocks.len());
+        assert!(laid.tops.windows(2).all(|w| w[1] >= w[0]));
+        assert!(laid.starts.windows(2).all(|w| w[1] >= w[0]));
+        assert!(
+            laid.blocks
+                .iter()
+                .zip(&laid.tops)
+                .any(|(b, y)| *y <= md.scroll() + md.area.h
+                    && *y + b.block.height >= md.scroll() - laid.pad
+                    && !b.block.is_shed())
+        );
+    };
+    bounds(&app);
+    assert!(app.preview.markdown.notebook_text().is_none());
+    let i = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, url, _)| *url == format!("{CONTROL}0"))
+        .unwrap();
+    app.open_markdown_link(i);
+    settle(&mut app);
+    let end = app.preview.markdown.max_scroll();
+    for y in [end * 0.51, end, 0.0] {
+        app.preview.markdown.scroll_to(y);
+        settle(&mut app);
+        bounds(&app);
+    }
+    assert!(app.preview.markdown.notebook_text().is_none());
+    let global = app
+        .markdown_find_doc()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(!global.contains("print(0)"));
+    let target = "print(8357)";
+    let from = global[..global.find(target).unwrap()].chars().count();
+    app.select_in_markdown(from, from + target.len());
+    settle(&mut app);
+    bounds(&app);
+    assert_eq!(app.markdown_selected_text().as_deref(), Some(target));
+    let md = &app.preview.markdown;
+    let laid = md.layout.as_ref().unwrap();
+    assert!(
+        laid.blocks
+            .iter()
+            .zip(&laid.tops)
+            .any(|(b, y)| b.block.text.contains(target)
+                && !b.block.is_shed()
+                && *y >= md.scroll() - laid.pad
+                && *y < md.scroll() + md.area.h)
+    );
+    app.markdown_select_all();
+    assert_eq!(app.markdown_selected_text().unwrap(), global);
+    app.new_file();
+    app.advance_previews();
+    assert!(app.preview.markdown.notebook_text().is_none());
+    assert!(app.preview.markdown.find_doc.is_none());
     std::fs::remove_dir_all(dir).unwrap();
 }

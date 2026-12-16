@@ -1,7 +1,7 @@
 //! 点击只修改预览状态。每次后台排版的输入是文档快照或同一快照的索引。
 
 use super::*;
-use inlay_preview::notebook::{Action, Attachment, Notebook, Rendered, View};
+use inlay_preview::notebook::{Action, Attachment, Geometry, Notebook, Rendered, TextIndex, View};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 命中测试只保留共享文字和定位信息。笔记本只允许复制，不能作为运行命令使用。
@@ -30,6 +30,13 @@ impl MarkdownPreview {
 
 pub(super) struct Reader {
     index: Arc<Notebook>,
+    geometry: Arc<Geometry>,
+    window: std::ops::Range<usize>,
+    lookup: Option<Arc<TextIndex>>,
+    /// 标记同一显示状态的纯滚动换批，保留选区与查找文档。
+    moving: bool,
+    changed: bool,
+    jump: Option<usize>,
     view: View,
     actions: Vec<Action>,
     pub(super) images: HashMap<String, Attachment>,
@@ -100,9 +107,8 @@ impl App {
     /// 当前文档是笔记本的阅读视图。原文与预览各自保留选区。
     pub(crate) fn notebook_preview(&self) -> bool {
         self.editor.active().is_some_and(|doc| {
-            doc.preview_kind().is_some_and(|k| {
-                k.descriptor().resources == inlay_preview::formats::ResourcePolicy::Embedded
-            }) && doc.preview_mode() == PreviewMode::Preview
+            doc.preview_kind() == Some(PreviewKind::Notebook)
+                && doc.preview_mode() == PreviewMode::Preview
         })
     }
 
@@ -121,34 +127,66 @@ impl App {
         rope: ropey::Rope,
     ) {
         let md = &mut self.preview.markdown;
+        let Some(session) = self.preview.session.as_ref() else {
+            return;
+        };
+        let pane = Arc::downgrade(&session.pane);
+        let scroll = md.scroll();
         let previous = md
             .notebook
             .as_ref()
             .filter(|reader| reader.revision == revision)
-            .map(|reader| (Arc::clone(&reader.index), reader.view.clone()));
+            .map(|reader| {
+                (
+                    Arc::clone(&reader.index),
+                    reader.view.clone(),
+                    reader.geometry.clone(),
+                    !reader.changed,
+                )
+            });
         let serial = md.parse_serial;
         md.pending = Some(revision);
         let (sender, proxy) = (md.sender.clone(), self.link.proxy.clone());
         inlay_editor::background::spawn(move || {
             let load = || {
-                let (index, view) = match previous {
+                let cancelled = || ticket.cancelled() || pane.strong_count() == 0;
+                let (index, view, geometry, moving) = match previous {
                     Some(loaded) => loaded,
                     None if rope.len_bytes() as u64 > inlay_editor::LARGE_FILE => {
                         return Err(t!("preview-notebook-limit").to_owned());
                     }
-                    None => (
-                        Arc::new(Notebook::parse(rope.to_string())?),
-                        View::default(),
-                    ),
+                    None => {
+                        let mut text = String::with_capacity(rope.len_bytes());
+                        for chunk in rope.chunks() {
+                            if cancelled() {
+                                return Err(String::new());
+                            }
+                            text.push_str(chunk);
+                        }
+                        let index = Arc::new(Notebook::parse_until(text, &cancelled)?);
+                        let view = View::default();
+                        let geometry =
+                            Geometry::new(&index, &view, &cancelled).ok_or_else(String::new)?;
+                        (index, view, Arc::new(geometry), false)
+                    }
                 };
+                let window = geometry.window(&index, &view, scroll);
                 let Rendered {
                     parsed,
                     images,
                     actions,
-                } = index.render(&view);
+                } = index
+                    .render_range(&view, window.clone(), &cancelled)
+                    .ok_or_else(String::new)?;
                 Ok((
                     Reader {
                         index,
+                        geometry,
+                        window,
+                        lookup: None,
+                        moving,
+                        changed: false,
+                        jump: None,
                         view,
                         images,
                         rasters: HashMap::new(),
@@ -162,6 +200,9 @@ impl App {
                 return;
             }
             let result = load();
+            if ticket.cancelled() || pane.strong_count() == 0 {
+                return;
+            }
             let done = Done::Notebook(Box::new(Loaded {
                 id,
                 revision,
@@ -211,12 +252,24 @@ impl App {
         md.lines = None;
         md.failed = None;
         md.embedded.clear();
-        md.notebook = None;
-        md.forget_images();
+        let previous = md.notebook.take();
         md.loaded.clear();
         md.parse_serial = md.parse_serial.wrapping_add(1);
         match result {
-            Ok((reader, parsed)) => {
+            Ok((mut reader, parsed)) => {
+                if let Some(old) = previous.filter(|_| reader.moving) {
+                    reader.lookup = old.lookup;
+                    reader.jump = old.jump;
+                    reader.rasters = old.rasters;
+                    md.urls.retain(|_, url| reader.images.contains_key(url));
+                    md.images.retain(|path, _| md.urls.contains_key(path));
+                    reader
+                        .rasters
+                        .retain(|path, _| md.images.contains_key(path));
+                } else {
+                    md.forget_images();
+                    md.find_doc = None;
+                }
                 md.notebook = Some(Box::new(reader));
                 md.register_notebook_images();
                 md.parsed = Some(Arc::new(parsed));
@@ -253,10 +306,13 @@ impl App {
             return;
         }
         reader.view.apply(action);
+        reader.changed = true;
         md.checked = None;
         self.request_redraw();
     }
 }
+
+mod window;
 
 /// 所有窗口当前可见的内嵌图片共享缓存，包括正在渲染的目标位图。
 const PIXEL_BUDGET: u64 = 32 << 20;
@@ -267,9 +323,14 @@ impl MarkdownPreview {
         let Some(reader) = &mut self.notebook else {
             return;
         };
-        reader.rasters.clear();
+        if self.images.is_empty() {
+            reader.rasters.clear();
+        }
         for (url, attachment) in &reader.images {
             let path = PathBuf::from(url);
+            if self.images.contains_key(&path) {
+                continue;
+            }
             self.urls.insert(path.clone(), url.clone());
             let slot = match attachment.dimensions {
                 Some((width, height)) => ImageSlot::Ready {

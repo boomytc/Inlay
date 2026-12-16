@@ -262,7 +262,7 @@ fn images_open_as_previews_decoded_in_the_background() {
     assert!(!app.bars.find.open);
     // 小图按原大小显示，占 8 个逻辑像素；屏幕按 2 倍缩放，放大后按双线性插值缓存。
     let (picture, area) = app.shown_picture().unwrap();
-    let rect = app.preview.picture_view.rect(picture, area).unwrap();
+    let rect = app.preview.picture_view.rect(&picture, area).unwrap();
     assert_eq!((rect.w, rect.h), (8.0, 8.0));
     assert_eq!(
         app.preview.picture_cache.as_ref().unwrap().width(),
@@ -601,7 +601,7 @@ fn switching_between_split_and_preview_reuses_the_parsed_svg() {
     app.set_preview_mode(PreviewMode::Preview);
     let doc = app.editor.active().unwrap();
     assert!(
-        matches!(doc.presentation.picture(), Some(PictureState::Ready(p)) if Arc::ptr_eq(p, &parsed))
+        matches!(doc.presentation.picture(), Some(PictureState::Ready(p)) if p.ptr_eq(&Arc::downgrade(&parsed)))
     );
 
     // 换一张已解析好的预览图再切回分栏：右侧直接复用它，不在后台重新解析。
@@ -610,10 +610,10 @@ fn switching_between_split_and_preview_reuses_the_parsed_svg() {
         .active_mut()
         .unwrap()
         .presentation
-        .set_picture(PictureState::Ready(Arc::clone(&fresh)));
+        .set_picture(PictureState::Ready(Arc::downgrade(&fresh)));
     app.preview.split = crate::app::preview::images::SplitPreview::default();
     app.set_preview_mode(PreviewMode::Split);
-    app.advance_images();
+    app.advance_previews();
     assert!(Arc::ptr_eq(
         app.preview.split.picture.as_ref().unwrap(),
         &fresh

@@ -45,6 +45,17 @@ impl App {
         path: &Path,
         url: &str,
     ) -> impl FnOnce() -> Result<Picture, String> + Send + 'static {
+        let doc = self.editor.active().and_then(|doc| doc.path.as_deref());
+        let authorized = self
+            .preview_access()
+            .image(
+                doc,
+                url,
+                self.preview.markdown.notebook.as_deref(),
+                &self.preview.markdown.embedded,
+            )
+            .as_deref()
+            == Some(path);
         let path = path.to_path_buf();
         let remote = is_remote(url).then(|| url.to_owned());
         let md = &self.preview.markdown;
@@ -54,6 +65,9 @@ impl App {
             .as_ref()
             .map(|reader| reader.images.get(url).cloned());
         move || {
+            if !authorized {
+                return Err(t!("preview-notebook-image").to_string());
+            }
             if let Some(attachment) = notebook {
                 let bytes = attachment
                     .and_then(|img| img.bytes())

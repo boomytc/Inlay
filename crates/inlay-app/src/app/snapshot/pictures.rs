@@ -45,7 +45,7 @@ fn large_image(name: &str) -> (App, PathBuf) {
 /// 返回图片当前的位置和预览区域。
 fn placed(app: &App) -> (Rect, Rect) {
     let (picture, area) = app.shown_picture().expect("正在显示图片");
-    (app.preview.picture_view.rect(picture, area).unwrap(), area)
+    (app.preview.picture_view.rect(&picture, area).unwrap(), area)
 }
 
 /// 透明 PNG 的弧形边缘：按屏幕缩放放大时逐渐变透明，没有台阶；与原图大小相同、以及放大到
@@ -137,13 +137,14 @@ fn the_view_resets_for_another_document_and_survives_a_reload() {
     let reloaded = (app.editor.active().unwrap().picture().unwrap())
         .as_ref()
         .clone();
+    let reloaded = std::sync::Arc::new(reloaded);
     app.editor
         .active_mut()
         .unwrap()
         .presentation
-        .set_picture(inlay_editor::PictureState::Ready(std::sync::Arc::new(
-            reloaded,
-        )));
+        .set_picture(inlay_editor::PictureState::Ready(
+            std::sync::Arc::downgrade(&reloaded),
+        ));
     app.wait_for_images();
     assert_eq!(placed(&app).0, rect);
 
@@ -151,7 +152,7 @@ fn the_view_resets_for_another_document_and_survives_a_reload() {
     app.on_mouse_down(MouseButton::Left);
     assert!(matches!(app.pointer.drag, Drag::Picture { .. }));
     app.new_file();
-    app.advance_images();
+    app.advance_previews();
     assert_eq!(app.pointer.drag, Drag::None);
     assert!(app.shown_picture().is_none());
     // 没有显示图片时 `⌘+` 调整字号。
@@ -160,5 +161,30 @@ fn the_view_resets_for_another_document_and_survives_a_reload() {
     app.activate_tab(0);
     app.wait_for_images();
     assert_eq!(placed(&app).0, fit);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn bitmap_is_owned_by_the_active_session_only() {
+    let (mut app, dir) = small_image("image-session-owner");
+    let id = app.editor.active().unwrap().id;
+    let weak = Arc::downgrade(&app.editor.active().unwrap().picture().unwrap());
+    let host = app.link.shared.modules.clone();
+    let owns = || {
+        host.diagnostics("test")
+            .into_iter()
+            .find(|d| d.id == inlay_modules::Builtin::Image.spec().id)
+            .map(|d| d.resources)
+    };
+    assert_eq!(owns(), Some(1));
+    app.open_path(&dir.join("a.txt"));
+    app.advance_previews();
+    assert_eq!(owns(), None);
+    assert!(app.editor.document(id).unwrap().picture().is_none());
+    assert!(weak.upgrade().is_none());
+    app.activate_tab(0);
+    app.wait_for_images();
+    assert_eq!(owns(), Some(1));
+    assert!(app.editor.active().unwrap().picture().is_some());
     std::fs::remove_dir_all(dir).unwrap();
 }

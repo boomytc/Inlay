@@ -554,9 +554,7 @@ impl Document {
             if let (Some(FileView::Media(size)), Some(meta)) = (&mut self.file_view, metadata) {
                 *size = meta.len;
             }
-            if self.file_view == Some(FileView::Preview(FilePreview::Image)) {
-                self.presentation.reload_picture();
-            }
+            self.presentation.reload_picture();
             return DiskSync::Done(DiskChange::Reloaded);
         }
         // 无法打开的文件在用户点「重试」后才读取；尚未读取的文档在切换到对应标签时才读取。
@@ -826,8 +824,8 @@ impl Document {
 
     /// 记录路径并按文件名和已有的首行内容识别语言。
     pub(super) fn set_file_path(&mut self, path: PathBuf) {
-        if self.preview_kind() == Some(PreviewKind::Notebook)
-            && PreviewKind::of("json", Some(&path)).is_none()
+        if self.presentation.mode() != PreviewMode::Source
+            && self.preview_kind() != PreviewKind::of(self.highlighter.language().id, Some(&path))
         {
             self.set_preview_mode(PreviewMode::Source);
         }

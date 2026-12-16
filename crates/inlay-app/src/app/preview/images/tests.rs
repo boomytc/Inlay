@@ -48,10 +48,10 @@ impl App {
     /// 任一步等待超时时 panic。
     pub(crate) fn wait_for_images(&mut self) {
         let wait = std::time::Duration::from_secs(10);
-        self.advance_images();
+        self.advance_previews();
         while !self.preview.images.pending.is_empty() {
             match self.preview.images.receiver.recv_timeout(wait) {
-                Ok(done) => self.accept_image(done),
+                Ok(done) => self.dispatch_image(done),
                 Err(_) => panic!("图片一直没解好"),
             }
         }

@@ -130,3 +130,44 @@ fn streamed_escapes_page_without_losing_full_copy_or_markdown_fence_boundaries()
         "😃\n".repeat(12_000)
     );
 }
+
+#[test]
+fn dense_index_geometry_and_window_rendering_honor_cancellation() {
+    let cells = vec![r#"{"cell_type":"code","source":"x"}"#; 10_000];
+    let source = format!(r#"{{"nbformat":4,"cells":[{}]}}"#, cells.join(","));
+    let calls = std::cell::Cell::new(0);
+    let cancel = || {
+        calls.set(calls.get() + 1);
+        calls.get() == 24
+    };
+    assert!(Notebook::parse_until(source.clone(), &cancel).is_err());
+    let notebook = Notebook::parse(source).unwrap();
+    let view = View::default();
+    calls.set(0);
+    assert!(Geometry::new(&notebook, &view, &cancel).is_none());
+    let plan = Geometry::new(&notebook, &view, &|| false).unwrap();
+    let loaded = plan.window(&notebook, &view, plan.top(5000));
+    assert!(loaded.contains(&5000) && loaded.len() <= 128);
+    calls.set(0);
+    assert!(notebook.render_range(&view, loaded, &cancel).is_none());
+}
+
+#[test]
+fn expanded_outputs_do_not_prevent_jumping_to_the_following_cell() {
+    let mut cells = vec![r#"{"cell_type":"code","source":"next"}"#.to_string(); 200];
+    cells[100] = format!(
+        r#"{{"cell_type":"code","source":"{}"}}"#,
+        "a".repeat(BATCH_BYTES + 100)
+    );
+    let notebook = index(&cells.join(","));
+    let mut view = View::default();
+    view.pages.insert(100, 64);
+    let plan = Geometry::new(&notebook, &view, &|| false).unwrap();
+    let at = plan.window(&notebook, &view, plan.top(100));
+    assert_eq!(at, 100..101);
+    let after = plan.window(&notebook, &view, plan.top(101));
+    assert!(after.contains(&101) && !after.contains(&100));
+    let rendered = notebook.render_range(&view, after, &|| false).unwrap();
+    assert!(rendered.actions.contains(&Action::Toggle(101)));
+    assert!(!rendered.actions.contains(&Action::Continue));
+}

@@ -198,7 +198,7 @@ fn switching_tabs_during_a_drag_ends_the_pointer_drag() {
     // 拖动中用快捷键切换标签页：预览重新开始，拖动随之结束，指针不再显示为抓取。
     app.run_action(crate::keymap::Action::NextTab);
     // 每帧绘制前推进预览，与窗口重绘的顺序相同。
-    app.advance_images();
+    app.advance_previews();
     paint(&mut app);
     assert!(app.preview.markdown.drag.session.is_none());
     assert_eq!(app.pointer.drag, Drag::None);

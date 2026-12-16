@@ -45,10 +45,6 @@ pub(crate) struct ImageJobs {
     copied_sender: mpsc::Sender<copy::Copied>,
     /// 后台完成的复制图片，见 [`App::copy_shown_picture`]。
     copied: mpsc::Receiver<copy::Copied>,
-    /// 最近显示过的两个标签：当前标签和它之前的那一个。
-    ///
-    /// 其余标签解码好的图在后台释放；保留前一个，两张图之间来回切换时不必重新解码。
-    shown: [Option<DocumentId>; 2],
 }
 
 /// 分栏预览（[`PreviewMode::Split`]）右边那张图：跟着文字实时重画。
@@ -87,7 +83,6 @@ impl Default for ImageJobs {
             split_done,
             copied_sender,
             copied,
-            shown: [None; 2],
         }
     }
 }
@@ -144,43 +139,24 @@ pub(crate) fn system_glyphs() -> Arc<dyn svg::Glyphs> {
 }
 
 impl App {
-    /// 当前标签换了时，释放既不是当前标签、前一个标签，也不是其他窗格的当前标签的文档里解码
-    /// 好的图。
-    fn release_hidden_pictures(&mut self) {
-        let active = self.editor.active().map(|d| d.id);
-        let shown = &mut self.preview.images.shown;
-        if active.is_none() || shown[0] == active {
-            return;
-        }
-        *shown = [active, shown[0]];
-        let mut keep = shown.to_vec();
-        keep.extend(self.editor.panes.others.iter().map(|p| p.active));
-        for doc in &mut self.editor.documents {
-            if !keep.contains(&Some(doc.id)) {
-                doc.presentation.release_hidden();
-            }
-        }
-    }
-
-    /// 当前标签的图片尚未加载时，提交后台加载任务；每次绘制前调用。
-    pub(crate) fn advance_images(&mut self) {
-        self.release_hidden_pictures();
-        self.advance_previews();
-    }
-
     /// 推进当前标签的各种预览：收下后台完成的结果，提交落后的解析、读取和绘制任务。
     ///
     /// 拆分后画其他窗格之前也调用：每个窗格有自己的预览状态。
     pub(crate) fn advance_previews(&mut self) {
+        let leaving = self.preview.session.is_some();
         self.sync_preview_session();
+        self.advance_diff_media();
+        // 编译可在文件切换后结束，设置页也可显式请求工具发现。
+        self.poll_latex();
+        if !leaving && self.preview.session.is_none() {
+            return;
+        }
         self.poll_markdown();
         self.poll_pdf();
-        self.poll_latex();
         self.advance_split();
         self.advance_latex();
         self.advance_markdown();
         self.advance_pdf();
-        self.advance_diff_media();
         self.sync_latex_pdf();
         self.advance_picture_view();
         self.advance_tables();
@@ -342,7 +318,7 @@ impl App {
     /// 接收后台完成的结果：加载好的图片放入对应文档，绘制好的部分放入缩放缓存。
     pub(crate) fn poll_images(&mut self) {
         while let Ok(done) = self.preview.images.receiver.try_recv() {
-            self.accept_image(done);
+            self.dispatch_image(done);
         }
         while let Ok(done) = self.preview.images.split_done.try_recv() {
             self.offer_to_panes(done, Self::accept_split);
@@ -364,7 +340,7 @@ impl App {
     }
 
     /// 先交给前台窗格收下 `item`，不要时依次交给其他窗格。
-    fn offer_to_panes<T>(&mut self, item: T, accept: fn(&mut App, T) -> Option<T>) {
+    pub(super) fn offer_to_panes<T>(&mut self, item: T, accept: fn(&mut App, T) -> Option<T>) {
         let Some(mut item) = accept(self, item) else {
             return;
         };
@@ -402,8 +378,8 @@ impl App {
             .editor
             .active()
             .filter(|d| d.id == id)
-            .and_then(|d| d.picture().or(split));
-        if !current.is_some_and(|p| Arc::ptr_eq(p, &picture)) {
+            .and_then(|d| d.picture().or_else(|| split.cloned()));
+        if !current.is_some_and(|p| Arc::ptr_eq(&p, &picture)) {
             return Some((id, picture, raster, base));
         }
         let cache = self
@@ -426,17 +402,29 @@ impl App {
         None
     }
 
-    fn accept_image(&mut self, (id, revision, ticket, result): Done) {
-        self.preview.images.pending.remove(&(id, revision));
-        if ticket.cancelled() {
-            self.request_redraw();
-            return;
-        }
-        if let Some(index) = self.editor.index_of(id)
-            && self.editor.documents[index].set_picture(revision, result)
+    fn dispatch_image(&mut self, done: Done) {
+        self.preview.images.pending.remove(&(done.0, done.1));
+        self.offer_to_panes(done, Self::accept_image);
+        self.request_redraw();
+    }
+
+    fn accept_image(&mut self, done: Done) -> Option<Done> {
+        let (id, revision, ticket, result) = done;
+        let Some(doc) = self.editor.active_mut().filter(|doc| doc.id == id) else {
+            return Some((id, revision, ticket, result));
+        };
+        let session = self.preview.session.as_mut()?;
+        if session.key.0 == id
+            && session.handle.accepts(&ticket, doc.revision)
+            && matches!(doc.presentation.picture(), Some(PictureState::Loading))
         {
-            self.request_redraw();
+            let resource = match result {
+                Ok(picture) => Ok(session.publish(Arc::new(picture))?),
+                Err(error) => Err(error),
+            };
+            doc.set_picture(revision, resource);
         }
+        None
     }
 
     /// 切换源代码与预览（SVG、Markdown）；当前文件不能预览时在状态栏提示。
@@ -506,16 +494,24 @@ impl App {
             .clone()
             .filter(|_| split.doc == Some(id) && split.checked == Some(revision))
             .filter(|_| split.error.is_none());
-        let from_preview = doc.picture().cloned();
+        let from_preview = doc.picture();
         if !doc.set_preview_mode(mode) {
             self.flash(inlay_i18n::t!("preview-mode-unsupported"));
             return;
         }
         match mode {
             PreviewMode::Preview => {
-                if let Some(picture) = from_split {
-                    doc.presentation.set_picture(PictureState::Ready(picture));
+                if let Some(picture) = from_split
+                    && let Some(session) = self
+                        .preview
+                        .session
+                        .as_mut()
+                        .filter(|session| session.key.0 == id)
+                    && let Some(resource) = session.publish(picture)
+                {
+                    doc.presentation.set_picture(PictureState::Ready(resource));
                 }
+                self.preview.split = Default::default();
             }
             PreviewMode::Split => {
                 if let Some(picture) = from_preview

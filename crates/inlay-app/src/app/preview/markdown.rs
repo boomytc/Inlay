@@ -692,7 +692,7 @@ impl App {
         }
         let soft_breaks = self.markdown_soft_breaks();
         let md = &mut self.preview.markdown;
-        if md.checked == Some(revision) {
+        if md.checked == Some(revision) && !md.next_notebook_window() {
             return;
         }
         if self.parse_markdown_inline() || self.preview.markdown.pending.is_some() {
@@ -1358,6 +1358,9 @@ impl App {
     /// 返回预览中选中的文字；没有选中时返回 `None`。
     pub(crate) fn markdown_selected_text(&self) -> Option<String> {
         let (a, b) = self.preview.markdown.selection?;
+        if let Some(text) = self.preview.markdown.notebook_selection(a.min(b), a.max(b)) {
+            return (!text.is_empty()).then_some(text);
+        }
         let text = self
             .preview
             .markdown
@@ -1369,6 +1372,7 @@ impl App {
 
     /// 选中预览中的全部文字（⌘A）。
     pub(crate) fn markdown_select_all(&mut self) {
+        self.preview.markdown.index_notebook();
         let chars = self
             .preview
             .markdown
@@ -1384,6 +1388,7 @@ impl App {
     /// 尚未排版时返回 `None`。
     pub(crate) fn markdown_find_doc(&mut self) -> Option<&inlay_editor::Document> {
         if self.preview.markdown.find_doc.is_none() {
+            self.preview.markdown.index_notebook();
             let text = crate::app::preview::markdown::laid::full_text(self)?;
             let md = &mut self.preview.markdown;
             md.find_serial += 1;
@@ -1398,6 +1403,10 @@ impl App {
     /// 不滚动，否则滚动到距顶部三分之一屏处。
     pub(crate) fn select_in_markdown(&mut self, from: usize, to: usize) {
         self.preview.markdown.selection = Some((from, to));
+        if self.preview.markdown.seek_notebook(from) {
+            self.request_redraw();
+            return;
+        }
         if let Some(y) = crate::app::preview::markdown::laid::offset_top(self, from) {
             let md = &mut self.preview.markdown;
             let scroll = md.scroll();

@@ -96,3 +96,22 @@ fn rejects_invalid_json_and_excessive_nesting() {
     let deep = format!("{}0{}", "[".repeat(129), "]".repeat(129));
     assert!(Value::parse(&deep).is_none());
 }
+
+#[test]
+fn cancelled_scans_stop_inside_strings_and_nested_values() {
+    for input in [
+        format!(r#"{{"cells":[{{"text":"{}"}}]}}"#, "x".repeat(1024 * 1024)),
+        format!("[{}0]", "1,".repeat(1000)),
+    ] {
+        let checks = std::cell::Cell::new(0);
+        assert!(
+            Value::scan(&input, |_, _| {}, &|| {
+                checks.set(checks.get() + 1);
+                checks.get() == 12
+            })
+            .is_none()
+        );
+        assert_eq!(checks.get(), 12);
+        assert!(Value::parse(&input).is_some());
+    }
+}

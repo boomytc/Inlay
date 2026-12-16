@@ -1,6 +1,6 @@
 //! 表格预览：xlsx 工作簿和切换到预览的 csv、tsv 在后台线程读成表格，读好后显示。
 //!
-//! 与图片相同，只读当前标签；不在屏幕上的标签释放读好的表格（见 `release_hidden_pictures`）。
+//! 与图片相同，只读当前标签，表格随窗格的预览会话释放。
 
 mod split;
 
@@ -102,17 +102,30 @@ impl App {
 
     /// 接收后台读好的表格，放入对应的文档。
     pub(crate) fn poll_tables(&mut self) {
-        while let Ok((id, revision, ticket, result)) = self.preview.tables.receiver.try_recv() {
-            self.preview.tables.pending.remove(&(id, revision));
-            if ticket.cancelled() {
-                self.request_redraw();
-                continue;
-            }
-            let doc = self.editor.documents.iter_mut().find(|d| d.id == id);
-            if doc.is_some_and(|d| d.presentation.set_table(d.revision, revision, result)) {
-                self.request_redraw();
-            }
+        while let Ok(done) = self.preview.tables.receiver.try_recv() {
+            self.preview.tables.pending.remove(&(done.0, done.1));
+            self.offer_to_panes(done, Self::accept_table);
+            self.request_redraw();
         }
+    }
+
+    fn accept_table(&mut self, done: Done) -> Option<Done> {
+        let (id, revision, ticket, result) = done;
+        let Some(doc) = self.editor.active_mut().filter(|doc| doc.id == id) else {
+            return Some((id, revision, ticket, result));
+        };
+        let session = self.preview.session.as_mut()?;
+        if session.key.0 == id
+            && session.handle.accepts(&ticket, doc.revision)
+            && doc.presentation.table().is_some()
+        {
+            let resource = match result {
+                Ok(table) => Ok(session.publish(std::sync::Arc::new(table))?),
+                Err(error) => Err(error),
+            };
+            doc.presentation.set_table(doc.revision, revision, resource);
+        }
+        None
     }
 
     /// 返回当前标签表格实际显示的区域：工作簿或仅预览/窄窗口分栏回退预览时为编辑区，
@@ -217,7 +230,7 @@ impl App {
     /// 当前标签读好的表格中显示的那张工作表。
     fn active_sheet(&self) -> Option<(std::sync::Arc<Table>, usize)> {
         let view = self.editor.active()?.presentation.table()?;
-        let table = view.table()?.clone();
+        let table = view.table()?;
         (view.sheet < table.sheets.len()).then_some((table, view.sheet))
     }
 

@@ -8,6 +8,68 @@ use inlay_preview::svg;
 
 use crate::app::preview::images::system_glyphs;
 
+/// 将格式声明、预览会话和用户网络设置收窄为本次允许的资源来源。
+/// 未激活的预览与只读转换器默认不允许读取路径。
+#[derive(Clone, Copy)]
+pub(super) struct Access {
+    local: bool,
+    network: bool,
+}
+
+impl crate::app::App {
+    pub(super) fn preview_access(&self) -> Access {
+        use inlay_modules::Permission;
+        use inlay_preview::formats::ResourcePolicy;
+        let descriptor = self.editor.active().and_then(|doc| {
+            let session = self.preview.session.as_ref()?;
+            let desc = doc.active_preview()?;
+            (session.key.0 == doc.id
+                && session.key.1 == desc.module
+                && session.handle.phase() == inlay_host::Phase::Running
+                && desc.resources == ResourcePolicy::Document)
+                .then_some(desc)
+        });
+        let allowed = |permission| {
+            descriptor.is_some_and(|desc| desc.module.spec().permissions.contains(&permission))
+        };
+        Access {
+            local: allowed(Permission::File),
+            network: allowed(Permission::Network)
+                && self.config.markdown_remote_images != Some(false),
+        }
+    }
+
+    pub(crate) fn embedded_preview(&self) -> bool {
+        self.editor
+            .active()
+            .and_then(inlay_editor::Document::active_preview)
+            .is_some_and(|d| d.resources == inlay_preview::formats::ResourcePolicy::Embedded)
+    }
+}
+
+impl Access {
+    /// 内嵌媒体只能由当前解析结果提供。即使其中的 URL 是合法路径，缺少内嵌内容时也不能回退到文件系统。
+    pub(super) fn image(
+        self,
+        doc: Option<&Path>,
+        url: &str,
+        reader: Option<&super::notebook::Reader>,
+        embedded: &std::collections::HashMap<PathBuf, std::sync::Arc<[u8]>>,
+    ) -> Option<PathBuf> {
+        if let Some(reader) = reader {
+            return reader.images.contains_key(url).then(|| PathBuf::from(url));
+        }
+        let path = image_path(doc, url, self.network)?;
+        (embedded.contains_key(&path)
+            || if is_remote(url) {
+                self.network
+            } else {
+                self.local
+            })
+        .then_some(path)
+    }
+}
+
 /// 网址图片的下载缓存目录，文件名为网址的哈希。
 const REMOTE_CACHE: &str = "inlay-markdown-images";
 

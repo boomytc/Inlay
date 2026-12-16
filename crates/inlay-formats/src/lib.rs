@@ -119,7 +119,7 @@ pub enum ResourcePolicy {
     Document,
 }
 
-/// 一种可切换到预览的文本格式的静态声明。
+/// 一种原生预览格式的静态声明，适用于文本和只有阅读视图的文件。
 #[derive(Debug)]
 pub struct PreviewDescriptor {
     /// 持有派生数据的模块。
@@ -128,6 +128,8 @@ pub struct PreviewDescriptor {
     pub editable: bool,
     /// 能从磁盘分批读取，无需完整的内存快照。
     pub streaming: bool,
+    /// 读取未保存备份时先回到源视图，使可恢复的原文可见。
+    pub restore_source: bool,
     /// 持久化首选模式的键。
     pub key: &'static str,
     /// 不指定偏好时采用的显示方式。
@@ -144,6 +146,7 @@ const TEXT: PreviewDescriptor = PreviewDescriptor {
     module: Builtin::Markdown,
     editable: false,
     streaming: false,
+    restore_source: false,
     key: "",
     default_mode: PreviewMode::Source,
     modes: &[
@@ -153,6 +156,13 @@ const TEXT: PreviewDescriptor = PreviewDescriptor {
     ],
     typeset: false,
     resources: ResourcePolicy::Document,
+};
+
+const READ_ONLY: PreviewDescriptor = PreviewDescriptor {
+    default_mode: PreviewMode::Preview,
+    modes: &[PreviewMode::Preview],
+    resources: ResourcePolicy::Embedded,
+    ..TEXT
 };
 
 impl PreviewKind {
@@ -204,6 +214,7 @@ impl PreviewKind {
                 editable: false,
                 streaming: false,
                 key: "notebook",
+                restore_source: true,
                 typeset: true,
                 default_mode: PreviewMode::Preview,
                 modes: &[PreviewMode::Source, PreviewMode::Preview],
@@ -260,14 +271,67 @@ pub enum ReadingKind {
 }
 
 impl FilePreview {
-    /// 只有可见视图持有解析器的使用权。
-    pub fn module(self) -> Builtin {
+    /// 专用阅读视图的声明。关联、激活身份和错误占位标题从这里取得。
+    pub const ALL: [Self; 5] = [
+        Self::Image,
+        Self::Workbook,
+        Self::Reading(ReadingKind::Docx),
+        Self::Reading(ReadingKind::Epub),
+        Self::Pdf,
+    ];
+
+    /// 对应的模块和显示策略。
+    pub const fn descriptor(self) -> &'static PreviewDescriptor {
         match self {
-            Self::Image => Builtin::Image,
-            Self::Workbook => Builtin::Table,
-            Self::Reading(ReadingKind::Docx) => Builtin::Docx,
-            Self::Reading(ReadingKind::Epub) => Builtin::Epub,
-            Self::Pdf => Builtin::Pdf,
+            Self::Image => &PreviewDescriptor {
+                module: Builtin::Image,
+                key: "image",
+                ..READ_ONLY
+            },
+            Self::Workbook => &PreviewDescriptor {
+                module: Builtin::Table,
+                key: "workbook",
+                ..READ_ONLY
+            },
+            Self::Reading(ReadingKind::Docx) => &PreviewDescriptor {
+                module: Builtin::Docx,
+                key: "docx",
+                typeset: true,
+                ..READ_ONLY
+            },
+            Self::Reading(ReadingKind::Epub) => &PreviewDescriptor {
+                module: Builtin::Epub,
+                key: "epub",
+                typeset: true,
+                ..READ_ONLY
+            },
+            Self::Pdf => &PreviewDescriptor {
+                module: Builtin::Pdf,
+                key: "pdf",
+                ..READ_ONLY
+            },
+        }
+    }
+
+    /// 返回当前语言的格式名称。
+    pub fn title(self) -> &'static str {
+        use inlay_i18n::t;
+        match self {
+            Self::Image => t!("editor-unsupported-image"),
+            Self::Workbook => t!("editor-unsupported-workbook"),
+            Self::Reading(ReadingKind::Docx) => t!("editor-unsupported-docx"),
+            Self::Reading(ReadingKind::Epub) => t!("editor-unsupported-epub"),
+            Self::Pdf => t!("editor-unsupported-pdf"),
+        }
+    }
+
+    fn matches(self, path: &Path) -> bool {
+        match self {
+            Self::Image => is_image(path),
+            Self::Workbook => is_workbook(path),
+            Self::Reading(ReadingKind::Docx) => is_docx(path),
+            Self::Reading(ReadingKind::Epub) => is_epub(path),
+            Self::Pdf => pdf_supported() && is_pdf(path),
         }
     }
 }
@@ -278,19 +342,7 @@ pub struct FileTypes;
 impl DocumentProvider<&Path> for FileTypes {
     type Output = Option<FilePreview>;
     fn provide(&self, path: &Path) -> Self::Output {
-        if is_image(path) {
-            Some(FilePreview::Image)
-        } else if is_workbook(path) {
-            Some(FilePreview::Workbook)
-        } else if is_docx(path) {
-            Some(FilePreview::Reading(ReadingKind::Docx))
-        } else if is_epub(path) {
-            Some(FilePreview::Reading(ReadingKind::Epub))
-        } else if pdf_supported() && is_pdf(path) {
-            Some(FilePreview::Pdf)
-        } else {
-            None
-        }
+        FilePreview::ALL.into_iter().find(|kind| kind.matches(path))
     }
 }
 
@@ -316,6 +368,24 @@ mod tests {
             );
             assert!(desc.modes.contains(&desc.default_mode));
             assert!(desc.modes.contains(&PreviewMode::Source));
+        }
+        for kind in FilePreview::ALL {
+            let desc = kind.descriptor();
+            assert!(keys.insert(desc.key));
+            assert_eq!(desc.modes, [PreviewMode::Preview]);
+            assert_eq!(desc.resources, ResourcePolicy::Embedded);
+            assert!(
+                desc.module
+                    .spec()
+                    .capabilities
+                    .contains(&inlay_modules::Capability::Preview)
+            );
+            assert!(
+                desc.module
+                    .spec()
+                    .permissions
+                    .contains(&inlay_modules::Permission::Snapshot)
+            );
         }
         assert_eq!(
             PreviewKind::of("json", Some(Path::new("x.IPYNB"))),

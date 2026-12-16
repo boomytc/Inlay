@@ -3,9 +3,12 @@
 use crate::markdown::{self, Block, Image, Inline, Markdown, Run, Style};
 use inlay_i18n::t;
 use inlay_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
+
+mod window;
+pub use window::{Geometry, TextIndex};
 
 /// 单次展开的文本行数上限。
 pub const PAGE_LINES: usize = 200;
@@ -37,7 +40,7 @@ struct Part {
     count: Option<u64>,
     range: Range<usize>,
     value: Range<usize>,
-    attachments: HashMap<String, Range<usize>>,
+    attachments: BTreeMap<String, Range<usize>>,
 }
 
 /// 不持有 Python、文件或网络对象的只读索引。
@@ -170,7 +173,7 @@ fn output(text: &str, raw: Value<'_>) -> Part {
         count,
         range: span(text, raw),
         value: span(text, value),
-        attachments: HashMap::new(),
+        attachments: BTreeMap::new(),
     }
 }
 
@@ -181,16 +184,34 @@ impl Notebook {
     ///
     /// 无效 JSON、未知版本、缺少必要字段或超过结构预算。
     pub fn parse(text: String) -> Result<Self, String> {
+        Self::parse_until(text, &|| false)
+    }
+
+    /// 在校验顶层结构、遍历单元格、附件和输出时响应宿主取消。
+    ///
+    /// # Errors
+    /// 输入无效、达到资源上限或宿主已取消。取消时调用方丢弃结果。
+    pub fn parse_until(text: String, cancelled: &impl Fn() -> bool) -> Result<Self, String> {
         let invalid = || t!("preview-notebook-invalid").to_owned();
         let full = || t!("preview-notebook-limit").to_owned();
-        let root = Value::parse(text.trim_start_matches('\u{feff}')).ok_or_else(invalid)?;
-        match root.field("nbformat").and_then(Value::number::<u32>) {
+        let (mut version, mut metadata, mut cells) = (None, None, None);
+        Value::scan(
+            text.trim_start_matches('\u{feff}'),
+            |key, value| match key.string().as_deref() {
+                Some("nbformat") if version.is_none() => version = Some(value),
+                Some("metadata") if metadata.is_none() => metadata = Some(value),
+                Some("cells") if cells.is_none() => cells = Some(value),
+                _ => {}
+            },
+            cancelled,
+        )
+        .ok_or_else(invalid)?;
+        match version.and_then(Value::number::<u32>) {
             Some(4) => {}
             Some(_) => return Err(t!("preview-notebook-version").to_owned()),
             None => return Err(invalid()),
         }
-        let language = root
-            .field("metadata")
+        let language = metadata
             .and_then(|m| {
                 m.field("language_info")
                     .and_then(|l| l.field("name"))
@@ -207,11 +228,10 @@ impl Notebook {
             .unwrap_or_default();
         let mut parts = Vec::new();
         let mut entries = 0usize;
-        for cell in root
-            .field("cells")
-            .and_then(Value::array)
-            .ok_or_else(invalid)?
-        {
+        for cell in cells.and_then(Value::array).ok_or_else(invalid)? {
+            if cancelled() {
+                return Err(String::new());
+            }
             if parts.len() >= MAX_PARTS {
                 return Err(full());
             }
@@ -225,11 +245,14 @@ impl Notebook {
             if !source.0.starts_with(['"', '[']) {
                 return Err(invalid());
             }
-            let mut attachments = HashMap::new();
+            let mut attachments = BTreeMap::new();
             if kind == Kind::Markdown
                 && let Some(items) = cell.field("attachments").and_then(Value::object)
             {
                 for (name, data) in items {
+                    if cancelled() {
+                        return Err(String::new());
+                    }
                     entries += 1;
                     if entries > MAX_PARTS {
                         return Err(full());
@@ -251,6 +274,9 @@ impl Notebook {
                 && let Some(outputs) = cell.field("outputs").and_then(Value::array)
             {
                 for out in outputs {
+                    if cancelled() {
+                        return Err(String::new());
+                    }
                     if parts.len() >= MAX_PARTS {
                         return Err(full());
                     }
@@ -265,13 +291,17 @@ impl Notebook {
         })
     }
 
+    /// 用阅读块对应的原文位置定位其所属部分。
+    pub fn part_at(&self, start: usize) -> Option<usize> {
+        self.parts
+            .binary_search_by_key(&start, |part| part.range.start)
+            .ok()
+    }
+
     /// 复制时才解出整个单元格或输出，保留结尾换行。Markdown 内的围栏按独立代码块复制，
     /// 不用 Markdown 单元格的全部文字替换它。
     pub fn copy_block(&self, start: usize, visible: &str) -> Option<String> {
-        let i = self
-            .parts
-            .binary_search_by_key(&start, |part| part.range.start)
-            .ok()?;
+        let i = self.part_at(start)?;
         let part = &self.parts[i];
         if part.kind == Kind::Markdown && part.value.len() <= MAX_MARKUP {
             return Some(visible.to_owned());
@@ -290,6 +320,17 @@ impl Notebook {
 
     /// 按当前折叠状态产生阅读块。重排共用原有索引，输出只读到本次展开的范围。
     pub fn render(&self, view: &View) -> Rendered {
+        self.render_range(view, 0..self.parts.len(), &|| false)
+            .unwrap_or_default()
+    }
+
+    /// 仅构建视口覆盖的输入、输出和控件。取消时不交付部分视图。
+    pub fn render_range(
+        &self,
+        view: &View,
+        parts: Range<usize>,
+        cancelled: &impl Fn() -> bool,
+    ) -> Option<Rendered> {
         let mut result = Rendered::default();
         result.parsed.len = self.text.len();
         let mut used = 0usize;
@@ -299,7 +340,11 @@ impl Notebook {
                 0..0,
             );
         }
-        for (i, part) in self.parts.iter().enumerate() {
+        for i in parts {
+            if cancelled() {
+                return None;
+            }
+            let part = self.parts.get(i)?;
             let range = part.range.clone();
             if used >= BATCH_BYTES.saturating_add(view.extra) {
                 result.button(
@@ -309,25 +354,8 @@ impl Notebook {
                 );
                 break;
             }
-            let count = part
-                .count
-                .map(|c| c.to_string())
-                .unwrap_or_else(|| " ".into());
-            let name = match part.kind {
-                Kind::Code => format!("In [{count}]  {}", self.language),
-                Kind::Markdown => "Markdown".into(),
-                Kind::Raw => "Raw".into(),
-                Kind::Error => t!("preview-notebook-error").to_owned(),
-                _ if part.count.is_some() => format!("Out [{count}]"),
-                _ => t!("preview-notebook-output").to_owned(),
-            };
             let folded = view.folded.contains(&i);
-            let marker = if folded { "▸" } else { "▾" };
-            result.button(
-                format!("{marker}  {name}"),
-                Action::Toggle(i),
-                range.clone(),
-            );
+            result.button(self.title(i, view), Action::Toggle(i), range.clone());
             if folded {
                 continue;
             }
@@ -367,20 +395,8 @@ impl Notebook {
                     );
                 }
                 _ => {
-                    let pages = view.pages.get(&i).copied().unwrap_or_default() + 1;
-                    let (mut text, truncated) = multiline(
-                        value,
-                        PAGE_LINES.saturating_mul(pages),
-                        PAGE_BYTES.saturating_mul(pages),
-                        part.kind == Kind::Error,
-                    );
+                    let (text, truncated) = window::body(value, part.kind, i, view);
                     more = truncated;
-                    if part.kind == Kind::Error {
-                        text = strip_color(&text);
-                    }
-                    if text.ends_with('\n') {
-                        text.pop();
-                    }
                     used += text.len();
                     let lang = if part.kind == Kind::Code {
                         self.language.clone()
@@ -405,7 +421,29 @@ impl Notebook {
                 );
             }
         }
-        result
+        (!cancelled()).then_some(result)
+    }
+
+    fn title(&self, i: usize, view: &View) -> String {
+        let part = &self.parts[i];
+        let count = part
+            .count
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| " ".into());
+        let name = match part.kind {
+            Kind::Code => format!("In [{count}]  {}", self.language),
+            Kind::Markdown => "Markdown".into(),
+            Kind::Raw => "Raw".into(),
+            Kind::Error => t!("preview-notebook-error").to_owned(),
+            _ if part.count.is_some() => format!("Out [{count}]"),
+            _ => t!("preview-notebook-output").to_owned(),
+        };
+        let marker = if view.folded.contains(&i) {
+            "▸"
+        } else {
+            "▾"
+        };
+        format!("{marker}  {name}")
     }
 }
 

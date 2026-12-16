@@ -106,7 +106,9 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
         Some(PictureState::Ready(picture)) => {
             let id = app.editor.documents[index].id;
             let area = app.layout.editor;
-            draw_picture(app, frame, id, &picture, area);
+            if let Some(picture) = picture.upgrade() {
+                draw_picture(app, frame, id, &picture, area);
+            }
             return None;
         }
         // 仍在后台解码时留空，解码完成后重新绘制。

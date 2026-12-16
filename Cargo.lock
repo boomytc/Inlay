@@ -1491,6 +1491,7 @@ dependencies = [
 name = "inlay-formats"
 version = "0.0.0"
 dependencies = [
+ "inlay-i18n",
  "inlay-modules",
 ]
 

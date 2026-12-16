@@ -116,7 +116,7 @@ fn workbook(rows: usize, note: &str) -> Vec<u8> {
 /// 当前标签读好的表格。
 fn shown_table(app: &App) -> std::sync::Arc<inlay_preview::table::Table> {
     let view = app.editor.active().unwrap().presentation.table().unwrap();
-    view.table().unwrap().clone()
+    view.table().unwrap()
 }
 
 #[test]
@@ -638,4 +638,63 @@ fn large_csv_files_open_as_whole_tables() {
     assert!(hit.is_some());
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn table_follows_the_last_visible_pane_and_preserves_selection() {
+    let dir = sample_folder("workbook-scope");
+    let path = dir.join("book.xlsx");
+    std::fs::write(&path, workbook(300, "position")).unwrap();
+    let mut app = app_with(&path, false);
+    app.wait_for_tables();
+    let id = app.editor.active().unwrap().id;
+    let weak = Arc::downgrade(&shown_table(&app));
+    let chosen = ((3, 1), (4, 2));
+    app.editor
+        .active_mut()
+        .unwrap()
+        .presentation
+        .table_mut()
+        .unwrap()
+        .selection = chosen;
+    app.run_action(crate::keymap::Action::SplitRight);
+    paint(&mut app);
+    let left = app.panes.rects[0].id;
+    app.open_path(&dir.join("a.txt"));
+    paint(&mut app);
+    app.with_pane(left, |app| {
+        assert!(Arc::ptr_eq(&weak.upgrade().unwrap(), &shown_table(app)));
+        app.open_path(&dir.join("short.rs"));
+        app.advance_previews();
+    });
+    paint(&mut app);
+    assert!(weak.upgrade().is_none());
+    let table = app
+        .editor
+        .document(id)
+        .unwrap()
+        .presentation
+        .table()
+        .unwrap();
+    assert!(table.table().is_none());
+    assert_eq!(table.selection, chosen);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn revoking_the_document_releases_the_workbook_before_reopening() {
+    let dir = sample_folder("workbook-revoke");
+    let path = dir.join("book.xlsx");
+    std::fs::write(&path, workbook(30, "revoked")).unwrap();
+    let mut app = app_with(&path, false);
+    app.wait_for_tables();
+    let weak = Arc::downgrade(&shown_table(&app));
+    let id = app.editor.active().unwrap().id;
+    let scope = inlay_modules::Scope::Document(app.module_window(), id.0);
+    let module = &inlay_modules::Builtin::Table.spec().id;
+    app.link.shared.modules.revoke(module, scope);
+    assert!(weak.upgrade().is_none());
+    app.wait_for_tables();
+    assert_eq!(shown_table(&app).sheets.len(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
 }

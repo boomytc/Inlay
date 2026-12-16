@@ -469,11 +469,12 @@ pub(crate) fn lay_out(
     let hidden = hidden_blocks(&sections, folded, live.map(|l| l.block));
     let notebook = app.notebook_preview();
     let near = near.filter(|_| notebook || parsed.blocks.len() > SHED_BLOCKS);
+    let origin = app.preview.markdown.notebook_origin();
     let (blocks, tops, starts, chars, y, stale, wanted) = with_cx(app, frame, key, |cx, env| {
         let mut blocks = Vec::with_capacity(parsed.blocks.len());
         let mut tops = Vec::with_capacity(parsed.blocks.len());
         let mut starts = Vec::with_capacity(parsed.blocks.len());
-        let (mut y, mut below, mut chars) = (0.0, None, 0);
+        let (mut y, mut below, mut chars) = (origin, None, 0);
         let mut stale = Vec::new();
         let mut fresh = 0usize;
         // 内容相同、有开合状态的块从第二个起使用不同的键，并带上序号，各自记录开合状态；其余
@@ -1356,6 +1357,9 @@ pub(crate) fn offset_top(app: &App, offset: usize) -> Option<f32> {
 
 /// 整份文字（各块的文字连起来），预览里查找用。
 pub(crate) fn full_text(app: &App) -> Option<String> {
+    if let Some(text) = app.preview.markdown.notebook_text() {
+        return Some(text.to_owned());
+    }
     let laid = app.preview.markdown.layout.as_ref()?;
     Some(laid.blocks.iter().map(|entry| &*entry.block.text).collect())
 }

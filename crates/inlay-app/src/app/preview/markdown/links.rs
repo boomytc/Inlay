@@ -105,7 +105,7 @@ impl LinkChecks {
 impl App {
     /// 返回正文链接 `url` 无法打开的原因，结果按文档版本号缓存；网址、脚注和远端文件不检查。
     pub(crate) fn check_markdown_link(&mut self, url: &str) -> Option<Broken> {
-        if self.notebook_preview() && !url.starts_with('#') {
+        if self.embedded_preview() && !url.starts_with('#') {
             return None;
         }
         let doc = self.editor.active()?;
@@ -186,7 +186,8 @@ impl App {
                 }
             }
             Target::Run => {
-                if self.terminal_enabled()
+                if !self.embedded_preview()
+                    && self.terminal_enabled()
                     && let Some(CodeCopy::Literal(code)) = &self.hits.markdown_copy
                 {
                     let code = Arc::clone(code);
@@ -213,7 +214,7 @@ impl App {
     /// 打开地址 `url`：维基链接按名字查找文件，`#标题` 跳到该标题，本地文件在编辑器中打开，
     /// 其余交给系统。
     pub(crate) fn open_link(&mut self, url: &str) {
-        if self.notebook_preview() && !inlay_preview::notebook::allowed_link(url) {
+        if self.embedded_preview() && !inlay_preview::notebook::allowed_link(url) {
             return;
         }
         if let Some(name) = url.strip_prefix(WIKI) {

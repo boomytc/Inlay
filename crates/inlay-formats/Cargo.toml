@@ -10,6 +10,7 @@ homepage.workspace = true
 
 [dependencies]
 inlay-modules.workspace = true
+inlay-i18n.workspace = true
 
 [lints]
 workspace = true

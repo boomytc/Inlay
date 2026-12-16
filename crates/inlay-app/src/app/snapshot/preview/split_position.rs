@@ -316,7 +316,7 @@ fn wait_for_split_svg(app: &mut App) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while app.preview.split.picture.is_none() {
         assert!(std::time::Instant::now() < deadline, "SVG 分栏预览未就绪");
-        app.advance_images();
+        app.advance_previews();
         app.poll_images();
         std::thread::sleep(std::time::Duration::from_millis(10));
     }

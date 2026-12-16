@@ -190,7 +190,7 @@ impl PictureView {
 impl App {
     /// 返回当前标签显示的图片及其预览区域：只看预览或窄窗口分栏回退预览时为编辑区，
     /// SVG 正常分栏预览时为分栏区；未显示图片时返回 `None`。
-    pub(crate) fn shown_picture(&self) -> Option<(&Arc<Picture>, Rect)> {
+    pub(crate) fn shown_picture(&self) -> Option<(Arc<Picture>, Rect)> {
         let doc = self.editor.active()?;
         if let Some(picture) = doc.picture() {
             return Some((picture, self.layout.editor));
@@ -201,7 +201,7 @@ impl App {
                 Some(PreviewMode::Preview) => self.layout.editor,
                 _ => return None,
             };
-            let picture = self.preview.split.picture.as_ref()?;
+            let picture = self.preview.split.picture.clone()?;
             return Some((picture, area));
         }
         None
@@ -211,7 +211,7 @@ impl App {
     /// 留白时返回 `None`。
     fn picture_fit(&self) -> Option<((f32, f32), Rect)> {
         let (picture, area) = self.shown_picture()?;
-        Some((fitted(picture, area)?, area))
+        Some((fitted(&picture, area)?, area))
     }
 
     /// 返回当前显示的图片可以清晰显示的最大长边（逻辑像素）：SVG 为光栅化长边的上限

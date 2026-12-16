@@ -26,7 +26,7 @@ impl App {
         }
         let doc = self.editor.active().filter(|d| d.shows_text())?;
         let view = doc.presentation.table()?;
-        let table = Arc::clone(view.table()?);
+        let table = view.table()?;
         let sheet = table.sheets.get(view.sheet)?;
         sheet.delimiter.is_some().then_some((table, view.sheet))
     }

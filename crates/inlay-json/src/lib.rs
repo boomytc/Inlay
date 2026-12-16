@@ -18,8 +18,18 @@ impl<'a> Value<'a> {
 
     /// 校验完整的 JSON 文本，同时按出现顺序交出顶层对象的字段原文。
     pub fn parse_fields(input: &'a str, field: impl FnMut(Self, Self)) -> Option<Self> {
+        Self::scan(input, field, &|| false)
+    }
+
+    /// 校验并交出根对象字段。在值边界及大字符串内部协作取消。
+    /// 取消或输入不完整都返回 None，调用者此时必须放弃已取得的字段。
+    pub fn scan(
+        input: &'a str,
+        field: impl FnMut(Self, Self),
+        cancelled: &impl Fn() -> bool,
+    ) -> Option<Self> {
         let mut rest = input;
-        let value = take_with_fields(&mut rest, 0, field)?;
+        let value = take_with_fields(&mut rest, 0, field, cancelled)?;
         rest.trim_start_matches([' ', '\t', '\r', '\n'])
             .is_empty()
             .then_some(value)
@@ -133,7 +143,15 @@ impl<'a> Value<'a> {
 ///
 /// 递归深度达到 128 时拒绝解析。该上限给嵌套的协议数据留出空间，并限制解析所需的栈空间。
 fn take<'a>(input: &mut &'a str, depth: usize) -> Option<Value<'a>> {
-    take_with_fields(input, depth, |_, _| {})
+    take_with_fields(input, depth, |_, _| {}, &|| false)
+}
+
+fn nested<'a>(
+    input: &mut &'a str,
+    depth: usize,
+    cancelled: &impl Fn() -> bool,
+) -> Option<Value<'a>> {
+    take_with_fields(input, depth, |_, _| {}, cancelled)
 }
 
 /// 取出一个值，并在校验对象时交出其直接包含的字段。
@@ -141,8 +159,9 @@ fn take_with_fields<'a>(
     input: &mut &'a str,
     depth: usize,
     mut field: impl FnMut(Value<'a>, Value<'a>),
+    cancelled: &impl Fn() -> bool,
 ) -> Option<Value<'a>> {
-    if depth == 128 {
+    if depth == 128 || cancelled() {
         return None;
     }
     let start = input.trim_start_matches([' ', '\t', '\r', '\n']);
@@ -155,15 +174,15 @@ fn take_with_fields<'a>(
             if !rest.starts_with(close) {
                 loop {
                     if object {
-                        let end = string_end(rest)?;
+                        let end = string_end(rest, cancelled)?;
                         let name = Value(&rest[..rest.len() - end.len()]);
                         rest = end
                             .trim_start_matches([' ', '\t', '\r', '\n'])
                             .strip_prefix(':')?;
-                        let value = take(&mut rest, depth + 1)?;
+                        let value = nested(&mut rest, depth + 1, cancelled)?;
                         field(name, value);
                     } else {
-                        take(&mut rest, depth + 1)?;
+                        nested(&mut rest, depth + 1, cancelled)?;
                     }
                     rest = rest.trim_start_matches([' ', '\t', '\r', '\n']);
                     if rest.starts_with(close) {
@@ -176,7 +195,7 @@ fn take_with_fields<'a>(
             }
             rest = rest.strip_prefix(close)?;
         }
-        b'"' => rest = string_end(start)?,
+        b'"' => rest = string_end(start, cancelled)?,
         b't' => rest = start.strip_prefix("true")?,
         b'f' => rest = start.strip_prefix("false")?,
         b'n' => rest = start.strip_prefix("null")?,
@@ -188,12 +207,29 @@ fn take_with_fields<'a>(
 }
 
 /// 校验带引号的字符串，返回闭引号之后的未读文本。
-fn string_end(mut rest: &str) -> Option<&str> {
+fn string_end<'a>(mut rest: &'a str, cancelled: &impl Fn() -> bool) -> Option<&'a str> {
     rest = rest.strip_prefix('"')?;
     loop {
-        let at = rest
-            .bytes()
-            .position(|b| b < 0x20 || b == b'"' || b == b'\\')?;
+        if cancelled() {
+            return None;
+        }
+        let mut at = 0;
+        for chunk in rest.as_bytes().chunks(32 * 1024) {
+            if let Some(stop) = chunk
+                .iter()
+                .position(|&b| b < 0x20 || b == b'"' || b == b'\\')
+            {
+                at += stop;
+                break;
+            }
+            if cancelled() {
+                return None;
+            }
+            at += chunk.len();
+        }
+        if at == rest.len() {
+            return None;
+        }
         match rest.as_bytes()[at] {
             b'"' => return Some(&rest[at + 1..]),
             b'\\' => {
