@@ -7,35 +7,37 @@ use inlay_modules::{Builtin, Capability, Permission, Scope};
 pub(super) struct GitTask<T> {
     signal: Cancel,
     _cancel: inlay_host::Cleanup,
-    results: Mailbox<T>,
+    results: std::sync::mpsc::Receiver<T>,
 }
 
 impl<T> GitTask<T> {
-    pub(super) fn new((signal, guard): (Cancel, inlay_host::Cleanup)) -> Self {
-        Self {
-            signal,
-            _cancel: guard,
-            results: Mailbox::default(),
-        }
-    }
-
     pub(super) fn start(
-        slot: &mut Option<Self>,
-        job: (Cancel, inlay_host::Cleanup),
+        slot: &mut Option<Box<Self>>,
+        (signal, guard): (Cancel, inlay_host::Cleanup),
     ) -> (Cancel, std::sync::mpsc::Sender<T>) {
-        let task = slot.insert(Self::new(job));
-        (task.signal.clone(), task.results.sender())
+        let (sender, results) = std::sync::mpsc::channel();
+        *slot = Some(Box::new(Self {
+            signal: signal.clone(),
+            _cancel: guard,
+            results,
+        }));
+        (signal, sender)
     }
 
-    pub(super) fn take(slot: &mut Option<Self>) -> Option<T> {
+    pub(super) fn take(slot: &mut Option<Box<Self>>) -> Option<T> {
+        use std::sync::mpsc::TryRecvError;
         let task = slot.as_ref()?;
-        if task.signal.is_cancelled() {
-            *slot = None;
-            return None;
-        }
-        let result = task.results.try_recv().ok()?;
+        let result = if task.signal.is_cancelled() {
+            None
+        } else {
+            match task.results.try_recv() {
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => None,
+                Ok(value) => Some(value),
+            }
+        };
         *slot = None;
-        Some(result)
+        result
     }
 }
 
@@ -325,6 +327,20 @@ mod tests {
             assert!(matches!(result, Err(inlay_git::Unavailable::Disabled)))
         });
         assert!(app.git.tool.0.get().is_none());
+        assert!(tool_idle(&app));
+    }
+
+    #[test]
+    fn worker_exit_without_delivery_releases_the_pending_slot() {
+        let mut app = enabled();
+        let job = app.git_job().unwrap();
+        let (cancel, reply) = GitTask::start(&mut app.git.running, job);
+        assert!(GitTask::take(&mut app.git.running).is_none());
+        assert!(!cancel.is_cancelled());
+        drop(reply);
+        assert!(GitTask::take(&mut app.git.running).is_none());
+        assert!(app.git.running.is_none());
+        assert!(cancel.is_cancelled());
         assert!(tool_idle(&app));
     }
 

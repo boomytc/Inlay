@@ -281,9 +281,9 @@ pub(crate) struct GitState {
     /// 用户对该目录仓库列表的调整：手动添加的仓库和从列表中移除的仓库。
     pub(crate) edits: inlay_config::SessionRepositories,
     /// 后台查找手动添加的仓库的结果，见 [`App::git_take_added`]。
-    added: Option<GitTask<repo_list::Added>>,
+    added: Option<Box<GitTask<repo_list::Added>>>,
     /// 正在进行的增删行数统计，见 `line_counts` 模块。
-    line_counts_running: Option<GitTask<Option<line_counts::Counted>>>,
+    line_counts_running: Option<Box<GitTask<Option<line_counts::Counted>>>>,
     /// 运行中由对应任务独占，完成后随结果交还。其他仓库使用独立的缓存。
     untracked_lines: inlay_git::UntrackedLines,
     other_lines: inlay_git::UntrackedLines,
@@ -307,9 +307,9 @@ pub(crate) struct GitState {
     /// 当前仓库各工作树相对当前 `HEAD` 的差异，与 `summaries` 一起读取。
     summary_divergence: HashMap<PathBuf, location_picker::Divergence>,
     /// 正在运行的读取；重新读取时取消。
-    summaries_running: Option<GitTask<Option<location_picker::Summaries>>>,
+    summaries_running: Option<Box<GitTask<Option<location_picker::Summaries>>>>,
     /// 正在运行的深层查找；重新查找时取消。
-    scan_running: Option<GitTask<ScannedRepositories>>,
+    scan_running: Option<Box<GitTask<ScannedRepositories>>>,
     /// 没有当前仓库时，查找进行期间是否又报告了 `.git` 的出现或重新扫描；查找结束后再查找一次。
     scan_again: bool,
     /// 共用的 `git`（[`SharedGit`]），第一次使用时在后台查找。
@@ -349,7 +349,7 @@ pub(crate) struct GitState {
     /// 文件树以淡色绘制这些路径，其下的变化不触发状态刷新。
     ignored_paths: HashSet<PathBuf>,
     /// 正在运行的刷新；`None` 表示没有在运行。
-    running: Option<GitTask<Outcome>>,
+    running: Option<Box<GitTask<Outcome>>>,
     /// 下一次补查本地状态的时刻；Git 视图不可见时不安排。
     recheck_due: Option<Instant>,
     /// 运行期间是否又收到刷新请求；为真时完成后再刷新一次。
@@ -396,11 +396,11 @@ pub(crate) struct GitState {
     pub location_all: bool,
     /// 后台读到的、等着确认的推送：要做的推送、会送出的提交的标题和总数（见
     /// [`App::ask_push`]）。
-    push_preview: Option<GitTask<PushPreview>>,
+    push_preview: Option<Box<GitTask<PushPreview>>>,
     /// 推送或拉取对话框改了目标后在后台读到的提交（见 [`App::refresh_transfer_list`]）。
-    transfer_commits: Option<GitTask<form::TransferCommits>>,
+    transfer_commits: Option<Box<GitTask<form::TransferCommits>>>,
     /// 克隆对话框的目标目录在后台检查的结果，仅使用当前代（见 [`App::refresh_clone_check`]）。
-    clone_check: Option<GitTask<(PathBuf, clone::CloneTarget)>>,
+    clone_check: Option<Box<GitTask<(PathBuf, clone::CloneTarget)>>>,
     /// 正在进行的克隆的总进度（百分点），由克隆的线程写入（见 [`App::submit_clone`]）；还没有
     /// 进度时为 [`clone::NO_PROGRESS`]。
     clone_progress: Option<std::sync::Weak<std::sync::atomic::AtomicU8>>,
@@ -850,7 +850,11 @@ impl App {
 
     #[cfg(test)]
     pub(super) fn set_git_running(&mut self, active: bool) {
-        self.git.running = active.then(|| GitTask::new(self.git_job().expect("enabled Git")));
+        self.git.running = None;
+        if active {
+            let job = self.git_job().expect("enabled Git");
+            let _ = GitTask::start(&mut self.git.running, job);
+        }
     }
 
     /// 将当前仓库切换为 `root`；没有变化时不做任何操作。

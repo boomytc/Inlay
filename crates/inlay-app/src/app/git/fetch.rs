@@ -19,7 +19,7 @@ pub(crate) struct AutoFetch {
     /// 下一次获取的时刻；尚未安排时为 `None`。
     next: Option<Instant>,
     /// 停用、换仓和关窗均撤销当前进程并关闭回复通道。
-    running: Option<GitTask<()>>,
+    running: Option<Box<GitTask<()>>>,
 }
 
 impl App {

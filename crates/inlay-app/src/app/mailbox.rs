@@ -11,7 +11,8 @@ pub(super) fn created() -> usize {
     CREATED.get()
 }
 
-pub(crate) struct Mailbox<T>(OnceCell<(Sender<T>, Receiver<T>)>);
+type Endpoints<T> = (Sender<T>, Receiver<T>);
+pub(crate) struct Mailbox<T>(OnceCell<Box<Endpoints<T>>>);
 impl<T> Default for Mailbox<T> {
     fn default() -> Self {
         Self(OnceCell::new())
@@ -30,7 +31,7 @@ impl<T> Mailbox<T> {
             .get_or_init(|| {
                 #[cfg(test)]
                 CREATED.set(CREATED.get() + 1);
-                mpsc::channel()
+                Box::new(mpsc::channel())
             })
             .0
             .clone()
@@ -56,6 +57,10 @@ impl<T> Mailbox<T> {
 }
 #[test]
 fn a_dormant_mailbox_never_allocates_a_queue_and_reset_disconnects_old_senders() {
+    assert_eq!(
+        std::mem::size_of::<Mailbox<Vec<u8>>>(),
+        std::mem::size_of::<usize>()
+    );
     let mut inbox = Mailbox::default();
     for _ in 0..100 {
         assert_eq!(inbox.try_recv(), Err(TryRecvError::Empty));
