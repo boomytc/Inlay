@@ -163,6 +163,18 @@ impl App {
         Some((signal, guard))
     }
 
+    pub(super) fn track_git_worker(&mut self) -> Option<inlay_host::Completion> {
+        let owner = self.native(
+            Builtin::GitTool,
+            Scope::Window(self.module_window()),
+            Capability::Tool,
+            Permission::Process,
+        )?;
+        let completion = owner.background().ok()?;
+        self.git.workers = Some(owner);
+        Some(completion)
+    }
+
     pub(super) fn sync_git_lifetime(&mut self) {
         let enabled = self.git_enabled();
         for watcher in self
@@ -223,6 +235,10 @@ impl App {
     }
 }
 impl GitState {
+    pub(in crate::app) fn reap_workers(&mut self) {
+        self.workers.take_if(|owner| owner.in_flight() == 0);
+    }
+
     pub(super) fn cancel_refreshes(&mut self) {
         self.running = None;
         self.line_counts_running = None;
@@ -289,6 +305,27 @@ mod tests {
             .diagnostics("test")
             .iter()
             .all(|d| d.id != Builtin::GitTool.spec().id)
+    }
+
+    #[test]
+    fn disabled_git_refuses_discovery_and_releases_workers_after_actual_exit() {
+        let mut app = enabled();
+        assert!(app.git.clone_progress.is_none());
+        let a = app.track_git_worker().unwrap();
+        let b = app.track_git_worker().unwrap();
+        app.config.git_enabled = Some(false);
+        assert!(app.track_git_worker().is_none());
+        drop(a);
+        app.git.reap_workers();
+        assert!(!tool_idle(&app));
+        drop(b);
+        app.git.reap_workers();
+        assert!(tool_idle(&app));
+        app.spawn_git(UserEvent::GitStatus, |result| {
+            assert!(matches!(result, Err(inlay_git::Unavailable::Disabled)))
+        });
+        assert!(app.git.tool.0.get().is_none());
+        assert!(tool_idle(&app));
     }
 
     #[test]

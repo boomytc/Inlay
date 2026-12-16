@@ -1,6 +1,6 @@
 //! 提交和回滚：先保存要提交的文件、请用户确认回滚，在后台运行 git 并收下结果。
 
-use std::sync::{Arc, PoisonError};
+use super::super::GitTask;
 
 use crate::app::git::PushPreview;
 use inlay_git::Synced;
@@ -222,13 +222,13 @@ impl App {
     ) {
         // 先在后台读出会送出的提交，读到以后再问（[`App::take_push_preview`]）：确认框里列出它们，
         // 推送之前看得到送出去的是什么。
-        let slot = Arc::clone(&self.git.push_preview);
-        let Some(root) = self.git.root.clone() else {
+        let (Some(root), Some(job)) = (self.git.root.clone(), self.git_job()) else {
             return;
         };
+        let (signal, slot) = GitTask::start(&mut self.git.push_preview, job);
         self.spawn_git(UserEvent::GitStatus, move |tool| {
-            let read = (tool.ok()).and_then(|git| read(&git, &root).ok());
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(read.unwrap_or(fallback));
+            let read = (tool.ok()).and_then(|git| read(&git.with_cancel(signal), &root).ok());
+            let _ = slot.send(read.unwrap_or(fallback));
         });
         // 没有事件循环（测试中）时后台的工作已经就地做完：直接取用。
         self.take_push_preview();
@@ -239,9 +239,7 @@ impl App {
     /// 第二个按钮「查看提交」打开 Git 日志：送出的就是上游的标记上面的那些提交，点开能看各自
     /// 改了哪些文件。
     pub(in crate::app) fn take_push_preview(&mut self) {
-        let preview = (self.git.push_preview.lock())
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let preview = GitTask::take(&mut self.git.push_preview);
         let Some(preview) = preview else {
             return;
         };

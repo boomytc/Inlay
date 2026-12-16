@@ -1097,6 +1097,7 @@ impl App {
     ///
     /// 事件循环与测试中就地运行的任务都经由此处，事件与结果处理函数的对应关系只在此处定义。
     fn finished(&mut self, done: UserEvent) {
+        self.git.reap_workers();
         match done {
             UserEvent::GitStatus => self.poll_git(),
             UserEvent::GitContent => self.poll_git_content(),

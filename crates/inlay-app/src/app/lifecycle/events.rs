@@ -527,6 +527,9 @@ impl App {
     ///
     /// 提示框由窗口自行绘制时，选中按钮的事件同样直接交给此处。
     pub(in crate::app) fn handle_event(&mut self, event: UserEvent) {
+        if matches!(event, UserEvent::ImageReady) {
+            self.git.reap_workers();
+        }
         match event {
             UserEvent::Completed(done) => (done.0)(self),
             UserEvent::ThemeImportReady => self.finish_theme_import(),

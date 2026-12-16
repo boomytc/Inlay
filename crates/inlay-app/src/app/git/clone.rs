@@ -3,9 +3,10 @@
 //! 目标目录是否可用由后台线程检查（远端的目录要经过网络），界面线程只读检查的结果；结果尚未
 //! 取到时按可用处理，不可用时由 `git clone` 报告。
 
+use super::GitTask;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, PoisonError};
 
 use inlay_git::{repository_dir_name, valid_dir_name};
 use inlay_i18n::t;
@@ -150,12 +151,16 @@ impl App {
         let (_, Some(dir)) = self.clone_target() else {
             return;
         };
+        let Some(job) = self.git_file_job() else {
+            return;
+        };
         let Some(FormKind::Clone(form)) = self.overlays.form_dialog.as_mut().map(|d| &mut d.kind)
         else {
             return;
         };
         // 改回已检查过的目录时直接用原来的结果，不再等其他目录的检查。
         if form.checked.as_ref().is_some_and(|(at, _)| *at == dir) {
+            self.git.clone_check = None;
             form.pending = None;
             return;
         }
@@ -163,10 +168,12 @@ impl App {
             return;
         }
         form.pending = Some(dir.clone());
-        let slot = Arc::clone(&self.git.clone_check);
+        let (signal, slot) = GitTask::start(&mut self.git.clone_check, job);
         let job = move || {
-            let target = check_target(&dir);
-            (slot.lock().unwrap_or_else(PoisonError::into_inner)).push((dir, target));
+            if !signal.is_cancelled() {
+                let target = check_target(&dir);
+                let _ = slot.send((dir, target));
+            }
         };
         // 远端的目录要等待网络，耗时没有上限，不占用线程池。
         let remote = form
@@ -183,9 +190,8 @@ impl App {
     /// 收下 [`App::refresh_clone_check`] 的结果，只用对话框正在等的目录的那一个：先发起的检查
     /// 可能后完成。
     pub(in crate::app) fn take_clone_check(&mut self) {
-        let checked = {
-            let mut slot = (self.git.clone_check.lock()).unwrap_or_else(PoisonError::into_inner);
-            std::mem::take(&mut *slot)
+        let Some((dir, target)) = GitTask::take(&mut self.git.clone_check) else {
+            return;
         };
         let Some(FormKind::Clone(form)) = self.overlays.form_dialog.as_mut().map(|d| &mut d.kind)
         else {
@@ -194,7 +200,7 @@ impl App {
         let Some(pending) = form.pending.clone() else {
             return;
         };
-        if let Some((dir, target)) = checked.into_iter().find(|(dir, _)| *dir == pending) {
+        if dir == pending {
             form.pending = None;
             form.checked = Some((dir, target));
             self.request_redraw();
@@ -237,8 +243,8 @@ impl App {
     /// 返回把克隆的总进度写入 [`super::GitState::clone_progress`] 并唤醒界面的函数。总进度以
     /// 百分点计，每次克隆至多变化 101 次，不必限制唤醒的频率。
     fn clone_reporter(&mut self) -> impl Fn(u8) + Send + Sync + 'static {
-        let slot = Arc::clone(&self.git.clone_progress);
-        slot.store(NO_PROGRESS, Ordering::Relaxed);
+        let slot = Arc::new(std::sync::atomic::AtomicU8::new(NO_PROGRESS));
+        self.git.clone_progress = Some(Arc::downgrade(&slot));
         let wake = self.link.proxy.clone();
         move |percent: u8| {
             slot.store(percent, Ordering::Relaxed);
@@ -250,7 +256,12 @@ impl App {
 
     /// 返回正在进行的克隆的总进度（0 到 100）；还没有进度时为 `None`。
     pub(crate) fn clone_progress(&self) -> Option<u8> {
-        let percent = self.git.clone_progress.load(Ordering::Relaxed);
+        let percent = self
+            .git
+            .clone_progress
+            .as_ref()?
+            .upgrade()?
+            .load(Ordering::Relaxed);
         (percent != NO_PROGRESS).then_some(percent)
     }
 

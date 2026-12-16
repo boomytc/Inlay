@@ -644,6 +644,8 @@ impl Status {
 /// 找不到可用的 `git` 的原因。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unavailable {
+    /// 宿主不再接受 Git 任务。
+    Disabled,
     /// `PATH` 里没有 `git`。
     NotInstalled,
     /// 设置的程序（`git.path`）不存在或不能运行，内容是设置的写法。
@@ -656,6 +658,7 @@ pub enum Unavailable {
 impl std::fmt::Display for Unavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Unavailable::Disabled => f.write_str(inlay_i18n::t!("git-unavailable-disabled")),
             Unavailable::NotInstalled => {
                 f.write_str(inlay_i18n::t!("git-unavailable-not-installed"))
             }

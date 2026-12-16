@@ -1,5 +1,6 @@
 ## Git command line: locating, running and reading output
 
+git-unavailable-disabled = The Git module is disabled or shutting down.
 git-unavailable-not-installed = Git not found. Install Git, or set the Git program in Settings
 git-unavailable-not-found = The configured Git program “{ $program }” was not found. Check the Git program in Settings
 git-unavailable-no-developer-tools = Command Line Developer Tools aren’t installed

@@ -270,9 +270,6 @@ impl PushPreview {
     }
 }
 
-/// 后台与窗口首次交换数据时才创建同步槽。
-type SharedSlot<T> = std::cell::LazyCell<Arc<Mutex<T>>>;
-
 /// Git 模块的状态。
 pub(crate) struct GitState {
     /// 当前仓库的根目录；模块关闭或目录中没有仓库时为 `None`。
@@ -399,14 +396,16 @@ pub(crate) struct GitState {
     pub location_all: bool,
     /// 后台读到的、等着确认的推送：要做的推送、会送出的提交的标题和总数（见
     /// [`App::ask_push`]）。
-    pub push_preview: SharedSlot<Option<PushPreview>>,
+    push_preview: Option<GitTask<PushPreview>>,
     /// 推送或拉取对话框改了目标后在后台读到的提交（见 [`App::refresh_transfer_list`]）。
-    pub(super) transfer_commits: SharedSlot<Option<form::TransferCommits>>,
-    /// 克隆对话框的目标目录在后台检查的结果，按完成的先后排列（见 [`App::refresh_clone_check`]）。
-    pub(in crate::app) clone_check: SharedSlot<Vec<(PathBuf, clone::CloneTarget)>>,
+    transfer_commits: Option<GitTask<form::TransferCommits>>,
+    /// 克隆对话框的目标目录在后台检查的结果，仅使用当前代（见 [`App::refresh_clone_check`]）。
+    clone_check: Option<GitTask<(PathBuf, clone::CloneTarget)>>,
     /// 正在进行的克隆的总进度（百分点），由克隆的线程写入（见 [`App::submit_clone`]）；还没有
     /// 进度时为 [`clone::NO_PROGRESS`]。
-    pub(in crate::app) clone_progress: Arc<std::sync::atomic::AtomicU8>,
+    clone_progress: Option<std::sync::Weak<std::sync::atomic::AtomicU8>>,
+    /// 所有实际派发的 Git 线程共用窗口级运行许可，最后一个退出后收回。
+    workers: Option<inlay_host::ModuleHandle>,
     /// 已提示过 `git` 版本过低：每次运行只提示一次。
     pub(super) old_git_warned: bool,
     /// 定时获取的状态（见 [`fetch`]）。
@@ -499,7 +498,8 @@ impl Default for GitState {
             push_preview: Default::default(),
             transfer_commits: Default::default(),
             clone_check: Default::default(),
-            clone_progress: Arc::new(clone::NO_PROGRESS.into()),
+            clone_progress: None,
+            workers: None,
             old_git_warned: false,
             version_read: HashSet::new(),
             authors: Vec::new(),
@@ -1124,6 +1124,12 @@ impl App {
         done: UserEvent,
         work: impl FnOnce(Result<Git, Unavailable>) + Send + 'static,
     ) {
+        let Some(completion) = self.track_git_worker() else {
+            // 让发起方结束等待，但不探测可执行文件或启动线程。
+            work(Err(Unavailable::Disabled));
+            self.handle_event(done);
+            return;
+        };
         let (tool, shell) = (
             self.git.tool.worker(),
             self.format.formatter.shell().clone(),
@@ -1132,6 +1138,7 @@ impl App {
         // 共用的 `git` 只在这里取得：按当前设置决定是否信任所有仓库，各副本共用该状态。
         let trust_all = self.config.git_trust_all_repositories == Some(true);
         self.spawn_blocking_then(done, move || {
+            let _completion = completion;
             let git = tool.resolve(&shell, program.as_deref());
             if let Ok(git) = &git {
                 git.trust_all(trust_all);

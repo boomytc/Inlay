@@ -245,7 +245,8 @@ impl ModuleHandle {
             && Arc::ptr_eq(&self.0.revoked, &ticket.revoked)
             && !ticket.cancelled()
     }
-    fn in_flight(&self) -> usize {
+    /// 实际尚未结束的后台工作数，不包含已提交到 UI 的结果。
+    pub fn in_flight(&self) -> usize {
         self.0.work.get().map_or(0, |c| c.load(Ordering::Acquire))
     }
     /// 为实际占用资源的后台任务取得退出凭据。工作线程不持有 UI 或实例引用。

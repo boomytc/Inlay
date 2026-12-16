@@ -6,8 +6,8 @@
 //! 按「创建」执行的操作随输入的名称变化（[`FormPlan`]）：新建工作树时可能是新建分支、签出已有的、
 //! 跟踪远程的，或者已经在别的工作树里签出着（主按钮换成「打开」）；不能做的原因写在框里。
 
+use super::GitTask;
 use std::path::PathBuf;
-use std::sync::{Arc, PoisonError};
 
 use crate::app::git::PushPreview;
 use inlay_git::unique_dir;
@@ -378,6 +378,8 @@ impl App {
         let Some(dialog) = self.overlays.form_dialog.take() else {
             return;
         };
+        self.git.clone_check = None;
+        self.git.transfer_commits = None;
         // 克隆完成前关闭对话框即取消克隆。
         if dialog.running.is_some() && matches!(dialog.kind, FormKind::Clone(_)) {
             self.cancel_clone();
@@ -1096,12 +1098,10 @@ impl App {
         let head = form.source.rev();
         // 推送其他分支时默认的目标是按该分支算出的，不是当前分支的上游。
         let named = matches!(form.source, PushSource::Branch(_));
-        let (Some(root), slot) = (
-            self.git.root.clone(),
-            Arc::clone(&self.git.transfer_commits),
-        ) else {
+        let (Some(root), Some(job)) = (self.git.root.clone(), self.git_job()) else {
             return;
         };
+        let (signal, slot) = GitTask::start(&mut self.git.transfer_commits, job);
         self.spawn_git(UserEvent::GitStatus, move |tool| {
             let (remote, branch) = &wanted;
             let target = match (&direction, default) {
@@ -1110,13 +1110,15 @@ impl App {
                 (Direction::Push(_), true) if !named => Some(Outgoing::Upstream),
                 (Direction::Push(_), _) => Some(Outgoing::To { remote, branch }),
             };
-            let read = tool.ok().map(|git| match target {
-                Some(target) => git.outgoing(&root, target, &head, PUSH_PREVIEW),
-                None => git.incoming(&root, remote, branch, PUSH_PREVIEW),
-            });
+            let read = tool
+                .ok()
+                .map(|git| git.with_cancel(signal))
+                .map(|git| match target {
+                    Some(target) => git.outgoing(&root, target, &head, PUSH_PREVIEW),
+                    None => git.incoming(&root, remote, branch, PUSH_PREVIEW),
+                });
             let (subjects, total) = read.and_then(Result::ok).unwrap_or_default();
-            let read = Some((wanted.clone(), subjects, total));
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = read;
+            let _ = slot.send((wanted, subjects, total));
         });
         // 没有事件循环（测试中）时后台的工作已经就地做完：直接取用。
         self.take_transfer_commits();
@@ -1124,9 +1126,7 @@ impl App {
 
     /// 收下 [`App::refresh_transfer_list`] 读到的提交；读的不是对话框现在的目标时不用。
     pub(in crate::app) fn take_transfer_commits(&mut self) {
-        let read = (self.git.transfer_commits.lock())
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let read = GitTask::take(&mut self.git.transfer_commits);
         let Some((target, subjects, total)) = read else {
             return;
         };
