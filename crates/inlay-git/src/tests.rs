@@ -1406,3 +1406,36 @@ fn with_cancel_terminates_git_operate_promptly() {
 
     let _ = remove_repo(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn cancelling_unattended_fetch_terminates_the_running_process() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(mut git) = real_git() else { return };
+    let dir = crate::test_util::scratch("git-fetch-cancel");
+    init_repo(&dir);
+    let marker = dir.join("started");
+    git.program = dir.join("mock-git");
+    std::fs::write(
+        &git.program,
+        "#!/bin/sh\nfor arg; do if [ \"$arg\" = fetch ]; then : > \"${0%/*}/started\"; exec sleep 30; fi; done\nexec git \"$@\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&git.program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let cancel = Cancel::default();
+    let root = dir.clone();
+    let stop = cancel.clone();
+    let fetch = std::thread::spawn(move || git.with_cancel(cancel).fetch_unattended(&root));
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while !marker.exists() && !fetch.is_finished() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let running = marker.exists();
+    let started = std::time::Instant::now();
+    stop.cancel();
+    let result = fetch.join().unwrap();
+    let _ = remove_repo(&dir);
+    assert!(running);
+    assert_eq!(result.unwrap_err(), describe(&RunError::Cancelled));
+    assert!(started.elapsed() < Duration::from_secs(5));
+}

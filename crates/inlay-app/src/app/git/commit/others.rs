@@ -4,8 +4,6 @@
 //! 没有更改的仓库收在列表末尾的一组里。当前仓库与其他仓库按同一规则排列，切换仓库不改变各行的位置。
 //! 各行的内容取自后台读到的各仓库状态。
 
-use std::sync::PoisonError;
-
 use super::*;
 use crate::app::NoticeKind;
 use crate::app::git::DiffKind;
@@ -229,7 +227,7 @@ impl App {
     /// 状态尚未读到的仓库暂时排在没有更改的一组里。
     pub(super) fn build_other_rows(&self) -> Vec<OtherRow> {
         let root = self.git.root.as_deref();
-        let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
+        let summaries = &self.git.summaries;
         let folded = &self.git.commit.other_folds;
         let mut rows = Vec::new();
         let mut quiet = Vec::new();
@@ -309,7 +307,7 @@ impl App {
     /// 返回没有更改的仓库数，以及是否另有仓库有更改。
     pub(crate) fn quiet_repositories(&self) -> (usize, bool) {
         let root = self.git.root.as_deref();
-        let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
+        let summaries = &self.git.summaries;
         let changed = |repo: &PathBuf| match Some(repo.as_path()) == root {
             true => self.current_changed(),
             false => summaries.get(repo).is_some_and(|s| !s.entries.is_empty()),
@@ -531,7 +529,7 @@ impl App {
         read: impl FnOnce(&Path, &Status) -> R,
     ) -> Option<R> {
         let root = self.git.repositories.get(repo)?;
-        let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
+        let summaries = &self.git.summaries;
         summaries.get(root).map(|status| read(root, status))
     }
 
@@ -725,7 +723,7 @@ impl App {
     pub(super) fn others_left(&self, committed: &[PathBuf]) -> usize {
         let total = self.other_staged_count();
         let root = self.git.root.as_deref();
-        let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
+        let summaries = &self.git.summaries;
         let taken = |e: &Entry| commits_staged(e);
         let going: usize = (committed.iter())
             .filter(|repo| Some(repo.as_path()) != root)
@@ -743,7 +741,7 @@ impl App {
             return Vec::new();
         }
         let root = self.git.root.as_deref();
-        let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
+        let summaries = &self.git.summaries;
         let others = (self.git.repositories.iter()).filter(|repo| Some(repo.as_path()) != root);
         let counted = others.filter_map(|repo| {
             let status = summaries.get(repo).filter(|s| s.operation.is_none())?;
@@ -760,7 +758,7 @@ impl App {
             return Vec::new();
         }
         let root = self.git.root.as_deref();
-        let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
+        let summaries = &self.git.summaries;
         let mut paths = Vec::new();
         for repo in (self.git.repositories.iter()).filter(|r| Some(r.as_path()) != root) {
             let Some(status) = summaries.get(repo).filter(|s| s.operation.is_none()) else {
@@ -836,7 +834,7 @@ impl App {
         let root = root.to_path_buf();
         let mut touched = Vec::new();
         {
-            let mut summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
+            let summaries = &mut self.git.summaries;
             let Some(status) = summaries.get_mut(&root) else {
                 return;
             };
@@ -850,6 +848,8 @@ impl App {
         if touched.is_empty() {
             return;
         }
+        // 后台汇总可能读到了本次暂存之前的状态，不能覆盖刚更新的勾选。
+        self.git.summaries_running = None;
         (self.git.commit.other_stage_queue).push_back((root, on, touched));
         self.pump_other_staging();
         self.request_redraw();

@@ -767,7 +767,7 @@ impl App {
         if self.git.root.as_deref() == Some(root) {
             return self.git.status.as_ref().map(read);
         }
-        let summaries = (self.git.summaries.lock()).unwrap_or_else(PoisonError::into_inner);
+        let summaries = &self.git.summaries;
         summaries.get(root).map(read)
     }
 

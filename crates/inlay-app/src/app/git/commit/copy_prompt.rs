@@ -4,7 +4,6 @@ use crate::app::NoticeKind;
 use inlay_git::{FilePatch, PatchLimits};
 use inlay_tools::shell::Cancel;
 use std::fmt::Write;
-use std::sync::PoisonError;
 
 // 与原有待提交补丁的读取预算一致。额外为仓库名、围栏与省略提示限制总长度。
 const FILES: usize = 64;
@@ -94,11 +93,7 @@ impl App {
         };
         add(root, status)?;
         if self.include_other_repositories() {
-            let summaries = self
-                .git
-                .summaries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let summaries = &self.git.summaries;
             for repo in &self.git.repositories {
                 if repo != root
                     && let Some(status) = summaries.get(repo).filter(|s| s.operation.is_none())

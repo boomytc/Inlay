@@ -5,6 +5,11 @@
 
 use super::*;
 
+pub(super) struct Counted {
+    cache: inlay_git::UntrackedLines,
+    counts: inlay_git::LineCounts,
+}
+
 impl App {
     /// 是否统计并显示增删行数（`git.lineCounts`，默认为是）。
     pub(crate) fn git_line_counts_shown(&self) -> bool {
@@ -29,38 +34,28 @@ impl App {
             entries: status.entries.clone(),
             ..Status::default()
         };
-        self.git.line_counts_serial += 1;
-        let serial = self.git.line_counts_serial;
-        let Some((cancel, guard)) = self.git_job() else {
+        let Some(job) = self.git_job() else {
             return;
         };
-        self.git.line_counts_running = Some(guard);
-        let slot = Arc::clone(&self.git.line_counts_done);
-        let cache = Arc::clone(&self.git.untracked_lines);
+        let (cancel, sender) = GitTask::start(&mut self.git.line_counts_running, job);
+        let mut cache = std::mem::take(&mut self.git.untracked_lines);
         self.spawn_git(UserEvent::GitStatus, move |tool| {
-            let Ok(git) = tool else {
-                return;
-            };
-            let counts = git.line_counts(&root, &status, &cache, &cancel);
-            if !cancel.is_cancelled() {
-                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some((serial, counts));
-            }
+            let result = tool.ok().filter(|_| !cancel.is_cancelled()).map(|git| {
+                let counts = git.line_counts(&root, &status, &mut cache, &cancel);
+                Counted { cache, counts }
+            });
+            let _ = sender.send(result);
         });
     }
 
-    /// 采用后台统计完成的增删行数；不是最近一次开始的统计时丢弃（其后状态又更新了，或仓库已
-    /// 切换）。
+    /// 只接受仍有效的这次统计，工具不可用时也要释放任务。
     pub(super) fn git_take_line_counts(&mut self) {
-        let done = (self.git.line_counts_done.lock())
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        let Some((serial, counts)) = done else {
+        let Some(Counted { cache, counts }) =
+            GitTask::take(&mut self.git.line_counts_running).flatten()
+        else {
             return;
         };
-        if serial != self.git.line_counts_serial {
-            return;
-        }
-        self.git.line_counts_running = None;
+        self.git.untracked_lines = cache;
         if let Some(status) = &mut self.git.status
             && status.line_counts != counts
         {
@@ -72,7 +67,11 @@ impl App {
     /// 打开或关闭 `git.lineCounts` 之后：打开时统计当前仓库和列出的其他仓库，关闭时停止统计。
     pub(in crate::app) fn apply_git_line_counts(&mut self) {
         self.git_count_lines();
-        if self.git_line_counts_shown() && self.commit_shows_others() {
+        if !self.git_line_counts_shown() {
+            self.git.untracked_lines = Default::default();
+            self.git.other_lines = Default::default();
+        }
+        if self.commit_shows_others() {
             self.git_read_summaries();
         }
         self.request_redraw();

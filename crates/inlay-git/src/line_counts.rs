@@ -5,7 +5,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
 
 use inlay_backend::fs::Stamp;
 
@@ -52,9 +51,9 @@ impl LineCounts {
 /// 未跟踪文件的行数缓存，按绝对路径索引，供 [`Git::line_counts`] 只重新统计有变化的文件。
 ///
 /// 每项记录统计时文件的（修改时间，大小，行数）；行数为 0 表示二进制或没有文本行。修改时间
-/// 与大小都相同时沿用记录的行数。可由多个线程共用，各仓库的项互不影响。
+/// 与大小都相同时沿用记录的行数。缓存只由当前统计任务独占，任务结束后随结果交还。
 #[derive(Debug, Default)]
-pub struct UntrackedLines(Mutex<HashMap<PathBuf, (Stamp, u64, usize)>>);
+pub struct UntrackedLines(HashMap<PathBuf, (Stamp, u64, usize)>);
 
 impl Git {
     /// 统计 `status` 中各文件的文本增删行数，应在后台线程调用。
@@ -66,7 +65,7 @@ impl Git {
         &self,
         root: &Path,
         status: &Status,
-        cache: &UntrackedLines,
+        cache: &mut UntrackedLines,
         cancel: &Cancel,
     ) -> LineCounts {
         let mut staged_paths = Vec::new();
@@ -126,7 +125,7 @@ impl Git {
         &self,
         root: &Path,
         paths: &[PathBuf],
-        cache: &UntrackedLines,
+        cache: &mut UntrackedLines,
         cancel: &Cancel,
     ) -> HashMap<PathBuf, (usize, usize)> {
         let counted = |m: &inlay_backend::fs::Metadata| {
@@ -141,7 +140,7 @@ impl Git {
         let mut fresh = HashMap::new();
         let mut stale = Vec::new();
         {
-            let known = cache.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let known = &cache.0;
             for (path, stamp) in &files {
                 match known
                     .get(path)
@@ -194,7 +193,7 @@ impl Git {
                 fresh.insert(path, (at, len, lines));
             }
         }
-        let mut known = cache.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = &mut cache.0;
         known.retain(|path, _| !path.starts_with(root));
         known.extend(fresh);
         stats

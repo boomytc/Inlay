@@ -7,7 +7,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, PoisonError};
 
 use inlay_git::{Branch, Head, LastCommit, Stash, Status, Worktree};
 use inlay_i18n::t;
@@ -16,8 +15,8 @@ use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, MenuTar
 use crate::app::input::palette::{needle, rate};
 use crate::app::{App, Focus, GitAnchor, UserEvent};
 
-use super::SUMMARY_REPOSITORIES;
 use super::worktree::worktree_name;
+use super::{GitTask, SUMMARY_REPOSITORIES};
 
 /// 一个可以工作的位置：只有一个工作树的仓库，或者仓库里的一个工作树。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +43,15 @@ pub(super) type PlacesCache = ((u64, u64, usize), Rc<Vec<PlaceGroup>>, Rc<Vec<Pl
 
 /// 一个工作树相对当前 `HEAD` 的差异：据以计算的两个提交号，以及落后和领先的提交数。
 pub(super) type Divergence = ((String, String), (u32, u32));
+
+/// 读取中的数据属于这一次任务，完成后再由窗口整体接收。
+#[derive(Default)]
+pub(super) struct Summaries {
+    statuses: Vec<(PathBuf, Status)>,
+    trees: Vec<(PathBuf, Vec<Worktree>)>,
+    divergence: Option<HashMap<PathBuf, Divergence>>,
+    cache: inlay_git::UntrackedLines,
+}
 
 /// 一个位置现在的样子。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -98,8 +106,7 @@ impl App {
             return;
         }
         if self.git.worktrees.is_empty() {
-            let known = self.git.summary_worktrees.lock();
-            let known = known.unwrap_or_else(PoisonError::into_inner);
+            let known = &self.git.summary_worktrees;
             // 仓库是附属工作树时，其工作树列表记在主工作树名下。
             let trees = known
                 .values()
@@ -203,8 +210,8 @@ impl App {
         if current || self.git.root.as_deref() == Some(repo) {
             return self.git.worktrees.clone();
         }
-        (self.git.summary_worktrees.lock())
-            .unwrap_or_else(PoisonError::into_inner)
+        self.git
+            .summary_worktrees
             .get(repo)
             .cloned()
             .unwrap_or_default()
@@ -354,8 +361,8 @@ impl App {
         {
             return PlaceState::of(status);
         }
-        (self.git.summaries.lock())
-            .unwrap_or_else(PoisonError::into_inner)
+        self.git
+            .summaries
             .get(path)
             .map(PlaceState::of)
             .unwrap_or_default()
@@ -381,32 +388,30 @@ impl App {
         if !self.git_has_locations() {
             return;
         }
-        let Some((cancel, guard)) = self.git_job() else {
+        let Some(job) = self.git_job() else {
             return;
         };
-        self.git.summaries_running = Some(guard);
+        let (cancel, sender) = GitTask::start(&mut self.git.summaries_running, job);
         let repositories = self.git.repositories.clone();
-        let summaries = Arc::clone(&self.git.summaries);
-        let version = Arc::clone(&self.git.summaries_version);
-        let worktrees = Arc::clone(&self.git.summary_worktrees);
-        let divergence = Arc::clone(&self.git.summary_divergence);
-        let cache = Arc::clone(&self.git.untracked_lines);
+        let old = self.git.summary_divergence.clone();
+        let cache = std::mem::take(&mut self.git.other_lines);
         let current = self.git.root.clone();
-        // 其他仓库的增删行数只在提交视图列出这些仓库时用到；位置选择器也读这些状态，但不显示。
+        // 其他仓库的增删行数只在提交视图列出这些仓库时用到。
         let count_lines = self.git_line_counts_shown() && self.commit_shows_others();
         self.spawn_git(UserEvent::GitStatus, move |tool| {
             let Ok(git) = tool else {
+                let _ = sender.send(None);
                 return;
             };
-            // 各仓库的状态读完后一次写入，列表只重排一次；中途取消时写入已读到的部分。
-            let mut read: Vec<(PathBuf, Status)> = Vec::new();
-            let flush = |read: Vec<(PathBuf, Status)>| {
-                let mut summaries = summaries.lock().unwrap_or_else(PoisonError::into_inner);
-                summaries.extend(read);
-                version.fetch_add(1, std::sync::atomic::Ordering::Release);
+            let mut result = Summaries {
+                cache,
+                ..Default::default()
             };
             let mut left = SUMMARY_REPOSITORIES;
             'repositories: for root in repositories {
+                if cancel.is_cancelled() || left == 0 {
+                    break;
+                }
                 let trees = git.worktrees(&root, &cancel).unwrap_or_default();
                 let paths: Vec<PathBuf> = if trees.is_empty() {
                     vec![root.clone()]
@@ -420,10 +425,6 @@ impl App {
                     .and_then(|c| trees.iter().find(|w| w.path == c));
                 if let Some((here, base)) = here.and_then(|w| Some((w, w.oid.clone()?))) {
                     // 计算期间界面读取上次的结果，计算完成后一次替换。
-                    let old = divergence
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .clone();
                     let mut fresh = HashMap::new();
                     let others = trees.iter().filter(|w| w.path != here.path && !w.prunable);
                     for (tree, tip) in others.filter_map(|w| Some((w, w.oid.clone()?))) {
@@ -437,13 +438,9 @@ impl App {
                             fresh.insert(tree.path.clone(), (basis, count));
                         }
                     }
-                    *divergence.lock().unwrap_or_else(PoisonError::into_inner) = fresh;
-                    version.fetch_add(1, std::sync::atomic::Ordering::Release);
+                    result.divergence = Some(fresh);
                 }
-                worktrees
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(root, trees);
+                result.trees.push((root, trees));
                 for path in paths {
                     if cancel.is_cancelled() || left == 0 {
                         break 'repositories;
@@ -452,21 +449,37 @@ impl App {
                     if let Ok(mut status) = git.status(&path, &cancel) {
                         // 当前仓库的行数另行统计（见 `line_counts` 模块），这里只统计其他位置。
                         if count_lines && current.as_ref() != Some(&path) {
-                            status.line_counts = git.line_counts(&path, &status, &cache, &cancel);
+                            status.line_counts =
+                                git.line_counts(&path, &status, &mut result.cache, &cancel);
                         }
-                        read.push((path, status));
+                        result.statuses.push((path, status));
                     }
                 }
             }
-            flush(read);
+            let _ = sender.send((!cancel.is_cancelled()).then_some(result));
         });
+    }
+
+    pub(super) fn git_take_summaries(&mut self) {
+        let Some(result) = GitTask::take(&mut self.git.summaries_running).flatten() else {
+            return;
+        };
+        self.git.summaries.extend(result.statuses);
+        self.git.summary_worktrees.extend(result.trees);
+        if let Some(divergence) = result.divergence {
+            self.git.summary_divergence = divergence;
+        }
+        self.git.other_lines = result.cache;
+        self.git.summaries_changed();
+        self.location_picker_refreshed();
     }
 
     /// 返回工作树 `path` 相对当前 `HEAD` 落后和领先的提交数；未读到时为 `None`。
     pub(crate) fn worktree_divergence(&self, path: &Path) -> Option<(u32, u32)> {
-        let counts = self.git.summary_divergence.lock();
-        let counts = counts.unwrap_or_else(PoisonError::into_inner);
-        counts.get(path).map(|(_, count)| *count)
+        self.git
+            .summary_divergence
+            .get(path)
+            .map(|(_, count)| *count)
     }
 
     /// 工作树 `place` 的分支是否已合并到当前分支：没有不在当前分支上的提交（判断同

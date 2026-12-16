@@ -367,8 +367,7 @@ impl App {
         if self.git.root.as_deref() == Some(root) {
             return self.git.status.as_ref().is_some_and(check);
         }
-        let summaries = self.git.summaries.lock();
-        let summaries = summaries.unwrap_or_else(std::sync::PoisonError::into_inner);
+        let summaries = &self.git.summaries;
         summaries.get(root).is_some_and(check)
     }
 

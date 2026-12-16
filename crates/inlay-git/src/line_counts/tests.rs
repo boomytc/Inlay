@@ -64,7 +64,7 @@ fn line_counts_cover_staged_unstaged_partial_and_unborn() {
     let counts = git.line_counts(
         &root,
         &status,
-        &UntrackedLines::default(),
+        &mut UntrackedLines::default(),
         &Cancel::default(),
     );
     let e = status.entries.iter().find(|e| e.path == unborn).unwrap();
@@ -113,7 +113,7 @@ fn line_counts_cover_staged_unstaged_partial_and_unborn() {
     let counts = git.line_counts(
         &root,
         &status,
-        &UntrackedLines::default(),
+        &mut UntrackedLines::default(),
         &Cancel::default(),
     );
     let find = |p: &Path| status.entries.iter().find(|e| e.path == p).unwrap();
@@ -162,7 +162,7 @@ fn tracked_files_past_the_limit_leave_untracked_counts_alone() {
     let counts = git.line_counts(
         &root,
         &status,
-        &UntrackedLines::default(),
+        &mut UntrackedLines::default(),
         &Cancel::default(),
     );
     assert!(counts.staged.is_empty(), "{}", counts.staged.len());

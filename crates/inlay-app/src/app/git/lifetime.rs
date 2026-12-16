@@ -1,6 +1,43 @@
 //! Git 的窗口、仓库与只读任务分别持有资源。切换目录不会清掉用户的提交草稿。
 use super::*;
-use inlay_modules::{Builtin, Permission, Scope};
+use inlay_modules::{Builtin, Capability, Permission, Scope};
+
+/// 一个任务独占一个结果通道。放弃任务会同时触发取消并断开通道，
+/// 即使用户很快切回同一路径，旧结果也不能结束或覆盖新任务。
+pub(super) struct GitTask<T> {
+    signal: Cancel,
+    _cancel: inlay_host::Cleanup,
+    results: Mailbox<T>,
+}
+
+impl<T> GitTask<T> {
+    pub(super) fn new((signal, guard): (Cancel, inlay_host::Cleanup)) -> Self {
+        Self {
+            signal,
+            _cancel: guard,
+            results: Mailbox::default(),
+        }
+    }
+
+    pub(super) fn start(
+        slot: &mut Option<Self>,
+        job: (Cancel, inlay_host::Cleanup),
+    ) -> (Cancel, std::sync::mpsc::Sender<T>) {
+        let task = slot.insert(Self::new(job));
+        (task.signal.clone(), task.results.sender())
+    }
+
+    pub(super) fn take(slot: &mut Option<Self>) -> Option<T> {
+        let task = slot.as_ref()?;
+        if task.signal.is_cancelled() {
+            *slot = None;
+            return None;
+        }
+        let result = task.results.try_recv().ok()?;
+        *slot = None;
+        Some(result)
+    }
+}
 
 pub(super) struct Workspace {
     owner: inlay_host::ModuleHandle,
@@ -54,22 +91,21 @@ impl App {
         // 切换到同一仓库的另一个工作树时，已读取的状态仍然有效，切换后可立即显示。
         let same_repository = (self.editor.root()).is_some_and(|r| self.git.shares_repository(r));
         if !same_repository {
-            self.git
-                .summaries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clear();
+            self.git.summaries.clear();
             self.git.summaries_changed();
-            self.git
-                .summary_worktrees
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clear();
+            self.git.summary_worktrees.clear();
             self.git.kept.clear();
+            self.git.summary_divergence.clear();
+            self.git.other_lines = Default::default();
         }
         self.git_discover();
         let root = self.git.repositories.first().cloned();
-        self.git_set_root(root);
+        if self.git.root == root && root.is_some() {
+            // 同一仓库下切换工作区也会撤销在途读取和外部目录监听。
+            self.git_refresh();
+        } else {
+            self.git_set_root(root);
+        }
         self.git_scan_repositories();
     }
 
@@ -81,12 +117,12 @@ impl App {
         let Some(proxy) = self.link.proxy.clone() else {
             return;
         };
-        let Ok((owner, _)) = self.link.shared.modules.activate(
+        let Ok((owner, _)) = self.link.shared.modules.acquire(
             self.settings_modules(),
             Builtin::Git,
             Scope::Window(self.module_window()),
+            Capability::Panel,
             Permission::File,
-            false,
         ) else {
             return;
         };
@@ -97,22 +133,33 @@ impl App {
 
     /// 只读任务的取消信号由工作区接管，换目录、停用、退出窗口都会触发。
     pub(in crate::app) fn git_job(&self) -> Option<(Cancel, inlay_host::Cleanup)> {
-        let (owner, _) = self
-            .link
-            .shared
-            .modules
-            .activate(
-                self.settings_modules(),
-                Builtin::GitTool,
-                Scope::Workspace(self.module_window()),
-                Permission::Process,
-                false,
-            )
-            .ok()?;
+        self.git_tool_job(Permission::Process)
+    }
+    pub(super) fn git_file_job(&self) -> Option<(Cancel, inlay_host::Cleanup)> {
+        let owner = self.native(
+            Builtin::Git,
+            Scope::Workspace(self.module_window()),
+            Capability::Command,
+            Permission::File,
+        )?;
+        Self::cancellable_git(&owner)
+    }
+    pub(super) fn git_tool_job(
+        &self,
+        permission: Permission,
+    ) -> Option<(Cancel, inlay_host::Cleanup)> {
+        let owner = self.native(
+            Builtin::GitTool,
+            Scope::Workspace(self.module_window()),
+            Capability::Tool,
+            permission,
+        )?;
+        Self::cancellable_git(&owner)
+    }
+    fn cancellable_git(owner: &inlay_host::ModuleHandle) -> Option<(Cancel, inlay_host::Cleanup)> {
         let signal = Cancel::default();
         let cancel = signal.clone();
         let guard = owner.on_release(move || cancel.cancel()).ok()?;
-        owner.ready();
         Some((signal, guard))
     }
 
@@ -140,19 +187,18 @@ impl App {
         for module in [Builtin::Git, Builtin::GitTool] {
             self.link.shared.modules.revoke(&module.spec().id, scope);
         }
-        self.git.running = None;
-        self.git.line_counts_running = None;
-        self.git.summaries_running = None;
+        self.git.cancel_refreshes();
         self.git.scan_running = None;
+        self.git.added = None;
         self.git.scan_again = false;
         if enabled {
             if self.editor.root().is_some()
-                && let Ok((owner, _)) = self.link.shared.modules.activate(
+                && let Ok((owner, _)) = self.link.shared.modules.acquire(
                     self.settings_modules(),
                     Builtin::Git,
                     scope,
+                    Capability::Command,
                     Permission::File,
-                    false,
                 )
             {
                 owner.ready();
@@ -177,6 +223,13 @@ impl App {
     }
 }
 impl GitState {
+    pub(super) fn cancel_refreshes(&mut self) {
+        self.running = None;
+        self.line_counts_running = None;
+        self.summaries_running = None;
+        self.auto_fetch = Default::default();
+    }
+
     /// 后台可能仍持有旧结果槽。替换整代而非清空容器，避免迟到写入再次填充缓存。
     fn release_workspace(&mut self) {
         self.repositories = Vec::new();
@@ -185,18 +238,18 @@ impl GitState {
         self.summaries = Default::default();
         self.summary_worktrees = Default::default();
         self.summary_divergence = Default::default();
-        self.scanned = Default::default();
-        self.added = Default::default();
-        self.line_counts_done = Default::default();
+        self.other_lines = Default::default();
         self.untracked_lines = Default::default();
-        self.summaries_version = Default::default();
         self.summaries_changed();
         self.recent_branches = Vec::new();
         self.version_read = HashSet::new();
-        self.auto_fetch = Default::default();
+        self.tool.forget();
         self.decorations = HashMap::new();
         self.ignored_paths = HashSet::new();
-        self.outcomes = Mailbox::default();
+        *self.places.get_mut() = None;
+        self.push_preview = Default::default();
+        self.transfer_commits = Default::default();
+        self.clone_check = Default::default();
         self.prepared = Mailbox::default();
         self.recheck_due = None;
         self.again = false;
@@ -207,12 +260,127 @@ impl GitState {
 impl GitState {
     pub(in crate::app) fn detached(&self) -> bool {
         self.workspace.is_none()
-            && self.summaries.lock().unwrap().is_empty()
+            && self.summaries.is_empty()
             && self.kept.is_empty()
-            && self.summary_worktrees.lock().unwrap().is_empty()
+            && self.summary_worktrees.is_empty()
             && self.running.is_none()
             && self.scan_running.is_none()
+            && self.line_counts_running.is_none()
+            && self.added.is_none()
             && self.summaries_running.is_none()
             && self.output_subscription.is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn enabled() -> App {
+        let mut app = App::for_test(Default::default(), Default::default());
+        app.config.git_enabled = Some(true);
+        app
+    }
+
+    fn tool_idle(app: &App) -> bool {
+        app.link
+            .shared
+            .modules
+            .diagnostics("test")
+            .iter()
+            .all(|d| d.id != Builtin::GitTool.spec().id)
+    }
+
+    #[test]
+    fn returning_to_the_same_repository_rejects_the_first_status_even_if_queued() {
+        let mut app = enabled();
+        let root = PathBuf::from("project-a");
+        app.git.root = Some(root.clone());
+        let job = app.git_job().unwrap();
+        let (first, late) = GitTask::start(&mut app.git.running, job);
+        let stale = || Outcome {
+            root: root.clone(),
+            status: Err("retired".into()),
+            missing: false,
+            refs: None,
+        };
+        assert!(late.send(stale()).is_ok());
+        app.git.clear_for(Some(Path::new("project-b")));
+        app.git.root = Some(PathBuf::from("project-b"));
+        app.git.clear_for(Some(&root));
+        app.git.root = Some(root.clone());
+        assert!(first.is_cancelled());
+        let job = app.git_job().unwrap();
+        let (current, sender) = GitTask::start(&mut app.git.running, job);
+        assert!(late.send(stale()).is_err());
+        app.poll_git();
+        assert!(app.git.problem.is_none());
+        assert!(!current.is_cancelled());
+        assert!(app.git.running.is_some());
+        let fresh = Outcome {
+            status: Err("current".into()),
+            ..stale()
+        };
+        assert!(sender.send(fresh).is_ok());
+        app.poll_git();
+        assert_eq!(app.git.problem.as_deref(), Some("current"));
+        assert!(tool_idle(&app));
+    }
+
+    #[test]
+    fn disabled_counts_and_replaced_summaries_cannot_install_late_results() {
+        let mut app = enabled();
+        let job = app.git_job().unwrap();
+        let (lines, late) = GitTask::start(&mut app.git.line_counts_running, job);
+        app.config.git_line_counts = Some(false);
+        app.apply_git_line_counts();
+        assert!(lines.is_cancelled());
+        assert!(late.send(None).is_err());
+
+        let job = app.git_job().unwrap();
+        let (summary, late) = GitTask::start(&mut app.git.summaries_running, job);
+        assert!(late.send(Some(Default::default())).is_ok());
+        let job = app.git_job().unwrap();
+        let (current, sender) = GitTask::start(&mut app.git.summaries_running, job);
+        let version = app.git.summaries_version();
+        assert!(summary.is_cancelled());
+        assert!(late.send(None).is_err());
+        app.poll_git();
+        assert!(!current.is_cancelled());
+        assert_eq!(app.git.summaries_version(), version);
+        assert!(sender.send(Some(Default::default())).is_ok());
+        app.poll_git();
+        assert_eq!(app.git.summaries_version(), version + 1);
+        assert!(tool_idle(&app));
+    }
+
+    #[test]
+    fn failed_tool_lookup_releases_line_counts_and_summary_tasks() {
+        let mut app = enabled();
+        app.config.git_path = Some("missing-inlay-test-program/nonexistent".into());
+        app.git.repositories = vec![PathBuf::from("first"), PathBuf::from("second")];
+        app.git.root = Some(app.git.repositories[0].clone());
+        app.git.status = Some(Status::default());
+        app.panels.sidebar.view = SidebarView::Commit;
+        app.git_read_summaries();
+        app.git_count_lines();
+        assert!(app.git.summaries_running.is_none());
+        assert!(app.git.line_counts_running.is_none());
+        assert!(tool_idle(&app));
+    }
+
+    #[test]
+    fn scope_revocation_disallows_queued_results() {
+        let mut app = enabled();
+        let job = app.git_job().unwrap();
+        let (current, sender) = GitTask::start(&mut app.git.summaries_running, job);
+        assert!(sender.send(Some(Default::default())).is_ok());
+        let version = app.git.summaries_version();
+        app.link.shared.modules.close_window(app.module_window());
+        assert!(current.is_cancelled());
+        app.poll_git();
+        assert_eq!(app.git.summaries_version(), version);
+        assert!(app.git.summaries_running.is_none());
+        assert!(tool_idle(&app));
     }
 }

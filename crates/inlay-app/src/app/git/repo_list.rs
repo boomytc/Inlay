@@ -6,7 +6,6 @@
 //! 手动添加的仓库即使查找不到也列出。
 
 use std::path::{Component, Path, PathBuf};
-use std::sync::PoisonError;
 
 use inlay_git as git;
 use inlay_i18n::t;
@@ -68,8 +67,7 @@ impl App {
             .flat_map(|s| s.nested.clone())
             .collect();
         {
-            let summaries = self.git.summaries.lock();
-            let summaries = summaries.unwrap_or_else(PoisonError::into_inner);
+            let summaries = &self.git.summaries;
             // 只看列表中的仓库：移除的仓库留下的状态不再带入其中嵌套的仓库。
             let listed = self
                 .git
@@ -157,21 +155,21 @@ impl App {
         let Some(folder) = self.editor.root().map(Path::to_path_buf) else {
             return;
         };
-        let slot = std::sync::Arc::clone(&self.git.added);
+        let Some(job) = self.git_file_job() else {
+            return;
+        };
+        let (cancel, sender) = GitTask::start(&mut self.git.added, job);
         self.spawn_blocking_then(UserEvent::GitStatus, move || {
-            let root = git::find_root(&path);
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some((folder, path, root));
+            if !cancel.is_cancelled() {
+                let root = git::find_root(&path);
+                let _ = sender.send((folder, path, root));
+            }
         });
     }
 
     /// 收下手动添加仓库的结果：加入列表并记下，切换到该仓库；不在仓库中时说明原因。
     pub(in crate::app) fn git_take_added(&mut self) {
-        let taken = self
-            .git
-            .added
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let taken = GitTask::take(&mut self.git.added);
         // 查找期间换了目录：结果属于原来的目录，不再加入。
         let taken = taken.filter(|(folder, ..)| self.editor.root() == Some(folder.as_path()));
         let Some((_, path, root)) = taken else {

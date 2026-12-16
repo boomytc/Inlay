@@ -57,6 +57,7 @@ use crate::layout::SidebarView;
 #[cfg(all(test, unix))]
 pub(super) use diffs::Target;
 use diffs::{DiffTab, Prepared};
+use lifetime::GitTask;
 
 /// Git 视图可见时补查本地状态的间隔；系统漏发通知时定期重新读取（取自调参）。
 const STATUS_RECHECK: Duration = Duration::from_secs(5);
@@ -66,13 +67,20 @@ const STATUS_RECHECK: Duration = Duration::from_secs(5);
 /// 第一个找到 `git` 的任务写入结果，之后的任务直接使用；未找到时不写入，由下一个任务重新查找
 /// （用户可能刚安装 `git`）。每个 [`Git`] 各自记录仓库的信任状态，共用同一个实例才能使用户对
 /// 仓库配置的信任决定在各任务之间一致。
-#[derive(Debug, Clone, Default)]
-pub(crate) struct SharedGit(Arc<Mutex<Option<Git>>>);
+#[derive(Debug, Default)]
+pub(crate) struct SharedGit(std::cell::OnceCell<Arc<Mutex<Option<Git>>>>);
 
 impl SharedGit {
+    /// 只有派发工作时才创建共享槽。切换程序或工作区时直接退役整代。
+    fn worker(&self) -> Self {
+        let slot = self.0.get_or_init(Default::default);
+        Self(Arc::clone(slot).into())
+    }
+
     /// 返回已找到的 `git`；尚未查找或未找到时返回 `None`。
     pub(crate) fn get(&self) -> Option<Git> {
         self.0
+            .get()?
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -86,18 +94,26 @@ impl SharedGit {
             return Ok(git);
         }
         let found = Git::find_with(shell, program)?;
-        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = self
+            .0
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         Ok(slot.get_or_insert(found).clone())
     }
 
     /// 记录已找到的 `git`，之后不再查找。
     pub(super) fn keep(&self, git: Git) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(git);
+        *self
+            .0
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(git);
     }
 
     /// 清除已找到的 `git`（关闭目录或 Git 模块时），下次使用时重新查找。
-    pub(super) fn forget(&self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    pub(super) fn forget(&mut self) {
+        self.0.take();
     }
 }
 
@@ -268,40 +284,35 @@ pub(crate) struct GitState {
     /// 用户对该目录仓库列表的调整：手动添加的仓库和从列表中移除的仓库。
     pub(crate) edits: inlay_config::SessionRepositories,
     /// 后台查找手动添加的仓库的结果，见 [`App::git_take_added`]。
-    added: SharedSlot<Option<repo_list::Added>>,
+    added: Option<GitTask<repo_list::Added>>,
     /// 正在进行的增删行数统计，见 `line_counts` 模块。
-    line_counts_running: Option<inlay_host::Cleanup>,
-    /// 最近一次开始的增删行数统计的代数，只采用这一次的结果。
-    line_counts_serial: u64,
-    /// 后台统计完成的增删行数：（代数，结果）。
-    line_counts_done: SharedSlot<Option<(u64, inlay_git::LineCounts)>>,
-    /// 各仓库未跟踪文件的行数缓存：统计增删行数时只重新读取有变化的未跟踪文件。
-    untracked_lines: std::cell::LazyCell<Arc<inlay_git::UntrackedLines>>,
+    line_counts_running: Option<GitTask<Option<line_counts::Counted>>>,
+    /// 运行中由对应任务独占，完成后随结果交还。其他仓库使用独立的缓存。
+    untracked_lines: inlay_git::UntrackedLines,
+    other_lines: inlay_git::UntrackedLines,
     /// 上次查找嵌套仓库时的（状态的代数，各仓库状态的版本），见
     /// [`App::adopt_nested_repositories`]。
     nested_seen: (u64, u64),
     /// 各仓库最近一次读取的状态；位置选择器据此显示分支和改动数，切换仓库时先显示该状态。
-    summaries: SharedSlot<HashMap<PathBuf, Status>>,
+    summaries: HashMap<PathBuf, Status>,
     /// `summaries` 每改一次加 1（后台读到新状态、切换仓库时放进、取出）：按它缓存由这些状态
     /// 排出来的东西（见 `App::commit_other_rows`）。
-    summaries_version: std::cell::LazyCell<Arc<std::sync::atomic::AtomicU64>>,
+    summaries_version: u64,
     /// 上次按其他仓库的状态更新差异标签时 `summaries_version` 的值（见
     /// [`App::refresh_other_diffs`]）。
     diffs_seen: u64,
     /// 各仓库最近一次读取的工作树；位置选择器据此在仓库下列出工作树。
-    summary_worktrees: SharedSlot<HashMap<PathBuf, Vec<Worktree>>>,
+    summary_worktrees: HashMap<PathBuf, Vec<Worktree>>,
     /// 离开各仓库时记下的分支、储藏、工作树和上一次提交，切换回去时先显示。
     kept: HashMap<PathBuf, location_picker::KeptRefs>,
     /// 排好的全部位置，见 `App::cached_places`。
     places: std::cell::RefCell<Option<location_picker::PlacesCache>>,
     /// 当前仓库各工作树相对当前 `HEAD` 的差异，与 `summaries` 一起读取。
-    summary_divergence: SharedSlot<HashMap<PathBuf, location_picker::Divergence>>,
+    summary_divergence: HashMap<PathBuf, location_picker::Divergence>,
     /// 正在运行的读取；重新读取时取消。
-    summaries_running: Option<inlay_host::Cleanup>,
-    /// 后台深层查找（[`App::git_scan_repositories`]）的结果。
-    scanned: SharedSlot<Option<ScannedRepositories>>,
+    summaries_running: Option<GitTask<Option<location_picker::Summaries>>>,
     /// 正在运行的深层查找；重新查找时取消。
-    scan_running: Option<inlay_host::Cleanup>,
+    scan_running: Option<GitTask<ScannedRepositories>>,
     /// 没有当前仓库时，查找进行期间是否又报告了 `.git` 的出现或重新扫描；查找结束后再查找一次。
     scan_again: bool,
     /// 共用的 `git`（[`SharedGit`]），第一次使用时在后台查找。
@@ -341,7 +352,7 @@ pub(crate) struct GitState {
     /// 文件树以淡色绘制这些路径，其下的变化不触发状态刷新。
     ignored_paths: HashSet<PathBuf>,
     /// 正在运行的刷新；`None` 表示没有在运行。
-    running: Option<inlay_host::Cleanup>,
+    running: Option<GitTask<Outcome>>,
     /// 下一次补查本地状态的时刻；Git 视图不可见时不安排。
     recheck_due: Option<Instant>,
     /// 运行期间是否又收到刷新请求；为真时完成后再刷新一次。
@@ -369,7 +380,6 @@ pub(crate) struct GitState {
     /// 需要询问是否信任、但提示框未能弹出（窗口上已有其他提示框）；为 `true` 时由
     /// [`App::tick`] 再次询问。
     trust_due: bool,
-    outcomes: Mailbox<Outcome>,
     prepared: Mailbox<Prepared>,
     /// 提交视图：勾选、提交信息。
     pub commit: commit::CommitState,
@@ -432,19 +442,17 @@ impl Default for GitState {
             edits: Default::default(),
             added: Default::default(),
             line_counts_running: None,
-            line_counts_serial: 0,
-            line_counts_done: Default::default(),
+            other_lines: Default::default(),
             untracked_lines: Default::default(),
             nested_seen: (u64::MAX, u64::MAX),
             summaries: Default::default(),
-            summaries_version: Default::default(),
+            summaries_version: 0,
             diffs_seen: 0,
             summary_worktrees: Default::default(),
             kept: HashMap::new(),
             places: std::cell::RefCell::new(None),
             summary_divergence: Default::default(),
             summaries_running: None,
-            scanned: Default::default(),
             scan_running: None,
             scan_again: false,
             tool: SharedGit::default(),
@@ -476,7 +484,6 @@ impl Default for GitState {
             conflict_preview: None,
             asked_trust: Vec::new(),
             trust_due: false,
-            outcomes: Mailbox::default(),
             commit: Default::default(),
             changes: Default::default(),
             log: Default::default(),
@@ -516,14 +523,13 @@ impl GitState {
     }
 
     /// 记下各仓库的状态（`summaries`）改过了。
-    pub(crate) fn summaries_changed(&self) {
-        (self.summaries_version).fetch_add(1, std::sync::atomic::Ordering::Release);
+    pub(crate) fn summaries_changed(&mut self) {
+        self.summaries_version += 1;
     }
 
     /// 各仓库状态的版本，见 `summaries_version`。
     pub(crate) fn summaries_version(&self) -> u64 {
         self.summaries_version
-            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// 返回文件树中 `path` 显示的状态。
@@ -561,7 +567,8 @@ impl GitState {
     ///
     /// 未找到 `git` 的结论同样清除，下次重新查找。
     fn clear(&mut self) {
-        self.running = None;
+        self.cancel_refreshes();
+        self.untracked_lines = Default::default();
         self.again = false;
         self.conflict_preview = None;
         self.recheck_due = None;
@@ -604,6 +611,7 @@ impl App {
 
     /// 设置的 `git` 程序（`git.path`）变化后重新查找 `git`，并刷新一次。
     pub(super) fn git_program_changed(&mut self) {
+        self.git.cancel_refreshes();
         self.git.tool.forget();
         self.git_refresh();
     }
@@ -611,7 +619,6 @@ impl App {
     /// 在后台按配置的层数查找打开的目录下的仓库，结果由 [`App::git_take_scan`] 加入列表。
     pub(in crate::app) fn git_scan_repositories(&mut self) {
         // 每一轮使用独立结果槽，上一轮的迟到结果不能覆盖同一目录的新扫描。
-        self.git.scanned = Default::default();
         self.git.scan_running = None;
         let Some(dir) = self
             .editor
@@ -622,16 +629,10 @@ impl App {
             return;
         };
         let depth = self.repository_scan_depth();
-        let cancel = Cancel::default();
-        let Some(owner) = self.module_process(inlay_modules::Module::Git) else {
+        let Some(job) = self.git_file_job() else {
             return;
         };
-        let signal = cancel.clone();
-        let Ok(job) = owner.on_release(move || signal.cancel()) else {
-            return;
-        };
-        self.git.scan_running = Some(job);
-        let slot = Arc::clone(&self.git.scanned);
+        let (cancel, sender) = GitTask::start(&mut self.git.scan_running, job);
         let extra = self.extra_folders();
         let added = self.git.edits.added.clone();
         self.spawn_blocking_then(UserEvent::GitStatus, move || {
@@ -649,7 +650,7 @@ impl App {
                 found.extend(git::scan_repositories(folder, depth, &cancel));
             }
             if !cancel.is_cancelled() {
-                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some((dir, found));
+                let _ = sender.send((dir, found));
             }
         });
     }
@@ -663,20 +664,13 @@ impl App {
     ///
     /// 菜单与选择器按下标引用仓库，因此已有仓库的下标不能改变。
     pub(in crate::app) fn git_take_scan(&mut self) {
-        let scanned = self
-            .git
-            .scanned
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        let Some((dir, found)) = scanned else {
+        let Some((dir, found)) = GitTask::take(&mut self.git.scan_running) else {
             return;
         };
         if self.editor.root() != Some(dir.as_path()) || !self.git_enabled() {
             return;
         }
         // 这个目录的查找结束了：一个仓库都没找到时提交视图从「正在读取」换成不是仓库的说明。
-        self.git.scan_running = None;
         self.request_redraw();
         if std::mem::take(&mut self.git.scan_again) && self.git_root_stale() {
             self.git_rediscover();
@@ -856,7 +850,7 @@ impl App {
 
     #[cfg(test)]
     pub(super) fn set_git_running(&mut self, active: bool) {
-        self.git.running = active.then(|| self.git_job().expect("enabled Git").1);
+        self.git.running = active.then(|| GitTask::new(self.git_job().expect("enabled Git")));
     }
 
     /// 将当前仓库切换为 `root`；没有变化时不做任何操作。
@@ -885,11 +879,7 @@ impl App {
             self.git.kept.insert(old, kept);
         }
         if let (Some(old), Some(status)) = (self.git.root.clone(), self.git.status.take()) {
-            self.git
-                .summaries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(old, status);
+            self.git.summaries.insert(old, status);
         }
         self.git.summaries_changed();
         // 仅更换仓库时 `git` 不变，无需重新查找，也无需重新检查已检查过的仓库配置。
@@ -919,13 +909,11 @@ impl App {
             }
         }
         // 先显示上次读取的状态，后台读取完成后再更新，避免提交视图短暂显示「正在读取」。
-        let known = self.git.root.as_ref().and_then(|root| {
-            self.git
-                .summaries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(root)
-        });
+        let known = self
+            .git
+            .root
+            .as_ref()
+            .and_then(|root| self.git.summaries.remove(root));
         self.git.summaries_changed();
         if let (Some(status), Some(root)) = (known, self.git.root.as_deref()) {
             self.git.changes.head_is(status.oid.as_deref());
@@ -1020,11 +1008,10 @@ impl App {
         self.git.recheck_due = Some(Instant::now() + STATUS_RECHECK);
         // 尚未读取到状态时（刚打开、上次出错）同样没有分支列表，因此一并读取。
         let refs = std::mem::take(&mut self.git.refs_wanted) || self.git.status.is_none();
-        let Some((cancel, guard)) = self.git_job() else {
+        let Some(job) = self.git_job() else {
             return;
         };
-        self.git.running = Some(guard);
-        let sender = self.git.outcomes.sender();
+        let (cancel, sender) = GitTask::start(&mut self.git.running, job);
         let read_version = !self.git.old_git_warned && self.git.version_read.insert(root.clone());
         let head = self.git.status.as_ref().and_then(|s| s.oid.clone());
         let authors_key = (root.clone(), head);
@@ -1137,7 +1124,10 @@ impl App {
         done: UserEvent,
         work: impl FnOnce(Result<Git, Unavailable>) + Send + 'static,
     ) {
-        let (tool, shell) = (self.git.tool.clone(), self.format.formatter.shell().clone());
+        let (tool, shell) = (
+            self.git.tool.worker(),
+            self.format.formatter.shell().clone(),
+        );
         let program = self.config.git_path.clone();
         // 共用的 `git` 只在这里取得：按当前设置决定是否信任所有仓库，各副本共用该状态。
         let trust_all = self.config.git_trust_all_repositories == Some(true);
@@ -1154,11 +1144,12 @@ impl App {
     pub(super) fn poll_git(&mut self) {
         self.git_take_scan();
         self.git_take_line_counts();
+        self.git_take_summaries();
         self.take_push_preview();
         self.take_transfer_commits();
         self.take_clone_check();
         self.take_auto_fetch();
-        // 其他仓库的状态由后台直接写入，读完时同样到达这里：列着其他仓库时重新绘制。
+        // 列出其他仓库时，状态更新后重绘。
         if self.commit_shows_others() && self.commit_shown() {
             self.request_redraw();
         }
@@ -1166,11 +1157,10 @@ impl App {
         let mut refreshed = false;
         let mut reread = false;
         let mut others = false;
-        while let Ok(outcome) = self.git.outcomes.try_recv() {
+        while let Some(outcome) = GitTask::take(&mut self.git.running) {
             if self.git.root.as_deref() != Some(outcome.root.as_path()) {
                 continue;
             }
-            self.git.running = None;
             // 这份状态读取于暂存的操作写完之前：不采用，随后重新读取。
             if self.git.commit.outdates_status() {
                 self.git.refs_wanted |= outcome.refs.is_some();
