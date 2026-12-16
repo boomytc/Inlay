@@ -577,6 +577,14 @@ impl App {
         }
     }
 
+    /// 主目录改变后同一路径也可能有不同的项目边界，旧的探测结果和待处理任务都失效。
+    pub(in crate::app) fn lsp_workspace_changed(&mut self) {
+        self.lsp.probes.clear();
+        self.lsp.pending.clear();
+        self.lsp.active = None;
+        self.lsp_documents_changed();
+    }
+
     /// 处理文件更名、关闭等结构变化。只在有进程时遍历已打开的文档。
     pub(in crate::app) fn lsp_documents_changed(&mut self) {
         self.lsp
@@ -585,10 +593,10 @@ impl App {
         self.lsp
             .pending
             .retain(|id, _| self.editor.index_of(*id).is_some());
+        self.sync_lsp_documents();
         if !self.lsp_running() {
             return;
         }
-        self.sync_lsp_documents();
         let ids: Vec<_> = self.editor.documents.iter().map(|doc| doc.id).collect();
         for id in ids {
             self.probe_lsp(id, false);
@@ -619,27 +627,7 @@ impl App {
             || doc.highlighter.language().id != probe.language
             || !doc.supports_lsp()
         {
-            let mut hub = hub.borrow_mut();
-            let mut detached = false;
-            for (key, session) in &mut self.lsp.sessions {
-                let Some(sent) = session.documents.remove(&id) else {
-                    continue;
-                };
-                doc.detach_lsp(sent.server);
-                let requests = session.requests.extract_if(|_, pending| pending.doc == id);
-                for (_, pending) in requests {
-                    hub.cancel(key, pending.id);
-                    if let Some(group) = pending.group {
-                        self.lsp.groups.remove(&group);
-                    }
-                }
-                hub.close(key, &sent.uri, self.link.key);
-                detached = true;
-            }
-            drop(hub);
-            if detached {
-                self.forget_lsp_features(id);
-            }
+            self.sync_lsp_documents();
             return;
         }
         let hub = hub.borrow();
@@ -672,7 +660,7 @@ impl App {
     /// 关联同根目录下已读取的文档，解除已关闭、更名或换语言的文档。
     pub(in crate::app) fn sync_lsp_documents(&mut self) {
         let hub = self.lsp_hub();
-        if !hub.borrow().running() {
+        if hub.borrow().servers().next().is_none() {
             self.lsp.elsewhere.clear();
             return;
         }
@@ -684,26 +672,39 @@ impl App {
         let probes = &self.lsp.probes;
         let config = &self.config.lsp_commands;
         let folder = self.editor.root().map(PathBuf::from);
+        let enabled = self.lsp_enabled();
+        let valid = |doc: &Document| {
+            let probe = probes.get(&doc.id)?;
+            (enabled
+                && doc.path.as_ref() == Some(&probe.path)
+                && doc.highlighter.language().id == probe.language
+                && probe.configured.as_ref() == config.get(probe.language)
+                && probe.folder == folder
+                && doc.supports_lsp())
+            .then_some(probe)
+        };
+        // 同一 URI 在另一个窗口打开，或服务器仍在初始化时，也有真实的使用者。
+        // 每个匹配的服务器均计入，包括 Vue 伴随的 TypeScript 服务。
+        let wanted: std::collections::HashSet<_> = self
+            .editor
+            .documents
+            .iter()
+            .filter_map(valid)
+            .flat_map(Probe::keys)
+            .collect();
         let keys: Vec<_> = (hub.servers())
-            .filter(|(_, server)| server.live() && server.caps.is_some())
+            .filter(|(key, server)| {
+                server.live() && (wanted.contains(key) || self.lsp.sessions.contains_key(*key))
+            })
             .map(|(key, server)| (key.clone(), server.wake, server.caps.clone()))
             .collect();
         for (key, wake, caps) in keys {
-            let Some(caps) = caps else { continue };
-            let belongs = |doc: &Document| {
-                let Some(probe) = probes.get(&doc.id) else {
-                    return false;
-                };
-                probe.keys().any(|k| *k == key)
-                    && doc.path.as_ref() == Some(&probe.path)
-                    && doc.highlighter.language().id == probe.language
-                    && probe.configured.as_ref() == config.get(probe.language)
-                    && probe.folder == folder
-                    && doc.supports_lsp()
-            };
-            if self.editor.documents.iter().any(&belongs) {
+            if wanted.contains(&key) {
                 hub.join(&key, owner);
             }
+            let Some(caps) = caps else { continue };
+            let belongs =
+                |doc: &Document| valid(doc).is_some_and(|probe| probe.keys().any(|k| *k == key));
             let session = self.lsp.sessions.entry(key.clone()).or_default();
             let removed: Vec<_> = (session.documents)
                 .extract_if(|id, _| !self.editor.document(*id).is_some_and(belongs))
@@ -759,6 +760,21 @@ impl App {
                 }
             }
         }
+        // 已停止的父项目服务不再出现在文档自己的候选列表，但其重启通知仍需送达。
+        hub.retain_users(owner, |key, server| {
+            wanted.contains(key)
+                || (!server.live()
+                    && self.editor.documents.iter().filter_map(valid).any(|probe| {
+                        probe.keys().any(|own| {
+                            !self.state.lsp_ignored.contains(&own.root)
+                                && key.covers(own, &probe.path)
+                        })
+                    }))
+        });
+        // 停机中的会话等 Detached 解除文档标记并结束合并请求。
+        self.lsp.sessions.retain(|key, session| {
+            wanted.contains(key) || !session.documents.is_empty() || !session.requests.is_empty()
+        });
         drop(hub);
         self.lsp.elsewhere = elsewhere;
         for id in detached {
@@ -1058,6 +1074,8 @@ pub enum Background {
     Probe(Probe),
     /// 设置页中一条服务器命令的检查结果。
     Checked(settings::Checked),
+    /// 版本探测进程和剩余任务均已回收。
+    ChecksFinished(inlay_host::Ticket),
     /// 后台读取完毕的工作区编辑。
     Workspace(workspace::WorkspaceResult),
     /// 已从协议列换算为字符列的语义标记。

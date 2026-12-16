@@ -311,3 +311,30 @@ fn lsp_server_settings_open_in_the_settings_file() {
     assert_eq!(rope.slice(from..to).to_string(), "\"my-ls\"");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn version_queries_require_an_enabled_visible_language_services_page() {
+    let (mut app, dir, bin) = lsp_settings_app(
+        "lsp-settings-lazy-versions",
+        &[("rust-analyzer", "echo ran >> \"$0.checked\"; echo version")],
+    );
+    let marker = bin.join("rust-analyzer.checked");
+    app.open_settings();
+    app.settings_show_page(SettingsPage::General);
+    app.track_lsp_settings();
+    app.refresh_lsp_rows();
+    assert!(!marker.exists());
+    app.settings_show_page(SettingsPage::LanguageServices);
+    app.track_lsp_settings();
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "ran\n");
+    app.config.lsp_enabled = Some(false);
+    app.lsp_module_changed();
+    app.config
+        .lsp_commands
+        .insert("rust".into(), vec!["rust-analyzer".into()]);
+    app.refresh_lsp_rows();
+    app.track_lsp_settings();
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "ran\n");
+    app.close_settings();
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -119,7 +119,8 @@ impl Shell {
     ///
     /// 版本查询在临时目录中运行，不读取项目中的工具链设置，最多等待 10 秒（`VERSION_TIMEOUT`），
     /// 超时后终止整个进程组。会访问磁盘并等待进程结束，应在后台线程调用。
-    pub fn check_lsp(&self, language: &str, configured: Option<&str>) -> LspCheck {
+    /// 调用方在设置页面关闭或模块停用时取消正在运行的查询。
+    pub fn check_lsp(&self, language: &str, configured: Option<&str>, cancel: &Cancel) -> LspCheck {
         let resolved = match self.resolve_lsp(language, configured) {
             Ok(resolved) => resolved,
             Err(error) => {
@@ -138,7 +139,7 @@ impl Shell {
             }
         };
         let version = match resolved.server.and_then(|server| server.version) {
-            Some(args) => self.query_version(&resolved.program, args),
+            Some(args) => self.query_version(&resolved.program, args, cancel),
             None => VersionCheck::Skipped,
         };
         LspCheck {
@@ -187,18 +188,13 @@ impl Shell {
     }
 
     /// 以 `args` 运行 `program` 查询版本，按退出状态判断能否运行。
-    fn query_version(&self, program: &Path, args: &[&str]) -> VersionCheck {
+    fn query_version(&self, program: &Path, args: &[&str], cancel: &Cancel) -> VersionCheck {
         let mut command = self.command(program);
         command
             .args(args)
             .current_dir(std::env::temp_dir())
             .stderr(Stdio::piped());
-        let output = match process::run(
-            &mut command,
-            Vec::new(),
-            VERSION_TIMEOUT,
-            &Cancel::default(),
-        ) {
+        let output = match process::run(&mut command, Vec::new(), VERSION_TIMEOUT, cancel) {
             Ok(output) => output,
             Err(error) => return VersionCheck::Failed(error.to_string()),
         };

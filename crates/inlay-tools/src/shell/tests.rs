@@ -144,7 +144,7 @@ fn lsp_checks_run_the_version_query_of_the_chosen_server() {
     // 模拟未安装组件的 rustup 代理：程序存在，查询版本时报错退出。
     let proxy = "echo; echo \"error: Unknown binary 'rust-analyzer'\" >&2; exit 1";
     let analyzer = fake_tool(&bin, "rust-analyzer", proxy);
-    let check = shell.check_lsp("rust", None);
+    let check = shell.check_lsp("rust", None, &Cancel::default());
     assert_eq!(check.program, Ok(analyzer.clone()));
     assert_eq!(
         check.server.map(|server| server.name),
@@ -162,15 +162,17 @@ fn lsp_checks_run_the_version_query_of_the_chosen_server() {
         "gopls",
         "[ \"$1\" = version ] && echo 'golang.org/x/tools/gopls v0.16.2'",
     );
-    let check = shell.check_lsp("go", None);
+    let check = shell.check_lsp("go", None, &Cancel::default());
     let version = Some("golang.org/x/tools/gopls v0.16.2".to_owned());
     assert_eq!(check.version, VersionCheck::Passed(version.clone()));
     // 选用内置服务器写入的命令同样查询版本；其他命令不知道安全的参数，只检查程序是否存在。
     assert_eq!(
-        shell.check_lsp("go", Some("gopls")).version,
+        shell
+            .check_lsp("go", Some("gopls"), &Cancel::default())
+            .version,
         VersionCheck::Passed(version)
     );
-    let custom = shell.check_lsp("go", Some("gopls -remote=auto"));
+    let custom = shell.check_lsp("go", Some("gopls -remote=auto"), &Cancel::default());
     assert_eq!(
         (custom.server, custom.version),
         (None, VersionCheck::Skipped)
@@ -178,18 +180,18 @@ fn lsp_checks_run_the_version_query_of_the_chosen_server() {
 
     // 没有版本参数的服务器只检查是否存在；找不到程序时写明原因。
     fake_tool(&bin, "pyright-langserver", "exit 1");
-    let check = shell.check_lsp("python", None);
+    let check = shell.check_lsp("python", None, &Cancel::default());
     assert_eq!(
         check.server.map(|server| server.name),
         Some("pyright-langserver")
     );
     assert_eq!(check.version, VersionCheck::Skipped);
-    let missing = shell.check_lsp("lua", None);
+    let missing = shell.check_lsp("lua", None, &Cancel::default());
     assert_eq!(
         missing.program,
         Err(inlay_i18n::t!("lsp-missing").to_owned())
     );
-    let relative = shell.check_lsp("lua", Some("tools/server"));
+    let relative = shell.check_lsp("lua", Some("tools/server"), &Cancel::default());
     assert_eq!(
         relative.program,
         Err(inlay_i18n::t!("lsp-command-relative").to_owned())

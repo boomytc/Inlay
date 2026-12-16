@@ -128,11 +128,13 @@ impl App {
     ///
     /// 没有事件循环（测试中）时不监视，测试直接把变化传给 [`App::apply_changes`]。
     pub(in crate::app) fn watch_folder(&mut self) {
+        if self.bind_workspace() {
+            self.lsp_workspace_changed();
+        }
         let root = self.editor.root().map(Path::to_path_buf);
         if self.disk.watcher.as_ref().map(Watcher::root) == root.as_deref() {
             return;
         }
-        self.bind_workspace();
         self.disk.watcher = None;
         self.disk.changes_due = None;
         // 换了目录或关闭了目录：原来附加的目录不再监视。

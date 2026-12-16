@@ -6,7 +6,7 @@ use inlay_modules::{Builtin, Capability, Permission, Scope};
 #[derive(Default)]
 pub(super) struct WindowModules {
     core: Option<(ModuleHandle, ModuleHandle)>,
-    workspace: Option<ModuleHandle>,
+    workspace: Option<(std::path::PathBuf, ModuleHandle)>,
     syntax: Option<(u64, ModuleHandle)>,
 }
 
@@ -52,15 +52,33 @@ impl App {
         }
     }
 
-    pub(super) fn bind_workspace(&mut self) {
-        self.link.native.workspace = self.editor.root().and_then(|_| {
-            self.native(
+    /// 同一窗口可以换根目录。先撤销旧工作区和查找结果，再允许新目录申请同一作用域。
+    /// 终端、Git 与 SSH 的交接各自处理，不能在此撤销仍有使用者的连接。
+    pub(super) fn bind_workspace(&mut self) -> bool {
+        let root = self.editor.root();
+        let previous = self
+            .link
+            .native
+            .workspace
+            .as_ref()
+            .map(|(path, _)| path.as_path());
+        if previous == root {
+            return false;
+        }
+        let scope = Scope::Workspace(self.module_window());
+        for module in [Builtin::Workspace, Builtin::Search] {
+            self.link.shared.modules.revoke(&module.spec().id, scope);
+        }
+        self.link.native.workspace = root.and_then(|path| {
+            let owner = self.native(
                 Builtin::Workspace,
-                Scope::Workspace(self.module_window()),
+                scope,
                 Capability::Document,
                 Permission::File,
-            )
+            )?;
+            Some((path.to_owned(), owner))
         });
+        true
     }
 
     /// 文档号不变且仍需高亮时不访问注册表。

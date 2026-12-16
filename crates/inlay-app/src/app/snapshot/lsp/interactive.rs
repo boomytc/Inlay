@@ -666,6 +666,13 @@ fn vue_documents_pair_with_typescript_and_forward_tsserver_requests() {
         typescript.contains(r#""arguments":["_vue:projectInfo""#),
         "{typescript}"
     );
+    app.close_documents(&[id]);
+    wait_for(&mut app, |app| !app.lsp_running());
+    for name in ["vue-language-server", "typescript-language-server"] {
+        let calls = trace(name).unwrap();
+        assert!(calls.contains(r#""method":"shutdown""#));
+        assert!(calls.contains(r#""method":"exit""#));
+    }
     finish_server_fixture(app, dir);
 }
 

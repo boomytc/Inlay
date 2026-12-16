@@ -193,6 +193,91 @@ fn closing_a_window_keeps_the_server_until_the_last_user_closes() {
 }
 
 #[test]
+fn closing_the_last_matching_tab_stops_the_server_while_its_windows_stay_open() {
+    let (mut inlay, ws, a, b) = shared_windows("lsp-windows-close-last-tab");
+    let id = inlay.app(a).editor.active().unwrap().id;
+    inlay.app(a).close_documents(&[id]);
+    inlay.settle_for_test();
+    assert!(diagnosed(inlay.app(b)));
+    assert!(inlay.lsp_running_for_test());
+    let id = inlay.app(b).editor.active().unwrap().id;
+    inlay.app(b).close_documents(&[id]);
+    inlay.settle_for_test();
+    wait(&mut inlay, |inlay| !inlay.lsp_running_for_test());
+    assert_eq!(inlay.keys(), [a, b]);
+    let calls = methods(&ws.trace);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|m| *m == "textDocument/didClose")
+            .count(),
+        2
+    );
+    assert_eq!(calls[calls.len() - 2..], ["shutdown", "exit"]);
+    assert_eq!(starts(&ws.trace), 1);
+    assert!(
+        !inlay
+            .app(a)
+            .link
+            .shared
+            .modules
+            .diagnostics("test")
+            .iter()
+            .any(|d| d.id == inlay_modules::Builtin::Lsp.spec().id)
+    );
+    finish(inlay, ws);
+}
+
+#[test]
+fn replacing_both_roots_invalidates_old_workspace_and_search_results() {
+    use inlay_modules::{Builtin, Capability, Permission, Scope};
+    let (mut inlay, ws, a, b) = shared_windows("lsp-windows-swap-old");
+    let replacement = [
+        sample_folder("lsp-windows-swap-a"),
+        sample_folder("lsp-windows-swap-b"),
+    ];
+    let workspace = |app: &App| {
+        app.native(
+            Builtin::Workspace,
+            Scope::Workspace(app.module_window()),
+            Capability::Document,
+            Permission::File,
+        )
+        .unwrap()
+    };
+    let other = workspace(inlay.app(b));
+    let other_ticket = other.ticket(0);
+    for (window, folder) in [a, b].into_iter().zip(&replacement) {
+        let app = inlay.app(window);
+        let previous = workspace(app);
+        let search = app.search_module().unwrap();
+        let (work, query) = (previous.ticket(7), search.ticket(3));
+        app.watch_folder();
+        assert!(workspace(app).accepts(&work, 7));
+        app.switch_folder(folder);
+        inlay.settle_for_test();
+        let app = inlay.app(window);
+        assert_eq!(app.editor.root(), Some(folder.as_path()));
+        assert!(work.cancelled() && query.cancelled());
+        assert!(!workspace(app).accepts(&work, 7));
+        assert!(!app.search_module().unwrap().accepts(&query, 3));
+        if window == a {
+            assert!(other.accepts(&other_ticket, 0));
+            assert!(diagnosed(inlay.app(b)));
+        }
+    }
+    wait(&mut inlay, |inlay| !inlay.lsp_running_for_test());
+    assert!(other_ticket.cancelled());
+    assert_eq!(inlay.keys(), [a, b]);
+    let calls = methods(&ws.trace);
+    assert_eq!(calls[calls.len() - 2..], ["shutdown", "exit"]);
+    finish(inlay, ws);
+    for dir in replacement {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn stopping_in_one_window_stops_the_server_for_both() {
     let (mut inlay, ws, a, b) = shared_windows("lsp-windows-stop");
     let key = ws.key.clone();

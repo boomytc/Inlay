@@ -157,6 +157,17 @@ impl Server {
     }
 }
 
+impl ServerKey {
+    /// 父项目服务可接管文档的条件，握手、停机和重启期间保持一致。
+    pub(super) fn covers(&self, key: &Self, path: &Path) -> bool {
+        self.program == key.program
+            && self.args == key.args
+            && self.user_options == key.user_options
+            && self.env == key.env
+            && path.starts_with(&self.root)
+    }
+}
+
 impl Hub {
     /// 是否有服务器进程在运行或进行关闭握手。
     pub(crate) fn running(&self) -> bool {
@@ -195,14 +206,10 @@ impl Hub {
         if self.servers.get(key).is_some_and(Server::live) {
             return None;
         }
-        let found = self.servers.iter().filter(|(other, server)| {
-            server.live()
-                && other.program == key.program
-                && other.args == key.args
-                && other.user_options == key.user_options
-                && other.env == key.env
-                && path.starts_with(&other.root)
-        });
+        let found = self
+            .servers
+            .iter()
+            .filter(|(other, server)| server.live() && other.covers(key, path));
         let deepest = found.max_by_key(|(other, _)| other.root.components().count());
         deepest.map(|(other, _)| other.clone())
     }
@@ -372,7 +379,22 @@ impl Hub {
     ///
     /// 不再有窗口使用的服务器开始关闭，退出后移除记录。
     pub(crate) fn leave(&mut self, owner: Owner) {
-        let keys: Vec<_> = self.servers.keys().cloned().collect();
+        self.retain_users(owner, |_, _| false);
+        self.inbox.remove(&owner);
+    }
+
+    /// 使用权来自仍匹配的文档。一个窗口可能只离开某个项目，仍在使用其他服务器。
+    pub(super) fn retain_users(
+        &mut self,
+        owner: Owner,
+        keep: impl Fn(&ServerKey, &Server) -> bool,
+    ) {
+        let keys: Vec<_> = self
+            .servers
+            .iter()
+            .filter(|(key, server)| server.users.contains(&owner) && !keep(key, server))
+            .map(|(key, _)| key.clone())
+            .collect();
         for key in keys {
             let Some(server) = self.servers.get_mut(&key) else {
                 continue;
@@ -407,7 +429,11 @@ impl Hub {
                 .filter(|(_, (o, _))| *o == owner)
                 .map(|(uri, _)| uri.clone())
                 .collect();
-            let (empty, exited) = (server.users.is_empty(), server.client.is_none());
+            let (empty, exited, stopping) = (
+                server.users.is_empty(),
+                server.client.is_none(),
+                server.stopping,
+            );
             for id in mine {
                 self.cancel(&key, id);
             }
@@ -416,11 +442,10 @@ impl Hub {
             }
             if empty && exited {
                 self.servers.remove(&key);
-            } else if empty {
+            } else if empty && !stopping {
                 self.stop(&key, owner, false);
             }
         }
-        self.inbox.remove(&owner);
     }
 
     /// 是否有 `key` 的记录，且不是因无人使用而正在关闭的进程；有记录时不再给出启用提示。

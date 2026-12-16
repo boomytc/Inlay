@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use inlay_core::Lines;
 use inlay_lsp::{SERVERS, Server};
 use inlay_syntax::Language;
-use inlay_tools::shell::{LspCheck, VersionCheck};
+use inlay_tools::shell::{Cancel, LspCheck, Shell, VersionCheck};
 
 use crate::app::Focus;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, add_language_menu};
@@ -34,26 +34,59 @@ fn same_check(key: &CheckKey) -> Same {
     (servers, key.1.clone())
 }
 
-/// 后台送回的一条检查结果：发出检查时的轮次（见 [`ServerChecks::round`]）、命令和结果。
+/// 本次检查的宿主票据，停用、关闭页面或换轮次后不能再发布行内容。
 #[derive(Debug)]
-pub struct Checked(u64, CheckKey, LspCheck);
+pub struct Checked(inlay_host::Ticket, CheckKey, LspCheck);
 
-/// 语言服务器页各行的检查结果：在后台线程上得出，界面线程只读取，尚未得出的显示为正在查找。
-///
-/// 打开设置时清空；显示该页或搜索设置时开始检查，设置打开期间只补查新出现的命令。
-#[derive(Debug, Default)]
+/// 仅在查看语言服务器设置时检查。每个窗口同时至多有一批查询，逐个运行。
+#[derive(Default)]
 pub(crate) struct ServerChecks {
-    /// 当前的轮次：每次清空时加 1，此前发出的检查送回的结果作废。
-    round: u64,
-    /// 本次打开设置后是否已开始检查。
     started: bool,
-    /// 已得出的结果。
     done: HashMap<CheckKey, LspCheck>,
-    /// 已交给后台、尚未送回的命令。
-    pending: HashSet<CheckKey>,
+    job: Option<inlay_host::Cleanup>,
+}
+
+/// 一批串行运行的检查共用一个取消信号。UI 只持有可撤销的订阅。
+struct Batch {
+    ticket: inlay_host::Ticket,
+    cancel: Cancel,
+    completion: inlay_host::Completion,
+}
+
+impl Batch {
+    fn run(self, shell: Shell, wanted: Vec<CheckKey>, mut reply: impl FnMut(Background) -> bool) {
+        let mut known: HashMap<Same, LspCheck> = HashMap::new();
+        for key in wanted {
+            if self.cancel.is_cancelled() {
+                break;
+            }
+            // 同一组内置候选（例如 C 和 C++）共用一次版本查询。
+            let check = known
+                .entry(same_check(&key))
+                .or_insert_with(|| shell.check_lsp(key.0, key.1.as_deref(), &self.cancel))
+                .clone();
+            if self.cancel.is_cancelled()
+                || !reply(Background::Checked(Checked(
+                    self.ticket.clone(),
+                    key,
+                    check,
+                )))
+            {
+                break;
+            }
+        }
+        drop(self.completion);
+        reply(Background::ChecksFinished(self.ticket));
+    }
 }
 
 impl ServerChecks {
+    fn accepts(&self, ticket: &inlay_host::Ticket) -> bool {
+        self.job
+            .as_ref()
+            .is_some_and(|job| job.owner().accepts(ticket, 0))
+    }
+
     /// 返回语言 `id` 使用命令 `configured` 时的检查结果；尚未得出时返回 `None`。
     fn get(&self, id: &'static str, configured: Option<&String>) -> Option<&LspCheck> {
         self.done.get(&(id, configured.cloned()))
@@ -61,33 +94,42 @@ impl ServerChecks {
 }
 
 impl App {
-    /// 打开设置时调用：丢弃上次的检查结果，只列出配置了命令的语言，检查在显示该页时开始。
+    /// 设置关闭、模块停用和重新打开时都撤销旧轮次。
     pub(in crate::app) fn reset_lsp_settings(&mut self) {
-        let checks = &mut self.lsp.checks;
-        checks.round += 1;
-        checks.started = false;
-        checks.done.clear();
-        checks.pending.clear();
-        self.refresh_lsp_rows();
+        self.lsp.checks = ServerChecks::default();
+        if self.settings.open && self.lsp_enabled() {
+            self.refresh_lsp_rows();
+        } else {
+            self.settings.listed.lsp.clear();
+            self.settings
+                .tool_rows
+                .retain(|(s, _)| !matches!(s, Setting::LspCommand(..)));
+        }
     }
 
     /// 界面语言改变后重新生成各行。找不到程序或查询版本失败的结果带有按旧语言写出的原因，
     /// 丢弃后重新检查；其余结果不含界面文字，保留。
     pub(in crate::app) fn relocalize_lsp_rows(&mut self) {
         let checks = &mut self.lsp.checks;
-        checks.round += 1;
-        checks.pending.clear();
+        checks.job = None;
         checks.done.retain(|_, check| {
             check.program.is_ok() && !matches!(check.version, VersionCheck::Failed(_))
         });
         self.refresh_lsp_rows();
     }
 
-    /// 每帧绘制前调用：显示语言服务器页或搜索设置时，开始本次打开设置后的检查。
+    fn showing_lsp_settings(&self) -> bool {
+        self.settings.open
+            && self.lsp_enabled()
+            && self.settings.selected.page() == SettingsPage::LanguageServices
+    }
+
+    /// 只在页面可见时启动。切换分类会取消剩余检查，已完成的结果留至关闭设置。
     pub(in crate::app) fn track_lsp_settings(&mut self) {
-        let shown = self.settings.selected.page() == SettingsPage::LanguageServices
-            || self.settings_searching();
-        if self.settings.open && self.lsp_enabled() && shown && !self.lsp.checks.started {
+        if !self.showing_lsp_settings() {
+            self.lsp.checks.job = None;
+            self.lsp.checks.started = false;
+        } else if !self.lsp.checks.started {
             self.lsp.checks.started = true;
             self.refresh_lsp_rows();
         }
@@ -138,62 +180,82 @@ impl App {
     /// 检查要在 `PATH` 中查找并运行程序，不在界面线程上进行。结果逐条送回
     /// （[`App::lsp_checked`]），某个服务器查询版本较慢时不推迟其他行。
     fn check_lsp_servers(&mut self) {
+        if !self.showing_lsp_settings() || self.lsp.checks.job.is_some() {
+            return;
+        }
         let builtin = (inlay_syntax::languages().iter())
             .filter(|l| inlay_lsp::auto_servers(l.id).next().is_some())
             .map(|l| (l.id, None));
         let commands = &self.config.lsp_commands;
         let listed = (self.settings.listed.lsp.iter())
             .map(|&(id, slot)| (id, configured(commands, id, slot).cloned()));
-        let checks = &mut self.lsp.checks;
+        let mut seen = HashSet::new();
         let wanted: Vec<CheckKey> = builtin
             .chain(listed)
-            .filter(|key| !checks.done.contains_key(key) && checks.pending.insert(key.clone()))
+            .filter(|key| !self.lsp.checks.done.contains_key(key) && seen.insert(key.clone()))
             .collect();
         if wanted.is_empty() {
             return;
         }
-        let round = checks.round;
-        let shell = self.format.formatter.shell().clone();
-        // 共用同一组内置服务器的语言（例如 C 与 C++）解析结果相同，只检查一次：查询版本要启动进程。
-        let mut known: HashMap<Same, LspCheck> = HashMap::new();
-        let mut check = move |key: CheckKey| {
-            let same = same_check(&key);
-            let result = known
-                .entry(same)
-                .or_insert_with(|| shell.check_lsp(key.0, key.1.as_deref()))
-                .clone();
-            Background::Checked(Checked(round, key, result))
+        let Some(batch) = self.begin_lsp_checks() else {
+            // 旧轮次仍在回收进程时等 ChecksFinished 唤醒，不创建轮询线程。
+            self.lsp.checks.started = false;
+            return;
         };
-        match self.link.proxy.clone() {
-            Some(proxy) => inlay_editor::background::spawn_blocking(move || {
-                for key in wanted {
-                    let event = UserEvent::LspTask(Box::new(check(key)));
-                    if proxy.send_event(event).is_err() {
-                        return;
-                    }
-                }
-            }),
-            // 测试中没有事件循环：在当前线程上检查。
-            None => {
-                for key in wanted {
-                    self.lsp_task(check(key));
-                }
-            }
+        let shell = self.format.formatter.shell().clone();
+        if let Some(proxy) = self.link.proxy.clone() {
+            inlay_editor::background::spawn_blocking(move || {
+                batch.run(shell, wanted, |event| {
+                    proxy
+                        .send_event(UserEvent::LspTask(Box::new(event)))
+                        .is_ok()
+                });
+            });
+        } else {
+            batch.run(shell, wanted, |event| {
+                self.lsp_task(event);
+                true
+            });
         }
     }
 
-    /// 接收一条检查结果并重新计算各行；属于已作废的轮次的结果丢弃。
-    pub(super) fn lsp_checked(&mut self, Checked(round, key, check): Checked) {
-        let checks = &mut self.lsp.checks;
-        if round != checks.round {
-            return;
+    fn begin_lsp_checks(&mut self) -> Option<Batch> {
+        if !self.showing_lsp_settings() || self.lsp.checks.job.is_some() {
+            return None;
         }
-        checks.pending.remove(&key);
-        checks.done.insert(key, check);
-        if self.settings.open {
+        let owner = self.native(
+            inlay_modules::Builtin::Lsp,
+            inlay_modules::Scope::Window(self.module_window()),
+            inlay_modules::Capability::Command,
+            inlay_modules::Permission::Process,
+        )?;
+        let cancel = Cancel::default();
+        let signal = cancel.clone();
+        let completion = owner.background().ok()?;
+        self.lsp.checks.job = Some(owner.on_release(move || signal.cancel()).ok()?);
+        Some(Batch {
+            ticket: owner.ticket(0),
+            cancel,
+            completion,
+        })
+    }
+
+    /// 仅接收当前页面仍持有的任务。
+    pub(super) fn lsp_checked(&mut self, Checked(ticket, key, check): Checked) {
+        if self.showing_lsp_settings() && self.lsp.checks.accepts(&ticket) {
+            self.lsp.checks.done.insert(key, check);
             self.refresh_lsp_rows();
             self.settings.cache = None;
             self.request_redraw();
+        }
+    }
+
+    pub(super) fn lsp_checks_finished(&mut self, ticket: inlay_host::Ticket) {
+        if self.lsp.checks.accepts(&ticket) {
+            self.lsp.checks.job = None;
+            self.check_lsp_servers();
+        } else if self.showing_lsp_settings() && !self.lsp.checks.started {
+            self.track_lsp_settings();
         }
     }
 
@@ -573,5 +635,68 @@ fn check_detail(custom: Option<&String>, check: &LspCheck) -> (String, Option<St
         VersionCheck::Skipped | VersionCheck::Passed(None) => (shown, None),
         VersionCheck::Passed(Some(version)) => (joined(version), None),
         VersionCheck::Failed(reason) => (joined(reason), Some(t!("lsp-cannot-run").to_owned())),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn turning_off_lsp_cancels_a_running_version_check_and_the_remaining_queue() {
+        let mut app = App::for_test(Default::default(), Default::default());
+        app.settings.open = true;
+        app.settings.selected = Setting::LspCommand("rust", 0);
+        app.config.lsp_enabled = Some(false);
+        app.track_lsp_settings();
+        assert!(!app.lsp.checks.started && app.begin_lsp_checks().is_none());
+
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["rust-analyzer", "gopls"] {
+            inlay_backend::testing::write_script(
+                &dir.path().join(name),
+                "#!/bin/sh\necho started > \"$0.started\"\nexec /bin/sleep 30\n",
+            );
+        }
+        let shell = inlay_tools::format::Formatter::with_vars(vec![(
+            "PATH".into(),
+            dir.path().as_os_str().to_owned(),
+        )])
+        .shell()
+        .clone();
+        app.config.lsp_enabled = Some(true);
+        let batch = app.begin_lsp_checks().unwrap();
+        let old = batch.ticket.clone();
+        let start = Instant::now();
+        let worker = std::thread::spawn(move || {
+            batch.run(shell, vec![("rust", None), ("go", None)], |message| {
+                assert!(matches!(message, Background::ChecksFinished(_)));
+                true
+            });
+        });
+        while !dir.path().join("rust-analyzer.started").exists() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        app.config.lsp_enabled = Some(false);
+        app.lsp_module_changed();
+        worker.join().unwrap();
+        assert!(old.cancelled() && start.elapsed() < Duration::from_secs(5));
+        assert!(!dir.path().join("gopls.started").exists());
+        assert!(
+            !app.link
+                .shared
+                .modules
+                .diagnostics("test")
+                .iter()
+                .any(|d| d.id == inlay_modules::Builtin::Lsp.spec().id)
+        );
+
+        app.config.lsp_enabled = Some(true);
+        let next = app.begin_lsp_checks().unwrap();
+        assert!(!app.lsp.checks.accepts(&old));
+        app.close_settings();
+        assert!(next.cancel.is_cancelled() && next.ticket.cancelled());
     }
 }

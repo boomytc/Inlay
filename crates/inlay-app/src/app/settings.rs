@@ -297,6 +297,7 @@ impl App {
             self.pointer.drag = Drag::None;
         }
         self.settings.open = false;
+        self.reset_lsp_settings();
         self.discovered_settings_reset();
         self.settings.extension_request = self.settings.extension_request.wrapping_add(1);
         self.settings.theme_preview = None;

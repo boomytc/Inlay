@@ -35,6 +35,7 @@ impl App {
             Background::Semantic(result) => self.accept_lsp_semantic(result),
             Background::Workspace(result) => self.finish_lsp_workspace(result),
             Background::Checked(checked) => self.lsp_checked(checked),
+            Background::ChecksFinished(ticket) => self.lsp_checks_finished(ticket),
         }
     }
 
@@ -86,6 +87,7 @@ impl App {
     /// 关闭时停止全部服务器，收起启用提示，并清除查找结果和本窗口服务器的已询问记录。开启时重新
     /// 查找已打开的文档，无需重新打开文件即可给出启用提示或自动启动。
     pub(in crate::app) fn lsp_module_changed(&mut self) {
+        self.reset_lsp_settings();
         if self.lsp_enabled() {
             self.link.shared.lsp.borrow_mut().forget_exited();
             let ids: Vec<_> = self.editor.documents.iter().map(|doc| doc.id).collect();
@@ -96,6 +98,7 @@ impl App {
             return;
         }
         self.stop_all_lsp();
+        self.leave_lsp();
         self.close_lsp_offers(|_| true);
         let mut asked = self.link.shared.lsp_asked.borrow_mut();
         for key in self.lsp.probes.values().flat_map(Probe::keys) {
