@@ -48,8 +48,8 @@ inlay
 
 1. 从使用者可观察的结果定义请求和返回类型，选择已有领域的 Provider。例如 [Tally](../crates/inlay-preview/examples/tally.rs) 接收有界字节切片，返回可排版的阅读结果。模块内部只处理快照，系统操作留给宿主。
 2. 为内置能力在 `catalog!` 注册唯一 ID。填写来源、运行位置、分发途径、激活时机、能力、权限上限、依赖和可选开关。执行 `cargo xtask module check`。扩展 ID 由安装器校验，`inlay` 命名空间保留。
-3. 在组装层根据使用者申请实例。UI 线程串行登记，同一宿主、ID 和作用域共用实例。只有首次加入者发起一次性初始化。实际文件、工具运行和网络访问仍需各自的宿主授权。
-4. 实例负责释放时，持有 `ModuleHandle`。有实际句柄或取消操作时，把它交给 `owner.own(resource, cleanup)`，将返回值放在控制器内。例如 [终端](../crates/inlay-app/src/app/terminal/helper.rs) 持有客户端，[格式化](../crates/inlay-tools) 由后台任务完成。任务只传票据、输入和结果通道。不要把窗口或持有者传到工作线程。
+3. 在组装层用 `Host::acquire` 同时指定能力、权限和实际使用者的作用域。显式重试走带同样校验的 `Host::activate`。UI 线程串行登记，同一宿主、ID 和作用域共用实例。只有首次加入者发起一次性初始化。实际文件、工具运行和网络访问仍需各自的宿主授权。
+4. 控制器用 `owner.try_own(resource, cleanup)` 持有独占资源，用 `owner.on_release(cleanup)` 绑定订阅和主动取消。两者在撤销后都拒绝新登记。需要等待实际退出的工作持有 `owner.background()?` 返回的完成凭据，退出最后一步再释放。例如 [终端](../crates/inlay-app/src/app/terminal/helper.rs) 持有客户端，[格式化](../crates/inlay-tools) 由后台任务完成。任务只传完成凭据、取消信号、票据、输入和结果通道。不要把窗口或持有者传到工作线程。
 5. 收到结果时检验当前文档、票据和版本。关闭或替换模块时先停止接收结果，再放弃使用权。并发等待者最后一个退出后取消本代票据。失败调用 `owner.fail(message)`，持有失败记录的能力在明确重试时重新申请。`Host::diagnostics` 按需返回身份、激活条件、作用域、版本、资源数和错误。
 6. 为首开、重复激活、失效回调、取消、失败恢复和最后一个使用者离开编写测试。运行 `cargo xtask module test`。纯 Rust 模块增加 `LAYERS` 中必要的最小依赖，禁止通过中间 crate 把可选业务实现带回编辑器。
 
@@ -57,14 +57,14 @@ inlay
 
 ```rust
 use inlay_host::{Host, ModuleError};
-use inlay_modules::{Builtin, Modules, Permission, Scope};
+use inlay_modules::{Builtin, Capability, Modules, Permission, Scope};
 
 fn check_lifetime(host: &Host, window: u64, doc: u64, revision: u64)
     -> Result<(), ModuleError>
 {
-    let (owner, first) = host.activate(
+    let (owner, first) = host.acquire(
         Modules::default(), Builtin::Notebook,
-        Scope::Document(window, doc), Permission::Snapshot, false,
+        Scope::Document(window, doc), Capability::Preview, Permission::Snapshot,
     )?;
     if first {
         owner.ready();
@@ -76,11 +76,22 @@ fn check_lifetime(host: &Host, window: u64, doc: u64, revision: u64)
 }
 ```
 
+### 作用域交接
+
+- 窗口保留编辑、工作区和有界的控制状态。未使用的后台信箱只有一个空指针。热路径查询静态类型或已有句柄，诊断只在需要时生成。工作区换根时先撤销旧的工作区和搜索实例，即使回到同一路径也要重新取得使用权。
+- 订阅在撤销时同步执行清理。独占资源和后台工作未完成时保留 `Releasing`，相同身份和作用域不能重入。服务应在握手成功后调用 `ready`。最后一个使用者离开、窗口销毁和显式重试都有对应的清理入口。
+- Git 输出仅在输出标签打开时订阅。状态、汇总、行数、自动获取和对话框使用独立结果通道，旧任务无法投递到新任务。工作线程与写操作的完成确认各自保留。
+- 终端停用在写配置之前扫描受影响窗口，答复后再校验一次。用户取消保留全部标签与配置。终端辅助进程回收完才接受下一次启动。SSH 登录、远端主机与远端 Shell 准备有独立的持有者。语言服务器按仍匹配的文档共享，最后一个匹配的窗口退出后发送关闭请求。
+- 差异、阅读、终端、Git 日志使用类型化面板。替换文档前先匹配模型类型和身份。参见[并排比较](../crates/inlay-editor/src/diff_view/tab.rs)。文本、事务和展示偏好仍由编辑器维护。
+- 扩展装配以实际生效的快照摘要识别实例，损坏回退和同版本重装也能撤销旧票据。启用包在启动时装配资源映射，完整语法规则首次使用时由后台编译。停用包不装配贡献。旧索引升级或映射损坏时需复核原始快照。
+
 ### 增加只读预览格式
 
 执行 `cargo run --locked -p inlay-preview --example tally`。示例仅在开发时运行，正式应用没有新增文件关联。将类似的阅读格式接入产品时，在 `inlay-formats` 的文件声明中登记 `ReadingKind` 与持有模块，向 `inlay-preview::reading::Reader` 增加对应转换器。这样可以复用文档身份、阅读布局、文本选择和查找。需要文本模式时使用 `PreviewKind` 的模式声明和偏好键。为操作系统关联、错误回退、远端快照、中文与英文提示各加回归。
 
-笔记本使用当前缓冲区。默认每个文本部分最多展示 200 行或 64 KiB。继续展开会追加相同额度。单个文档最多索引 16,384 个输入与输出，按 2 MiB 内容预算分批展示，超过 256 KiB 的单个 Markdown 单元格按分页原文处理。查找仅覆盖已加载且展开的内容。超过 16 MiB 的文件走大文件源码路径。全应用共享 32 MiB 展示像素及待绘制配额，文件快照、预览布局和临时解码内存单独计算。
+笔记本使用当前缓冲区。默认每个文本部分最多展示 200 行或 64 KiB。继续展开会追加相同额度。单个文档最多索引 16,384 个输入与输出，按 2 MiB 内容预算分批展示，超过 256 KiB 的单个 Markdown 单元格按分页原文处理。视口前后各准备最多 64 个输入或输出，滚动时按单元格定位。首次跨段查找或选取文本时才建立索引，隐藏和未展开的长输出片段不计入查找。超过 16 MiB 的文件走大文件源码路径。全应用共享 32 MiB 展示像素及待绘制配额，文件快照、预览布局和临时解码内存单独计算。
+
+Markdown 引用的远程图片需要显式开启 `markdown.remoteImages`。关闭时撤销所有窗格的待处理下载。Notebook 仅展示内嵌资源。系统 PDF 解码已开始时，关窗会停止接收结果，实际线程返回前保留回收状态。
 
 ### 分发与恢复
 
@@ -94,7 +105,7 @@ fn check_lifetime(host: &Host, window: u64, doc: u64, revision: u64)
 参见[0.0.072 的实测数据、体积评审与待验证平台](module-validation.md)。
 
 1. 使用同一目标、Rust 工具链、发布参数和机器分别构建基线与待测版本。在两个检出目录运行 `cargo xtask bench 20`。保留完整结果，注明显示缩放、机器负载和配置。
-   在 macOS 上执行 `cargo xtask module idle <基线检出根目录>`，用同一个普通文件按基线、当前、当前、基线各启动一次。2.5 秒时取线程、直接子进程及网络套接字快照。连续两次超过对照线程数上限、有子进程或网络套接字时返回失败。短暂的网络请求无法靠快照排除，还需审查启动路径与能力权限。
+   在 macOS 上执行 `cargo xtask module idle <基线检出根目录>`，用同一个普通文件按基线、当前、当前、基线各启动一次。每个进程在 0.1 至 6 秒取十组线程、直接子进程和网络套接字快照。稳定期取 2.5 秒及以后的最少线程数。两次当前采样都高于对照范围，或当前进程出现子进程、网络套接字时返回失败。短暂的网络请求无法靠快照排除，还需审查启动路径与能力权限。
 2. 在待测目录运行 `cargo xtask module size <基线检出根目录>`，逐个比较同名发布制品。超过 100 KiB 或 1% 时重新测量并记录原因。跨功能的总差异不能归给单个预览器。
 3. 执行 `cargo xtask samples` 生成 log.ipynb、short.ipynb 和 images.ipynb。长输出样本包含 12,000 行日志。对同一文件比较源码和预览的物理内存，另测切换 100 次后是否仍有模块持有资源。物理内存与逻辑资源计数分别记录。
 4. 在基准桌面运行 `cargo xtask trend 300 --desktop`。保留环境和时长匹配的统计。其他机器只比较同机历史。现有启动、空载内存、输入和滚动预算由 bench 判定。
