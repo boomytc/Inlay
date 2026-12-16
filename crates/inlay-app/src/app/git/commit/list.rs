@@ -618,7 +618,7 @@ impl App {
             // 选中时差异已在预览标签中：焦点移过去；尚未打开时先打开。
             Action::ChangesShowDiff => {
                 let shown = (self.editor.active())
-                    .and_then(|doc| doc.diff.as_deref())
+                    .and_then(|doc| doc.diff_view())
                     .is_some_and(|view| view.repo_path.as_deref() == Some(current.as_path()));
                 if shown {
                     self.focus = Focus::Editor;

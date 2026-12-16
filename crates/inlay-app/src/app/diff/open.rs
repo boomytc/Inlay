@@ -12,7 +12,7 @@ impl App {
         let Some(index) = self.editor.active else {
             return;
         };
-        let Some(view) = self.editor.documents[index].diff.as_deref() else {
+        let Some(view) = self.editor.documents[index].diff_view() else {
             return;
         };
         let Some(path) = view.file_path().map(Path::to_path_buf) else {
@@ -45,7 +45,7 @@ impl App {
     /// 比例）；右侧没有行时为 `None`。
     fn diff_spot(&self, index: usize) -> Option<(usize, usize, f32)> {
         let doc = self.editor.documents.get(index)?;
-        let view = doc.diff.as_deref()?;
+        let view = doc.diff_view()?;
         let parts = self.diff_parts(view);
         let visible = f64::from(parts.body.h / self.fonts.line_height).max(1.0);
         let pos = doc.scroll_line.max(0.0);

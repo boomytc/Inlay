@@ -1332,7 +1332,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     let visual = app
                         .editor
                         .active()
-                        .and_then(|d| d.diff.as_deref())
+                        .and_then(|d| d.diff_view())
                         .is_some_and(inlay_editor::diff_view::DiffView::shows_visual_media);
                     if visual {
                         t!("git-diff-media-source").to_owned()
@@ -1350,7 +1350,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     t!("git-diff-image-overlay").to_owned()
                 }
                 DiffTarget::ImageZoomReset => t!("git-diff-image-zoom-reset").to_owned(),
-                _ if app.editor.active()?.diff.as_deref()?.collapses() => {
+                _ if app.editor.active()?.diff_view()?.collapses() => {
                     t!("workspace-tip-expand-unchanged").to_owned()
                 }
                 _ => t!("workspace-tip-collapse-unchanged").to_owned(),
@@ -1373,8 +1373,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let doc = app.editor.documents.get(index)?;
             let title = doc.name();
             let path = (doc.path.as_deref()).or_else(|| {
-                doc.diff
-                    .as_deref()
+                doc.diff_view()
                     .and_then(inlay_editor::diff_view::DiffView::file_path)
             });
             let label = match path.and_then(std::path::Path::parent) {

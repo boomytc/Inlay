@@ -367,8 +367,8 @@ fn breadcrumb_visibility_matches_view_types_and_setting() {
     assert_eq!(app.layout.breadcrumb.h, 0.0);
     assert!(app.hits.crumbs.is_empty());
 
-    app.new_file();
-    app.editor.active_mut().unwrap().reading = Some(inlay_editor::Reading::Loading);
+    app.editor
+        .show_reading("notes", inlay_editor::Reading::Loading);
     app.relayout();
     paint(&mut app);
     assert_eq!(app.layout.breadcrumb.h, 0.0);

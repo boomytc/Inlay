@@ -585,7 +585,11 @@ impl App {
                 let forward = action == NextDifference;
                 if self.combined_active() {
                     self.step_combined_change(forward);
-                } else if self.editor.active().is_some_and(|d| d.diff.is_some()) {
+                } else if self
+                    .editor
+                    .active()
+                    .is_some_and(|d| d.diff_view().is_some())
+                {
                     self.jump_difference(forward);
                 } else if self.jump_conflict(forward) {
                     // 有合并冲突的文件里先在冲突之间跳。
@@ -597,7 +601,11 @@ impl App {
                 self.step_combined_file(action == NextDiffFile);
             }
             NextDiffFile | PreviousDiffFile => {
-                if !self.editor.active().is_some_and(|d| d.diff.is_some()) {
+                if !self
+                    .editor
+                    .active()
+                    .is_some_and(|d| d.diff_view().is_some())
+                {
                     return false;
                 }
                 self.step_diff_file(action == NextDiffFile);
@@ -686,7 +694,12 @@ impl App {
             GitCompareWithBranch => self.git_compare_active_with_branch(),
             GitSelectionHistory => self.git_selection_history(),
             GitBlame => self.toggle_blame(),
-            GitRevertChange if self.editor.active().is_some_and(|d| d.diff.is_some()) => {
+            GitRevertChange
+                if self
+                    .editor
+                    .active()
+                    .is_some_and(|d| d.diff_view().is_some()) =>
+            {
                 self.revert_diff_hunk_here();
             }
             GitRevertChange => self.revert_change_at_caret(),
@@ -890,7 +903,10 @@ impl App {
             // 差异里没有语言服务器的问题：同一个键（Eclipse 方案的「下一处标注」）转到下一处改动。
             Action::LspNextProblem | Action::LspPreviousProblem
                 if self.combined_active()
-                    || self.editor.active().is_some_and(|d| d.diff.is_some()) =>
+                    || self
+                        .editor
+                        .active()
+                        .is_some_and(|d| d.diff_view().is_some()) =>
             {
                 return false;
             }

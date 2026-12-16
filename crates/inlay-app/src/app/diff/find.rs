@@ -10,8 +10,7 @@ impl App {
     pub(crate) fn readonly_diff(&self) -> Option<&DiffView> {
         self.editor
             .active()?
-            .diff
-            .as_deref()
+            .diff_view()
             .filter(|view| view.new.path.is_none())
     }
 
@@ -37,7 +36,7 @@ impl App {
             return self.update_combined_find();
         }
         let doc = self.editor.active()?;
-        let view = doc.diff.as_deref().filter(|view| view.new.path.is_none())?;
+        let view = doc.diff_view().filter(|view| view.new.path.is_none())?;
         let read = view.read_selection.filter(|s| !view.side(s.side).missing);
         let side = read.map_or(if view.new.missing { LEFT } else { RIGHT }, |s| s.side);
         let selection =
@@ -56,7 +55,7 @@ impl App {
         let path = self
             .editor
             .active()
-            .and_then(|doc| doc.diff.as_deref())
+            .and_then(|doc| doc.diff_view())
             .and_then(|view| view.new.path.as_deref());
         let Some(path) = path else {
             return false;
@@ -92,7 +91,7 @@ impl App {
         let Some(index) = self.editor.active else {
             return;
         };
-        let Some(line) = (self.editor.documents[index].diff.as_deref())
+        let Some(line) = (self.editor.documents[index].diff_view())
             .map(|view| view.side(side).text.char_to_line(start))
         else {
             return;
@@ -102,7 +101,8 @@ impl App {
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-        let Some(view) = doc.diff.as_deref_mut() else {
+        let start_scroll = doc.scroll_line;
+        let Some(view) = doc.diff_view_mut() else {
             return;
         };
         let text = &view.side(side).text;
@@ -135,9 +135,9 @@ impl App {
         view.reveal_line(side, last_line);
         let row = view.row_of_col(side, line, col) as f64;
         let (row, top) = if view.is_unified() {
-            (view.pos_of(side, row), doc.scroll_line)
+            (view.pos_of(side, row), start_scroll)
         } else {
-            (row, view.side_scroll(side, doc.scroll_line, visible))
+            (row, view.side_scroll(side, start_scroll, visible))
         };
         let wrapping = view.is_wrapping();
         if row < top + covered.max(sticky) || row + 1.0 > top + visible {

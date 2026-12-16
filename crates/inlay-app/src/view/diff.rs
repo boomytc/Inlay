@@ -200,7 +200,7 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     // 逐行追溯要读差异两侧的文字和开关，媒体差异视口也要在取出差异之前与当前文档对齐。
     app.update_diff_blame(index);
     app.sync_diff_image_viewport();
-    let Some(mut view) = app.editor.documents[index].diff.take() else {
+    let Some(mut view) = app.editor.documents[index].take_diff() else {
         return;
     };
     let parts = app.diff_parts(&view);
@@ -211,7 +211,7 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
         draw_banner(app, frame, &view, &parts, &mut hits);
         files::draw(app, frame, &parts, &mut hits);
         app.hits.diff = hits;
-        app.editor.documents[index].diff = Some(view);
+        app.editor.documents[index].set_diff(Some(view));
         return;
     }
     let doc = &app.editor.documents[index];
@@ -251,7 +251,7 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
 
     hits.extend(split::hit(&parts));
     app.hits.diff = hits;
-    app.editor.documents[index].diff = Some(view);
+    app.editor.documents[index].set_diff(Some(view));
 }
 
 /// 绘制标题栏上方的提交说明条：左边是文件栏的开关、提交号、说明和作者、时间，右边是

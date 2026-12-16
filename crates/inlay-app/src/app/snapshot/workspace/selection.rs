@@ -529,7 +529,7 @@ fn opening_and_comparing_a_selection() {
     app.run_menu_command(MenuCommand::CompareFiles);
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.title.as_deref(), Some("a.txt ↔ short.rs"));
-    let view = doc.diff.as_deref().unwrap();
+    let view = doc.diff_view().unwrap();
     assert_eq!(view.old.title, "a.txt");
     assert_eq!(view.new.title, "short.rs");
 

@@ -912,7 +912,7 @@ pub(crate) fn shows_handles(app: &App) -> bool {
     doc.edits_text()
         && doc.readonly_reason().is_none()
         && doc.file_view.is_none()
-        && doc.reading.is_none()
+        && doc.reading_view().is_none()
         && app.preview.markdown.lines.is_none()
 }
 

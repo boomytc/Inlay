@@ -18,7 +18,7 @@ impl App {
             return;
         };
         let depth = self.diff_sticky_depth(index, side, line);
-        let Some(view) = self.editor.documents[index].diff.as_deref() else {
+        let Some(view) = self.editor.documents[index].diff_view() else {
             return;
         };
         let row = view.row_of(side, line);
@@ -43,7 +43,7 @@ impl App {
             .then(|| self.diff_read_pos(side, line, cell))
             .flatten();
         let doc = &mut self.editor.documents[index];
-        let Some(view) = doc.diff.as_deref_mut() else {
+        let Some(view) = doc.diff_view_mut() else {
             return;
         };
         view.editing = source.is_some();
@@ -80,7 +80,7 @@ impl App {
         let lh = self.fonts.line_height;
         let editor = self.layout.editor;
         let cell = self.metrics.cell;
-        let Some(view) = self.editor.documents[index].diff.as_deref_mut() else {
+        let Some(view) = self.editor.documents[index].diff_view_mut() else {
             return 0.0;
         };
         if view.collapses() {
@@ -107,7 +107,7 @@ impl App {
     /// 让出这些固定行，使该段的第一行显示在固定行之下，不被遮住。两侧都有改动的行时按较深的
     /// 一侧计算。
     pub(in crate::app) fn diff_hunk_scroll(&mut self, index: usize, hunk: usize) -> Option<f64> {
-        let view = self.editor.documents[index].diff.as_deref()?;
+        let view = self.editor.documents[index].diff_view()?;
         let lines = view
             .hunks
             .get(hunk)

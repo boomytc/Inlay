@@ -18,7 +18,7 @@ impl App {
             self.in_combined_current(|app| app.navigate_in_diff(references));
             return true;
         }
-        let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
+        let Some(view) = self.editor.active().and_then(|d| d.diff_view()) else {
             return false;
         };
         let on_file = view.new.path.is_some()
@@ -51,14 +51,9 @@ impl App {
     ) -> Option<R> {
         let index = self.editor.active?;
         let id = self.editor.documents[index].id;
-        let path = self.editor.documents[index]
-            .diff
-            .as_deref()?
-            .new
-            .path
-            .clone()?;
+        let path = self.editor.documents[index].diff_view()?.new.path.clone()?;
         self.edit_at_read_caret();
-        if !self.editor.documents[index].diff.as_deref()?.editing {
+        if !self.editor.documents[index].diff_view()?.editing {
             return None;
         }
         let source = self.diff_source(&path, true)?;
@@ -97,7 +92,7 @@ impl App {
 
     /// 当前标签的差异：普通的差异标签，或「未提交的更改」的当前段（该段还没比较好时没有）。
     fn active_diff_view(&self) -> Option<&DiffView> {
-        if let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) {
+        if let Some(view) = self.editor.active().and_then(|d| d.diff_view()) {
             return Some(view);
         }
         let tab = self.combined_tab().filter(|_| self.combined_active())?;
@@ -128,7 +123,7 @@ impl App {
     /// `App::anchor_point`）。自动换行时横坐标取该行开头。
     pub(crate) fn diff_caret_point(&self) -> Option<(f32, f32)> {
         let doc = self.editor.active()?;
-        let view = doc.diff.as_deref()?;
+        let view = doc.diff_view()?;
         let (side, line, col) = match view.read_caret() {
             _ if view.editing => {
                 let source = self.diff_navigation_doc()?;
@@ -174,7 +169,7 @@ impl App {
     /// 取右侧（右侧为空时取左侧）窗口顶部的一行。
     pub(in crate::app) fn diff_caret_place(&self) -> Option<(usize, usize)> {
         let index = self.editor.active?;
-        let view = self.editor.documents[index].diff.as_deref()?;
+        let view = self.editor.documents[index].diff_view()?;
         if view.editing
             && let Some(line) = self.diff_caret_line(index)
         {
@@ -199,7 +194,7 @@ impl App {
         (line, col): (usize, usize),
         len: usize,
     ) {
-        let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut()) else {
+        let Some(view) = self.editor.active_mut().and_then(|d| d.diff_view_mut()) else {
             return;
         };
         let text = &view.side(side).text;
@@ -231,7 +226,7 @@ impl App {
     /// 差异中只读光标处的名字（有选区时为选中的文字）和所在一侧的语言；不在名字上时在状态栏
     /// 提示并返回 `None`。
     fn diff_read_name(&mut self) -> Option<(String, &'static Language)> {
-        let view = self.editor.active().and_then(|d| d.diff.as_deref())?;
+        let view = self.editor.active().and_then(|d| d.diff_view())?;
         let (side, pos) = view.read_caret()?;
         let path = view.side(side).path.as_deref().or(view.file_path());
         let language = inlay_syntax::detect(&path.map(display_name).unwrap_or_default());

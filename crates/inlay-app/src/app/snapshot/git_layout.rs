@@ -69,7 +69,7 @@ fn dragging_past_diff_pane_edges_scrolls_horizontally() {
     paint(&mut app);
 
     let (left_pane, right_pane, right_gutter, row_y) = {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         let parts = app.diff_parts(view);
         (
             parts.panes[LEFT].text,
@@ -122,8 +122,7 @@ fn dragging_past_diff_pane_edges_scrolls_horizontally() {
         .editor
         .active()
         .unwrap()
-        .diff
-        .as_deref()
+        .diff_view()
         .unwrap()
         .read_selection
         .expect("左侧拖动应产生只读选区");
@@ -146,7 +145,7 @@ fn dragging_past_diff_pane_edges_scrolls_horizontally() {
     app.config.word_wrap = Some(true);
     paint(&mut app);
     let wrap_pane = {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         assert!(view.is_wrapping());
         app.diff_parts(view).panes[RIGHT].text
     };
@@ -186,7 +185,7 @@ fn combined_diff_stops_autoscrolling_at_page_bottom() {
     let body = app.combined_parts().body;
     let text_x = app
         .with_combined_section(0, |app| {
-            let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+            let view = app.editor.active().unwrap().diff_view().unwrap();
             app.diff_parts(view).panes[RIGHT].text.x + 20.0
         })
         .unwrap();

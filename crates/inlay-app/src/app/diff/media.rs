@@ -86,7 +86,7 @@ impl App {
     }
 
     /// 定位 `(doc, section)` 对应的可变 [`DiffView`]（同时支持独立差异标签与合并差异段，
-    /// 包括当前正通过 `with_combined_section` 临时换入 `doc.diff` 的段）。
+    /// 包括当前正通过 `with_combined_section` 临时换入 `doc.diff_view()` 的段）。
     fn diff_view_at_mut(
         &mut self,
         doc_id: DocumentId,
@@ -102,8 +102,7 @@ impl App {
                     .documents
                     .iter_mut()
                     .find(|d| d.id == doc_id)?
-                    .diff
-                    .as_deref_mut();
+                    .diff_view_mut();
             }
             let tab = self.git.combined.as_mut().filter(|t| t.doc == doc_id)?;
             let sec = tab.sections.iter_mut().find(|s| s.id == sec_id)?;
@@ -116,8 +115,7 @@ impl App {
                 .documents
                 .iter_mut()
                 .find(|d| d.id == doc_id)?
-                .diff
-                .as_deref_mut()
+                .diff_view_mut()
         }
     }
 
@@ -136,7 +134,7 @@ impl App {
 
         // 后台分屏中的独立/合并 SVG 视觉对比同样需要在编辑后即时提交光栅化，不受前台状态闸门阻断。
         if let Some(doc) = self.editor.active()
-            && let Some(view) = doc.diff.as_deref()
+            && let Some(view) = doc.diff_view()
             && view.is_svg()
             && view.shows_visual_media()
         {
@@ -185,7 +183,7 @@ impl App {
 
     /// 切换 SVG 差异的「视觉对比 / 源码差异」模式（支持独立差异与合并差异）。
     pub(crate) fn toggle_diff_media_visual(&mut self) {
-        let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut()) else {
+        let Some(view) = self.editor.active_mut().and_then(|d| d.diff_view_mut()) else {
             return;
         };
         if let Some(media) = &mut view.media
@@ -233,7 +231,7 @@ impl App {
         if let Some(media) = self
             .editor
             .active_mut()
-            .and_then(|d| d.diff.as_deref_mut())
+            .and_then(|d| d.diff_view_mut())
             .and_then(|v| v.media.as_mut())
             && media.image_mode != mode
         {
@@ -250,7 +248,7 @@ impl App {
         if let Some(media) = self
             .editor
             .active_mut()
-            .and_then(|d| d.diff.as_deref_mut())
+            .and_then(|d| d.diff_view_mut())
             .and_then(|v| v.media.as_mut())
         {
             media.swipe = ratio.clamp(0.0, 1.0);
@@ -263,7 +261,7 @@ impl App {
         if let Some(media) = self
             .editor
             .active_mut()
-            .and_then(|d| d.diff.as_deref_mut())
+            .and_then(|d| d.diff_view_mut())
             .and_then(|v| v.media.as_mut())
         {
             media.overlay_opacity = opacity.clamp(0.0, 1.0);

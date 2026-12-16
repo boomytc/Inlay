@@ -22,7 +22,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        let Some(view) = doc.diff.as_deref().filter(|view| view.is_open(gap)) else {
+        let Some(view) = doc.diff_view().filter(|view| view.is_open(gap)) else {
             return false;
         };
         let Some(lines) = view.fold_lines(gap) else {
@@ -77,7 +77,7 @@ impl App {
             self.refold_diff(|view, row| view.fold(motion.gap, row));
         } else if let Some(view) = (self.editor.documents.iter_mut())
             .find(|d| d.id == motion.doc)
-            .and_then(|d| d.diff.as_deref_mut())
+            .and_then(|d| d.diff_view_mut())
         {
             view.fold(motion.gap, 0);
         }
@@ -89,7 +89,7 @@ impl App {
     /// 所在的一侧，尚未放置光标时作用于右侧窗口顶部的代码。「全部折叠」「全部展开」同时收起、
     /// 展开未改动的长段。
     pub(in crate::app) fn fold_diff(&mut self, command: FoldCommand) -> bool {
-        let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
+        let Some(view) = self.editor.active().and_then(|d| d.diff_view()) else {
             return false;
         };
         let source = view.editing.then(|| {
@@ -154,7 +154,7 @@ impl App {
             return;
         };
         let top = doc.scroll_line.max(0.0);
-        let Some(view) = doc.diff.as_deref_mut() else {
+        let Some(view) = doc.diff_view_mut() else {
             return;
         };
         let top = view.row_at(RIGHT, top) as usize;
@@ -196,13 +196,14 @@ impl App {
         self.finish_diff_fold(true);
         self.editor.diff_collapse = on;
         for doc in &mut self.editor.documents {
-            let Some(view) = doc.diff.as_deref_mut() else {
+            let start_scroll = doc.scroll_line;
+            let Some(view) = doc.diff_view_mut() else {
                 continue;
             };
             if view.collapses() == on {
                 continue;
             }
-            let row = view.row_at(RIGHT, doc.scroll_line.max(0.0)) as usize;
+            let row = view.row_at(RIGHT, start_scroll.max(0.0)) as usize;
             let row = view.set_collapse(on, row);
             let scroll = view.pos_of(RIGHT, row as f64);
             set_scroll_line(doc, scroll);
@@ -221,8 +222,9 @@ impl App {
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-        if let Some(view) = doc.diff.as_deref_mut() {
-            let row = view.row_at(RIGHT, doc.scroll_line.max(0.0)) as usize;
+        let start_scroll = doc.scroll_line;
+        if let Some(view) = doc.diff_view_mut() {
+            let row = view.row_at(RIGHT, start_scroll.max(0.0)) as usize;
             let row = change(view, row);
             let row = view.pos_of(RIGHT, row as f64);
             set_scroll_line(doc, row);

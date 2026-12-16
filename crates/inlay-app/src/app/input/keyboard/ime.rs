@@ -107,8 +107,7 @@ impl App {
             Focus::Editor => {
                 self.active_edits_text()
                     || self.editor.active().is_some_and(|doc| {
-                        doc.diff
-                            .as_deref()
+                        doc.diff_view()
                             .is_some_and(|v| v.editing || v.read_caret().is_some())
                     })
             }

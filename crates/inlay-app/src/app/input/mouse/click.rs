@@ -157,7 +157,10 @@ impl App {
             && !self.overlays.picker.open
             && l.text.contains(x, y)
             && self.active_shows_text()
-            && self.editor.active().is_some_and(|d| d.diff.is_none())
+            && self
+                .editor
+                .active()
+                .is_some_and(|d| d.diff_view().is_none())
         {
             self.start_column_drag(x, y);
             return;

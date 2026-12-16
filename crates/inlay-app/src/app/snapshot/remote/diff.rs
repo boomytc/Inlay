@@ -18,15 +18,14 @@ fn remote_diff(app: &mut App, file: &Path, head: &str, work: &str) {
     app.editor
         .active_mut()
         .unwrap()
-        .diff
-        .as_deref_mut()
+        .diff_view_mut()
         .unwrap()
         .editing = true;
 }
 
 /// 差异右侧的文字。
 fn right_text(app: &App) -> String {
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     view.new.text.to_string()
 }
 

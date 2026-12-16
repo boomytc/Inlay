@@ -21,7 +21,7 @@ fn show_changes_opens_a_side_by_side_diff_and_walks_it() {
 
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.title.as_deref(), Some("main.rs · 差异"));
-    let view = doc.diff.as_deref().unwrap();
+    let view = doc.diff_view().unwrap();
     assert!(view.old.title.starts_with("HEAD · "), "{}", view.old.title);
     assert_eq!(view.new.title, "工作区 · 未保存");
     assert_eq!(view.hunks.len(), 3);
@@ -38,11 +38,11 @@ fn show_changes_opens_a_side_by_side_diff_and_walks_it() {
     // 「第几处」按跳转到的改动计算：整个差异能在一屏内显示、无需滚动时，同样逐处向下跳转。
     let current = |app: &App| {
         let doc = app.editor.active().unwrap();
-        doc.diff.as_deref().unwrap().current_hunk(doc.scroll_line)
+        doc.diff_view().unwrap().current_hunk(doc.scroll_line)
     };
     // 打开时位于第一处，没有标记；第一次跳转标记第一处，之后依次向下。
     let focus = |app: &App| {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         view.focus.map(|f| f.0)
     };
     assert_eq!(current(&app), Some(0));
@@ -81,8 +81,7 @@ fn show_changes_opens_a_side_by_side_diff_and_walks_it() {
             .editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .row_count();
         click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
@@ -90,14 +89,13 @@ fn show_changes_opens_a_side_by_side_diff_and_walks_it() {
             .editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .row_count();
         assert!(after > before);
     }
     app.press_diff(DiffTarget::Collapse);
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     assert!(!view.collapses());
     assert!(
         !view.rows[RIGHT]
@@ -129,8 +127,7 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
         app.editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .hunks
             .len(),
@@ -153,8 +150,7 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
         app.editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .hunks
             .len(),
@@ -163,7 +159,7 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
 
     // 在右侧点击放置光标：文件在后台打开，差异标签仍是当前标签。
     paint(&mut app);
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     let parts = app.diff_parts(view);
     let pane = parts.panes[1];
     let at = (
@@ -172,16 +168,8 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
     );
     click(&mut app, at);
     assert_eq!(app.editor.documents.len(), tabs + 1);
-    assert!(app.editor.active().unwrap().diff.is_some());
-    assert!(
-        app.editor
-            .active()
-            .unwrap()
-            .diff
-            .as_deref()
-            .unwrap()
-            .editing
-    );
+    assert!(app.editor.active().unwrap().diff_view().is_some());
+    assert!(app.editor.active().unwrap().diff_view().unwrap().editing);
 
     // 左侧：拖选一段，⌘C 复制；右侧的光标关闭。
     let lh = app.fonts.line_height;
@@ -193,7 +181,7 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_move(to.0, to.1);
     app.on_mouse_up(MouseButton::Left);
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     assert!(!view.editing);
     let selected = view.read_selected().unwrap();
     assert!(
@@ -202,15 +190,14 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
     );
     assert!(app.run_action(Action::Copy));
     assert!(app.run_action(Action::SelectAll));
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     assert_eq!(view.read_selected().unwrap(), view.old.text.to_string());
     click(&mut app, at);
     assert!(
         app.editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .read_selection
             .is_none()
@@ -227,12 +214,12 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
     assert!(source.is_dirty());
     assert!(source.text().rope().unwrap().to_string().contains('X'));
     paint(&mut app);
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     assert_eq!(view.hunks.len(), 2);
     assert_eq!(view.new.title, "工作区 · 未保存");
     assert!(app.run_action(Action::Undo));
     paint(&mut app);
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     assert_eq!(view.hunks.len(), 1);
 
     // ⌘F 查找右侧的文件：跳转到的匹配是右侧文档的选区，差异随之滚动到该处；查找条位于
@@ -243,7 +230,7 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
     app.bars.find.input.set_text("value_55 ");
     app.bars.search.query = "value_55 ".into();
     app.search_changed();
-    assert!(app.editor.active().unwrap().diff.is_some());
+    assert!(app.editor.active().unwrap().diff_view().is_some());
     let source = app
         .editor
         .documents
@@ -254,7 +241,7 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
     assert_eq!(selected.as_deref(), Some("value_55 "));
     let line = source.text().pos_to_line_col(source.selection.head).0;
     paint(&mut app);
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     let row = view.row_of_new(line);
     let scroll = app.editor.active().unwrap().scroll_line as usize;
     assert!(row >= scroll && row < scroll + app.visible_lines());
@@ -266,8 +253,7 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
         app.editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .hunks
             .len(),
@@ -282,7 +268,7 @@ fn diff_right_side_edits_the_file_and_takes_hunks_from_the_left() {
     let pos = source.text().line_start(50);
     source.selection = inlay_core::Selection::point(pos);
     assert!(app.run_action(Action::GitRevertChange));
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     assert!(view.is_identical());
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -306,7 +292,7 @@ fn a_read_only_right_side_selects_and_copies_like_the_left() {
     paint(&mut app);
 
     let at = |app: &App, side: usize, line: usize, col: usize, gutter: bool| {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         let parts = app.diff_parts(view);
         let pane = parts.panes[side];
         let y = parts.body.y + app.fonts.line_height * (line as f32 + 0.5);
@@ -318,7 +304,7 @@ fn a_read_only_right_side_selects_and_copies_like_the_left() {
         (x, y)
     };
     let selected = |app: &App| {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         assert!(!view.editing);
         view.read_selection
             .map(|s| s.side)
@@ -336,7 +322,7 @@ fn a_read_only_right_side_selects_and_copies_like_the_left() {
     assert_eq!(selected(&app), Some((RIGHT, "fresh".to_owned())));
 
     // 光标位于拖动终点；选区正常绘制，⌘C 复制右侧的内容。
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     assert_eq!(view.read_caret(), Some((RIGHT, 9)));
     paint(&mut app);
     assert!(app.run_action(Action::Copy));
@@ -371,7 +357,7 @@ fn a_read_only_right_side_selects_and_copies_like_the_left() {
     app.pointer.last_click = None;
     let spot = at(&app, RIGHT, 1, 4, false);
     click(&mut app, spot);
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     assert_eq!(view.read_selected(), None);
     assert_eq!(view.read_caret(), Some((RIGHT, 19)));
 
@@ -402,7 +388,7 @@ fn the_text_cursor_leaves_diff_scrollbars_and_folds() {
     paint(&mut app);
 
     let (text, fold) = {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         let parts = app.diff_parts(view);
         let row = (view.rows[RIGHT].iter())
             .position(|row| matches!(row, SideRow::Fold { .. }))
@@ -442,7 +428,7 @@ fn split_buttons_sit_outside_the_line_numbers() {
     app.git_refresh();
     app.git_preview_changes(&file);
     paint(&mut app);
-    let parts = app.diff_parts(app.editor.active().unwrap().diff.as_deref().unwrap());
+    let parts = app.diff_parts(app.editor.active().unwrap().diff_view().unwrap());
     let [left, right] = parts.panes;
     let hit = |target: DiffTarget| {
         (app.hits.diff.iter())
@@ -454,7 +440,7 @@ fn split_buttons_sit_outside_the_line_numbers() {
     assert!(revert.x >= left.text.right() + DIFF_GUTTER_PAD && revert.right() <= left.gutter.x);
     let include = hit(DiffTarget::Include(0));
     assert!(include.x >= right.gutter.right() && include.right() <= right.text.x - DIFF_GUTTER_PAD);
-    let hunk = &app.editor.active().unwrap().diff.as_deref().unwrap().hunks[0];
+    let hunk = &app.editor.active().unwrap().diff_view().unwrap().hunks[0];
     let (old, new) = (hunk.old.start, hunk.new.start);
     assert_eq!(
         hit(DiffTarget::IncludeLine(LEFT, old)).right(),

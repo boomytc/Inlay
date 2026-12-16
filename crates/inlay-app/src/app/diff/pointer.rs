@@ -31,7 +31,7 @@ impl App {
         self.focus = Focus::Editor;
         self.ime.preedit.clear();
         if !self.over_diff_editable(x, y) {
-            let view = self.editor.documents[index].diff.as_deref()?;
+            let view = self.editor.documents[index].diff_view()?;
             let parts = self.diff_parts(view);
             let side = match self.diff_unified_side_at(y) {
                 Some(side) => side,
@@ -39,7 +39,7 @@ impl App {
                 None => LEFT,
             };
             let pos = self.diff_read_pos_at(side, x, y);
-            let view = self.editor.documents[index].diff.as_deref_mut()?;
+            let view = self.editor.documents[index].diff_view_mut()?;
             view.editing = false;
             if let Some(pos) = pos {
                 let inside = view.read_selection.is_some_and(|s| {
@@ -67,7 +67,7 @@ impl App {
             doc.selection = Selection::point(pos);
             doc.goal_cell = None;
         }
-        let view = self.editor.documents[index].diff.as_deref_mut()?;
+        let view = self.editor.documents[index].diff_view_mut()?;
         view.editing = true;
         view.read_selection = None;
         self.reset_blink();
@@ -77,7 +77,7 @@ impl App {
 
     /// 返回光标所在的右侧行号；光标不在右侧时为 `None`。
     pub(super) fn diff_caret_line(&self, index: usize) -> Option<usize> {
-        let view = self.editor.documents.get(index)?.diff.as_deref()?;
+        let view = self.editor.documents.get(index)?.diff_view()?;
         if !view.editing {
             return None;
         }
@@ -97,7 +97,7 @@ impl App {
     fn diff_line_cell_at(&mut self, x: f32, y: f32, open: bool) -> Option<DiffSpot> {
         let index = self.editor.active?;
         let doc = self.editor.documents.get(index)?;
-        let view = doc.diff.as_deref()?;
+        let view = doc.diff_view()?;
         let path = view.new.path.clone()?;
         let parts = self.diff_parts(view);
         if y < parts.body.y {
@@ -151,7 +151,7 @@ impl App {
         let Some(index) = self.editor.active else {
             return false;
         };
-        let Some(view) = self.editor.documents[index].diff.as_deref() else {
+        let Some(view) = self.editor.documents[index].diff_view() else {
             return false;
         };
         if view.shows_visual_media() {
@@ -170,7 +170,7 @@ impl App {
         let editable = view.new.path.is_some();
         self.focus = Focus::Editor;
         // 点击后光标不再停在跳转到的那一段，因此清除当前段标记。
-        if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
+        if let Some(view) = self.editor.documents[index].diff_view_mut() {
             view.focus = None;
         }
         let count = self.click_count(x, y);
@@ -207,7 +207,7 @@ impl App {
                 SelectUnit::of(count)
             };
             let pos = self.diff_read_pos_at(side, x, y);
-            if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
+            if let Some(view) = self.editor.documents[index].diff_view_mut() {
                 view.editing = false;
                 if let Some(pos) = pos {
                     let held = view.read_selection.filter(|s| s.side == side);
@@ -231,12 +231,12 @@ impl App {
             self.request_redraw();
             return true;
         }
-        if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
+        if let Some(view) = self.editor.documents[index].diff_view_mut() {
             view.read_selection = None;
         }
 
         if !(editable && on_right) {
-            if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
+            if let Some(view) = self.editor.documents[index].diff_view_mut() {
                 view.editing = false;
             }
             self.request_redraw();
@@ -281,7 +281,7 @@ impl App {
             let (anchor, head) = unit.extend(doc.text(), origin, pos);
             doc.selection = Selection::new(anchor, head);
         }
-        if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
+        if let Some(view) = self.editor.documents[index].diff_view_mut() {
             view.editing = true;
         }
         self.ime.preedit.clear();
@@ -301,7 +301,7 @@ impl App {
     ///
     /// `sideways` 为 `false` 时只按上下边缘滚动（例如在行号栏上拖选整行）。
     fn diff_drag_scroll(&mut self, side: usize, x: f32, y: f32, sideways: bool) -> (f32, f32) {
-        let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
+        let Some(view) = self.editor.active().and_then(|d| d.diff_view()) else {
             return (x, y);
         };
         let parts = self.diff_parts(view);
@@ -340,7 +340,7 @@ impl App {
         let own = self.editor.active().and_then(|doc| {
             Some(DragView {
                 area: self.layout.editor,
-                view: doc.diff.as_deref()?,
+                view: doc.diff_view()?,
                 up: doc.scroll_line > 0.0,
                 down: doc.scroll_line < self.max_scroll_line(),
                 scroll_x: doc.scroll_x,
@@ -405,7 +405,7 @@ impl App {
             return;
         };
         self.editor.documents[spot.source].record_cursors();
-        if let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut()) {
+        if let Some(view) = self.editor.active_mut().and_then(|d| d.diff_view_mut()) {
             view.editing = true;
             view.read_selection = None;
         }
@@ -434,7 +434,7 @@ impl App {
     /// 位于折叠的行上时为 `None`，位于最后一行下方时取文本末尾。
     fn diff_read_pos_at(&self, side: usize, x: f32, y: f32) -> Option<usize> {
         let doc = self.editor.active()?;
-        let view = doc.diff.as_deref()?;
+        let view = doc.diff_view()?;
         let parts = self.diff_parts(view);
         let lh = self.fonts.line_height;
         let below = f64::from((y - parts.body.y) / lh);
@@ -462,7 +462,7 @@ impl App {
 
     /// 返回第 `side` 侧第 `line` 行显示列 `cell` 处的位置（字符偏移），不超过该行的末尾。
     pub(super) fn diff_read_pos(&self, side: usize, line: usize, cell: usize) -> Option<usize> {
-        let view = self.editor.active()?.diff.as_deref()?;
+        let view = self.editor.active()?.diff_view()?;
         let text = &view.side(side).text;
         let slice = text.line(line);
         let content = slice.len_chars()
@@ -486,7 +486,7 @@ impl App {
     ) {
         let (x, y) = self.diff_drag_scroll(side, x, y, unit != SelectUnit::Line);
         if let Some(pos) = self.diff_read_pos_at(side, x, y)
-            && let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut())
+            && let Some(view) = self.editor.active_mut().and_then(|d| d.diff_view_mut())
         {
             let range = unit.extend(&view.side(side).text, origin, pos);
             view.read_selection = Some(ReadSelection { side, range });
@@ -497,7 +497,7 @@ impl App {
 
     /// 鼠标是否位于差异两侧的文字上（只读一侧可以选中，可编辑一侧可以编辑）。
     pub(in crate::app) fn over_diff_text(&self, x: f32, y: f32) -> bool {
-        let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
+        let Some(view) = self.editor.active().and_then(|d| d.diff_view()) else {
             return false;
         };
         if view.shows_visual_media() {
@@ -509,7 +509,7 @@ impl App {
 
     /// 鼠标是否位于差异右侧的可编辑文字上。
     pub(in crate::app) fn over_diff_editable(&self, x: f32, y: f32) -> bool {
-        let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
+        let Some(view) = self.editor.active().and_then(|d| d.diff_view()) else {
             return false;
         };
         if view.shows_visual_media() {
@@ -523,7 +523,7 @@ impl App {
     /// 返回单栏时窗口纵坐标 `y` 处的显示行所属的一侧；并排时或该位置没有行时为 `None`。
     fn diff_unified_side_at(&self, y: f32) -> Option<usize> {
         let doc = self.editor.active()?;
-        let view = doc.diff.as_deref().filter(|v| v.is_unified())?;
+        let view = doc.diff_view().filter(|v| v.is_unified())?;
         let body = self.diff_parts(view).body;
         let index = doc.scroll_line.max(0.0) + f64::from((y - body.y) / self.fonts.line_height);
         view.unified_row(index.floor().max(0.0) as usize)

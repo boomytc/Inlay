@@ -154,7 +154,7 @@ fn features_work_in_a_remote_workspace() {
     app.compare_files(&main, &config);
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.title.as_deref(), Some("main.rs ↔ config.rs"));
-    let view = doc.diff.as_deref().unwrap();
+    let view = doc.diff_view().unwrap();
     assert_eq!(
         (&*view.old.title, &*view.new.title),
         ("src/main.rs", "src/config.rs")
@@ -173,7 +173,7 @@ fn features_work_in_a_remote_workspace() {
     }]);
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.title.as_deref(), Some("main.rs ↔ main.rs"));
-    assert!(doc.diff.as_deref().unwrap().is_identical());
+    assert!(doc.diff_view().unwrap().is_identical());
     let message = app.status.message.as_deref();
     assert_eq!(message, Some("「main.rs」与「main.rs」相同"));
 

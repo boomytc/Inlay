@@ -223,10 +223,10 @@ impl App {
                 t!("editor-word-wrap-on-large")
             }
             (true, _) if self.combined_active() => t!("editor-word-wrap-on"),
-            (true, Some(doc)) if doc.diff.as_deref().is_some_and(|v| !v.is_wrapping()) => {
+            (true, Some(doc)) if doc.diff_view().is_some_and(|v| !v.is_wrapping()) => {
                 t!("editor-word-wrap-on-large")
             }
-            (true, Some(doc)) if doc.diff.is_some() => t!("editor-word-wrap-on"),
+            (true, Some(doc)) if doc.diff_view().is_some() => t!("editor-word-wrap-on"),
             (true, Some(doc)) if doc.wrap_pending() => t!("editor-word-wrap-on-pending"),
             (true, Some(doc)) if !doc.is_wrapping() => t!("editor-word-wrap-on-table"),
             (true, _) => t!("editor-word-wrap-on"),
@@ -359,7 +359,7 @@ impl App {
         if self.hex_active() {
             return self.hex_parts().body;
         }
-        if let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) {
+        if let Some(view) = self.editor.active().and_then(|d| d.diff_view()) {
             let header = crate::app::diff::diff_top(view);
             Rect::new(
                 editor.x,
@@ -422,7 +422,7 @@ impl App {
         let Some(doc) = self.editor.active_mut() else {
             return 0.0;
         };
-        if doc.diff.is_some() || doc.is_wrapping() {
+        if doc.diff_view().is_some() || doc.is_wrapping() {
             return 0.0;
         }
 

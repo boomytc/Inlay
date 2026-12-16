@@ -40,7 +40,7 @@ impl App {
         let Some(doc) = self
             .editor
             .active()
-            .filter(|d| d.diff.is_none() && !self.combined_active())
+            .filter(|d| d.diff_view().is_none() && !self.combined_active())
         else {
             self.flash(text);
             return;

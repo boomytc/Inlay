@@ -706,7 +706,7 @@ fn conflict_double_click_removes_only_the_preview_it_opened() {
         app.pointer.last_click = None;
         click(&mut app, at);
         let preview = app.editor.active().unwrap();
-        assert!(preview.diff.is_some());
+        assert!(preview.diff_view().is_some());
         let preview = preview.id;
         app.pointer.last_click.as_mut().unwrap().at = std::time::Instant::now();
         click(&mut app, at);
@@ -747,7 +747,7 @@ fn other_repository_conflict_double_click_discards_a_late_diff() {
         .unwrap();
     let target = CommitTarget::OtherFile(0, index);
     app.press_commit(target);
-    assert!(app.editor.active().unwrap().diff.is_some());
+    assert!(app.editor.active().unwrap().diff_view().is_some());
     let seq = app.git.preview_seq;
     app.close_tab(app.editor.active.unwrap());
     app.pointer.last_click.as_mut().unwrap().at = std::time::Instant::now();
@@ -884,7 +884,7 @@ fn a_merge_commit_opens_a_file_as_a_three_pane_review() {
     let id = app.editor.documents[index].id;
     assert!(app.steps_log_files(id));
     let doc = &app.editor.documents[index];
-    assert!(doc.diff.is_none() && doc.readonly);
+    assert!(doc.diff_view().is_none() && doc.readonly);
     assert_eq!(doc.highlighter.language().name, "Rust");
     assert_eq!(doc.text_range(0, usize::MAX).unwrap(), resolved);
     let panes = app.git.merge.panes.as_ref().unwrap();
@@ -907,9 +907,9 @@ fn a_merge_commit_opens_a_file_as_a_three_pane_review() {
     paint(&mut app);
     let doc = &app.editor.documents[index];
     assert!(!app.merge_panes_placed() && app.review_panes(id).is_none());
-    assert_eq!(doc.diff.as_ref().unwrap().old.text.to_string(), first);
+    assert_eq!(doc.diff_view().unwrap().old.text.to_string(), first);
     resize_to(&mut app, (size.w, size.h));
-    assert!(app.merge_panes_placed() && app.editor.documents[index].diff.is_none());
+    assert!(app.merge_panes_placed() && app.editor.documents[index].diff_view().is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1026,7 +1026,7 @@ fn files_changed_by_one_parent_stay_two_column_diffs() {
         .expect("合并提交应列出 only 一侧改动过的文件");
     app.press_log(LogTarget::File(at));
     let doc = app.editor.active().unwrap();
-    assert!(doc.diff.is_some());
+    assert!(doc.diff_view().is_some());
     assert!(doc.title.as_deref().unwrap().starts_with("feature.rs · "));
     assert!(app.git.merge.panes.is_none());
     let _ = std::fs::remove_dir_all(&dir);

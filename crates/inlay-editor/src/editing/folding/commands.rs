@@ -33,11 +33,7 @@ impl Document {
         if let Some(view) = &self.hex {
             return view.rows();
         }
-        match &self.diff {
-            // 末尾删掉一大段时左侧比右侧长，滚动范围取较长的一侧（见 `DiffView::scroll_rows`）。
-            Some(view) => view.scroll_rows().max(1),
-            None => self.folds.row_count(self.text.line_count()),
-        }
+        self.folds.row_count(self.text.line_count())
     }
 
     /// 返回整个文件可折叠的块，按（版本号、Tab 宽度）缓存，连续执行多次折叠命令时不必重算；

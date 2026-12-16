@@ -186,7 +186,7 @@ fn log_compares_two_commits_or_a_branch_and_the_branch_menu_stashes() {
     app.press_log(LogTarget::File(i));
     let doc = app.editor.active().unwrap();
     assert!(doc.title.as_deref().unwrap().contains('…'));
-    assert!(doc.diff.is_some());
+    assert!(doc.diff_view().is_some());
     app.run_action(Action::GitShowLog);
     app.log_key(&Key::Named(NamedKey::Escape));
     assert!(compare(&app).is_none());

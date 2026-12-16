@@ -165,10 +165,10 @@ impl App {
             && !self.combined_active()
             && self.editor.active().is_some_and(|doc| {
                 (!doc.selection.is_empty() || doc.extra_selected_chars() > 0)
-                    && doc.diff.is_none()
+                    && doc.diff_view().is_none()
                     && doc.panel_ref::<LogView>().is_none()
                     && doc.hex.is_none()
-                    && doc.reading.is_none()
+                    && doc.reading_view().is_none()
                     && doc.presentation.picture().is_none()
                     && !doc.displays::<TerminalTab>()
                     && self.review_panes(doc.id).is_none()

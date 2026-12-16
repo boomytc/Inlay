@@ -500,7 +500,7 @@ impl App {
     fn start_combined_in(&mut self, index: usize) {
         let doc = &mut self.editor.documents[index];
         let id = doc.id;
-        doc.diff = None;
+        doc.set_diff(None);
         self.git.diff_tabs.remove(&id);
         // 各段的编号从头开始：此前按编号记下的逐行追溯不再适用。
         self.git.blame.forget(id);
@@ -1188,7 +1188,7 @@ impl App {
         }
         let title = super::diffs::diff_title(&section.path, section.kind);
         let doc = &mut self.editor.documents[index];
-        doc.diff = Some(view);
+        doc.set_diff(Some(view));
         doc.title = Some(title);
         set_scroll_line(doc, (offset - header).max(0.0));
         let tab = super::diffs::DiffTab::new(section.path, tab.oid, section.kind);

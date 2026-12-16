@@ -350,9 +350,11 @@ impl App {
     /// 重新比较已过时的差异标签：`others` 为真时只看其他仓库中的文件，否则只看当前仓库中的文件。
     fn refresh_diff_tabs(&mut self, others: bool) {
         let editor = &self.editor;
-        self.git
-            .diff_tabs
-            .retain(|id, _| editor.document(*id).is_some_and(|d| d.diff.is_some()));
+        self.git.diff_tabs.retain(|id, _| {
+            editor
+                .document(*id)
+                .is_some_and(|d| d.diff_view().is_some())
+        });
         // 各标签按文件所在仓库的提交号比较；其他仓库还没有读到状态时没有提交号。
         let current = self.git.root.clone();
         let heads: Vec<(DocumentId, Option<PathBuf>, Option<String>)> = (self.git.diff_tabs.iter())
@@ -369,7 +371,7 @@ impl App {
         let follows_editor = |id: DocumentId| {
             editor
                 .document(id)
-                .and_then(|d| d.diff.as_deref())
+                .and_then(|d| d.diff_view())
                 .and_then(|v| v.new.path.as_deref())
                 .is_some_and(|path| {
                     editor
@@ -428,7 +430,7 @@ impl App {
             Target::Refresh(id) => self
                 .editor
                 .document(id)
-                .and_then(|d| d.diff.as_deref())
+                .and_then(|d| d.diff_view())
                 .and_then(|v| v.media.as_ref())
                 .map(crate::app::diff::media::prepare::ReuseMedia::from_media),
             _ => None,

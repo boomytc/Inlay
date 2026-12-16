@@ -89,7 +89,7 @@ impl App {
             .symbols
             .as_ref()
             .is_none_or(|l| l.id != doc.id)
-            && let Some(((side, _), view)) = diff.zip(doc.diff.as_deref())
+            && let Some(((side, _), view)) = diff.zip(doc.diff_view())
         {
             let side_text = view.side(side);
             let path = side_text.path.as_deref().or(view.file_path());

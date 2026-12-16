@@ -29,7 +29,7 @@ impl App {
     pub(in crate::app) fn press_diff_split(&mut self, x: f32, y: f32) {
         if self.click_count(x, y) == 2 {
             self.diff.split_share = None;
-        } else if let Some(view) = self.editor.active().and_then(|doc| doc.diff.as_deref()) {
+        } else if let Some(view) = self.editor.active().and_then(|doc| doc.diff_view()) {
             let parts = self.diff_parts(view);
             self.pointer.drag = Drag::DiffSplit {
                 start_x: x,
@@ -42,7 +42,7 @@ impl App {
     /// 拖动连接带到横坐标 `x`：左侧文字区宽度随鼠标的位移变化，限制在最小宽度之间后换算成
     /// 共用的分栏比例。
     pub(in crate::app) fn drag_diff_split(&mut self, x: f32, start_x: f32, start_left: f32) {
-        let Some(view) = self.editor.active().and_then(|doc| doc.diff.as_deref()) else {
+        let Some(view) = self.editor.active().and_then(|doc| doc.diff_view()) else {
             return;
         };
         let free = self.diff_parts(view).split_free;

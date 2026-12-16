@@ -352,11 +352,7 @@ impl Editor {
         let Some(doc) = self.documents.get_mut(index).filter(|d| d.hex.is_none()) else {
             return false;
         };
-        let Some(path) = doc
-            .path
-            .clone()
-            .filter(|_| doc.panel.is_none() && doc.diff.is_none())
-        else {
+        let Some(path) = doc.path.clone().filter(|_| doc.panel.is_none()) else {
             return false;
         };
         replace_document(doc, Document::pending_hex(doc.id, path));
@@ -382,7 +378,12 @@ impl Editor {
     ///
     /// 已存在标题相同且没有对应文件的标签时，替换其内容而不新开标签。返回标签序号（从 0 起）。
     pub fn show_output(&mut self, title: &str, text: &str) -> usize {
-        self.show_readonly(title, None, |id| Document::output(id, title, text))
+        self.show_readonly(
+            title,
+            None,
+            |doc| doc.panel.is_none(),
+            |id| Document::output(id, title, text),
+        )
     }
 
     /// 更新标题为 `title` 的输出标签，不切换标签：`more` 有值时接在末尾（光标和滚动位置不动），
@@ -409,7 +410,9 @@ impl Editor {
     ///
     /// 已存在标题相同且没有对应文件的标签时，替换其内容而不新开标签。返回标签序号（从 0 起）。
     pub fn show_reading(&mut self, title: &str, reading: Reading) -> usize {
-        self.show_readonly(title, None, |id| Document::reading(id, title, reading))
+        self.show_readonly(title, None, Document::displays::<Reading>, |id| {
+            Document::panel(id, title, reading)
+        })
     }
 
     /// 为可同时打开多个实例的面板创建独立标签，同名时仍保留每个实例。
@@ -424,75 +427,14 @@ impl Editor {
     ///
     /// 用于后台取回的内容到达时：标签在此期间已经关闭时不再打开。
     pub fn update_reading(&mut self, id: DocumentId, reading: Reading) -> bool {
-        let found = (self.documents.iter_mut()).find(|d| d.id == id && d.reading.is_some());
+        let found = (self.documents.iter_mut()).find(|d| d.id == id && d.displays::<Reading>());
         let Some(slot) = found else {
             return false;
         };
         let title = slot.title.clone().unwrap_or_default();
-        let fresh = Document::reading(id, &title, reading);
+        let fresh = Document::panel(id, &title, reading);
         replace_document(slot, fresh);
         true
-    }
-
-    /// 在标签 `slot` 中显示并排差异（替换原有内容）并切换到该标签，返回标签序号（从 0 起）。
-    ///
-    /// `slot` 不可用时按标题查找或新建。查找标签时跳过 `except`。
-    pub fn show_diff_in(
-        &mut self,
-        slot: Option<DocumentId>,
-        title: &str,
-        mut view: diff_view::DiffView,
-        except: Option<DocumentId>,
-    ) -> usize {
-        view.set_unified(self.diff_unified);
-        view.set_collapse(self.diff_collapse, 0);
-        let index = slot.filter(|&id| Some(id) != except).and_then(|id| {
-            self.documents
-                .iter()
-                .position(|d| d.id == id && d.diff.is_some())
-        });
-        let Some(index) = index else {
-            return self.show_readonly(title, except, |id| Document::diff(id, title, view));
-        };
-        let doc = &mut self.documents[index];
-        let fresh = Document::diff(doc.id, title, view);
-        replace_document(doc, fresh);
-        self.active = Some(index);
-        index
-    }
-
-    /// 把差异标签 `id` 的内容替换为差异 `view`（标题改为 `title`），返回其序号，不切换标签。
-    ///
-    /// 滚动位置保持不变，折叠状态与光标是否在右侧沿用原差异。
-    /// 标签已经关闭或不是差异标签时返回 `None`。
-    pub fn replace_diff(
-        &mut self,
-        id: DocumentId,
-        title: &str,
-        view: diff_view::DiffView,
-    ) -> Option<usize> {
-        let index = self
-            .documents
-            .iter()
-            .position(|d| d.id == id && d.diff.is_some())?;
-        let doc = &mut self.documents[index];
-        let (scroll, scroll_x) = (doc.scroll_line, doc.scroll_x);
-        let mut view = view;
-        if let Some(old) = doc.diff.as_deref() {
-            view.inherit(old);
-        }
-        let fresh = Document::diff(id, title, view);
-        replace_document(doc, fresh);
-        doc.scroll_line = scroll;
-        doc.scroll_x = scroll_x;
-        Some(index)
-    }
-
-    /// 在只读标签中显示并排差异，标签标题为 `title`，并切换到该标签。
-    ///
-    /// 已存在标题相同、没有对应文件的标签时，替换为新的差异而不新开标签。返回标签序号（从 0 起）。
-    pub fn show_diff(&mut self, title: &str, view: diff_view::DiffView) -> usize {
-        self.show_diff_in(None, title, view, None)
     }
 
     /// 在没有对应文件、标题为 `title` 的标签中显示 `make` 创建的文档并切换到该标签。
@@ -502,11 +444,12 @@ impl Editor {
         &mut self,
         title: &str,
         except: Option<DocumentId>,
+        matches: impl Fn(&Document) -> bool,
         make: impl FnOnce(DocumentId) -> Document,
     ) -> usize {
         let existing = self.documents.iter().position(|d| {
             Some(d.id) != except
-                && d.panel.is_none()
+                && matches(d)
                 && d.path.is_none()
                 && d.title.as_deref() == Some(title)
         });
@@ -946,8 +889,8 @@ fn replace_document(slot: &mut Document, mut fresh: Document) {
     if let Some(language) = slot.chosen_language() {
         fresh.choose_language(language);
     }
-    if let (Some(old), Some(new)) = (slot.diff.as_deref(), fresh.diff.as_deref_mut()) {
-        new.keep_blame(old);
+    if let (Some(old), Some(new)) = (slot.panel.as_deref(), fresh.panel.as_deref_mut()) {
+        new.replaced(old);
     }
     fresh.set_locked(slot.is_locked());
     fresh.set_all_locked(slot.all_locked());

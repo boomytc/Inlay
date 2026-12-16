@@ -36,7 +36,7 @@ impl App {
     /// 没有光标时返回 `None`。
     pub(super) fn vim_side(&self) -> Option<(usize, usize)> {
         let index = self.editor.active?;
-        let view = self.editor.documents[index].diff.as_deref()?;
+        let view = self.editor.documents[index].diff_view()?;
         let (side, _) = view.read_caret().filter(|_| !view.editing)?;
         Some((index, side))
     }
@@ -58,7 +58,7 @@ impl App {
     pub(super) fn vim_side_holds(&self, held: &Side) -> bool {
         self.vim_side().is_some_and(|(index, side)| {
             let tab = &self.editor.documents[index];
-            let text = tab.diff.as_deref().map(|view| &view.side(side).text);
+            let text = tab.diff_view().map(|view| &view.side(side).text);
             tab.id == held.tab
                 && side == held.side
                 && text.is_some_and(|t| held.text.is_instance(t))
@@ -74,7 +74,7 @@ impl App {
         let mut spare = state.parked.take();
         if let Some((index, side)) = self.vim_side() {
             let tab = &self.editor.documents[index];
-            let text = tab.diff.as_deref().map(|view| &view.side(side).text);
+            let text = tab.diff_view().map(|view| &view.side(side).text);
             let fits = |held: &Side| {
                 held.tab == tab.id
                     && held.side == side
@@ -101,7 +101,7 @@ impl App {
             return;
         };
         let index = self.editor.index_of(held.tab);
-        let view = index.and_then(|index| self.editor.documents[index].diff.as_deref());
+        let view = index.and_then(|index| self.editor.documents[index].diff_view());
         let Some(read) = view.and_then(|view| view.read_selection) else {
             return;
         };
@@ -124,7 +124,7 @@ impl App {
     /// Vim 层处理之后把副本的选区写回差异视图，并返回 Vim 层滚动的行数。
     pub(super) fn vim_side_push(&mut self, held: &Side, top: f64) -> f64 {
         let index = self.editor.index_of(held.tab);
-        let view = index.and_then(|index| self.editor.documents[index].diff.as_deref_mut());
+        let view = index.and_then(|index| self.editor.documents[index].diff_view_mut());
         if let Some(view) = view.filter(|view| !view.editing) {
             let selection = held.doc.selection;
             view.read_selection = Some(ReadSelection {
@@ -144,8 +144,8 @@ impl App {
         if view.editing {
             let path = view.new.path.as_ref()?;
             let mut documents = self.editor.documents.iter();
-            let doc =
-                documents.find(|doc| doc.diff.is_none() && doc.path.as_ref() == Some(path))?;
+            let doc = documents
+                .find(|doc| doc.diff_view().is_none() && doc.path.as_ref() == Some(path))?;
             let own = state.doc == Some(doc.id) && state.side.is_none();
             let (pos, shape) = self.vim_caret_in(state, doc).filter(|_| own)?;
             return Some((RIGHT, pos, shape));

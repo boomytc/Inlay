@@ -351,7 +351,11 @@ impl App {
     /// 返回当前文档中位置 `pos` 在窗口中的横坐标，以及它所在显示行的顶边纵坐标（逻辑像素）。
     pub(crate) fn anchor_point(&self, pos: usize) -> Option<(f32, f32)> {
         // 差异的文字在两侧，不在标签的文档中：挂在差异的光标处。
-        if self.editor.active().is_some_and(|d| d.diff.is_some()) {
+        if self
+            .editor
+            .active()
+            .is_some_and(|d| d.diff_view().is_some())
+        {
             return self.diff_caret_point();
         }
         let doc = self.editor.active().filter(|_| !self.combined_active())?;

@@ -19,7 +19,7 @@ fn click_file_row(app: &mut App, index: usize, nth: usize) {
 /// 当前差异标签的标题和左右两侧的标题。
 fn titles(app: &App) -> (String, String, String) {
     let doc = app.editor.active().unwrap();
-    let view = doc.diff.as_deref().unwrap();
+    let view = doc.diff_view().unwrap();
     let title = doc.title.clone().unwrap_or_default();
     (title, view.old.title.clone(), view.new.title.clone())
 }
@@ -63,7 +63,7 @@ fn each_group_shows_its_own_diff_and_moves_hunks_between_them() {
     assert_eq!(title, "main.rs · 暂存的更改");
     assert!(old.starts_with("HEAD"), "{old}");
     assert_eq!(new, "暂存区");
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     assert!(view.new.path.is_none(), "暂存区一侧不能编辑");
     assert_eq!(picks(&app), [Pick::Apply]);
 

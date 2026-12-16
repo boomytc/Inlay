@@ -28,13 +28,7 @@ fn main_diff(dir: &Path) -> App {
 
 /// 把只读光标放到差异第 `side` 侧第 `line` 行第 `col` 列。
 fn read_caret(app: &mut App, side: usize, line: usize, col: usize) {
-    let view = app
-        .editor
-        .active_mut()
-        .unwrap()
-        .diff
-        .as_deref_mut()
-        .unwrap();
+    let view = app.editor.active_mut().unwrap().diff_view_mut().unwrap();
     let pos = view.side(side).text.line_to_char(line) + col;
     view.editing = false;
     view.read_selection = Some(ReadSelection {
@@ -64,7 +58,7 @@ fn definitions_are_found_from_either_side_of_a_diff() {
 
     read_caret(&mut app, RIGHT, 3, 5);
     app.go_to_definition();
-    assert!(app.editor.active().unwrap().diff.is_some());
+    assert!(app.editor.active().unwrap().diff_view().is_some());
     assert_eq!(selected(&app), "helper");
     assert_eq!(app.diff_caret_place(), Some((RIGHT, 0)));
 
@@ -72,7 +66,11 @@ fn definitions_are_found_from_either_side_of_a_diff() {
     app.go_to_definition();
     assert_eq!(active_name(&app), "lib.rs");
 
-    app.editor.active = app.editor.documents.iter().position(|d| d.diff.is_some());
+    app.editor.active = app
+        .editor
+        .documents
+        .iter()
+        .position(|d| d.diff_view().is_some());
     read_caret(&mut app, LEFT, 1, 5);
     app.go_to_definition();
     assert_eq!(active_name(&app), "lib.rs");
@@ -88,7 +86,7 @@ fn a_jump_click_in_a_diff_goes_to_the_definition() {
     let dir = sample_folder("diff-navigate-click");
     let mut app = main_diff(&dir);
     let (x, y) = {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         let parts = app.diff_parts(view);
         let row = view.row_of(RIGHT, 3) as f32;
         let pane = parts.panes[RIGHT].text;
@@ -149,7 +147,7 @@ fn narrow_side_by_side_diff_keeps_right_title_floor_and_grouped_hits() {
     app.relayout();
     paint(&mut app);
 
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     let parts = app.diff_parts(view);
     let right_start = parts.panes[RIGHT].text.x;
 
@@ -233,12 +231,12 @@ fn diff_find_escape_closes_find_before_returning_to_log() {
     };
     app.on_key_editor(&key, false);
     assert!(!app.bars.find.open);
-    assert!(app.editor.active().is_some_and(|d| d.diff.is_some()));
+    assert!(app.editor.active().is_some_and(|d| d.diff_view().is_some()));
     assert!(!app.log_active());
 
     // 查找条关闭后再按 Esc（清掉编辑/选区态后）：按原逻辑返回日志。
     app.on_key_editor(&key, false);
-    if app.editor.active().is_some_and(|d| d.diff.is_some()) {
+    if app.editor.active().is_some_and(|d| d.diff_view().is_some()) {
         app.on_key_editor(&key, false);
     }
     assert!(app.log_active());

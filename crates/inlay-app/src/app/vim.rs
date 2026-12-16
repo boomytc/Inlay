@@ -357,13 +357,13 @@ impl App {
     /// 是该侧对应的文档。
     pub(in crate::app) fn vim_target(&self) -> Option<usize> {
         let index = self.editor.active?;
-        let view = match self.editor.documents.get(index)?.diff.as_deref() {
+        let view = match self.editor.documents.get(index)?.diff_view() {
             None => return Some(index),
             Some(view) => view,
         };
         let path = view.new.path.as_ref().filter(|_| view.editing)?;
         let mut documents = self.editor.documents.iter();
-        documents.position(|doc| doc.diff.is_none() && doc.path.as_ref() == Some(path))
+        documents.position(|doc| doc.diff_view().is_none() && doc.path.as_ref() == Some(path))
     }
 
     /// 返回 Vim 层操作的文档，见 [`App::vim_target`]。

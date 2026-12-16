@@ -21,6 +21,7 @@ use crate::editing::scopes::{self, FoldRange, Scope, ScopeMemo};
 
 mod layout;
 mod media;
+mod tab;
 
 pub use media::{
     AUTO_MEDIA_LIMIT, ImageDiffMode, MediaDiff, MediaDiffKind, MediaSideState, MediaSource,

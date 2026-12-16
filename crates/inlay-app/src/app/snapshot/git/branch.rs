@@ -840,7 +840,7 @@ fn compare_file_with_branch_uses_open_buffer_and_handles_missing_file() {
     let diff = app
         .editor
         .active()
-        .and_then(|d| d.diff.as_deref())
+        .and_then(|d| d.diff_view())
         .expect("已打开与 main 分支的差异");
     assert_eq!(diff.old.title, "main");
     assert!(diff.new.text.to_string().starts_with("// unsaved\n"));
@@ -855,7 +855,7 @@ fn compare_file_with_branch_uses_open_buffer_and_handles_missing_file() {
     let diff = app
         .editor
         .active()
-        .and_then(|d| d.diff.as_deref())
+        .and_then(|d| d.diff_view())
         .expect("已打开与标签的差异");
     assert_eq!(diff.old.title, "v1.0");
 

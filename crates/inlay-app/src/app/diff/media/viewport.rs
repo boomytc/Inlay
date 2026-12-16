@@ -335,7 +335,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        let Some(view) = doc.diff.as_deref() else {
+        let Some(view) = doc.diff_view() else {
             return false;
         };
         if !view.media.as_ref().is_some_and(MediaDiff::is_image_visual)
@@ -352,7 +352,7 @@ impl App {
             return None;
         }
         let doc = self.editor.active()?;
-        let view = doc.diff.as_deref()?;
+        let view = doc.diff_view()?;
         if !self.diff.media.viewport.matches(doc.id, view) {
             return None;
         }
@@ -400,7 +400,7 @@ impl App {
             return;
         }
         let image_key = self.editor.active().and_then(|d| {
-            let view = d.diff.as_deref()?;
+            let view = d.diff_view()?;
             view.media
                 .as_ref()
                 .is_some_and(MediaDiff::is_image_visual)

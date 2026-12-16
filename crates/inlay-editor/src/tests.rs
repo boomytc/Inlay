@@ -120,7 +120,7 @@ fn reading_tabs_hold_markdown_without_editable_text() {
     let first = editor.show_reading("更新日志", Reading::Loading);
     let doc = &editor.documents[first];
     assert_eq!(doc.name(), "更新日志");
-    assert_eq!(doc.reading, Some(Reading::Loading));
+    assert_eq!(doc.reading_view().cloned(), Some(Reading::Loading));
     // 没有可以编辑、查找或切换到的文本。
     assert!(doc.readonly_reason().is_some());
     assert!(!doc.shows_text() && !doc.edits_text() && !doc.can_preview());
@@ -134,7 +134,7 @@ fn reading_tabs_hold_markdown_without_editable_text() {
     assert!(editor.update_reading(id, ready("## 1.0.0\n")));
     assert_eq!((editor.documents.len(), editor.active), (2, active));
     let doc = &editor.documents[first];
-    assert_eq!(doc.reading, Some(ready("## 1.0.0\n")));
+    assert_eq!(doc.reading_view().cloned(), Some(ready("## 1.0.0\n")));
     assert!(doc.revision > revision);
 
     // 再次显示同名的阅读标签：复用并切换到它。标签关闭之后到达的内容不再打开标签。

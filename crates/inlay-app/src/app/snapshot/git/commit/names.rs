@@ -156,8 +156,7 @@ fn commit_message_shortcuts_and_line_undo_with_diff_open() {
         .editor
         .active()
         .unwrap()
-        .diff
-        .as_ref()
+        .diff_view()
         .unwrap()
         .new
         .text
@@ -194,7 +193,7 @@ fn commit_message_shortcuts_and_line_undo_with_diff_open() {
     assert_eq!(app.focus, Focus::CommitMessage);
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.id, active_id);
-    let diff = doc.diff.as_ref().unwrap();
+    let diff = doc.diff_view().unwrap();
     assert!(!diff.editing);
     assert_eq!(diff.new.text.to_string(), diff_before);
 

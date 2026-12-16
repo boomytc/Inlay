@@ -93,8 +93,7 @@ impl App {
     /// 两侧合计不超过 `REDIFF_IN_PLACE` 行，或 `now` 为 `true` 时立即重新比较；更大的文件在
     /// 后台比较，同一标签同一时刻只比较一次，结果由 [`App::poll_rediffs`] 采用。
     pub(super) fn sync_file_pair(&mut self, index: usize, now: bool) {
-        let Some(view) = (self.editor.documents.get(index)).and_then(|doc| doc.diff.as_deref())
-        else {
+        let Some(view) = (self.editor.documents.get(index)).and_then(|doc| doc.diff_view()) else {
             return;
         };
         let Some(pair) = &view.file_pair else {
@@ -113,7 +112,7 @@ impl App {
         let lines = texts[LEFT].len_lines() + texts[RIGHT].len_lines();
         let Some(proxy) = (self.link.proxy.clone()).filter(|_| !now && lines > REDIFF_IN_PLACE)
         else {
-            let view = self.editor.documents[index].diff.as_deref_mut().unwrap();
+            let view = self.editor.documents[index].diff_view_mut().unwrap();
             update_in_place(view, updates);
             return;
         };
@@ -137,8 +136,7 @@ impl App {
     pub(super) fn poll_pair_rediffs(&mut self) {
         while let Ok(done) = self.diff.rediff.pairs.1.try_recv() {
             self.diff.rediff.running.remove(&done.id);
-            let Some(view) =
-                (self.editor.document_mut(done.id)).and_then(|d| d.diff.as_deref_mut())
+            let Some(view) = (self.editor.document_mut(done.id)).and_then(|d| d.diff_view_mut())
             else {
                 continue;
             };
@@ -168,14 +166,14 @@ impl App {
     pub(in crate::app) fn file_pair_active(&self) -> bool {
         self.editor
             .active()
-            .and_then(|doc| doc.diff.as_deref())
+            .and_then(|doc| doc.diff_view())
             .is_some_and(|view| view.file_pair.is_some())
     }
 
     /// 返回只读光标所在的改动，未放置光标时取导航选中的改动。
     pub(in crate::app) fn file_pair_hunk(&self) -> Option<usize> {
         let doc = self.editor.active()?;
-        let view = doc.diff.as_deref()?;
+        let view = doc.diff_view()?;
         view.file_pair.as_ref()?;
         if let Some((side, pos)) = view.read_caret() {
             let line = view.side(side).text.char_to_line(pos);
@@ -205,7 +203,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        let Some(view) = doc.diff.as_deref() else {
+        let Some(view) = doc.diff_view() else {
             return;
         };
         let (Some(pair), Some(hunk)) = (&view.file_pair, view.hunks.get(hunk)) else {
@@ -252,7 +250,7 @@ impl App {
         let Some(index) = self.editor.active.filter(|&i| {
             let doc = &self.editor.documents[i];
             doc.id == transfer.tab
-                && (doc.diff.as_deref())
+                && (doc.diff_view())
                     .and_then(|v| v.file_pair.as_ref())
                     .is_some_and(|pair| pair.paths == transfer.paths)
         }) else {

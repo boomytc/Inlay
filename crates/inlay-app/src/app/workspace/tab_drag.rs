@@ -465,8 +465,7 @@ impl App {
             |widths: &[f32], i: usize| -> f32 { widths[..i].iter().map(|w| w + TAB_GAP).sum() };
         let name = doc.name().into_owned();
         let icon = doc
-            .diff
-            .as_deref()
+            .diff_view()
             .and_then(|v| v.disk_path())
             .and_then(|p| p.file_name())
             .map_or_else(

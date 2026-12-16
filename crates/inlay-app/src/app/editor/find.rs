@@ -123,7 +123,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        let term = if let Some(view) = doc.diff.as_deref() {
+        let term = if let Some(view) = doc.diff_view() {
             if let Some(read) = view.read_selection {
                 let (a, b) = read.range;
                 highlight_seed(&view.side(read.side).text, Selection::new(a, b))

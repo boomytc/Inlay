@@ -487,7 +487,10 @@ impl App {
             && self.bars.find.open
             && (self.combined_active()
                 || self.hex_active()
-                || self.editor.active().is_some_and(|d| d.diff.is_some()))
+                || self
+                    .editor
+                    .active()
+                    .is_some_and(|d| d.diff_view().is_some()))
         {
             self.close_search();
             return;
@@ -519,7 +522,11 @@ impl App {
             self.hex_key(event.key, cmd);
             return;
         }
-        if self.editor.active().is_some_and(|d| d.diff.is_some()) {
+        if self
+            .editor
+            .active()
+            .is_some_and(|d| d.diff_view().is_some())
+        {
             if !self.diff_edit_key(event, cmd) {
                 self.diff_key(event.key, cmd);
             }

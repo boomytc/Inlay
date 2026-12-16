@@ -41,7 +41,7 @@ fn stashes_are_listed_below_the_changes_and_open_their_files() {
     assert_eq!(names, ["main.rs", "notes.txt"]);
     assert!(view.files[1].1.is_none());
     let doc = app.editor.active().unwrap();
-    assert!(doc.diff.is_some());
+    assert!(doc.diff_view().is_some());
     assert_eq!(app.git.commit.peek_preview, Some(doc.id));
     assert!(doc.name().contains("stash@{0}"));
     assert!(app.diff_steps_files());

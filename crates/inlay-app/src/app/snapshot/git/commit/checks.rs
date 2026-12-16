@@ -294,14 +294,14 @@ fn the_changes_list_has_keys_for_diff_source_and_rollback() {
     // 显示差异：焦点移到差异上。焦点不在列表时这个键不归列表处理。
     assert!(app.on_shortcut(key(Action::ChangesShowDiff)));
     assert_eq!(app.focus, Focus::Editor);
-    assert!(app.editor.active().unwrap().diff.is_some());
+    assert!(app.editor.active().unwrap().diff_view().is_some());
     assert!(!app.run_changes_action(Action::ChangesShowDiff));
 
     // 打开源文件：编辑区打开的是文件本身，不是差异。
     app.focus = Focus::CommitList;
     assert!(app.on_shortcut(key(Action::ChangesOpenSource)));
     let doc = app.editor.active().unwrap();
-    assert!(doc.diff.is_none());
+    assert!(doc.diff_view().is_none());
     assert_eq!(doc.path.as_deref(), Some(main.as_path()));
 
     // 回滚选中的文件（没有窗口时确认直接通过）。

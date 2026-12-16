@@ -10,7 +10,7 @@ impl App {
         let Some(index) = self.editor.active else {
             return false;
         };
-        let Some(view) = self.editor.documents[index].diff.as_deref() else {
+        let Some(view) = self.editor.documents[index].diff_view() else {
             return false;
         };
         if view.editing {
@@ -26,7 +26,7 @@ impl App {
         let (line, col) = text.pos_to_line_col(target);
         let cell =
             inlay_core::text::col_to_cell(text.line(line), col, self.editor.active_tab_width());
-        let Some(view) = self.editor.documents[index].diff.as_deref_mut() else {
+        let Some(view) = self.editor.documents[index].diff_view_mut() else {
             return true;
         };
         view.read_selection = Some(ReadSelection {
@@ -46,7 +46,7 @@ impl App {
         let Some(index) = self.editor.active else {
             return false;
         };
-        let Some(view) = self.editor.documents[index].diff.as_deref() else {
+        let Some(view) = self.editor.documents[index].diff_view() else {
             return false;
         };
         let side = if view.new.text.len_chars() > 0 {
@@ -58,7 +58,7 @@ impl App {
             return false;
         }
         let line = self.diff_top_line(index, side);
-        let Some(view) = self.editor.documents[index].diff.as_deref_mut() else {
+        let Some(view) = self.editor.documents[index].diff_view_mut() else {
             return false;
         };
         let pos = view.side(side).text.line_to_char(line);
@@ -75,7 +75,7 @@ impl App {
         let Some(doc) = self.editor.documents.get(index) else {
             return 0;
         };
-        let Some(view) = doc.diff.as_deref() else {
+        let Some(view) = doc.diff_view() else {
             return 0;
         };
         let parts = self.diff_parts(view);
@@ -99,7 +99,7 @@ impl App {
         };
         let tab_width = self.editor.active_tab_width();
         let doc = &mut self.editor.documents[index];
-        let Some(view) = doc.diff.as_deref() else {
+        let Some(view) = doc.diff_view() else {
             return;
         };
         let Some((side, pos)) = view.read_caret() else {

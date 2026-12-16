@@ -226,8 +226,8 @@ impl App {
     pub(in crate::app) fn doc_shows_breadcrumbs(&self, doc: &inlay_editor::Document) -> bool {
         !(doc.displays::<TerminalTab>()
             || doc.panel_ref::<LogView>().is_some()
-            || doc.diff.is_some()
-            || doc.reading.is_some()
+            || doc.diff_view().is_some()
+            || doc.reading_view().is_some()
             || (doc.path.is_none() && doc.title.is_some())
             || self.combined_tab().is_some_and(|tab| tab.doc == doc.id)
             || self.review_panes(doc.id).is_some())
@@ -580,7 +580,7 @@ impl App {
         let top = if self.combined_tab().is_some_and(|t| Some(t.doc) == doc) {
             Some(crate::app::diff::DIFF_HEADER + crate::app::git::combined::SECTION_ROW)
         } else {
-            let diff = self.editor.active().and_then(|d| d.diff.as_deref());
+            let diff = self.editor.active().and_then(|d| d.diff_view());
             diff.map(crate::app::diff::diff_top)
         };
         if let Some(top) = top.filter(|_| self.layout.search.h > 0.0) {
@@ -747,7 +747,7 @@ impl App {
         self.layout.minimap = Rect::default();
         let shows_code = self.editor.active().is_some_and(|doc| {
             doc.shows_text()
-                && doc.diff.is_none()
+                && doc.diff_view().is_none()
                 && doc.panel_ref::<LogView>().is_none()
                 && self.effective_preview_mode() != Some(inlay_editor::PreviewMode::Preview)
         }) && !self.combined_active();

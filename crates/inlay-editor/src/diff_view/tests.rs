@@ -331,3 +331,22 @@ fn the_unified_layout_lists_old_rows_before_new_rows() {
     assert_eq!(v.scroll_rows(), side_by_side.scroll_rows());
     assert_eq!(v.rows, side_by_side.rows);
 }
+
+#[test]
+fn different_owners_can_share_a_title_without_replacing_one_another() {
+    use crate::{Editor, Reading};
+    let mut editor = Editor::default();
+    let diff = editor.show_diff("build", view("a", "b"));
+    let id = editor.documents[diff].id;
+    let output = editor.show_output("build", "done");
+    let book = editor.show_reading("build", Reading::Loading);
+    assert_ne!(output, diff);
+    assert_ne!(book, diff);
+    assert_ne!(output, book);
+    assert_eq!(editor.show_diff("build", view("c", "d")), diff);
+    assert_eq!(editor.documents[diff].id, id);
+    assert!(editor.refresh_output("build", Some("!"), ""));
+    assert!(editor.documents[diff].diff_view().is_some());
+    assert!(editor.documents[book].reading_view().is_some());
+    assert_eq!(editor.documents.len(), 3);
+}

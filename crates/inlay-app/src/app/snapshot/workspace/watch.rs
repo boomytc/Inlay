@@ -323,7 +323,7 @@ fn conflicts_wait_for_the_user_to_pick_a_side() {
     let diff = app.editor.active().unwrap();
     assert_eq!(diff.title.as_deref(), Some("比较：a.txt"));
     assert!(diff.readonly && !diff.shows_text());
-    let view = diff.diff.as_deref().unwrap();
+    let view = diff.diff_view().unwrap();
     assert_eq!(view.old.text.to_string(), "theirs\n");
     assert!(view.new.text.to_string().starts_with("mine "));
     assert_eq!(view.hunks.len(), 1);

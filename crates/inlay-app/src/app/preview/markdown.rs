@@ -636,7 +636,7 @@ fn in_fence<'a>(lines: impl Iterator<Item = ropey::RopeSlice<'a>>) -> bool {
 pub(crate) fn shown_area(app: &App) -> Option<cpui_render::Rect> {
     let doc = app.editor.active()?;
     // docx、EPUB 和内容已取回的阅读标签没有源代码可切换，总是以整个编辑区显示阅读视图。
-    let reading = matches!(doc.reading, Some(inlay_editor::Reading::Ready(_)));
+    let reading = matches!(doc.reading_view(), Some(inlay_editor::Reading::Ready(_)));
     let converted = (doc.file_view.as_ref())
         .and_then(inlay_editor::FileView::reading)
         .is_some();
@@ -738,7 +738,7 @@ impl App {
             return;
         }
         // 阅读标签的原文不在文档的文本中。
-        let reading = match &doc.reading {
+        let reading = match doc.reading_view() {
             Some(inlay_editor::Reading::Ready(text)) => Some(Arc::clone(text)),
             _ => None,
         };

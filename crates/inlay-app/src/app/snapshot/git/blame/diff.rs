@@ -10,7 +10,7 @@ use inlay_git::log::LogView;
 
 /// 当前差异标签的几何。
 fn parts(app: &App) -> crate::app::DiffParts {
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     app.diff_parts(view)
 }
 
@@ -177,7 +177,7 @@ fn a_history_diff_keeps_blame_across_its_files() {
     app.press_diff(DiffTarget::File(notes));
     app.poll_log();
     paint(&mut app);
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     assert!(view.new.text.to_string().contains("9090"));
     // 新文件在父提交中不存在：左侧不能追溯，开关随之关掉；右侧仍开着。
     assert_eq!(view.blamed, [false, true]);

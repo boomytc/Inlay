@@ -316,7 +316,7 @@ impl App {
             return;
         };
         set_scroll_line(doc, doc.scroll_line.clamp(0.0, max_scroll));
-        if doc.diff.is_some() {
+        if doc.diff_view().is_some() {
             // 差异的两侧共用一个横向滚动位置。
             let max_x = self.diff_hscroll().map_or(0.0, |h| h.max);
             if let Some(doc) = self.editor.active_mut() {

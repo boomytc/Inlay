@@ -117,15 +117,7 @@ fn combined_diff_mouse_drags_svg_toggle_and_cancel_fetch_work() {
             .active()
             .is_some_and(|d| d.title.as_deref() == Some("note.txt ↔ other.svg"))
     }));
-    assert!(
-        !app.editor
-            .active()
-            .unwrap()
-            .diff
-            .as_deref()
-            .unwrap()
-            .is_svg()
-    );
+    assert!(!app.editor.active().unwrap().diff_view().unwrap().is_svg());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -183,8 +175,7 @@ fn local_large_needs_fetch_retry_and_combined_switch_cleanup_work() {
         .editor
         .active_mut()
         .unwrap()
-        .diff
-        .as_deref_mut()
+        .diff_view_mut()
         .unwrap()
         .media
         .as_mut()
@@ -204,7 +195,7 @@ fn local_large_needs_fetch_retry_and_combined_switch_cleanup_work() {
         app.poll_diff_media();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .and_then(|v| v.media.as_ref())
             .is_some_and(|m| m.sides[RIGHT].picture().is_some())
     }));
@@ -212,8 +203,7 @@ fn local_large_needs_fetch_retry_and_combined_switch_cleanup_work() {
         .editor
         .active()
         .unwrap()
-        .diff
-        .as_deref()
+        .diff_view()
         .unwrap()
         .media
         .as_ref()
@@ -262,8 +252,7 @@ fn local_large_needs_fetch_retry_and_combined_switch_cleanup_work() {
         .editor
         .active()
         .unwrap()
-        .diff
-        .as_deref()
+        .diff_view()
         .unwrap()
         .media
         .as_ref()
@@ -378,7 +367,7 @@ fn combined_svg_visual_scroll_hunks_sticky_header_and_background_svg_work() {
         app.poll_git_content();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .is_some_and(|v| v.file_path() == Some(svg_file.as_path()))
     }));
     let svg_doc_id = app.editor.active().unwrap().id;
@@ -392,7 +381,7 @@ fn combined_svg_visual_scroll_hunks_sticky_header_and_background_svg_work() {
         app.poll_diff_media();
         app.editor
             .document(svg_doc_id)
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .and_then(|v| v.media.as_ref())
             .is_some_and(|m| m.both_pictures().is_some())
     }));

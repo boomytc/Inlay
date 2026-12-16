@@ -154,7 +154,10 @@ impl App {
         &self,
         id: DocumentId,
     ) -> Option<&crate::app::git::merge::MergePanes> {
-        let shown = self.editor.document(id).is_some_and(|d| d.diff.is_none());
+        let shown = self
+            .editor
+            .document(id)
+            .is_some_and(|d| d.diff_view().is_none());
         (self.git.merge.panes.as_ref())
             .filter(|p| shown && p.doc == id && p.kind == PanesKind::Review)
     }
@@ -225,7 +228,7 @@ impl App {
                     let source = half.blame.as_ref().filter(|_| on)?;
                     return Some((&half.text, self.editor.document(id)?.revision, source));
                 }
-                (self.editor.document(id)?.diff.as_deref()?, side)
+                (self.editor.document(id)?.diff_view()?, side)
             }
             BlameKey::Section(id, section, side) => (self.combined_view(id, section)?, side),
             BlameKey::Doc(_) => return None,
@@ -263,7 +266,7 @@ impl App {
             self.toggle_combined_blame();
             return;
         }
-        if doc.diff.is_some() {
+        if doc.diff_view().is_some() {
             self.toggle_diff_blame();
             return;
         }

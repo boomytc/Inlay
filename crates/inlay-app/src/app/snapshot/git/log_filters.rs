@@ -163,7 +163,7 @@ fn log_menus_filter_by_me_copy_a_patch_and_compare_a_file_with_local() {
             .as_deref()
             .is_some_and(|t| t.starts_with("login.rs"))
     );
-    let diff = doc.diff.as_deref().unwrap();
+    let diff = doc.diff_view().unwrap();
     assert_eq!(diff.new.text.to_string(), "local edit\n");
 }
 

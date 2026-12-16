@@ -59,7 +59,7 @@ impl App {
         }
         if command == MenuCommand::ToggleBlame {
             let doc = self.editor.active();
-            return Some(match doc.and_then(|d| d.diff.as_deref()) {
+            return Some(match doc.and_then(|d| d.diff_view()) {
                 Some(view) => view.blamed.contains(&true),
                 None => doc.is_some_and(|d| self.git.blame.is_on(d.id)),
             });

@@ -110,7 +110,7 @@ fn log_lists_commits_with_their_graph_and_opens_a_files_diff() {
     app.press_log(LogTarget::File(0));
     let doc = app.editor.active().unwrap();
     assert!(doc.title.as_deref().unwrap().starts_with("main.rs · "));
-    assert!(doc.diff.is_some());
+    assert!(doc.diff_view().is_some());
     let diff_index = app.editor.active.unwrap();
     let title = doc.name().into_owned();
 
@@ -268,7 +268,7 @@ fn a_history_diff_lists_its_files_beside_the_diff_and_keeps_the_sidebar() {
             .any(|p| p.ends_with("untracked.txt"))
     );
     // 差异上方写明提交；两个文件，文件栏默认展开。
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     let banner = view.banner.as_ref().unwrap();
     assert_eq!(banner.subject, "Add nested files");
     assert!(view.panel > 0.0);
@@ -590,7 +590,7 @@ fn log_filters_by_text_branch_and_author_and_shows_a_files_history() {
     app.log_key(&Key::Named(NamedKey::Enter));
     let doc = app.editor.active().unwrap();
     assert!(doc.title.as_deref().unwrap().starts_with("login.rs · "));
-    assert!(doc.diff.is_some());
+    assert!(doc.diff_view().is_some());
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -958,7 +958,7 @@ fn log_compares_with_a_revision_missing_from_the_list() {
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].path, file);
     app.press_log(LogTarget::File(0));
-    let diff = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let diff = app.editor.active().unwrap().diff_view().unwrap();
     assert_eq!(diff.old.text, before);
     assert_eq!(diff.new.text, after);
     assert_eq!(head(), tip);

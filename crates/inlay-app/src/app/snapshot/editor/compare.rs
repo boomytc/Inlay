@@ -20,7 +20,7 @@ fn main_open(name: &str) -> (App, PathBuf) {
 
 /// 当前标签的差异视图。
 fn active_view(app: &App) -> &DiffView {
-    app.editor.active().unwrap().diff.as_deref().unwrap()
+    app.editor.active().unwrap().diff_view().unwrap()
 }
 
 fn assert_copied_paths(app: &mut App, expected: &Path) {

@@ -7,7 +7,7 @@ impl App {
     /// 历史和已删除的文件也可以有路径。
     pub(in crate::app) fn document_file_target(&self, id: DocumentId) -> Option<&Path> {
         let doc = self.editor.document(id)?;
-        if let Some(view) = doc.diff.as_deref() {
+        if let Some(view) = doc.diff_view() {
             return match &view.file_pair {
                 Some(pair) => Some(&pair.paths[inlay_editor::diff_view::RIGHT]),
                 None => view.file_path(),

@@ -318,7 +318,10 @@ fn clicking_release_notes_in_about_opens_the_reading_tab() {
     assert_eq!(app.release_notes.scope, crate::release_notes::Scope::All);
     let doc = app.editor.active().unwrap();
     assert!(doc.readonly);
-    assert_eq!(doc.reading, Some(inlay_editor::Reading::Loading));
+    assert_eq!(
+        doc.reading_view().cloned(),
+        Some(inlay_editor::Reading::Loading)
+    );
 }
 
 #[cfg(unix)]

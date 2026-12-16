@@ -430,7 +430,7 @@ impl App {
             DiffTarget::Collapse => self.settings_toggle(crate::layout::Setting::DiffCollapse),
             DiffTarget::Fold(gap) => {
                 self.finish_diff_fold(true);
-                if let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut()) {
+                if let Some(view) = self.editor.active_mut().and_then(|d| d.diff_view_mut()) {
                     view.expand(gap);
                 }
                 self.clamp_scroll();
@@ -477,7 +477,7 @@ impl App {
 
     /// 暂存或取消暂存 `side` 侧第 `line` 行所在改动中的这一行。
     fn toggle_diff_line(&mut self, side: usize, line: usize) {
-        let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
+        let Some(view) = self.editor.active().and_then(|d| d.diff_view()) else {
             return;
         };
         let range = |h: &inlay_core::diff::LineHunk| {
@@ -506,7 +506,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        let Some(view) = doc.diff.as_deref() else {
+        let Some(view) = doc.diff_view() else {
             return;
         };
         let (Some(entry), Some(target)) = (self.diff_entry(view).cloned(), view.hunks.get(hunk))
@@ -520,7 +520,7 @@ impl App {
         if !self.save_dirty_documents(std::slice::from_ref(&entry.path)) {
             return;
         }
-        let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
+        let Some(view) = self.editor.active().and_then(|d| d.diff_view()) else {
             return;
         };
         if view.source != source || view.hunks.get(hunk) != Some(&target) {
@@ -598,7 +598,7 @@ impl App {
             .editor
             .documents
             .get(index)
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .and_then(|v| v.new.path.clone())
         else {
             return;
@@ -612,7 +612,7 @@ impl App {
             return;
         };
         let id = self.editor.documents[index].id;
-        let Some(view) = self.editor.documents[index].diff.as_deref_mut() else {
+        let Some(view) = self.editor.documents[index].diff_view_mut() else {
             return;
         };
         if view.source == Some(revision) {
@@ -659,9 +659,9 @@ impl App {
         while let Ok(done) = self.diff.rediff.results.1.try_recv() {
             self.diff.rediff.running.remove(&done.id);
             // 「未提交的更改」中一段的差异只在换进标签时才挂在文档上，平时按文件找到那一段。
-            let in_tab = (self.editor.document(done.id)).is_some_and(|d| d.diff.is_some());
+            let in_tab = (self.editor.document(done.id)).is_some_and(|d| d.diff_view().is_some());
             let view = if in_tab {
-                (self.editor.document_mut(done.id)).and_then(|d| d.diff.as_deref_mut())
+                (self.editor.document_mut(done.id)).and_then(|d| d.diff_view_mut())
             } else {
                 self.combined_view_mut(done.id, &done.path, &done.old)
             };
@@ -690,7 +690,7 @@ impl App {
         };
         // 点击时看到的是重算之前的各段：重算后同一序号换成了另一段时不替换。
         let drawn = |app: &Self| {
-            let view = app.editor.documents[index].diff.as_deref()?;
+            let view = app.editor.documents[index].diff_view()?;
             view.hunks.get(hunk).cloned()
         };
         let clicked = drawn(self);
@@ -698,7 +698,7 @@ impl App {
         if clicked.is_none() || drawn(self) != clicked {
             return;
         }
-        let Some(view) = self.editor.documents[index].diff.as_deref() else {
+        let Some(view) = self.editor.documents[index].diff_view() else {
             return;
         };
         let (Some(path), Some(h)) = (view.new.path.clone(), view.hunks.get(hunk).cloned()) else {
@@ -750,7 +750,7 @@ impl App {
                 match written {
                     Ok(rope) => {
                         if let Some((view, rope)) =
-                            self.editor.documents[index].diff.as_deref_mut().zip(rope)
+                            self.editor.documents[index].diff_view_mut().zip(rope)
                         {
                             view.set_new_text(rope);
                         }
@@ -765,7 +765,7 @@ impl App {
         // 替换后这些行不再有改动，会被折入「n 行未改动」：只保持这些行及其上下相邻的行展开，
         // 其余仍然折叠；视图位置不变，替换后的行仍在原处。
         if let Some(doc) = self.editor.documents.get_mut(index)
-            && let Some(view) = doc.diff.as_deref_mut()
+            && let Some(view) = doc.diff_view_mut()
         {
             view.pin_new(fade.right.clone());
             let row = view.row_of_new(fade.right.start) as f64 - offset;
@@ -793,8 +793,7 @@ impl App {
             Some(_) => self.diff_caret_hunk(),
             None => {
                 let doc = &self.editor.documents[index];
-                doc.diff
-                    .as_deref()
+                doc.diff_view()
                     .and_then(|v| v.hunk_at_pos(doc.scroll_line.max(0.0) + 3.0))
             }
         };
@@ -808,7 +807,7 @@ impl App {
     pub(super) fn diff_caret_hunk(&self) -> Option<usize> {
         let index = self.editor.active?;
         let line = self.diff_caret_line(index)?;
-        let view = self.editor.documents[index].diff.as_deref()?;
+        let view = self.editor.documents[index].diff_view()?;
         view.hunks
             .iter()
             .position(|h| h.new.contains(&line) || (h.new.is_empty() && h.new.start == line))
@@ -819,7 +818,7 @@ impl App {
         let Some(index) = self.editor.active else {
             return;
         };
-        if self.editor.documents[index].diff.is_none() {
+        if self.editor.documents[index].diff_view().is_none() {
             return;
         }
         self.relayout();
@@ -832,7 +831,7 @@ impl App {
     /// 光标不在右侧时返回 `None`，不做任何改动。
     fn in_diff_source<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> Option<R> {
         let index = self.editor.active?;
-        let view = self.editor.documents[index].diff.as_deref()?;
+        let view = self.editor.documents[index].diff_view()?;
         if !view.editing {
             return None;
         }
@@ -840,7 +839,7 @@ impl App {
         let path = view.new.path.clone()?;
         let source = self.diff_source(&path, true)?;
         // 编辑后光标不一定仍在跳转到的那一段，因此清除当前段标记。
-        if let Some(view) = self.editor.documents[index].diff.as_deref_mut() {
+        if let Some(view) = self.editor.documents[index].diff_view_mut() {
             view.focus = None;
         }
         self.editor.active = Some(source);
@@ -870,7 +869,8 @@ impl App {
         let Some(doc) = self.editor.active_mut() else {
             return false;
         };
-        let Some(view) = doc.diff.as_deref_mut() else {
+        let start_scroll = doc.scroll_line;
+        let Some(view) = doc.diff_view_mut() else {
             return false;
         };
         if resizing && wrap && view.is_wrapping() {
@@ -881,7 +881,7 @@ impl App {
 
         // 按屏幕上右侧最上方的显示行定位：两侧在视图中线对齐，该行不一定是由滚动位置换算出的行。
         let visible = f64::from(parts.body.h / line_height);
-        let row = view.side_scroll(RIGHT, doc.scroll_line.max(0.0), visible);
+        let row = view.side_scroll(RIGHT, start_scroll.max(0.0), visible);
         let (top, part) = match view.rows[RIGHT].get(row.floor() as usize) {
             Some(SideRow::Line { line, part, .. }) => (*line, *part),
             Some(SideRow::Fold { lines, .. }) => (lines.start, 0),
@@ -909,8 +909,7 @@ impl App {
         };
         let tab_width = self.editor.active_tab_width();
         let path = self.editor.documents[index]
-            .diff
-            .as_deref()
+            .diff_view()
             .and_then(|v| v.new.path.clone());
         let (caret_col, caret_cell) = path
             .and_then(|p| self.diff_source(&p, false))
@@ -936,7 +935,7 @@ impl App {
         let cell = self.metrics.cell;
         let sticky = self.diff_sticky_depth(index, side, line);
         let (width, pane_height) = {
-            let Some(view) = self.editor.documents[index].diff.as_deref() else {
+            let Some(view) = self.editor.documents[index].diff_view() else {
                 return;
             };
             let parts = self.diff_parts(view);
@@ -946,7 +945,8 @@ impl App {
             )
         };
         let doc = &mut self.editor.documents[index];
-        let Some(view) = doc.diff.as_deref_mut() else {
+        let start_scroll = doc.scroll_line;
+        let Some(view) = doc.diff_view_mut() else {
             return;
         };
         view.reveal_line(side, line);
@@ -956,9 +956,9 @@ impl App {
         let at = view.pos_of(side, row);
         let covered = sticky > 0.0
             && if view.is_unified() {
-                at < doc.scroll_line + sticky
+                at < start_scroll + sticky
             } else {
-                row < view.side_scroll(side, doc.scroll_line, pane_height) + sticky
+                row < view.side_scroll(side, start_scroll, pane_height) + sticky
             };
         let wrapping = view.is_wrapping();
         if covered {
@@ -992,7 +992,7 @@ impl App {
     ///
     /// 右侧不可编辑时（文件已删除，或比较的不是 Git 差异）返回 `None` 且不做任何改动。
     pub(super) fn in_diff_search<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> Option<R> {
-        let view = self.editor.active_mut()?.diff.as_deref_mut()?;
+        let view = self.editor.active_mut()?.diff_view_mut()?;
         view.new.path.as_ref()?;
         view.editing = true;
         view.read_selection = None;
@@ -1001,7 +1001,9 @@ impl App {
 
     /// 当前标签是否为差异。
     pub(super) fn diff_active(&self) -> bool {
-        self.editor.active().is_some_and(|d| d.diff.is_some())
+        self.editor
+            .active()
+            .is_some_and(|d| d.diff_view().is_some())
     }
 
     /// 处理差异标签中的滚动按键。
@@ -1021,7 +1023,7 @@ impl App {
         }
         // 从日志打开的差异：Esc 回到日志，选中的提交和文件列表保持原样。
         if *key == Key::Named(NamedKey::Escape)
-            && doc.diff.as_ref().is_some_and(|v| v.banner.is_some())
+            && doc.diff_view().is_some_and(|v| v.banner.is_some())
         {
             self.git_show_log();
             return;
@@ -1072,7 +1074,7 @@ impl App {
             .start_tween(crate::app::animation::AnimKey::DiffPulse, pulse);
         if let Some(doc) = self.editor.active_mut() {
             let scroll = doc.scroll_line;
-            if let Some(view) = doc.diff.as_deref_mut() {
+            if let Some(view) = doc.diff_view_mut() {
                 view.focus = Some((hunk, scroll));
             }
         }
@@ -1085,7 +1087,7 @@ impl App {
     /// 不为此打开文件：打开文件会新增标签，连续查看时标签数会不断增加；点击右侧时再打开。
     /// 右侧没有内容时（文件已删除）只读光标放在左侧。
     fn place_diff_caret(&mut self, hunk: usize) {
-        let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
+        let Some(view) = self.editor.active().and_then(|d| d.diff_view()) else {
             return;
         };
         let Some(lines) = view.hunks.get(hunk).map(|h| (h.old.start, h.new.start)) else {
@@ -1102,7 +1104,7 @@ impl App {
             doc.selection = Selection::point(pos);
             doc.goal_cell = None;
         }
-        let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut()) else {
+        let Some(view) = self.editor.active_mut().and_then(|d| d.diff_view_mut()) else {
             return;
         };
         view.editing = source.is_some();
@@ -1128,10 +1130,11 @@ impl App {
         self.editor.diff_unified = on;
         let visible = f64::from(self.layout.editor.h / self.fonts.line_height);
         for doc in &mut self.editor.documents {
-            let Some(view) = doc.diff.as_deref_mut() else {
+            let start_scroll = doc.scroll_line;
+            let Some(view) = doc.diff_view_mut() else {
                 continue;
             };
-            let row = view.side_scroll(RIGHT, doc.scroll_line.max(0.0), visible);
+            let row = view.side_scroll(RIGHT, start_scroll.max(0.0), visible);
             view.set_unified(on);
             let scroll = view.pos_of_top(RIGHT, row, visible);
             if let Some((hunk, _)) = view.focus {
@@ -1228,7 +1231,7 @@ impl App {
 
     /// 返回当前差异标签的横向滚动范围和轨道；当前标签不是差异时返回 `None`。
     pub(crate) fn diff_hscroll(&self) -> Option<DiffHScroll> {
-        let view = self.editor.active()?.diff.as_deref()?;
+        let view = self.editor.active()?.diff_view()?;
         let parts = self.diff_parts(view);
         let tab_width = self.editor.active_tab_width();
         Some(DiffHScroll::of(&parts, view, self.metrics.cell, tab_width))

@@ -341,7 +341,7 @@ fn shoot_themes() {
             app.press_commit(CommitTarget::File(index.unwrap()));
             // 在右侧双击选中一个词，光标位于右侧。
             paint(&mut app);
-            let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+            let view = app.editor.active().unwrap().diff_view().unwrap();
             let parts = app.diff_parts(view);
             let lh = app.fonts.line_height;
             let at = (

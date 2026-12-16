@@ -79,9 +79,9 @@ pub(in crate::app) fn comparable(doc: &Document) -> bool {
     doc.holds_file_text()
         && doc.presentation.picture().is_none()
         && !workbook
-        && doc.diff.is_none()
+        && doc.diff_view().is_none()
         && doc.panel_ref::<LogView>().is_none()
-        && doc.reading.is_none()
+        && doc.reading_view().is_none()
         && !doc.displays::<TerminalTab>()
 }
 
@@ -90,9 +90,9 @@ pub(in crate::app) fn tab_comparable(doc: &Document) -> bool {
     if comparable(doc) {
         return true;
     }
-    if doc.diff.is_some()
+    if doc.diff_view().is_some()
         || doc.panel_ref::<LogView>().is_some()
-        || doc.reading.is_some()
+        || doc.reading_view().is_some()
         || doc.displays::<TerminalTab>()
     {
         return false;

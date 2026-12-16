@@ -37,7 +37,7 @@ fn file_state(app: &App, path: &Path) -> Option<bool> {
 
 /// 返回当前差异标签中各段改动的暂存状态。
 fn picks(app: &App) -> Vec<inlay_core::diff::Pick> {
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     let entry = app.diff_entry(view).unwrap();
     app.git
         .commit
@@ -272,7 +272,7 @@ fn only_the_staged_lines_are_committed() {
     paint(&mut app);
 
     // 暂存 `added_b` 所在的那处改动，再把 `added_b` 这一行取消暂存；另一处改动不暂存。
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     let text = std::fs::read_to_string(&file).unwrap();
     let line = text.lines().position(|l| l == "let added_b = 2;").unwrap();
     let hunk = view
@@ -310,7 +310,7 @@ fn only_the_staged_lines_are_committed() {
     // 再暂存这一行：这处改动全部暂存。
     app.fetch_changes(&file, Target::Open);
     paint(&mut app);
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     let text = std::fs::read_to_string(&file).unwrap();
     let line = text.lines().position(|l| l == "let added_b = 2;").unwrap();
     let hunk = view
@@ -391,7 +391,7 @@ fn identical_changes_are_staged_one_by_one() {
     app.git_refresh();
     app.fetch_changes(&file, Target::Open);
     paint(&mut app);
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     let same: Vec<usize> = (0..view.hunks.len())
         .filter(|&h| (0..view.hunks.len()).any(|o| o != h && view.keys[o] == view.keys[h]))
         .collect();

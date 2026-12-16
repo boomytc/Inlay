@@ -129,7 +129,7 @@ impl App {
         let Some(index) = self.editor.active else {
             return;
         };
-        let Some(view) = self.editor.documents[index].diff.as_deref_mut() else {
+        let Some(view) = self.editor.documents[index].diff_view_mut() else {
             return;
         };
         let (old, new) = (view.old.text.to_string(), view.new.text.to_string());
@@ -226,7 +226,7 @@ impl App {
     /// 暂存当前标签中的文件（差异标签取其对应的文件）；该文件没有更改时在状态栏说明。
     pub(in crate::app) fn stage_current_file(&mut self) {
         let path = self.editor.active().and_then(|doc| {
-            let diff = doc.diff.as_deref().and_then(|view| view.repo_path.clone());
+            let diff = doc.diff_view().and_then(|view| view.repo_path.clone());
             diff.or_else(|| doc.path.clone())
         });
         let changed = |path: &PathBuf| {
@@ -352,7 +352,7 @@ impl App {
             entries.any(|e| e.path == path && e.staged.is_some() && stages_by_hunk(e))
         };
         let wanted: Vec<PathBuf> = (self.editor.documents.iter())
-            .filter_map(|d| d.diff.as_deref()?.repo_path.clone())
+            .filter_map(|d| d.diff_view()?.repo_path.clone())
             .filter(|path| staged(path))
             .collect();
         self.git

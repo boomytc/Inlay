@@ -96,7 +96,7 @@ impl App {
                         _ => None,
                     })
             } else {
-                self.editor.document(doc_id).and_then(|d| d.diff.as_deref())
+                self.editor.document(doc_id).and_then(|d| d.diff_view())
             };
             let Some(view) = view else {
                 return;
@@ -317,7 +317,7 @@ impl App {
             side,
         };
         let extracted = {
-            let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut()) else {
+            let Some(view) = self.editor.active_mut().and_then(|d| d.diff_view_mut()) else {
                 return;
             };
             let Some(media) = &mut view.media else {
@@ -434,7 +434,7 @@ impl App {
         if let Some(media) = self
             .editor
             .active_mut()
-            .and_then(|d| d.diff.as_deref_mut())
+            .and_then(|d| d.diff_view_mut())
             .and_then(|v| v.media.as_mut())
             && let MediaSideState::Fetching {
                 total,

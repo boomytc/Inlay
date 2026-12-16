@@ -725,7 +725,7 @@ impl App {
                 let has_source = self
                     .editor
                     .active()
-                    .is_some_and(|d| d.file_view.is_none() && d.reading.is_none());
+                    .is_some_and(|d| d.file_view.is_none() && d.reading_view().is_none());
                 menu.extend([
                     MenuEntry::Separator,
                     MenuEntry::Submenu(t!("menu-text-width").into(), text_width_menu()),

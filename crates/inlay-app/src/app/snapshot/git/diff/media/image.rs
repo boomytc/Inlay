@@ -25,16 +25,13 @@ fn image_diff_modes_alignment_zoom_and_added_deleted_work_end_to_end() {
     app.fetch_changes(&icon, DiffOpenTarget::Open);
     assert!(wait_until(Duration::from_secs(3), || {
         app.poll_git_content();
-        app.editor
-            .active()
-            .and_then(|d| d.diff.as_deref())
-            .is_some()
+        app.editor.active().and_then(|d| d.diff_view()).is_some()
     }));
     paint(&mut app);
 
     // 1. 验证默认并排模式与解码尺寸。
     {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         assert!(view.shows_visual_media());
         assert!(!view.is_identical());
         let media = view.media.as_ref().unwrap();
@@ -78,8 +75,7 @@ fn image_diff_modes_alignment_zoom_and_added_deleted_work_end_to_end() {
         (app.editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .media
             .as_ref()
@@ -103,8 +99,7 @@ fn image_diff_modes_alignment_zoom_and_added_deleted_work_end_to_end() {
         (app.editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .media
             .as_ref()
@@ -127,12 +122,12 @@ fn image_diff_modes_alignment_zoom_and_added_deleted_work_end_to_end() {
         app.poll_git_content();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .is_some_and(|v| v.repo_path.as_deref() == Some(added.as_path()))
     }));
     paint(&mut app);
     {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         let media = view.media.as_ref().unwrap();
         assert_eq!(media.single_side(), Some(RIGHT));
         assert!(
@@ -149,12 +144,12 @@ fn image_diff_modes_alignment_zoom_and_added_deleted_work_end_to_end() {
         app.poll_git_content();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .is_some_and(|v| v.repo_path.as_deref() == Some(removed.as_path()))
     }));
     paint(&mut app);
     {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         assert_eq!(view.media.as_ref().unwrap().single_side(), Some(LEFT));
     }
 
@@ -185,16 +180,13 @@ fn svg_defaults_to_source_diff_and_toggles_to_visual_diff() {
     app.fetch_changes(&logo, DiffOpenTarget::Open);
     assert!(wait_until(Duration::from_secs(3), || {
         app.poll_git_content();
-        app.editor
-            .active()
-            .and_then(|d| d.diff.as_deref())
-            .is_some()
+        app.editor.active().and_then(|d| d.diff_view()).is_some()
     }));
     paint(&mut app);
 
     // 默认显示源码差异，保留文本 hunk 与右侧可编辑路径，顶栏有切换按钮。
     {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         assert!(view.is_svg());
         assert!(!view.shows_visual_media());
         assert!(!view.hunks.is_empty());
@@ -213,13 +205,13 @@ fn svg_defaults_to_source_diff_and_toggles_to_visual_diff() {
         app.advance_diff_media();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .and_then(|v| v.media.as_ref())
             .is_some_and(|m| m.both_pictures().is_some())
     }));
     paint(&mut app);
     {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         assert!(view.shows_visual_media());
         let (old_pic, new_pic) = view.media.as_ref().unwrap().both_pictures().unwrap();
         assert_eq!(old_pic.format, "SVG");
@@ -233,8 +225,7 @@ fn svg_defaults_to_source_diff_and_toggles_to_visual_diff() {
         !app.editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .shows_visual_media()
     );
@@ -290,14 +281,11 @@ fn lfs_pointer_detection_and_file_compare_and_cli_diff_work() {
     app.fetch_changes(&lfs_img, DiffOpenTarget::Open);
     assert!(wait_until(Duration::from_secs(3), || {
         app.poll_git_content();
-        app.editor
-            .active()
-            .and_then(|d| d.diff.as_deref())
-            .is_some()
+        app.editor.active().and_then(|d| d.diff_view()).is_some()
     }));
     paint(&mut app);
     {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         let media = view.media.as_ref().unwrap();
         assert!(matches!(
             media.sides[LEFT],
@@ -321,11 +309,11 @@ fn lfs_pointer_detection_and_file_compare_and_cli_diff_work() {
         app.poll_git_content();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .is_some_and(|v| v.repo_path.as_deref() == Some(lfs_ok.as_path()))
     }));
     {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         let (old_pic, new_pic) = view.media.as_ref().unwrap().both_pictures().unwrap();
         assert_eq!((old_pic.width, old_pic.height), (32, 32));
         assert_eq!((new_pic.width, new_pic.height), (48, 32));
@@ -348,8 +336,7 @@ fn lfs_pointer_detection_and_file_compare_and_cli_diff_work() {
         app.editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .media
             .as_ref()
@@ -373,8 +360,7 @@ fn lfs_pointer_detection_and_file_compare_and_cli_diff_work() {
         app.editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .is_identical()
     );
@@ -410,7 +396,7 @@ fn remote_image_diff_defers_until_user_clicks_download() {
 
     // 远端图片不自动下载，先展示体积与下载按钮。
     {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         let media = view.media.as_ref().unwrap();
         assert!(matches!(
             media.sides[LEFT],
@@ -429,11 +415,11 @@ fn remote_image_diff_defers_until_user_clicks_download() {
         app.poll_diff_media();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .and_then(|v| v.media.as_ref())
             .is_some_and(|m| m.both_pictures().is_some())
     }));
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     let (old_pic, new_pic) = view.media.as_ref().unwrap().both_pictures().unwrap();
     assert_eq!((old_pic.width, old_pic.height), (32, 32));
     assert_eq!((new_pic.width, new_pic.height), (64, 32));
@@ -541,10 +527,7 @@ fn malformed_svg_visual_fallback_and_log_local_diff_work() {
     app.fetch_changes(&broken_svg, DiffOpenTarget::Open);
     assert!(wait_until(Duration::from_secs(3), || {
         app.poll_git_content();
-        app.editor
-            .active()
-            .and_then(|d| d.diff.as_deref())
-            .is_some()
+        app.editor.active().and_then(|d| d.diff_view()).is_some()
     }));
 
     // 默认仍在源码差异模式且保留文本 hunk。
@@ -552,8 +535,7 @@ fn malformed_svg_visual_fallback_and_log_local_diff_work() {
         !app.editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .shows_visual_media()
     );
@@ -564,7 +546,7 @@ fn malformed_svg_visual_fallback_and_log_local_diff_work() {
         app.advance_diff_media();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .and_then(|v| v.media.as_ref())
             .is_some_and(|m| {
                 matches!(m.sides[LEFT], MediaSideState::Image(_))
@@ -579,8 +561,7 @@ fn malformed_svg_visual_fallback_and_log_local_diff_work() {
         !app.editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .shows_visual_media()
     );
@@ -641,8 +622,7 @@ fn render_cache_overlay_alpha_and_fetch_cancel_work_cleanly() {
         app.editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .media
             .as_ref()
@@ -678,10 +658,7 @@ fn standalone_image_mouse_drags_overlay_stage_and_side_by_side_anchor_work() {
     app.fetch_changes(&pic, DiffOpenTarget::Open);
     assert!(wait_until(Duration::from_secs(3), || {
         app.poll_git_content();
-        app.editor
-            .active()
-            .and_then(|d| d.diff.as_deref())
-            .is_some()
+        app.editor.active().and_then(|d| d.diff_view()).is_some()
     }));
     paint(&mut app);
 
@@ -697,7 +674,7 @@ fn standalone_image_mouse_drags_overlay_stage_and_side_by_side_anchor_work() {
     app.zoom_diff_image(Some(true), Some(right_anchor));
     app.zoom_diff_image(Some(true), Some(right_anchor));
     {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         let media = view.media.as_ref().unwrap();
         let (l_pic, r_pic) = media.both_pictures().unwrap();
         let metrics =
@@ -758,8 +735,7 @@ fn standalone_image_mouse_drags_overlay_stage_and_side_by_side_anchor_work() {
         .editor
         .active()
         .unwrap()
-        .diff
-        .as_deref()
+        .diff_view()
         .unwrap()
         .media
         .as_ref()
@@ -771,7 +747,7 @@ fn standalone_image_mouse_drags_overlay_stage_and_side_by_side_anchor_work() {
     app.press_diff(DiffTarget::ImageMode(ImageDiffMode::Overlay));
     paint(&mut app);
     {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         let body = app.diff_parts(view).body;
         let stage =
             crate::app::diff::media::standalone_image_stage(body, view.media.as_ref().unwrap());
@@ -797,8 +773,7 @@ fn standalone_image_mouse_drags_overlay_stage_and_side_by_side_anchor_work() {
         .editor
         .active()
         .unwrap()
-        .diff
-        .as_deref()
+        .diff_view()
         .unwrap()
         .media
         .as_ref()
@@ -877,7 +852,7 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
         app.poll_git_content();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .is_some_and(|v| v.file_path() == Some(a.as_path()))
     }));
     paint(&mut app);
@@ -893,7 +868,7 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
         app.poll_git_content();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .is_some_and(|v| v.file_path() == Some(b.as_path()))
     }));
     assert_eq!(app.editor.active().unwrap().id, preview_doc_id);
@@ -909,7 +884,7 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
         app.poll_git_content();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .is_some_and(|v| v.file_path() == Some(svg_file.as_path()))
     }));
     let svg_doc_id = app.editor.active().unwrap().id;
@@ -919,7 +894,7 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
         app.poll_diff_media();
         app.editor
             .document(svg_doc_id)
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .and_then(|v| v.media.as_ref())
             .is_some_and(|m| m.visual && m.both_pictures().is_some())
     }));
@@ -933,8 +908,7 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
         .editor
         .document(svg_doc_id)
         .unwrap()
-        .diff
-        .as_deref()
+        .diff_view()
         .unwrap()
         .media
         .as_ref()
@@ -948,7 +922,7 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
         app.poll_git_content();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .is_some_and(|v| v.file_path() == Some(a.as_path()))
     }));
     app.run_action(crate::keymap::Action::SplitRight);
@@ -957,7 +931,7 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
         app.poll_git_content();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .is_some_and(|v| v.file_path() == Some(b.as_path()))
     }));
     paint(&mut app);
@@ -967,7 +941,7 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
     let bg_pane = app.background_panes()[0];
     let bg_has_zoom_reset = app.with_pane(bg_pane, |app| {
         let body = app
-            .diff_parts(app.editor.active().unwrap().diff.as_deref().unwrap())
+            .diff_parts(app.editor.active().unwrap().diff_view().unwrap())
             .body;
         assert!(!app.diff_image_at(body.x + 10.0, body.y + 10.0));
         app.hits
@@ -1022,14 +996,17 @@ fn root_commit_svg_visual_compare_renders_single_side_without_left_error() {
 
     // 切入视觉对比模式并推进后台 SVG 光栅化：左侧保持 `Absent`（不报解析错误），右侧完成渲染。
     app.press_new_tab();
-    app.editor.active_mut().unwrap().diff = Some(Box::new(view));
+    app.editor
+        .active_mut()
+        .unwrap()
+        .set_diff(Some(Box::new(view)));
     app.press_diff(DiffTarget::MediaVisualToggle);
     app.advance_diff_media();
     assert!(wait_until(Duration::from_secs(3), || {
         app.poll_diff_media();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .and_then(|v| v.media.as_ref())
             .is_some_and(|m| matches!(m.sides[RIGHT], MediaSideState::Image(_)))
     }));
@@ -1038,8 +1015,7 @@ fn root_commit_svg_visual_compare_renders_single_side_without_left_error() {
         .editor
         .active()
         .unwrap()
-        .diff
-        .as_deref()
+        .diff_view()
         .unwrap()
         .media
         .as_ref()
@@ -1071,7 +1047,7 @@ fn target_refresh_detects_identical_when_worktree_image_reverts_to_head() {
         app.poll_git_content();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .and_then(|v| v.media.as_ref())
             .is_some_and(|m| m.both_pictures().is_some())
     }));
@@ -1079,8 +1055,7 @@ fn target_refresh_detects_identical_when_worktree_image_reverts_to_head() {
         !app.editor
             .active()
             .unwrap()
-            .diff
-            .as_deref()
+            .diff_view()
             .unwrap()
             .is_identical()
     );
@@ -1095,7 +1070,7 @@ fn target_refresh_detects_identical_when_worktree_image_reverts_to_head() {
         app.poll_git_content();
         app.editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .is_some_and(|v| v.is_identical())
     }));
 

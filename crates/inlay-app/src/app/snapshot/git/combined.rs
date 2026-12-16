@@ -607,7 +607,7 @@ fn turning_the_view_on_from_a_separate_diff_reuses_the_tab() {
     let combined = app.combined_tab().unwrap().doc;
     let i = section_of(&app, "src/big_0.rs");
     app.press_combined(CombinedHit::OpenDiff(i));
-    assert!(app.editor.active().unwrap().diff.is_some());
+    assert!(app.editor.active().unwrap().diff_view().is_some());
     let diff = app.editor.active().unwrap().id;
     let tabs = app.editor.documents.len();
 
@@ -619,7 +619,7 @@ fn turning_the_view_on_from_a_separate_diff_reuses_the_tab() {
     assert_eq!(app.combined_tab().unwrap().doc, combined);
     assert_eq!(app.editor.documents.len(), tabs);
     let separate = app.editor.document(diff).unwrap();
-    assert!(separate.diff.is_some(), "单独的差异标签留着");
+    assert!(separate.diff_view().is_some(), "单独的差异标签留着");
     let _ = root;
 }
 
@@ -750,7 +750,7 @@ fn combined_header_buttons_take_pointer_priority_and_open_their_targets() {
             click(&mut app, at);
             let doc = app.editor.active().unwrap();
             if matches!(button, CombinedHit::OpenDiff(_)) {
-                assert!(doc.diff.is_some());
+                assert!(doc.diff_view().is_some());
                 assert_ne!(doc.id, combined);
                 assert!(doc.name().starts_with("big_0.rs"));
             } else {

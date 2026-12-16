@@ -14,7 +14,7 @@ impl App {
             return;
         };
         let tabs: Vec<DocumentId> = (self.editor.documents.iter())
-            .filter(|d| d.diff.as_deref().and_then(|v| v.new.path.as_deref()) == Some(&path))
+            .filter(|d| d.diff_view().and_then(|v| v.new.path.as_deref()) == Some(&path))
             .map(|d| d.id)
             .collect();
         for id in tabs {
@@ -45,7 +45,7 @@ impl App {
                 self.close_search();
                 return true;
             }
-            let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut()) else {
+            let Some(view) = self.editor.active_mut().and_then(|d| d.diff_view_mut()) else {
                 return false;
             };
             if view.read_selection.take().is_some() {
@@ -92,7 +92,7 @@ impl App {
     pub(in crate::app) fn diff_edit_action(&mut self, action: Action) -> Option<bool> {
         use Action::*;
         // 只读一侧有选区时：复制选中的内容，全选则选中该侧的全部内容。
-        if let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut())
+        if let Some(view) = self.editor.active_mut().and_then(|d| d.diff_view_mut())
             && let Some(selection) = view.read_selection
         {
             match action {
@@ -129,7 +129,7 @@ impl App {
     /// 在输入文字、编辑按键和编辑命令之前调用：[`App::place_diff_caret`] 不打开文件，
     /// 用户开始编辑时才打开。光标不在可编辑的右侧或文件无法打开时不做任何操作。
     pub(in crate::app) fn edit_at_read_caret(&mut self) {
-        let Some(view) = self.editor.active().and_then(|d| d.diff.as_deref()) else {
+        let Some(view) = self.editor.active().and_then(|d| d.diff_view()) else {
             return;
         };
         let (Some((RIGHT, pos)), Some(path), false) =
@@ -148,7 +148,7 @@ impl App {
         doc.collapse_selections();
         doc.selection = Selection::point(at);
         doc.goal_cell = None;
-        if let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut()) {
+        if let Some(view) = self.editor.active_mut().and_then(|d| d.diff_view_mut()) {
             view.editing = true;
             view.read_selection = None;
         }

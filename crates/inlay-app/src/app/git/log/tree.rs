@@ -217,7 +217,7 @@ impl App {
         let width = self.git.log.files.width.unwrap_or(FILES_W);
         let shown = self.log_files_shown();
         let doc = self.editor.documents.iter_mut().find(|d| d.id == id);
-        if let Some(view) = doc.and_then(|d| d.diff.as_deref_mut()) {
+        if let Some(view) = doc.and_then(|d| d.diff_view_mut()) {
             view.panel = width;
             view.panel_shown = shown;
         }
@@ -237,7 +237,7 @@ impl App {
         let Some(selected) = self.git.log.tree.as_ref().map(|t| t.selected) else {
             return;
         };
-        let view = self.editor.active().and_then(|d| d.diff.as_deref());
+        let view = self.editor.active().and_then(|d| d.diff_view());
         let Some(area) = view.map(|v| self.diff_parts(v).files) else {
             return;
         };
@@ -258,7 +258,7 @@ impl App {
 
     /// 文件栏现在画出来的宽度（逻辑像素）；收起时为 0。
     pub(in crate::app) fn log_files_width(&self) -> f32 {
-        let view = self.editor.active().and_then(|d| d.diff.as_deref());
+        let view = self.editor.active().and_then(|d| d.diff_view());
         view.map_or(0.0, |view| self.diff_parts(view).files.w)
     }
 
@@ -310,7 +310,7 @@ impl App {
 
     /// 窗口坐标 (`x`, `y`) 是否在当前差异的文件栏里。
     pub(in crate::app) fn in_log_files(&self, x: f32, y: f32) -> bool {
-        let view = self.editor.active().and_then(|d| d.diff.as_deref());
+        let view = self.editor.active().and_then(|d| d.diff_view());
         view.filter(|v| v.panel > 0.0).is_some_and(|view| {
             let parts = self.diff_parts(view);
             parts.files.contains(x, y)

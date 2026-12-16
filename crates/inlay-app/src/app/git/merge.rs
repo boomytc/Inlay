@@ -425,9 +425,9 @@ impl App {
             return;
         };
         if fits && panes.fallback.is_none() {
-            panes.fallback = doc.diff.take();
-        } else if !fits && doc.diff.is_none() {
-            doc.diff = panes.fallback.take();
+            panes.fallback = doc.take_diff();
+        } else if !fits && doc.diff_view().is_none() {
+            doc.set_diff(panes.fallback.take());
         }
     }
 
@@ -438,8 +438,9 @@ impl App {
         };
         if let Some(view) = panes.fallback
             && let Some(doc) = self.editor.documents.iter_mut().find(|d| d.id == panes.doc)
+            && doc.diff_view().is_none()
         {
-            doc.diff.get_or_insert(view);
+            doc.set_diff(Some(view));
         }
     }
 

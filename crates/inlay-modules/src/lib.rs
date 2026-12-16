@@ -256,6 +256,8 @@ providers!(PreviewProvider:Preview, LanguageProvider:Language, CommandProvider:C
 pub trait PanelModel: std::any::Any + Send {
     /// 供通用滚动计算使用的行数。
     fn row_count(&self) -> usize;
+    /// 模型在同一个标签更新时接管可复用状态，默认不继承。
+    fn replaced(&mut self, _previous: &dyn PanelModel) {}
 }
 
 /// 业务任务存活期间持有的注册。任务结束时析构即退订，具体资源由宿主管理。

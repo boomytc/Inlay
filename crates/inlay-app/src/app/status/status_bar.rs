@@ -176,7 +176,7 @@ impl App {
         }
         let doc = self.editor.active()?;
         if !doc.shows_text()
-            || doc.diff.is_some()
+            || doc.diff_view().is_some()
             || doc.panel_ref::<LogView>().is_some()
             || doc.hex.is_some()
         {

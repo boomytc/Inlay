@@ -123,7 +123,7 @@ impl App {
         let doc = &mut self.editor.documents[index];
         // 独立差异以 new.path 作为可写能力。审阅期间只暴露 repo_path，供暂存和导航使用。
         let writable = view.new.path.take();
-        doc.diff = Some(view);
+        doc.set_diff(Some(view));
         let mut scroll = pos;
         crate::app::scroll::swap_scroll_line(doc, &mut scroll);
         let editor = std::mem::replace(&mut self.layout.editor, area);
@@ -138,7 +138,7 @@ impl App {
         let moved = scroll - pos;
         if let Some(tab) = self.git.combined.as_mut() {
             tab.inside = None;
-            if let Some(mut view) = self.editor.documents[index].diff.take() {
+            if let Some(mut view) = self.editor.documents[index].take_diff() {
                 view.new.path = writable;
                 tab.sections[i].body = Body::Ready(view);
             }

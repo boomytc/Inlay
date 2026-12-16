@@ -132,7 +132,7 @@ fn draw_section_body(
     (index, section): (usize, usize),
     hits: &mut Vec<(Rect, DiffTarget)>,
 ) {
-    let Some(mut view) = app.editor.documents[index].diff.take() else {
+    let Some(mut view) = app.editor.documents[index].take_diff() else {
         return;
     };
     let hovered = app.combined_tab().and_then(|t| t.hovered) == Some(section);
@@ -188,7 +188,7 @@ fn draw_section_body(
     }
     hits.extend(split::hit(&parts));
     app.pointer.hover = hover;
-    app.editor.documents[index].diff = Some(view);
+    app.editor.documents[index].set_diff(Some(view));
 }
 
 /// 绘制换进标签的媒体段正文（按完整限高矩形排版并裁切到视口，避免半滚出视口时缩放变形）。
@@ -200,7 +200,7 @@ fn draw_media_section_body(
     clip_rect: Rect,
     hits: &mut Vec<(Rect, DiffTarget)>,
 ) {
-    let Some(view) = app.editor.documents[index].diff.take() else {
+    let Some(view) = app.editor.documents[index].take_diff() else {
         return;
     };
     let hovered = app
@@ -213,7 +213,7 @@ fn draw_media_section_body(
     }
     super::media::draw_combined_body(app, frame, &view, section_id, full_rect, clip_rect, hits);
     app.pointer.hover = hover;
-    app.editor.documents[index].diff = Some(view);
+    app.editor.documents[index].set_diff(Some(view));
 }
 
 /// 绘制第 `i` 段的段头（在 `rect`，裁到 `clip`），排法同提交视图的文件行：左边是折叠箭头、

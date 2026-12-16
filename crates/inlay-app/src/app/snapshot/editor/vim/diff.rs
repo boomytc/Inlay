@@ -23,7 +23,7 @@ fn history_diff(name: &str, old: &str, new: &str) -> (App, PathBuf) {
 /// 返回当前差异。
 fn view(app: &mut App) -> &mut DiffView {
     let doc = app.editor.active_mut().unwrap();
-    doc.diff.as_deref_mut().unwrap()
+    doc.diff_view_mut().unwrap()
 }
 
 /// 返回只读一侧的选区：所在侧、起点与终点。
@@ -35,7 +35,7 @@ fn read(app: &mut App) -> Option<(usize, usize, usize)> {
 /// 返回差异中 Vim 模式的光标。
 fn caret(app: &App) -> Option<(usize, usize, CaretShape)> {
     let doc = app.editor.active().unwrap();
-    app.vim_diff_caret(doc.diff.as_deref().unwrap())
+    app.vim_diff_caret(doc.diff_view().unwrap())
 }
 
 /// 像鼠标那样把只读一侧的选区设为第 `side` 侧的 `range`。
@@ -166,7 +166,7 @@ fn the_editable_side_shows_the_modal_caret_and_saves_its_document() {
     assert_eq!(app.vim_mode(), Some(Mode::Normal));
     keys(&mut app, "ggjdd");
     assert_eq!(source(&app).as_deref(), Some("one\nthree\n"));
-    assert!(app.editor.active().unwrap().diff.is_some());
+    assert!(app.editor.active().unwrap().diff_view().is_some());
     keys(&mut app, "u");
     assert_eq!(source(&app).as_deref(), Some("one\ntwo\nthree\n"));
     keys(&mut app, "ggj");
@@ -199,6 +199,6 @@ fn the_editable_side_shows_the_modal_caret_and_saves_its_document() {
     ex(&mut app, "wq");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "ne\nTWO\nthree\n");
     let open = &app.editor.documents;
-    assert_eq!((open.len(), open[0].diff.is_none()), (1, true));
+    assert_eq!((open.len(), open[0].diff_view().is_none()), (1, true));
     let _ = std::fs::remove_dir_all(&dir);
 }

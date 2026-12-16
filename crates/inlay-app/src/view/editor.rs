@@ -175,7 +175,7 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
     }
     // 阅读标签：内容取回之前提示正在读取，未能取回时说明并给出重试和在浏览器中查看的按钮，
     // 取回后显示排版后的 Markdown。
-    if let Some(reading) = app.editor.documents[index].reading.clone() {
+    if let Some(reading) = app.editor.documents[index].reading_view().cloned() {
         match reading {
             inlay_editor::Reading::Loading => {
                 let name = app.editor.documents[index].name().into_owned();
@@ -271,7 +271,7 @@ fn draw_surface(app: &mut App, frame: &mut Frame<'_>) -> Option<usize> {
     if app.shown_picture().is_none() {
         app.preview.picture_cache = None;
     }
-    if app.editor.documents[index].diff.is_some() {
+    if app.editor.documents[index].diff_view().is_some() {
         diff::draw_diff(app, frame, index);
         return None;
     }

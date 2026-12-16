@@ -259,7 +259,7 @@ impl App {
     pub(in crate::app) fn queue_recent_file(&mut self, index: usize) {
         let doc = &self.editor.documents[index];
         if self.preview_index() == Some(index)
-            || doc.diff.is_some()
+            || doc.diff_view().is_some()
             || doc.displays::<TerminalTab>()
         {
             return;

@@ -17,7 +17,7 @@ impl App {
             || self
                 .editor
                 .active()
-                .is_some_and(|d| d.panel_ref::<LogView>().is_some() || d.diff.is_some());
+                .is_some_and(|d| d.panel_ref::<LogView>().is_some() || d.diff_view().is_some());
         let local = self
             .git
             .root

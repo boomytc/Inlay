@@ -69,7 +69,10 @@ fn release_notes_open_in_a_reading_tab() {
     settle(&mut app);
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.name(), inlay_i18n::t!("workspace-release-notes-title"));
-    assert_eq!(doc.reading, Some(inlay_editor::Reading::Loading));
+    assert_eq!(
+        doc.reading_view().cloned(),
+        Some(inlay_editor::Reading::Loading)
+    );
     assert!(doc.readonly && !doc.shows_text() && !doc.can_preview());
     assert_eq!(app.editor.documents.len(), tabs + 1);
     // 正在读取：没有排版的内容，也没有按钮。
@@ -106,7 +109,10 @@ fn release_notes_open_in_a_reading_tab() {
     );
     app.run_placeholder_action(PlaceholderAction::Retry);
     let doc = app.editor.active().unwrap();
-    assert_eq!(doc.reading, Some(inlay_editor::Reading::Loading));
+    assert_eq!(
+        doc.reading_view().cloned(),
+        Some(inlay_editor::Reading::Loading)
+    );
     assert_eq!(app.release_notes.scope, Scope::Since(Some("0.1.0".into())));
 
     // 读取期间关闭了标签：之后到达的内容不再打开它。

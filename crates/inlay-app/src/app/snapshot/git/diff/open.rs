@@ -57,11 +57,7 @@ fn the_diff_header_opens_the_file_where_the_diff_is_looking() {
     app.select(at, at);
     app.git_preview_changes(&file);
     let index = app.editor.active.unwrap();
-    app.editor.documents[index]
-        .diff
-        .as_deref_mut()
-        .unwrap()
-        .editing = true;
+    app.editor.documents[index].diff_view_mut().unwrap().editing = true;
     app.press_diff(DiffTarget::OpenFile);
     let (path, caret, shown) = opened(&app, 70);
     assert_eq!(path.as_deref(), Some(file.as_path()));

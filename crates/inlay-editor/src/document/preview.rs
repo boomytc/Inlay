@@ -3,7 +3,18 @@
 
 use super::*;
 
+impl inlay_modules::PanelModel for Reading {
+    fn row_count(&self) -> usize {
+        1
+    }
+}
+
 impl Document {
+    /// 阅读标签把排版源文与可编辑文档分开。
+    pub fn reading_view(&self) -> Option<&Reading> {
+        self.panel_ref()
+    }
+
     /// 视图类型同时标识标签归属，和标题、语言及路径无关。
     pub fn displays<T: inlay_modules::PanelModel>(&self) -> bool {
         self.panel_ref::<T>().is_some()
@@ -31,12 +42,7 @@ impl Document {
     ///
     /// 光标、查找、折叠等只对文本有意义。
     pub fn shows_text(&self) -> bool {
-        self.file_view.is_none()
-            && !self.previewing()
-            && self.diff.is_none()
-            && self.panel.is_none()
-            && self.hex.is_none()
-            && self.reading.is_none()
+        self.file_view.is_none() && !self.previewing() && self.panel.is_none() && self.hex.is_none()
     }
 
     /// 是否能编辑文本：显示文本（见 [`Document::shows_text`]），或者是 Markdown 的预览（预览
@@ -58,7 +64,7 @@ impl Document {
     pub fn active_preview(&self) -> Option<&'static inlay_formats::PreviewDescriptor> {
         if let Some(FileView::Preview(view)) = &self.file_view {
             Some(view.descriptor())
-        } else if matches!(self.reading, Some(Reading::Ready(_))) {
+        } else if matches!(self.reading_view(), Some(Reading::Ready(_))) {
             Some(PreviewKind::Markdown.descriptor())
         } else if self.presentation.mode() != PreviewMode::Source {
             Some(self.preview_kind()?.descriptor())

@@ -37,7 +37,7 @@ impl App {
         let hunks = self
             .editor
             .active()
-            .and_then(|d| d.diff.as_deref())
+            .and_then(|d| d.diff_view())
             .map_or(0, |v| v.hunks.len());
         if hunks > 0 {
             self.go_to_hunk(if last { hunks - 1 } else { 0 });
@@ -64,7 +64,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        let Some(view) = doc.diff.as_deref() else {
+        let Some(view) = doc.diff_view() else {
             return;
         };
         let cross = DiffCross {
@@ -109,7 +109,7 @@ impl App {
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-        let Some(view) = doc.diff.as_deref() else {
+        let Some(view) = doc.diff_view() else {
             return;
         };
         if view.shows_visual_media() {

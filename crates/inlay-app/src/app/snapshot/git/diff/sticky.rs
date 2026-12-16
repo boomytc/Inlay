@@ -46,7 +46,7 @@ fn pinned_rows(app: &App) -> usize {
 /// 返回第 `side` 侧第 `line` 行位于顶部之下的显示行数（在顶部时为 0），并排与单栏均可。
 fn row_below_top(app: &App, side: usize, line: usize) -> f64 {
     let doc = app.editor.active().unwrap();
-    let view = doc.diff.as_deref().unwrap();
+    let view = doc.diff_view().unwrap();
     let visible = f64::from(app.diff_parts(view).body.h / app.fonts.line_height);
     let row = view.row_of(side, line) as f64;
     if view.is_unified() {
@@ -90,7 +90,7 @@ fn diff_jumps_keep_the_change_below_the_pinned_headers() {
 
     // 单栏：改动以删除的一行开头。
     let doc = app.editor.active_mut().unwrap();
-    doc.diff.as_deref_mut().unwrap().set_unified(true);
+    doc.diff_view_mut().unwrap().set_unified(true);
     doc.scroll_line = 0.0;
     app.go_to_hunk(0);
     paint(&mut app);

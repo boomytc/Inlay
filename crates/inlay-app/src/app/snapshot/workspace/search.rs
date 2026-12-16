@@ -571,7 +571,7 @@ fn batch_preview_and_undo_include_previously_unopened_files() {
     let (mut app, path) = batch_fixture("review-batch");
     app.run_menu_command(Choice(1));
     app.run_menu_command(Choice(1));
-    let view = app.editor.active().unwrap().diff.as_ref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     assert_eq!(view.old.text.to_string(), "a=needle123\r\n");
     assert_eq!(view.new.text.to_string(), "a=new123\r\nend\r\n");
     assert!(view.new.path.is_none());

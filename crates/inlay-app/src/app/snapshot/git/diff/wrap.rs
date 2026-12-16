@@ -31,7 +31,7 @@ fn dragging_the_diff_split_wraps_each_side_to_its_own_width() {
         for delta in [-220.0, 220.0] {
             app.on_mouse_move(x + delta, y);
             paint(&mut app);
-            let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+            let view = app.editor.active().unwrap().diff_view().unwrap();
             let parts = app.diff_parts(view);
             let cols = parts.wrap_columns(app.metrics.cell);
             for side in [LEFT, RIGHT] {

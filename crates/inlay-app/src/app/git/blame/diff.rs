@@ -20,7 +20,7 @@ impl App {
             return;
         };
         let id = doc.id;
-        let Some(view) = doc.diff.as_deref() else {
+        let Some(view) = doc.diff_view() else {
             return;
         };
         if !self.diff_blamable() {
@@ -29,7 +29,7 @@ impl App {
         }
         let on = !view.blamed.contains(&true);
         let able = [&view.old, &view.new].map(|half| half.blame.is_some());
-        if let Some(view) = self.editor.active_mut().and_then(|d| d.diff.as_deref_mut()) {
+        if let Some(view) = self.editor.active_mut().and_then(|d| d.diff_view_mut()) {
             view.blamed = able.map(|able| able && on);
         }
         for side in [LEFT, RIGHT] {
@@ -44,14 +44,14 @@ impl App {
 
     /// 当前差异能否逐行追溯：至少一侧是 Git 中的版本。
     pub(in crate::app) fn diff_blamable(&self) -> bool {
-        let view = self.editor.active().and_then(|d| d.diff.as_deref());
+        let view = self.editor.active().and_then(|d| d.diff_view());
         view.is_some_and(|view| view.old.blame.is_some() || view.new.blame.is_some())
     }
 
     /// 窗口坐标 (`x`, `y`) 是否在差异一侧的行号栏或逐行追溯一栏上；在时返回差异标签。
     pub(in crate::app) fn diff_gutter_at(&self, x: f32, y: f32) -> Option<DocumentId> {
         let doc = self.editor.active()?;
-        let view = doc.diff.as_deref()?;
+        let view = doc.diff_view()?;
         let parts = self.diff_parts(view);
         if y < parts.body.y {
             return None;
@@ -70,7 +70,7 @@ impl App {
         };
         self.git.blame.drop_key(key);
         let doc = self.editor.documents.iter_mut().find(|d| d.id == id);
-        if let Some(view) = doc.and_then(|d| d.diff.as_deref_mut()) {
+        if let Some(view) = doc.and_then(|d| d.diff_view_mut()) {
             view.blamed[side] = false;
         }
     }
@@ -103,7 +103,7 @@ impl App {
         let Some(commit) = self.diff_blame_commit(side, line) else {
             return;
         };
-        let view = self.editor.active().and_then(|d| d.diff.as_deref());
+        let view = self.editor.active().and_then(|d| d.diff_view());
         let half = view.map(|v| v.side(side));
         let root = half.and_then(|h| h.blame.as_ref()).map(|b| b.root.clone());
         self.show_blamed_commit(&commit, root);

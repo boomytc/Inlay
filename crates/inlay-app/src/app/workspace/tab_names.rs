@@ -42,8 +42,7 @@ pub(crate) fn tab_folder(docs: &[inlay_editor::Document], index: usize) -> Optio
 /// 差异标签取所比较的文件名；其余标签的标题可能带有「· 差异」「· 提交号」等后缀，
 /// 按完整标题无法识别类型，因此取「·」之前的部分。
 pub(crate) fn tab_icon_name(doc: &inlay_editor::Document) -> String {
-    doc.diff
-        .as_deref()
+    doc.diff_view()
         .and_then(inlay_editor::diff_view::DiffView::file_path)
         .and_then(|p| p.file_name())
         .map(|n| n.to_string_lossy().into_owned())

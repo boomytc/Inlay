@@ -770,7 +770,7 @@ impl App {
         {
             return Some(path.to_path_buf());
         }
-        let disk = || doc.diff.as_deref().and_then(|view| view.disk_path());
+        let disk = || doc.diff_view().and_then(|view| view.disk_path());
         doc.path.as_deref().or_else(disk).map(Path::to_path_buf)
     }
 

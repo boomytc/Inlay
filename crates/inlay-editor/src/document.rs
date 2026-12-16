@@ -23,7 +23,6 @@ use inlay_syntax::{Highlighter, Token};
 use ropey::Rope;
 
 use crate::Command;
-use crate::diff_view::DiffView;
 use crate::editing::cursors::others;
 use crate::editing::folding::{Folds, LineWindow, Tracked, WindowKey, WrapKey};
 use crate::editing::long_lines::WholeLines;
@@ -378,10 +377,6 @@ pub struct Document {
     pub file_view: Option<FileView>,
     /// 轻量的显示状态。派生数据及显示方式的切换由格式模块维护。
     pub presentation: Presentation,
-    /// 编辑区显示并排差异而不是文本，差异由 `DiffView` 管理。
-    ///
-    /// 此类文档只读，没有对应的文件。
-    pub diff: Option<Box<DiffView>>,
     /// 模块提供的只读行视图，其数据随标签移动。
     ///
     /// 只读、没有对应的文件。
@@ -395,8 +390,6 @@ pub struct Document {
     pub untitled_name: Option<String>,
     /// 未命名文档的初始文本是否为空。
     empty_origin: bool,
-    /// 阅读标签的内容：编辑区显示排版后的 Markdown，没有可切换的源代码，文本为空。
-    pub reading: Option<Reading>,
     /// 文本每变化一次加 1，搜索结果等缓存据此判断是否失效。
     pub revision: u64,
     /// 接入语言服务器时的待同步改动、诊断与内联提示。未接入时为 `None`。
@@ -522,13 +515,11 @@ impl Document {
             all_locked: false,
             file_view: None,
             presentation: Presentation::default(),
-            diff: None,
             panel: None,
             hex: None,
             title: None,
             untitled_name: None,
             empty_origin: text.rope().is_some_and(|rope| rope.len_chars() == 0),
-            reading: None,
             revision: 0,
             lsp: None,
             inlay_epoch: 0,
@@ -625,7 +616,7 @@ impl Document {
     ///
     /// 当前内容作为保存基线：不修改时关闭不询问是否保存。不是输出标签时不做处理。
     pub fn make_untitled(&mut self) {
-        if self.reading.is_some() || self.diff.is_some() || self.panel.is_some() {
+        if self.panel.is_some() {
             return;
         }
         if let Some(title) = self.title.take() {
@@ -645,31 +636,10 @@ impl Document {
         }
     }
 
-    /// 创建只读、不对应文件的阅读标签，标签上显示 `title`，内容为 `reading`。
-    pub fn reading(id: DocumentId, title: &str, reading: Reading) -> Self {
-        let mut document = Document::from_text(id, "");
-        document.title = Some(title.to_owned());
-        document.readonly = true;
-        document.reading = Some(reading);
-        document
-    }
-
     /// 创建只读、不对应文件的文档，与 `text` 共用同一份文本（克隆只增加引用计数）。
     pub fn snapshot(id: DocumentId, text: Rope) -> Self {
         let mut document = Document::from_content(id, Content::Rope(text));
         document.readonly = true;
-        document
-    }
-
-    /// 创建并排差异的标签，标签上显示 `title`。
-    ///
-    /// 文本是右侧的内容，与差异视图共用同一份 `rope`（克隆只增加引用计数，不复制文本）。文档
-    /// 只读，没有对应的文件。
-    pub fn diff(id: DocumentId, title: &str, view: DiffView) -> Self {
-        let mut document = Document::from_content(id, Content::Rope(view.new.text.clone()));
-        document.title = Some(title.to_owned());
-        document.readonly = true;
-        document.diff = Some(Box::new(view));
         document
     }
 

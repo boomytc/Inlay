@@ -37,7 +37,7 @@ fn unified_diffs_do_not_pin_headers_that_are_still_visible() {
     app.press_diff(DiffTarget::Collapse);
     paint(&mut app);
     let doc = app.editor.active_mut().unwrap();
-    let view = doc.diff.as_deref_mut().unwrap();
+    let view = doc.diff_view_mut().unwrap();
     view.set_unified(true);
     // 顶部停在删除的 `/// old` 一行的中间，其下依次是两行新增和未改动的 `fn b`。
     doc.scroll_line = view.pos_of(LEFT, view.row_of(LEFT, 5) as f64) + 0.25;
@@ -74,7 +74,7 @@ fn shoot_git_diff() {
         app.run_action(Action::GitShowChanges);
         // 光标放在右侧第一处改动上。
         paint(&mut app);
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         let parts = app.diff_parts(view);
         let lh = app.fonts.line_height;
         click(
@@ -189,7 +189,7 @@ fn find_in_a_commit_diff_searches_the_selected_snapshot() {
     };
     let selection = |app: &App| {
         let doc = app.editor.active().unwrap();
-        let view = doc.diff.as_deref().unwrap();
+        let view = doc.diff_view().unwrap();
         assert!(!view.editing);
         view.read_selection.unwrap()
     };
@@ -201,7 +201,7 @@ fn find_in_a_commit_diff_searches_the_selected_snapshot() {
     let first = selection(&app);
     assert_eq!(first.side, RIGHT);
     let doc = app.editor.active().unwrap();
-    let view = doc.diff.as_deref().unwrap();
+    let view = doc.diff_view().unwrap();
     let row = view.row_of_new(71);
     assert_eq!(view.line_at(RIGHT, row), Some(71));
     assert!(doc.scroll_line > 0.0);
@@ -218,7 +218,7 @@ fn find_in_a_commit_diff_searches_the_selected_snapshot() {
     app.close_search();
 
     app.editor.active_mut().unwrap().scroll_line = 0.0;
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     let parts = app.diff_parts(view);
     let point = (
         parts.panes[LEFT].text.x + crate::app::diff::DIFF_TEXT_PAD + app.metrics.cell,
@@ -266,7 +266,7 @@ fn stepping_through_changes_marks_each_one_and_walks_the_files() {
     let tabs = app.editor.documents.len();
     let title = |app: &App| app.editor.active().unwrap().title.clone().unwrap();
     let focus = |app: &App| {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         view.focus.map(|f| f.0)
     };
     let caret_line = |app: &App| {
@@ -289,7 +289,7 @@ fn stepping_through_changes_marks_each_one_and_walks_the_files() {
     assert!(app.run_action(Action::NextDifference));
     assert_eq!(focus(&app), Some(1));
     assert_eq!(caret_line(&app), 50);
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     assert!(view.editing);
     paint(&mut app);
 
@@ -323,7 +323,7 @@ fn stepping_through_changes_marks_each_one_and_walks_the_files() {
     assert_eq!(app.editor.documents.len(), tabs);
     assert_eq!(focus(&app), Some(0));
     // 该文件未打开：不为它新开标签，光标是右侧的只读光标。
-    let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+    let view = app.editor.active().unwrap().diff_view().unwrap();
     assert!(!view.editing);
     assert_eq!(view.read_caret(), Some((inlay_editor::diff_view::RIGHT, 2)));
     paint(&mut app);
@@ -352,7 +352,7 @@ fn stepping_through_changes_marks_each_one_and_walks_the_files() {
 
     // 点击差异后不再标记。
     paint(&mut app);
-    let parts = app.diff_parts(app.editor.active().unwrap().diff.as_deref().unwrap());
+    let parts = app.diff_parts(app.editor.active().unwrap().diff_view().unwrap());
     click(
         &mut app,
         (parts.panes[0].text.x + 20.0, parts.body.y + 30.0),
@@ -387,7 +387,7 @@ fn diff_navigation_keys_work_with_focus_in_the_commit_list() {
         mods,
     };
     let focus = |app: &App| {
-        let view = app.editor.active().unwrap().diff.as_deref().unwrap();
+        let view = app.editor.active().unwrap().diff_view().unwrap();
         view.focus.map(|f| f.0)
     };
     let title = |app: &App| app.editor.active().unwrap().title.clone().unwrap();
@@ -430,7 +430,7 @@ fn diff_navigation_keys_work_with_focus_in_the_commit_list() {
     app.focus = Focus::CommitList;
     let tab = app.editor.active.unwrap();
     app.close_tab(tab);
-    assert!(!app.editor.active().is_some_and(|d| d.diff.is_some()));
+    assert!(!app.editor.active().is_some_and(|d| d.diff_view().is_some()));
     assert!(!app.on_shortcut(f(7, Mods::NONE)));
 
     std::fs::remove_dir_all(&dir).unwrap();
@@ -446,7 +446,7 @@ fn diffs_follow_the_file_and_skip_binaries_and_stale_previews() {
     let id = app.editor.active().unwrap().id;
     let new_text = |app: &App| {
         let doc = app.editor.document(id).unwrap();
-        doc.diff.as_deref().unwrap().new.text.to_string()
+        doc.diff_view().unwrap().new.text.to_string()
     };
     assert_eq!(new_text(&app), "fn main() {}\n");
 
@@ -521,7 +521,7 @@ fn a_diff_tab_is_located_in_the_file_tree_by_its_worktree_file() {
     assert!(app.run_action(Action::GitShowChanges));
     let diff = app.editor.active.unwrap();
     assert!(app.editor.documents[diff].path.is_none());
-    assert!(app.editor.documents[diff].diff.is_some());
+    assert!(app.editor.documents[diff].diff_view().is_some());
 
     // 每一步之前收起全部目录并清除选中，文件所在的目录需要重新展开。
     let forget = |app: &mut App| {
