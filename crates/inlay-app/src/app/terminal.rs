@@ -186,6 +186,8 @@ pub(crate) struct TerminalPanel {
     #[cfg(test)]
     pub frozen: Option<Duration>,
     client: Option<inlay_host::ResourceLease<Client>>,
+    /// 已有启动请求，等上一代的管道和进程都退出。
+    deferred: Option<helper::process::Start>,
     /// 辅助进程握过手了，可以新建终端。
     ready: bool,
     /// 各终端标签；分栏时是正在用的一栏的（见 [`groups`]）。
@@ -677,6 +679,7 @@ impl App {
         t.want_editor.clear();
         t.want_active = None;
         t.active = 0;
+        t.discard_pending_commands();
         t.client = None;
         t.ready = false;
         t.crashed = false;
@@ -703,7 +706,7 @@ impl App {
             }
             None if self.terminal.primary.open && self.terminal.tab_count() == 0 => {
                 self.terminal.want.push(Vec::new());
-                self.start_terminal();
+                self.restore_terminal_helper();
             }
             None => {}
         }

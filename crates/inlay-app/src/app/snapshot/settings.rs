@@ -11,6 +11,7 @@ mod network;
 mod search;
 mod shortcuts;
 mod terminal;
+mod terminal_shutdown;
 mod transfer;
 mod vim;
 
@@ -625,10 +626,15 @@ fn optional_resources_follow_settings_and_window_owners() {
     assert!(
         active()
             .iter()
-            .any(|d| d.id.as_str() == "inlay.terminal" && d.resources == 1)
+            .any(|d| d.id.as_str() == "inlay.terminal" && d.resources == 2)
     );
     app.settings_toggle(Setting::TerminalModule);
-    assert!(active().is_empty());
+    // UI 已放弃使用权；等 PTY 进程和读写管道全部结束，后台计数随之归零。
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !active().is_empty() {
+        assert!(std::time::Instant::now() < until, "{:?}", active());
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
     app.config.remote_enabled = Some(true);
     let abort = app.begin_connection_for_test();
     app.settings_toggle(Setting::RemoteModule);

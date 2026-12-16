@@ -181,3 +181,34 @@ fn ending_a_window_forgets_its_errors_and_preserves_neighbors() {
     assert!(cancelled.get());
     assert_eq!(survivor.phase(), Phase::Released);
 }
+
+#[test]
+fn actual_worker_exit_controls_reactivation_even_after_the_ui_lets_go() {
+    let host = Host::default();
+    let request = || {
+        host.activate(
+            Modules {
+                terminal: true,
+                ..Default::default()
+            },
+            Builtin::Terminal,
+            Scope::Window(3),
+            Permission::Process,
+            true,
+        )
+    };
+    let owner = request().unwrap().0;
+    let task = owner.background().unwrap();
+    let other = owner.background().unwrap();
+    let ticket = owner.ticket(1);
+    drop(owner);
+    assert!(ticket.cancelled());
+    assert!(matches!(request(), Err(ModuleError::Releasing)));
+    assert_eq!(host.diagnostics("")[0].resources, 2);
+    std::thread::spawn(move || drop(task)).join().unwrap();
+    assert_eq!(host.diagnostics("")[0].resources, 1);
+    assert!(matches!(request(), Err(ModuleError::Releasing)));
+    drop(other);
+    assert!(host.diagnostics("").is_empty());
+    assert!(request().unwrap().1);
+}

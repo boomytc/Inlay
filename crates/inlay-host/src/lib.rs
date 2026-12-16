@@ -1,12 +1,12 @@
 //! 界面线程上的模块宿主。每个模块与作用域只建立一个实例，宿主只持弱引用。
 //! 后台工作只携带可取消的任务代号，不延长模块寿命。
 use inlay_modules::{Activation, Builtin, ModuleId, ModuleSpec, Modules, Permission, Scope};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 /// 激活或注册失败。
@@ -62,6 +62,7 @@ type Key = (ModuleId, Scope);
 struct Store {
     generation: u64,
     slots: HashMap<Key, Weak<Instance>>,
+    retiring: HashMap<Key, (Arc<AtomicUsize>, Activation)>,
     errors: HashMap<Key, String>,
     packages: BTreeMap<ModuleId, (ModuleSpec, String)>,
 }
@@ -119,6 +120,7 @@ struct Instance {
     resources: Cell<usize>,
     reason: Activation,
     next: Cell<u64>,
+    work: OnceCell<Arc<AtomicUsize>>,
     callbacks: RefCell<BTreeMap<u64, Box<dyn FnOnce()>>>,
 }
 impl Instance {
@@ -152,6 +154,11 @@ impl Instance {
                 .is_some_and(|w| std::ptr::eq(w.as_ptr(), self))
             {
                 store.slots.remove(&self.key);
+                if let Some(work) = self.work.get().filter(|c| c.load(Ordering::Acquire) > 0) {
+                    store
+                        .retiring
+                        .insert(self.key.clone(), (work.clone(), self.reason));
+                }
             }
         }
     }
@@ -201,7 +208,7 @@ impl ModuleHandle {
     /// 当前阶段。
     pub fn phase(&self) -> Phase {
         if self.0.revoked.load(Ordering::Acquire) {
-            if self.0.resources.get() == 0 {
+            if self.0.resources.get() == 0 && self.in_flight() == 0 {
                 Phase::Released
             } else {
                 Phase::Releasing
@@ -237,6 +244,22 @@ impl ModuleHandle {
             && ticket.generation == self.0.generation
             && Arc::ptr_eq(&self.0.revoked, &ticket.revoked)
             && !ticket.cancelled()
+    }
+    fn in_flight(&self) -> usize {
+        self.0.work.get().map_or(0, |c| c.load(Ordering::Acquire))
+    }
+    /// 为实际占用资源的后台任务取得退出凭据。工作线程不持有 UI 或实例引用。
+    /// 适用于互斥服务的回收，纯计算结果只需要版本票据。
+    ///
+    /// # Errors
+    /// 该代已被撤销。
+    pub fn background(&self) -> Result<Completion, ModuleError> {
+        if self.0.revoked.load(Ordering::Acquire) {
+            return Err(ModuleError::Released);
+        }
+        let c = self.0.work.get_or_init(Default::default);
+        c.fetch_add(1, Ordering::AcqRel);
+        Ok(Completion(c.clone()))
     }
     fn admit(&self) -> Result<(), ModuleError> {
         match self.phase() {
@@ -284,6 +307,15 @@ impl ModuleHandle {
     }
 }
 
+/// 由回收线程持有直到进程真正退出。可以跨线程转移，不能复制。
+#[derive(Debug)]
+#[must_use]
+pub struct Completion(Arc<AtomicUsize>);
+impl Drop for Completion {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
 /// 可撤销订阅的持有者。
 #[must_use]
 #[derive(Debug)]
@@ -450,6 +482,12 @@ impl Host {
         retry: bool,
     ) -> Result<(ModuleHandle, bool), ModuleError> {
         let mut store = self.0.borrow_mut();
+        store
+            .retiring
+            .retain(|_, (work, _)| work.load(Ordering::Acquire) > 0);
+        if store.retiring.contains_key(&key) {
+            return Err(ModuleError::Releasing);
+        }
         if let Some(active) = store.slots.get(&key).and_then(Weak::upgrade) {
             if active.revoked.load(Ordering::Acquire) {
                 return Err(ModuleError::Releasing);
@@ -471,6 +509,7 @@ impl Host {
             resources: Cell::default(),
             reason,
             next: Cell::default(),
+            work: OnceCell::new(),
             callbacks: RefCell::default(),
         });
         store.slots.insert(key, Rc::downgrade(&instance));
@@ -478,7 +517,10 @@ impl Host {
     }
     /// 用户主动查询时才分配诊断数据。
     pub fn diagnostics(&self, builtin_version: &str) -> Vec<Diagnostic> {
-        let store = self.0.borrow();
+        let mut store = self.0.borrow_mut();
+        store
+            .retiring
+            .retain(|_, (work, _)| work.load(Ordering::Acquire) > 0);
         let version = |id: &ModuleId| {
             store
                 .packages
@@ -494,14 +536,28 @@ impl Host {
                     scope: *scope,
                     phase: h.phase(),
                     reason: h.0.reason,
-                    resources: h.0.resources.get(),
+                    resources: h.0.resources.get() + h.in_flight(),
                     error: None,
                     version: version(id),
                 });
             }
         }
-        for ((id, scope), error) in &store.errors {
-            if store.slots.contains_key(&(id.clone(), *scope)) {
+        for ((id, scope), (work, reason)) in &store.retiring {
+            let resources = work.load(Ordering::Acquire);
+            if resources != 0 {
+                result.push(Diagnostic {
+                    id: id.clone(),
+                    scope: *scope,
+                    phase: Phase::Releasing,
+                    reason: *reason,
+                    resources,
+                    error: None,
+                    version: version(id),
+                });
+            }
+        }
+        for (key @ (id, scope), error) in &store.errors {
+            if store.slots.contains_key(key) || store.retiring.contains_key(key) {
                 continue;
             }
             let reason = Builtin::ALL

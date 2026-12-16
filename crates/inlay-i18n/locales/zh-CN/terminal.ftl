@@ -9,6 +9,9 @@ terminal-move-to-panel = 将终端移到面板
 terminal-tab-default-name = 终端
 terminal-new = 新建终端
 terminal-module-disabled = 终端模块未启用
+terminal-disable-confirm = 要停用终端并结束 { $count } 个正在运行的程序吗？
+terminal-disable-confirm-detail = 所有窗口中的终端会话都将关闭。取消可保留当前设置和运行中的程序。
+terminal-disable-confirm-action = 停用终端
 
 ## 终端组件
 

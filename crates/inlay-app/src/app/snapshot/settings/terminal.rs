@@ -38,6 +38,7 @@ fn the_default_shell_is_chosen_from_the_detected_shells_or_typed() {
     app.settings_toggle(Setting::TerminalModule);
     app.settings_toggle(Setting::TerminalModule);
     assert_eq!(app.terminal.shells.len(), 2);
+    app.settings_show_page(SettingsPage::Terminal);
 
     // 没有设置时是系统默认；检测到的 shell 以启动命令为副标题。
     app.settings_open_menu(Setting::TerminalShell);

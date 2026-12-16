@@ -9,6 +9,12 @@ terminal-move-to-panel = Move terminal to panel
 terminal-tab-default-name = Terminal
 terminal-new = New Terminal
 terminal-module-disabled = The terminal module isn’t enabled
+terminal-disable-confirm = { $count ->
+        [one] Disable the terminal and stop the running program?
+       *[other] Disable the terminal and stop { $count } running programs?
+    }
+terminal-disable-confirm-detail = All terminal sessions in all windows will close. Cancel to keep the current settings and running programs.
+terminal-disable-confirm-action = Disable Terminal
 
 ## Terminal helper
 

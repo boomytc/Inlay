@@ -269,7 +269,7 @@ impl App {
         self.sync_terminal_editor_visibility();
         self.set_terminal_open(open);
         if open || editor_sessions {
-            self.start_terminal();
+            self.restore_terminal_helper();
         }
     }
 

@@ -58,24 +58,58 @@ pub fn export_config(config: &Path, to: &Path) -> io::Result<()> {
 /// `from` 无法读取时返回对应的 `io::Error`；内容不是顶层为对象的 JSON（允许注释）时返回
 /// [`io::ErrorKind::InvalidData`]，配置文件保持不变；另存或写入失败时返回对应的 `io::Error`。
 pub fn import_config(from: &Path, config: &Path) -> io::Result<Imported> {
-    let text = filtered(std::fs::read_to_string(from)?)?;
-    let backup = match std::fs::read(config) {
-        Ok(old) if !old.trim_ascii().is_empty() => {
-            let path = config.with_extension("json.bak");
-            write_private(&path, &old)?;
-            Some(path)
-        }
-        Ok(_) => None,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
-    };
-    write_private(config, text.as_bytes())?;
-    let (config, problems) = Config::parse(&text);
-    Ok(Imported {
-        config,
-        problems,
-        backup,
-    })
+    PreparedImport::read(from)?.commit(config)
+}
+
+/// 已解析的导入快照。确认前不改动配置文件，确认后不再读取来源路径。
+pub struct PreparedImport {
+    text: String,
+    config: Config,
+    problems: Vec<String>,
+}
+
+impl PreparedImport {
+    /// 读取并解析本次选择的文件。
+    ///
+    /// # Errors
+    /// 读取失败或内容不是有效的 JSON 配置对象。
+    pub fn read(from: &Path) -> io::Result<Self> {
+        let text = filtered(std::fs::read_to_string(from)?)?;
+        let (config, problems) = Config::parse(&text);
+        Ok(Self {
+            text,
+            config,
+            problems,
+        })
+    }
+
+    /// 将要生效的配置，可用于检查受影响的模块。
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// 备份旧配置，写入用户确认过的快照。
+    ///
+    /// # Errors
+    /// 读取、备份或原子写入失败时返回文件系统错误。
+    pub fn commit(self, config: &Path) -> io::Result<Imported> {
+        let backup = match std::fs::read(config) {
+            Ok(old) if !old.trim_ascii().is_empty() => {
+                let path = config.with_extension("json.bak");
+                write_private(&path, &old)?;
+                Some(path)
+            }
+            Ok(_) => None,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        write_private(config, self.text.as_bytes())?;
+        Ok(Imported {
+            config: self.config,
+            problems: self.problems,
+            backup,
+        })
+    }
 }
 
 #[cfg(test)]

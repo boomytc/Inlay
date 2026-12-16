@@ -16,7 +16,7 @@ use fields::*;
 use inlay_i18n::{LocaleChoice, t};
 
 pub use auto_pairs::{AutoPair, AutoPairs};
-pub use transfer::{Imported, export_config, import_config};
+pub use transfer::{Imported, PreparedImport, export_config, import_config};
 
 /// 在校验和合并原文之前移除退役字段，其他未知键仍按原规则报告和保存。
 fn remove_retired(root: &mut Json) -> bool {

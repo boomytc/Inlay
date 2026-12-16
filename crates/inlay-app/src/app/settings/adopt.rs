@@ -7,7 +7,7 @@ impl App {
     ///
     /// `config` 由另一个窗口写入，或者是本窗口写回时文件中带有手动修改的项。更新的内容包括字体和
     /// 字号、Tab 宽度、主题和各开关，效果与在本窗口的设置页中修改相同，只是不再写文件。
-    pub(crate) fn adopt_config(&mut self, config: Config) {
+    pub(super) fn apply_config(&mut self, config: Config) {
         let modules = self.settings_modules();
         let old_outline_open = self.outline_open();
         let old_outline_right = self.aux_tab_right(crate::app::AuxTab::Outline);

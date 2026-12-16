@@ -90,6 +90,7 @@ fn the_editor_sends_code_and_folders_to_the_terminal() {
     let dir = sample_folder("terminal-send");
     let mut app = app_with(&dir.join("short.rs"), false);
     app.config.terminal_enabled = Some(true);
+    let _prior = app.hold_terminal_reap();
 
     // ⌃⇧↩ 没有终端时开一个，代码等它起来以后写进去；焦点留在编辑区。没有选区时发光标所在的
     // 一条语句：括号闭合为止。

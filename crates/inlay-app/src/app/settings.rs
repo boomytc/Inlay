@@ -18,6 +18,7 @@ pub(super) mod shortcuts;
 mod stepper;
 mod switches;
 mod transfer;
+mod transition;
 mod user_themes;
 mod values;
 
@@ -41,6 +42,8 @@ use crate::layout::{KeyRows, KeysLayout, Listed, SettingsText, SettingsView, the
 /// 设置浮层的状态。
 #[derive(Debug, Default)]
 pub struct SettingsState {
+    /// 只有终端从开启切换到关闭时才需要暂存一份配置。
+    terminal_change: Option<Box<transition::Pending>>,
     /// 选择下一份来源或关闭设置后丢弃在途的安装预览。
     extension_request: u64,
     /// 上次打开导入菜单时找到的 VS Code 配色主题。
@@ -886,8 +889,11 @@ impl App {
         self.store.config_rev += 1;
         // `:set` 的改动只在本次运行中生效：写入时换回配置文件中的值。
         self.vim_swap_options();
-        self.write_config();
+        let merged = self.write_config();
         self.vim_swap_options();
+        if let Some(config) = merged {
+            self.adopt_config(config);
+        }
         if self.settings.open {
             self.refresh_changed_settings();
         }
@@ -916,21 +922,12 @@ impl App {
                 ),
             );
         }
-        self.store.saved_config = config.clone();
-        if config != self.config {
-            self.store.config_rev += 1;
-            // `:set` 的改动不写进配置文件，读入之后照样保留。
-            self.vim_swap_options();
-            self.adopt_config(config);
-            self.vim_swap_options();
-        }
+        self.adopt_config(config);
     }
 
     /// 把配置写入配置文件。
-    fn write_config(&mut self) {
-        let Some(path) = &self.store.config_path else {
-            return;
-        };
+    fn write_config(&mut self) -> Option<Config> {
+        let path = self.store.config_path.as_ref()?;
 
         match self.config.save_to(path, &self.store.saved_config) {
             Ok(saved) => {
@@ -945,16 +942,17 @@ impl App {
                         },
                     );
                 }
-                self.store.saved_config = saved.config.clone();
                 if saved.config != self.config {
-                    self.adopt_config(saved.config);
+                    return Some(saved.config);
                 }
+                self.store.saved_config = saved.config;
             }
             Err(e) => self.notify(
                 NoticeKind::Error,
                 t!("settings-config-write-failed", error = e.to_string()),
             ),
         }
+        None
     }
 }
 

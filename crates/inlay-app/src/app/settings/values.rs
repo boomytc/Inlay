@@ -247,9 +247,7 @@ impl App {
         self.settings_leave_field();
         let mut config = self.config.clone();
         config.unset(key);
-        self.adopt_config(config);
-        self.settings.error = None;
-        self.save_config();
+        self.submit_change(super::transition::Change::Save(config));
     }
 }
 

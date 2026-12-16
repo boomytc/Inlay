@@ -40,6 +40,20 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// 主线程、两条管道和进程回收各持一份。最后一个持有者退出后才能唤醒等待重启的宿主。
+type Notify = Box<dyn FnOnce() + Send>;
+#[derive(Default)]
+struct Retirement(Mutex<Vec<Notify>>);
+
+impl Drop for Retirement {
+    fn drop(&mut self) {
+        let handlers = self.0.get_mut().unwrap_or_else(PoisonError::into_inner);
+        for handler in handlers.drain(..) {
+            handler();
+        }
+    }
+}
+
 /// 和一个辅助进程的连接。
 ///
 /// 丢弃连接时关闭辅助进程的 stdin，辅助进程挂断所有终端后退出。
@@ -49,6 +63,7 @@ pub struct Client {
     outbox: Arc<(Mutex<Outbox>, Condvar)>,
     inbox: Arc<Mutex<Inbox>>,
     woken: Arc<AtomicBool>,
+    retirement: Arc<Retirement>,
 }
 
 /// [`Client::poll`] 的结果。
@@ -80,15 +95,22 @@ impl Client {
             outbox,
             inbox: inbox.clone(),
             woken: woken.clone(),
+            retirement: Arc::default(),
         };
         let pending = Arc::clone(&client.outbox);
+        let writer = client.retirement.clone();
         thread::Builder::new()
             .name("inlay-pty 写".into())
-            .spawn(move || write_messages(stdin, &pending))?;
+            .spawn(move || {
+                let _writer = writer;
+                write_messages(stdin, &pending);
+            })?;
         let (received, flag) = (inbox, woken);
+        let reader = client.retirement.clone();
         thread::Builder::new()
             .name("inlay-pty 读".into())
             .spawn(move || {
+                let _reader = reader;
                 read_messages(stdout, &received, &flag, &wake);
                 // 辅助进程退出了（或者数据不对）：再唤醒一次，让主程序发现并回收辅助进程。
                 lock(&received).closed = true;
@@ -96,6 +118,11 @@ impl Client {
             })?;
 
         Ok(client)
+    }
+
+    /// 在管道收发结束且辅助进程真正被回收后执行。回调只应用来释放计数并通知宿主。
+    pub fn on_reaped(&mut self, done: impl FnOnce() + Send + 'static) {
+        lock(&self.retirement.0).push(Box::new(done));
     }
 
     /// 握手截止时间。跨平台首次启动可能需要系统验证程序，预留 10 秒。
@@ -147,13 +174,16 @@ impl Drop for Client {
         // 辅助进程用最多 1 秒保留输出并回收终端。允许它自行结束，超时再由
         // Process 的析构函数终止进程组。启动失败时同样自动释放进程。
         if let Some(mut process) = self.process.take() {
+            let reaper = self.retirement.clone();
             let _ = thread::Builder::new()
                 .name("inlay-pty 回收".into())
                 .spawn(move || {
+                    let _reaper = reaper;
                     let until = Instant::now() + Duration::from_secs(2);
                     while Instant::now() < until && matches!(process.try_wait(), Ok(None)) {
                         thread::sleep(Duration::from_millis(20));
                     }
+                    drop(process);
                 });
         }
     }

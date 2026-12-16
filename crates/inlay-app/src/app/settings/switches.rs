@@ -215,7 +215,12 @@ impl App {
             Setting::GitInlineBlame => self.config.git_inline_blame = Some(on),
             Setting::GitLineCounts => self.config.git_line_counts = Some(on),
             Setting::GitAutoFetch => self.config.git_auto_fetch = Some(on),
-            Setting::TerminalModule => self.config.terminal_enabled = Some(on),
+            Setting::TerminalModule => {
+                let mut config = self.config.clone();
+                config.terminal_enabled = Some(on);
+                self.submit_change(super::transition::Change::Save(config));
+                return;
+            }
             Setting::RemoteModule => self.config.remote_enabled = Some(on),
             Setting::LspModule => self.config.lsp_enabled = Some(on),
             Setting::RemoteRememberPasswords => {

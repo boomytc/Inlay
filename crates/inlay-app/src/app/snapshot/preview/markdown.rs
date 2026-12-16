@@ -336,6 +336,7 @@ fn shell_code_blocks_run_in_the_terminal() {
     let text = "```sh\necho 你好\n```\n\n```rust\nfn main() {}\n```\n";
     let (mut app, dir) = live_doc("md-run-code", text);
     app.config.terminal_enabled = Some(true);
+    let _prior = app.hold_terminal_reap();
     let blocks = app.hits.markdown_codes.clone();
     assert_eq!(blocks.len(), 2);
     let run_button = |app: &mut App, block: cpui_render::Rect| {

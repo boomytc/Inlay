@@ -1,5 +1,7 @@
 //! 辅助进程 `inlay-pty`：启动、重启和停止，同步面板尺寸和配色，收它发来的帧和回滚缓冲。
 
+pub(super) mod process;
+
 use super::*;
 use crate::app::NoticeKind;
 use crate::app::terminal::python::TermPython;
@@ -131,60 +133,6 @@ impl App {
         )
     }
 
-    /// 启动辅助进程（已经在跑时什么也不做）。
-    ///
-    /// 终端标签在握手以后、知道面板尺寸时再建
-    /// （[`App::sync_terminal`]）。
-    pub(super) fn start_terminal(&mut self) {
-        let Some(owner) = self.module_process(inlay_modules::Module::Terminal) else {
-            return;
-        };
-        self.detect_terminal_shells();
-        if self.terminal.client.is_some() {
-            return;
-        }
-        #[cfg(windows)]
-        if !crate::windows::has_conpty() {
-            self.terminal.error = Some(inlay_i18n::t!("terminal-needs-conpty").into());
-            return;
-        }
-        let process = Bundled::current()
-            .and_then(|bundle| inlay_modules::ServiceProvider::provide(&bundle, TERMINAL));
-        let proxy = self.link.proxy.clone();
-        let wake = move || {
-            if let Some(proxy) = &proxy {
-                let _ = proxy.send_event(UserEvent::Terminal);
-            }
-        };
-        match process.and_then(|child| Client::attach(child, wake)) {
-            Ok(client) => {
-                let Ok(client) = owner.try_own(client, |_| {}) else {
-                    return;
-                };
-                self.terminal.client = Some(client);
-                self.terminal.ready = false;
-                self.terminal.error = None;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                owner.fail(error.to_string());
-                self.terminal.error = Some(inlay_i18n::t!("terminal-helper-missing").into());
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-                owner.fail(error.to_string());
-                self.terminal.error =
-                    Some(inlay_i18n::t!("terminal-helper-verification-failed").into());
-            }
-            Err(error) => {
-                let error = error.to_string();
-                owner.fail(error.clone());
-                self.terminal.error = Some(inlay_i18n::t!(
-                    "terminal-helper-start-failed",
-                    error = error
-                ));
-            }
-        }
-    }
-
     /// 把等着发出去的新尺寸发出去（上一个尺寸的帧回来了，或者等待时间已到）；返回下一次
     /// 需要唤醒的时刻。
     pub(crate) fn terminal_resize_tick(&mut self, now: Instant) -> Option<Instant> {
@@ -195,8 +143,7 @@ impl App {
             if now < deadline {
                 return Some(deadline);
             }
-            self.terminal_helper_gone();
-            self.terminal.error = Some(inlay_i18n::t!("terminal-helper-timeout").into());
+            self.fail_terminal(t!("terminal-helper-timeout"));
             self.request_redraw();
             return None;
         }
@@ -262,9 +209,16 @@ impl App {
     /// 辅助进程意外退出了：标签和主程序这边的最后一屏留着，标签栏上写「终端组件已退出」，按 ↩
     /// 或点「重新启动」重来（[`App::restart_terminal_tab`]）。
     pub(in crate::app) fn terminal_helper_gone(&mut self) {
+        self.fail_terminal(t!("terminal-helper-exited"));
+    }
+
+    fn fail_terminal(&mut self, message: &str) {
         self.remote.drop_shells();
         let t = &mut self.terminal;
-        t.client = None;
+        if let Some(client) = t.client.take() {
+            client.owner().fail(message.to_owned());
+        }
+        t.discard_pending_commands();
         t.ready = false;
         t.find = None;
         t.errors = None;
@@ -277,7 +231,7 @@ impl App {
         let t = &mut self.terminal;
         t.crashed = t.tab_count() > 0;
         if !t.crashed {
-            t.error = Some(inlay_i18n::t!("terminal-helper-exited").into());
+            t.error = Some(message.to_owned());
         }
     }
 
@@ -408,6 +362,10 @@ impl App {
     ///
     /// 保留面板高度和检测到的 shell；后者与面板无关，设置中的「默认 Shell」菜单仍需列出。
     pub(crate) fn stop_terminal(&mut self) {
+        self.link.shared.modules.revoke(
+            &inlay_modules::Builtin::Terminal.spec().id,
+            inlay_modules::Scope::Window(self.module_window()),
+        );
         self.remote.drop_shells();
         let documents: Vec<_> = self
             .terminal
@@ -817,6 +775,9 @@ impl App {
     /// 只有消息改变了界面上的内容时才重绘：后台标签和收起的面板持续发送标题、进程、命令块时不重绘
     /// 窗口。提示通过 `notify`、`flash` 显示，它们自行请求重绘。
     pub(in crate::app) fn poll_terminal(&mut self) {
+        if self.terminal.deferred.is_some() {
+            self.resume_terminal_start();
+        }
         let before = self.terminal.visible_state();
         let mut shown = false;
         loop {
@@ -827,9 +788,7 @@ impl App {
             match client.poll() {
                 Poll::Message(message) => {
                     if self.terminal.ready == matches!(message, FromHelper::Hello { .. }) {
-                        self.terminal_helper_gone();
-                        self.terminal.error =
-                            Some(inlay_i18n::t!("terminal-helper-version-mismatch").into());
+                        self.fail_terminal(t!("terminal-helper-version-mismatch"));
                         shown = true;
                         break;
                     }
@@ -871,14 +830,15 @@ impl App {
                 if magic == MAGIC
                     && TERMINAL.accepts(Protocol::Pty(version))
                     && build == TERMINAL.version()
+                    && t.client
+                        .as_ref()
+                        .is_some_and(|client| client.owner().ready())
                 {
                     t.ready = true;
                     self.terminal_theme_changed();
                     self.relayout();
                 } else {
-                    t.ready = false;
-                    t.client = None;
-                    t.error = Some(inlay_i18n::t!("terminal-helper-version-mismatch").into());
+                    self.fail_terminal(t!("terminal-helper-version-mismatch"));
                 }
             }
             FromHelper::Frame { tab: id, frame } => {

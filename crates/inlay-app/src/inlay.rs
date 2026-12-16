@@ -5,6 +5,7 @@
 //! 送回的按发出它的窗口（[`WindowKey`]），属于整个应用的事件交给当前窗口。每处理完一个事件，
 //! 本层统一办理跨窗口的事情：新建窗口、切到前台（[`Request`]）、同步设置、去掉关掉的窗口。
 
+mod config;
 mod theme_watch;
 mod update_check;
 
@@ -213,6 +214,8 @@ impl RemoteCopy {
 pub struct Shared {
     /// 窗口共用的能力注册和活动资源。
     pub(crate) modules: inlay_host::Host,
+    /// 应用内同时只有一个窗口可以发起停用终端的询问。
+    pub(crate) terminal_review: Cell<Option<WindowKey>>,
     /// 本次运行中已经给出启用提示的项目和服务器。
     pub(crate) lsp_asked: RefCell<std::collections::HashSet<String>>,
     /// 各窗口共用的语言服务器进程：每个根目录和命令只启动一个进程。
@@ -699,27 +702,6 @@ impl Inlay {
         self.dragged_over = to;
         if let Some(app) = to.and_then(|key| self.by_key(key)) {
             app.drag_over(paths, copy);
-        }
-    }
-
-    /// 某个窗口改了设置（[`App::config_rev`] 变了）：把它的配置发给其他窗口。
-    fn sync_config(&mut self) {
-        let changed = self
-            .windows
-            .iter()
-            .position(|s| s.app.store.config_rev != s.config_rev);
-        let Some(from) = changed else {
-            return;
-        };
-        let config = self.windows[from].app.config.clone();
-        // 一并同步配置文件的内容：该窗口写入失败时，未写入的项在之后任一窗口写回时仍算作修改。
-        let saved = self.windows[from].app.store.saved_config.clone();
-        for (i, slot) in self.windows.iter_mut().enumerate() {
-            if i != from {
-                slot.app.store.saved_config = saved.clone();
-                slot.app.adopt_config(config.clone());
-            }
-            slot.config_rev = slot.app.store.config_rev;
         }
     }
 

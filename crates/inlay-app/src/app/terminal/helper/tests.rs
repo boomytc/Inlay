@@ -17,29 +17,35 @@ fn test_client(path: &Path) -> std::io::Result<Client> {
 
 impl App {
     fn test_client(&self, client: Client) -> inlay_host::ResourceLease<Client> {
-        let h = self
-            .link
-            .shared
-            .modules
-            .activate(
+        let until = Instant::now() + Duration::from_secs(5);
+        let owner = loop {
+            let result = self.link.shared.modules.activate(
                 inlay_modules::Modules {
                     terminal: true,
                     ..Default::default()
                 },
                 inlay_modules::Builtin::Terminal,
-                inlay_modules::Scope::Window(0),
+                inlay_modules::Scope::Window(self.module_window()),
                 inlay_modules::Permission::Process,
                 true,
-            )
-            .unwrap()
-            .0;
-        h.try_own(client, |_| {}).unwrap()
+            );
+            match result {
+                Err(inlay_host::ModuleError::Releasing) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                other => break other.unwrap().0,
+            }
+        };
+        self.bind_terminal_client(&owner, client).unwrap()
     }
     /// 测试用：接上一个什么也不做的「辅助进程」，发出去的消息不处理，标签当作已经可以用了。
     pub(crate) fn attach_idle_helper(&mut self) {
         self.terminal.client = test_client(std::path::Path::new("/usr/bin/true"))
             .ok()
             .map(|c| self.test_client(c));
+        if let Some(client) = &self.terminal.client {
+            client.owner().ready();
+        }
         self.terminal.ready = true;
     }
 
@@ -61,6 +67,9 @@ impl App {
         self.terminal.client = Some(self.test_client(client.expect("启动记录消息的脚本")));
         // 启动进程不代表脚本已打开记录文件。等第一条记号落盘后才允许测试使用或清理目录。
         assert!(self.sent_to_helper(&log).is_empty());
+        if let Some(client) = &self.terminal.client {
+            client.owner().ready();
+        }
         self.terminal.ready = true;
         let t = &mut self.terminal;
         t.next_id = t.tabs.iter().map(|tab| tab.id).fold(t.next_id, u16::max);
@@ -514,10 +523,29 @@ fn terminal_startup_checks_the_first_message_and_times_out() {
         Client::attach(proc, || {}).unwrap()
     };
     app.terminal.client = Some(app.test_client(fixture(&[])));
+    let host = app.link.shared.modules.clone();
+    let phase = || {
+        host.diagnostics("test")
+            .into_iter()
+            .find(|d| d.id.as_str() == "inlay.terminal")
+            .map(|d| d.phase)
+    };
+    let await_failure = || {
+        let until = Instant::now() + Duration::from_secs(5);
+        while phase() == Some(inlay_host::Phase::Releasing) {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(phase(), Some(inlay_host::Phase::Failed));
+    };
+    assert_eq!(phase(), Some(inlay_host::Phase::Starting));
+    app.terminal.pending_input = Some(b"old command".to_vec());
     let due = app.terminal_resize_tick(Instant::now()).unwrap();
     assert!(!app.terminal.ready);
     assert_eq!(app.terminal_resize_tick(due), None);
     assert!(app.terminal.client.is_none());
+    assert!(app.terminal.pending_input.is_none());
+    await_failure();
     assert_eq!(
         app.terminal.error.as_deref(),
         Some(inlay_i18n::t!("terminal-helper-timeout"))
@@ -546,8 +574,70 @@ fn terminal_startup_checks_the_first_message_and_times_out() {
             app.terminal.error
         );
         assert_eq!(app.terminal.client.is_some(), ready);
+        if ready {
+            assert_eq!(phase(), Some(inlay_host::Phase::Running));
+        } else {
+            await_failure();
+            app.poll_terminal();
+            assert!(app.terminal.client.is_none());
+        }
         assert_eq!(app.terminal.error.is_none(), ready);
     }
     app.stop_terminal();
     assert!(!app.terminal.ready && app.terminal.client.is_none());
+}
+
+/// 写端关闭后，进程和读管道仍可能存活。复用旧作用域必须等它们都退出。
+#[cfg(unix)]
+#[test]
+fn terminal_reaping_holds_the_scope_and_never_replays_failed_commands() {
+    use inlay_host::Phase;
+    let dir = tempfile::tempdir().unwrap();
+    let release = dir.path().join("release");
+    let mut command = std::process::Command::new("/bin/sh");
+    command
+        .args([
+            "-c",
+            r#"cat >/dev/null; while test ! -f "$1"; do sleep .01; done"#,
+            "sh",
+        ])
+        .arg(&release);
+    let process =
+        inlay_components::Process::spawn_with_stderr(&mut command, std::process::Stdio::inherit())
+            .unwrap();
+    let mut app = App::for_test(
+        inlay_editor::Editor::default(),
+        inlay_config::Config {
+            terminal_enabled: Some(true),
+            ..Default::default()
+        },
+    );
+    app.terminal.client = Some(app.test_client(Client::attach(process, || {}).unwrap()));
+    app.terminal.pending_input = Some(b"not replayed".to_vec());
+    app.terminal_helper_gone();
+    let host = app.link.shared.modules.clone();
+    let phase = || {
+        host.diagnostics("test")
+            .into_iter()
+            .find(|d| d.id.as_str() == "inlay.terminal")
+            .map(|d| d.phase)
+    };
+    assert_eq!(phase(), Some(Phase::Releasing));
+    app.restore_terminal_helper();
+    assert!(app.terminal.deferred.is_some() && app.terminal.client.is_none());
+    std::fs::write(release, []).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while phase() == Some(Phase::Releasing) {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(phase(), Some(Phase::Failed));
+    // 重连必须是用户操作。历史场景恢复请求、迟到的进程消息都不能执行旧的输入。
+    app.poll_terminal();
+    app.poll_terminal();
+    assert!(app.terminal.deferred.is_none() && app.terminal.client.is_none());
+    assert!(app.terminal.pending_input.is_none());
+    assert_eq!(phase(), Some(Phase::Failed));
+    app.stop_terminal();
+    assert_eq!(phase(), None);
 }

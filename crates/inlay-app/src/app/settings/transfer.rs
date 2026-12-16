@@ -32,12 +32,12 @@ impl App {
     /// 用文件 `from` 替换配置文件，各窗口改用其中的设置，并提示原配置另存的位置和忽略的项；
     /// 文件不是有效的设置文件或无法读写时提示原因，设置不变。
     pub(in crate::app) fn import_settings(&mut self, from: &Path) {
-        let Some(config) = self.store.config_path.clone() else {
+        if self.store.config_path.is_none() {
             return;
-        };
+        }
         // 正在编辑的输入框先提交：提交写入的配置随原文件一起另存，随后被导入的设置替换。
         self.settings_leave_field();
-        let imported = match inlay_config::import_config(from, &config) {
+        let imported = match inlay_config::PreparedImport::read(from) {
             Ok(imported) => imported,
             Err(e) => {
                 let message = if e.kind() == std::io::ErrorKind::InvalidData {
@@ -52,10 +52,28 @@ impl App {
                 return;
             }
         };
+        self.submit_change(super::transition::Change::Import(imported));
+    }
+
+    /// 所有受影响的窗口同意后才替换文件。
+    pub(super) fn commit_import(&mut self, plan: inlay_config::PreparedImport) {
+        let Some(path) = self.store.config_path.as_deref() else {
+            return;
+        };
+        let imported = match plan.commit(path) {
+            Ok(imported) => imported,
+            Err(error) => {
+                self.notify(
+                    NoticeKind::Error,
+                    t!("settings-import-failed", error = error.to_string()),
+                );
+                return;
+            }
+        };
         // 版本号加一：应用层把导入的配置发给其他窗口。
         self.store.saved_config = imported.config.clone();
         self.store.config_rev += 1;
-        self.adopt_config(imported.config);
+        self.apply_config(imported.config);
         let (kind, message) = match (imported.problems.len(), imported.backup) {
             (0, Some(backup)) => {
                 let path = backup.display().to_string();
