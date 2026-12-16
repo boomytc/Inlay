@@ -232,6 +232,7 @@ catalog! {
     Git "git" Builtin Native Bundled Workspace [Command,Panel,Document] [File,Process,Network] [Workspace] Some(Module::Git);
     GitTool "tool.git" User LocalProcess Environment Command [Tool] [Process,File,Network] [Git] Some(Module::Git);
     Terminal "terminal" Official LocalProcess Bundled Command [Panel,Service,Command] [Terminal,Process] [Workspace] Some(Module::Terminal);
+    TerminalShells "terminal.shells" Builtin Native Bundled Command [Service] [File,Process] [Terminal] Some(Module::Terminal);
     Remote "remote" Official RemoteProcess OnDemand Command [Service,Command] [Network,Process,File] [Workspace] Some(Module::Remote);
     Lsp "lsp" User LocalProcess Environment Language [Service,Command] [Process,Snapshot,Edit] [Editor] Some(Module::Lsp);
     Format "tool.format" User LocalProcess Environment Command [Tool] [Snapshot,Process] [Editor] None;

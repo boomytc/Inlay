@@ -10,6 +10,7 @@ pub(super) struct Discovery {
 }
 impl App {
     pub(super) fn discovered_settings_reset(&mut self) {
+        self.release_unused_shells();
         self.settings.discovered = Discovery::default();
         self.settings.tool_plans = Default::default();
         self.settings.probing = false;
@@ -24,6 +25,7 @@ impl App {
             return;
         }
         let page = self.settings.selected.page();
+        self.release_unused_shells();
         if page == SettingsPage::Terminal && self.terminal_enabled() {
             self.detect_terminal_shells();
         }

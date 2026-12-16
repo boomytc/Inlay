@@ -618,10 +618,7 @@ impl App {
                 self.answered_python_environment(venv, load)
             }
             UserEvent::ShellCommandDone(done) => self.shell_command_done(done),
-            UserEvent::TerminalShells(shells) => {
-                self.terminal.shells = shells;
-                self.request_redraw();
-            }
+            UserEvent::TerminalShells(shells) => self.accept_terminal_shells(shells),
             UserEvent::TerminalPaste(id, text) => self.confirmed_terminal_paste(id, text),
             UserEvent::TerminalUploaded(id, result) => self.terminal_uploaded(id, result),
             UserEvent::TerminalImageSaved(id, result) => self.terminal_image_saved(id, result),

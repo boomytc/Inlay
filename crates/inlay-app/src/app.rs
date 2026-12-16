@@ -392,7 +392,7 @@ pub enum UserEvent {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     ShellCommandDone(crate::shell_command::Done),
     /// 本机可用 shell 的检测已完成。
-    TerminalShells(Vec<terminal::shells::ShellChoice>),
+    TerminalShells(terminal::shells::Detected),
     /// 退出或关闭窗口前的确认结果（终端中有程序在运行）：用户确认时为真，取消时为假。
     TerminalQuit(bool),
     /// 关闭前确认（`confirm_close`）的结果：用户确认时为真，取消时为假。

@@ -233,6 +233,7 @@ impl App {
         if !t.crashed {
             t.error = Some(message.to_owned());
         }
+        self.release_unused_shells();
     }
 
     /// 重新开始正在看的标签需不需要先确认：伪终端断开时里面的程序可能还在运行，重新开始会结束
@@ -360,12 +361,17 @@ impl App {
 
     /// 关掉终端模块：辅助进程连同里面的 shell 一起结束，面板收起。
     ///
-    /// 保留面板高度和检测到的 shell；后者与面板无关，设置中的「默认 Shell」菜单仍需列出。
+    /// 保留面板高度。停用时同时释放探测任务与候选，下一次显式进入后再检测。
     pub(crate) fn stop_terminal(&mut self) {
-        self.link.shared.modules.revoke(
-            &inlay_modules::Builtin::Terminal.spec().id,
-            inlay_modules::Scope::Window(self.module_window()),
-        );
+        for module in [
+            inlay_modules::Builtin::Terminal,
+            inlay_modules::Builtin::TerminalShells,
+        ] {
+            self.link.shared.modules.revoke(
+                &module.spec().id,
+                inlay_modules::Scope::Window(self.module_window()),
+            );
+        }
         self.remote.drop_shells();
         let documents: Vec<_> = self
             .terminal
@@ -375,8 +381,6 @@ impl App {
             .collect();
         self.terminal = TerminalPanel {
             height: self.terminal.height,
-            shells: std::mem::take(&mut self.terminal.shells),
-            shells_detected: self.terminal.shells_detected,
             ..TerminalPanel::default()
         };
         for document in documents {

@@ -94,6 +94,7 @@ impl App {
         owner.fail(message.clone());
         self.terminal.discard_pending_commands();
         self.terminal.error = Some(message);
+        self.release_unused_shells();
     }
 
     pub(super) fn bind_terminal_client(

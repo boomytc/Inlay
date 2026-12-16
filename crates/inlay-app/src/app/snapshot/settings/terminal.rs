@@ -13,7 +13,7 @@ fn terminal_settings(name: &str) -> (App, PathBuf) {
     let mut app = app_with(&dir, false);
     app.config.terminal_enabled = Some(true);
     app.open_settings();
-    app.terminal.shells = vec![
+    app.set_shells_for_test(vec![
         ShellChoice {
             name: "zsh".to_owned(),
             command: "/bin/zsh".to_owned(),
@@ -22,7 +22,7 @@ fn terminal_settings(name: &str) -> (App, PathBuf) {
             name: "Git Bash".to_owned(),
             command: GIT_BASH.to_owned(),
         },
-    ];
+    ]);
     app.settings_show_page(SettingsPage::Terminal);
     paint(&mut app);
     (app, dir)
@@ -34,11 +34,14 @@ fn the_default_shell_is_chosen_from_the_detected_shells_or_typed() {
     assert_eq!(app.settings_layout().page, SettingsPage::Terminal);
     assert_eq!(app.settings.selected, Setting::TerminalShell);
 
-    // 关闭再打开终端模块后，检测到的 shell 仍然列出。
+    // 停用后不再保留旧候选；重新进入本页时应用新的检测结果。
+    let found = app.terminal.shells.to_vec();
     app.settings_toggle(Setting::TerminalModule);
+    assert!(app.terminal.shells.is_empty());
     app.settings_toggle(Setting::TerminalModule);
-    assert_eq!(app.terminal.shells.len(), 2);
     app.settings_show_page(SettingsPage::Terminal);
+    app.set_shells_for_test(found);
+    assert_eq!(app.terminal.shells.len(), 2);
 
     // 没有设置时是系统默认；检测到的 shell 以启动命令为副标题。
     app.settings_open_menu(Setting::TerminalShell);

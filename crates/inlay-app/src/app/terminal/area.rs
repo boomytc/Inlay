@@ -442,6 +442,7 @@ impl App {
         if self.terminal.tab_count() == 0 && self.terminal.want.is_empty() {
             self.remote.drop_shells();
             self.terminal.client = None;
+            self.release_unused_shells();
             self.terminal.ready = false;
             self.terminal.crashed = false;
         }

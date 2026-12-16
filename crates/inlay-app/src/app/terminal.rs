@@ -229,9 +229,7 @@ pub(crate) struct TerminalPanel {
     /// 写回其中的输出，沿用文件名；空的或数量不足的部分新起一个。
     want_outputs: Vec<String>,
     /// 本机可选的 shell（[`shells`]），检测完成前为空。
-    pub shells: Vec<shells::ShellChoice>,
-    /// 是否已经开始检测本机的 shell。
-    shells_detected: bool,
+    pub shells: shells::LocalShells,
     /// `want` 里的标签都建好以后看第几个（恢复上次的现场时）；`None` 是最后建的那个。
     want_active: Option<usize>,
     /// 等着启动的运行配置。
@@ -683,6 +681,7 @@ impl App {
         t.client = None;
         t.ready = false;
         t.crashed = false;
+        self.release_unused_shells();
         for id in ids {
             self.forget_terminal_tab(id);
         }
@@ -992,6 +991,7 @@ impl App {
             t.client = None;
             t.ready = false;
             t.crashed = false;
+            self.release_unused_shells();
         }
         self.forget_terminal_tab(id);
         let t = &mut self.terminal;

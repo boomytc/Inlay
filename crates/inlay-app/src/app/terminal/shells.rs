@@ -10,8 +10,11 @@
 )]
 
 use super::HeaderHit;
+use crate::app::App;
 use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
-use crate::app::{App, UserEvent};
+
+mod discovery;
+pub(crate) use discovery::{Detected, LocalShells};
 
 /// 列出的 Unix shell，按这个顺序排在默认 shell 后面。
 ///
@@ -322,27 +325,27 @@ fn parse_wsl_list(output: &[u8]) -> Vec<String> {
 
 /// 检测本机的 shell。
 #[cfg(not(windows))]
-fn detect() -> Vec<ShellChoice> {
+fn detect(cancel: &inlay_tools::shell::Cancel) -> Vec<ShellChoice> {
     let list = std::fs::read_to_string("/etc/shells").unwrap_or_default();
     let login = std::env::var("SHELL").ok();
-    let exists = |path: &str| std::path::Path::new(path).is_file();
+    let exists = |path: &str| !cancel.is_cancelled() && std::path::Path::new(path).is_file();
     unix_shells(&list, login.as_deref(), exists)
 }
 
 /// 检测本机的 shell。
 #[cfg(windows)]
-fn detect() -> Vec<ShellChoice> {
-    use std::os::windows::process::CommandExt;
-    /// `CREATE_NO_WINDOW`：图形程序启动命令行程序时不弹出控制台窗口。
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+fn detect(cancel: &inlay_tools::shell::Cancel) -> Vec<ShellChoice> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let dirs: Vec<_> = std::env::split_paths(&path).collect();
-    let has = |name: &str| dirs.iter().any(|dir| dir.join(name).is_file());
+    let has = |name: &str| {
+        dirs.iter()
+            .any(|dir| !cancel.is_cancelled() && dir.join(name).is_file())
+    };
     let dirs: Vec<String> = dirs
         .iter()
         .map(|dir| dir.to_string_lossy().into_owned())
         .collect();
-    let exists = |path: &str| std::path::Path::new(path).is_file();
+    let exists = |path: &str| !cancel.is_cancelled() && std::path::Path::new(path).is_file();
     let git_bash = git_bash(
         &dirs,
         |key| std::env::var(key).ok(),
@@ -350,14 +353,7 @@ fn detect() -> Vec<ShellChoice> {
         exists,
     );
     let msys2 = msys2_shells(|key| std::env::var(key).ok(), exists);
-    let output = std::process::Command::new("wsl.exe")
-        .args(["-l", "-q"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    let distros = match output {
-        Ok(output) if output.status.success() => parse_wsl_list(&output.stdout),
-        _ => Vec::new(),
-    };
+    let distros = parse_wsl_list(&inlay_platform::wsl::distributions(cancel));
     windows_shells(has, git_bash.as_deref(), msys2, &distros)
 }
 
@@ -374,25 +370,6 @@ pub(super) fn still_usable(command: &str) -> bool {
 }
 
 impl App {
-    #[cfg(test)]
-    pub(in crate::app) fn shells_requested(&self) -> bool {
-        self.terminal.shells_detected
-    }
-
-    /// 第一次启动终端或进入终端设置页时在后台检测本机的 shell，结果由事件
-    /// [`UserEvent::TerminalShells`] 送回。
-    pub(in crate::app) fn detect_terminal_shells(&mut self) {
-        if !self.terminal_enabled() || std::mem::replace(&mut self.terminal.shells_detected, true) {
-            return;
-        }
-        let Some(proxy) = self.link.proxy.clone() else {
-            return;
-        };
-        std::thread::spawn(move || {
-            let _ = proxy.send_event(UserEvent::TerminalShells(detect()));
-        });
-    }
-
     /// 返回配置的 `terminal.shell`，未设置时返回 `None`。
     ///
     /// 命令与检测到的某个 shell 相同时沿用其名称（如「Git Bash」）。

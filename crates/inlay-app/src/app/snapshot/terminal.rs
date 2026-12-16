@@ -688,11 +688,11 @@ fn the_shell_menu_starts_the_chosen_shell_and_remembers_it() {
     };
 
     // 只有一个可选时不显示。
-    app.terminal.shells = vec![choice("zsh")];
+    app.set_shells_for_test(vec![choice("zsh")]);
     paint(&mut app);
     assert!(!has_menu(&app));
 
-    app.terminal.shells = vec![choice("zsh"), choice("bash")];
+    app.set_shells_for_test(vec![choice("zsh"), choice("bash")]);
     paint(&mut app);
     assert!(has_menu(&app));
 

@@ -391,3 +391,22 @@ fn windows_converts_paths_inside_a_distribution() {
         Some("/tmp")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn distribution_listing_bounds_output_and_stops_a_hung_process() {
+    let run = |script: &str, deadline, cancel: &Cancel| {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        distribution_list(&mut command, deadline, cancel)
+    };
+    let cancel = Cancel::default();
+    let limit = Duration::from_secs(5);
+    assert_eq!(run("printf 'A\\000'", limit, &cancel), b"A\0");
+    assert!(run("head -c 65537 /dev/zero", limit, &cancel).is_empty());
+    let now = std::time::Instant::now();
+    assert!(run("exec /bin/sleep 30", Duration::from_millis(100), &cancel).is_empty());
+    assert!(now.elapsed() < limit);
+    cancel.cancel();
+    assert!(run("printf queued", limit, &cancel).is_empty());
+}

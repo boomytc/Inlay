@@ -450,6 +450,26 @@ pub fn copy_entries(
     Ok(copied)
 }
 
+/// 仅在终端需要本地 Shell 候选时查询发行版。缺少 WSL 或查询失败时保留其他 Shell。
+#[cfg(windows)]
+pub fn distributions(cancel: &Cancel) -> Vec<u8> {
+    let Some(root) = std::env::var_os("SystemRoot") else {
+        return Vec::new();
+    };
+    let mut command = Command::new(Path::new(&root).join(r"System32\wsl.exe"));
+    command.args(["-l", "-q"]);
+    distribution_list(&mut command, Duration::from_secs(5), cancel)
+}
+
+#[cfg(any(windows, all(test, unix)))]
+fn distribution_list(command: &mut Command, timeout: Duration, cancel: &Cancel) -> Vec<u8> {
+    command.stderr(Stdio::null());
+    match process::run_capped(command, Vec::new(), 64 * 1024, timeout, cancel) {
+        Ok(output) if output.status.success() => output.stdout,
+        _ => Vec::new(),
+    }
+}
+
 /// 本机是否已安装 WSL。只检查 `wsl.exe` 是否存在，不启动它。
 #[must_use]
 pub fn available() -> bool {
