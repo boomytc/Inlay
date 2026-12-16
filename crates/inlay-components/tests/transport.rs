@@ -55,6 +55,12 @@ fn worker(mode: &str) -> io::Result<()> {
                 assert_eq!(Message::read(&mut input)?, Message::Cancel(id));
                 Message::Error(id, b"cancelled".to_vec()).write(&mut output)?;
             }
+            #[cfg(unix)]
+            "normal" if bytes == b"staged-path" => {
+                use std::os::unix::ffi::OsStrExt;
+                let path = std::env::current_exe()?;
+                Message::Done(id, path.as_os_str().as_bytes().to_vec()).write(&mut output)?;
+            }
             "normal" if bytes.is_empty() => {
                 Message::Error(id, b"missing".to_vec()).write(&mut output)?
             }
@@ -353,6 +359,47 @@ fn fixture_releases() {
         std::env::consts::EXE_SUFFIX
     );
     std::fs::write(installed.join(name), &binary).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::{
+            ffi::OsStrExt,
+            fs::{MetadataExt, PermissionsExt},
+        };
+        let locked = dir.path().join("read-only");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+        // 具有写入任意目录权限的测试账户无法模拟只读缓存。
+        if std::fs::create_dir(locked.join("probe")).is_err() {
+            let cache = Cache::new(Some(locked.clone()));
+            let mut active = cache
+                .connect(
+                    &upgrades,
+                    Activation {
+                        installed: std::slice::from_ref(&installed),
+                        ..offline()
+                    },
+                    absent,
+                )
+                .unwrap();
+            assert_eq!(active.version(), "1.0.0");
+            assert!(active.fallback.is_some());
+            assert!(active.cache_error.is_some());
+            let path = active.call(b"staged-path".to_vec(), WAIT, &cancel).unwrap();
+            let exe = std::path::Path::new(std::ffi::OsStr::from_bytes(&path));
+            let stage = exe.parent().unwrap();
+            let mode = |p: &std::path::Path| p.metadata().unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(stage), 0o700);
+            assert_eq!(mode(exe), 0o500);
+            assert_eq!(std::fs::read(exe).unwrap(), binary);
+            let parent = stage.parent().unwrap().metadata().unwrap();
+            let system = std::env::temp_dir().metadata().unwrap();
+            assert_eq!((parent.dev(), parent.ino()), (system.dev(), system.ino()));
+            drop(active);
+            assert!(!stage.exists());
+            assert!(std::fs::read_dir(&locked).unwrap().next().is_none());
+        }
+        std::fs::set_permissions(locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     let from_dir = cache
         .connect(
             &pinned,

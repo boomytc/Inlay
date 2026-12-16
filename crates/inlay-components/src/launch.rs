@@ -187,20 +187,29 @@ impl Cache {
 
     fn stage(&self, item: &Artifact, bytes: &[u8]) -> io::Result<(tempfile::TempDir, Command)> {
         // 从核验完成的字节生成一次性副本，不直接执行离线目录或可变缓存里的文件。
-        let stage = if item.component.delivery == Delivery::OnDemand
-            && let Some(cache) = self.path(item)
-        {
-            let parent = cache.parent().ok_or(io::ErrorKind::InvalidInput)?;
-            fs::create_dir_all(parent)?;
-            tempfile::tempdir_in(parent)?
-        } else {
-            tempfile::tempdir()?
-        };
+        let mut private = tempfile::Builder::new();
+        private.prefix("inlay-component-");
         #[cfg(unix)]
-        fs::set_permissions(
-            stage.path(),
-            std::os::unix::fs::PermissionsExt::from_mode(0o700),
-        )?;
+        private.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+
+        // 缓存只读或空间不足时仍可离线启动。两个目录都只接收同一份已核验字节。
+        if item.component.delivery == Delivery::OnDemand
+            && let Some(cache) = self.path(item)
+            && let Some(parent) = cache.parent()
+            && let Ok(staged) = fs::create_dir_all(parent)
+                .and_then(|()| private.tempdir_in(parent))
+                .and_then(|dir| Self::executable(dir, item, bytes))
+        {
+            return Ok(staged);
+        }
+        Self::executable(private.tempdir()?, item, bytes)
+    }
+
+    fn executable(
+        stage: tempfile::TempDir,
+        item: &Artifact,
+        bytes: &[u8],
+    ) -> io::Result<(tempfile::TempDir, Command)> {
         let root = std::path::absolute(stage.path())?;
         let path = root.join(format!(
             "{}-{}{}",
