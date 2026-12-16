@@ -89,14 +89,14 @@ impl App {
         let Some(url) = Loopback::parse(url) else {
             return false;
         };
-        let Some(owner) = self.module_process(inlay_modules::Module::Remote) else {
-            return true;
-        };
         let Some(session) = remote::acquire(&target) else {
             self.notify(
                 NoticeKind::Error,
                 t!("workspace-remote-lost", host = target.as_str()),
             );
+            return true;
+        };
+        let Some(owner) = self.remote_service() else {
             return true;
         };
         let ticket = owner.ticket(session.generation());

@@ -239,6 +239,27 @@ fn edits_made_while_formatting_win() {
 }
 
 #[test]
+fn formatting_rejects_an_old_revision_even_after_undo() {
+    let dir = format_folder("format-revision");
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("src/main.rs"));
+    use_reindent(&mut app, &dir);
+    let before = text(&app);
+    app.format_active();
+    assert_eq!(app.formatting_count(), 1);
+    app.run(Command::Insert("x".into()));
+    app.run(Command::Undo);
+    assert_eq!(text(&app), before);
+    app.wait_formatting();
+    assert_eq!(app.formatting_count(), 0);
+    assert_eq!(text(&app), before);
+    app.format_active();
+    app.wait_formatting();
+    assert_ne!(text(&app), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn closing_the_tab_stops_the_tool() {
     let dir = format_folder("format-close");
     let mut app = app_with(&dir, false);

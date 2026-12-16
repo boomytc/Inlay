@@ -48,12 +48,12 @@ impl App {
         if page != SettingsPage::Format || self.settings.discovered.format {
             return;
         }
-        let Ok((owner, _)) = self.link.shared.modules.activate(
+        let Ok((owner, _)) = self.link.shared.modules.acquire(
             self.settings_modules(),
             inlay_modules::Builtin::Format,
             inlay_modules::Scope::Window(self.module_window()),
+            inlay_modules::Capability::Tool,
             inlay_modules::Permission::Process,
-            false,
         ) else {
             return;
         };

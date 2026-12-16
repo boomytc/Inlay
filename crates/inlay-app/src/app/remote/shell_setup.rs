@@ -52,7 +52,12 @@ impl App {
         {
             return;
         }
-        let Some(owner) = self.module_process(inlay_modules::Module::Terminal) else {
+        let Some(owner) = self.native(
+            inlay_modules::Builtin::Terminal,
+            inlay_modules::Scope::Workspace(self.module_window()),
+            inlay_modules::Capability::Service,
+            inlay_modules::Permission::Terminal,
+        ) else {
             return;
         };
         let (client, job) = join(session, install);

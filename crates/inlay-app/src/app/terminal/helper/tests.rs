@@ -26,6 +26,7 @@ impl App {
                 },
                 inlay_modules::Builtin::Terminal,
                 inlay_modules::Scope::Window(self.module_window()),
+                inlay_modules::Capability::Service,
                 inlay_modules::Permission::Process,
                 true,
             );

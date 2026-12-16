@@ -18,6 +18,7 @@ fn only_one_activation_and_no_stale_completions() {
             Modules::default(),
             Builtin::Notebook,
             Scope::Document(1, 4),
+            Capability::Preview,
             Permission::Snapshot,
             retry,
         )
@@ -69,6 +70,7 @@ fn disabled_denied_and_scoped_release() {
             settings,
             Builtin::Terminal,
             Scope::Window(0),
+            Capability::Service,
             Permission::Process,
             false
         ),
@@ -79,6 +81,7 @@ fn disabled_denied_and_scoped_release() {
             settings,
             Builtin::Notebook,
             Scope::Application,
+            Capability::Preview,
             Permission::Process,
             false
         ),
@@ -91,6 +94,7 @@ fn disabled_denied_and_scoped_release() {
                 settings,
                 Builtin::Markdown,
                 Scope::Document(0, n),
+                Capability::Preview,
                 Permission::Snapshot,
                 false,
             )
@@ -114,6 +118,7 @@ fn revoke_closes_admission_first_and_waits_for_borrowed_resources() {
             Modules::default(),
             Builtin::Notebook,
             scope,
+            Capability::Preview,
             Permission::Snapshot,
             false,
         )
@@ -163,6 +168,7 @@ fn ending_a_window_forgets_its_errors_and_preserves_neighbors() {
             },
             Builtin::Terminal,
             Scope::Window(id),
+            Capability::Service,
             Permission::Process,
             false,
         )
@@ -195,6 +201,7 @@ fn actual_worker_exit_controls_reactivation_even_after_the_ui_lets_go() {
             },
             Builtin::Terminal,
             Scope::Window(3),
+            Capability::Service,
             Permission::Process,
             true,
         )

@@ -13,7 +13,7 @@ impl App {
         if let Ok((id, ticket, result)) = self.format.results.recv_timeout(Duration::from_secs(20))
             && !ticket.cancelled()
         {
-            self.formatting_done(id, result);
+            self.formatting_done(id, &ticket, result);
         }
     }
 

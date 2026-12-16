@@ -33,6 +33,7 @@ impl App {
             self.settings_modules(),
             Builtin::Terminal,
             Scope::Window(self.module_window()),
+            inlay_modules::Capability::Service,
             Permission::Process,
             start == Start::User,
         );
@@ -133,6 +134,7 @@ impl App {
                 self.settings_modules(),
                 Builtin::Terminal,
                 Scope::Window(self.module_window()),
+                inlay_modules::Capability::Service,
                 Permission::Process,
                 true,
             )

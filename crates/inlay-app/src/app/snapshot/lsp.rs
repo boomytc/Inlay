@@ -828,6 +828,17 @@ fn lsp_auto_start_skips_a_server_that_failed_to_start() {
     let failed = t!("lsp-failed", server = key.name());
     app.run_top_notice_action();
     wait_for(&mut app, |app| !app.lsp_running());
+    let host = app.link.shared.modules.clone();
+    let failures = || {
+        host.diagnostics("test")
+            .into_iter()
+            .filter(|d| {
+                d.id == inlay_modules::Builtin::Lsp.spec().id
+                    && d.phase == inlay_host::Phase::Failed
+            })
+            .count()
+    };
+    assert_eq!(failures(), 1);
     assert_eq!(app.lsp_status(), Some(failed.clone()));
     // 状态栏只写「无法启动」，原因在悬停提示中。
     let tip = app.lsp_status_tip().unwrap();
@@ -846,6 +857,9 @@ fn lsp_auto_start_skips_a_server_that_failed_to_start() {
     assert!(app.lsp_running());
     wait_for(&mut app, |app| !app.lsp_running());
     assert_eq!(starts(&trace), 2);
+    assert_eq!(failures(), 1);
+    drop(app);
+    assert_eq!(failures(), 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

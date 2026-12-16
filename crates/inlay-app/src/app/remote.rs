@@ -880,7 +880,14 @@ impl App {
     /// 在后台连接 `target`（已有连接时沿用）并取得其上目录 `folder` 的真实路径（空表示主目录），
     /// 完成后按 `after` 打开它或从它开始浏览；同时只进行一次连接。
     fn remote_open(&mut self, target: Target, folder: String, after: After) {
-        let Some(owner) = self.module_process(inlay_modules::Module::Remote) else {
+        let Ok((owner, _)) = self.link.shared.modules.activate(
+            self.settings_modules(),
+            inlay_modules::Builtin::Remote,
+            inlay_modules::Scope::Workspace(self.module_window()),
+            inlay_modules::Capability::Service,
+            inlay_modules::Permission::Process,
+            after != After::Restore,
+        ) else {
             return;
         };
         // 提示留在右上角并带「取消」：登录可能在等待网络，没有时限。
@@ -1009,6 +1016,15 @@ impl App {
             Ok(_) => (Err(t!("workspace-remote-canceled").to_owned()), None),
             Err(reason) => (Err(reason), None),
         };
+        match &outcome {
+            Ok(_) => {
+                pending.cancel.owner().ready();
+            }
+            Err(message) if !pending.abort.is_aborted() && !self.remote.declined => {
+                pending.cancel.owner().fail(message.clone())
+            }
+            Err(_) => {}
+        }
         self.settle_remote_password(target.as_str(), outcome.is_ok());
         // 连接的提示到此为止；它的按钮已经没有可取消的对象。
         self.dismiss_notice(NoticeKey::Connect);
@@ -1173,7 +1189,8 @@ impl App {
                     ..Default::default()
                 },
                 inlay_modules::Builtin::Remote,
-                inlay_modules::Scope::Window(self.module_window()),
+                inlay_modules::Scope::Workspace(self.module_window()),
+                inlay_modules::Capability::Service,
                 inlay_modules::Permission::Process,
                 true,
             )
@@ -1219,6 +1236,15 @@ impl App {
     /// 只撤销本窗口的使用权，共享连接由最后一个使用者释放。
     pub(in crate::app) fn shutdown_remote_window(&mut self) {
         self.cancel_remote();
+        for scope in [
+            inlay_modules::Scope::Workspace(self.module_window()),
+            inlay_modules::Scope::Window(self.module_window()),
+        ] {
+            self.link
+                .shared
+                .modules
+                .revoke(&inlay_modules::Builtin::Remote.spec().id, scope);
+        }
         self.end_remote_questions();
         if self.overlays.picker.remote.is_some() {
             self.close_picker();

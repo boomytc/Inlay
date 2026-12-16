@@ -497,12 +497,12 @@ impl App {
             self.keep_markdown_drag_current();
         }
         if let Some(key @ (id, module, window)) = key
-            && let Ok((handle, _)) = self.link.shared.modules.activate(
+            && let Ok((handle, _)) = self.link.shared.modules.acquire(
                 self.settings_modules(),
                 module,
                 inlay_modules::Scope::Document(window, id.0),
+                inlay_modules::Capability::Preview,
                 inlay_modules::Permission::Snapshot,
-                false,
             )
         {
             handle.ready();

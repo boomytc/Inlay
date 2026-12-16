@@ -19,7 +19,7 @@ pub(super) struct Pending {
     pub(super) abort: remote::Abort,
     pub(super) outcome: Receiver<ResultMessage>,
     pub(super) questions: Receiver<Question>,
-    _cancel: Cleanup,
+    pub(super) cancel: Cleanup,
 }
 
 impl Pending {
@@ -32,7 +32,7 @@ impl Pending {
         let cancel = abort.clone();
         let (result, outcome) = channel();
         let (ask, questions) = channel();
-        let _cancel = owner.on_release(move || cancel.abort()).ok()?;
+        let cancel = owner.on_release(move || cancel.abort()).ok()?;
         Some((
             Box::new(Self {
                 target,
@@ -41,7 +41,7 @@ impl Pending {
                 abort,
                 outcome,
                 questions,
-                _cancel,
+                cancel,
             }),
             (result, ask),
         ))
@@ -57,8 +57,17 @@ pub(super) struct Uses {
 }
 
 impl App {
+    pub(super) fn remote_service(&self) -> Option<ModuleHandle> {
+        self.native(
+            inlay_modules::Builtin::Remote,
+            inlay_modules::Scope::Window(self.module_window()),
+            inlay_modules::Capability::Service,
+            inlay_modules::Permission::Network,
+        )
+    }
+
     pub(super) fn retain_session(&self, session: remote::Session) -> Option<Cleanup> {
-        self.module_process(inlay_modules::Module::Remote)?
+        self.remote_service()?
             .on_release(move || drop(session))
             .ok()
     }

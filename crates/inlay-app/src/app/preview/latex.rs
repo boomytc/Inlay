@@ -279,12 +279,12 @@ impl App {
             .link
             .shared
             .modules
-            .activate(
+            .acquire(
                 self.settings_modules(),
                 inlay_modules::Builtin::Tex,
                 scope,
+                inlay_modules::Capability::Tool,
                 inlay_modules::Permission::Process,
-                false,
             )
             .ok()?;
         owner.ready();

@@ -323,6 +323,12 @@ pub struct Cleanup {
     owner: ModuleHandle,
     id: u64,
 }
+impl Cleanup {
+    /// 此订阅所属的实例。用于核对投递结果的身份和文档版本。
+    pub fn owner(&self) -> &ModuleHandle {
+        &self.owner
+    }
+}
 impl Drop for Cleanup {
     fn drop(&mut self) {
         let callback = self.owner.0.callbacks.borrow_mut().remove(&self.id);
@@ -462,10 +468,7 @@ impl Host {
         capability: inlay_modules::Capability,
         permission: Permission,
     ) -> Result<(ModuleHandle, bool), ModuleError> {
-        if !module.spec().capabilities.contains(&capability) {
-            return Err(ModuleError::Denied);
-        }
-        self.activate(enabled, module, scope, permission, false)
+        self.activate(enabled, module, scope, capability, permission, false)
     }
     /// 取得一个实例。布尔值表示该调用方负责首次启动，其他使用者只加入。
     ///
@@ -476,6 +479,7 @@ impl Host {
         enabled: Modules,
         module: Builtin,
         scope: Scope,
+        capability: inlay_modules::Capability,
         permission: Permission,
         retry: bool,
     ) -> Result<(ModuleHandle, bool), ModuleError> {
@@ -487,7 +491,7 @@ impl Host {
         if !available(enabled, spec) {
             return Err(ModuleError::Disabled);
         }
-        if !spec.permissions.contains(&permission) {
+        if !spec.capabilities.contains(&capability) || !spec.permissions.contains(&permission) {
             return Err(ModuleError::Denied);
         }
         self.join((spec.id.clone(), scope), spec.activation, retry)

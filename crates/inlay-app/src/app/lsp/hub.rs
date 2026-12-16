@@ -140,6 +140,16 @@ impl std::fmt::Debug for Hub {
     }
 }
 
+impl Drop for Server {
+    fn drop(&mut self) {
+        // 故障仅属于本次会话。最后一个使用者离开或显式重启时同时撤销诊断。
+        self.launch.host.revoke(
+            &inlay_modules::Builtin::Lsp.spec().id,
+            inlay_modules::Scope::Task(self.wake),
+        );
+    }
+}
+
 impl Server {
     /// 是否有可用的进程且未在关闭。
     pub(super) fn live(&self) -> bool {
@@ -228,19 +238,19 @@ impl Hub {
         let wake = self.last_wake;
         let (module, _) = launch
             .host
-            .activate(
+            .acquire(
                 launch.modules,
                 inlay_modules::Builtin::Lsp,
                 inlay_modules::Scope::Task(wake),
+                inlay_modules::Capability::Service,
                 inlay_modules::Permission::Process,
-                true,
             )
             .map_err(|e| format!("{e:?}"))?;
         let client = spawn(key, wake, &launch);
         let users = self
             .servers
             .remove(key)
-            .map(|s| s.users)
+            .map(|mut s| std::mem::take(&mut s.users))
             .unwrap_or_default();
         let mut server = Server {
             client: None,
@@ -274,6 +284,7 @@ impl Hub {
                 Ok(())
             }
             Err(error) => {
+                module.fail(error.clone());
                 server.error = Some(error.clone());
                 Err(error)
             }
@@ -636,6 +647,11 @@ impl Hub {
                     }
                     server.error =
                         error.or_else(|| (!server.stopping).then(|| t!("lsp-exited").to_owned()));
+                    if !server.stopping
+                        && let Some(reason) = &server.error
+                    {
+                        client.owner().fail(reason.clone());
+                    }
                     stopped = true;
                 }
                 Event::Response { id, result, .. } if server.bridged.contains_key(&id) => {

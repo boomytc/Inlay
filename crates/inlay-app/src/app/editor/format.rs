@@ -100,7 +100,7 @@ struct Running {
     /// 状态栏是否已经显示「正在格式化…」。
     shown: bool,
     /// 取消令牌，用于停止工具进程。
-    _job: inlay_host::Cleanup,
+    job: inlay_host::Cleanup,
 }
 
 impl FormatState {
@@ -539,12 +539,12 @@ impl App {
             .link
             .shared
             .modules
-            .activate(
+            .acquire(
                 self.settings_modules(),
                 inlay_modules::Builtin::Format,
                 inlay_modules::Scope::Document(self.module_window(), id.0),
+                inlay_modules::Capability::Tool,
                 inlay_modules::Permission::Process,
-                true,
             )
             .map_err(|e| FormatError::Unavailable(format!("{e:?}")))?;
         owner.ready();
@@ -562,7 +562,7 @@ impl App {
             partial: plan.is_restricted(),
             started: Instant::now(),
             shown: false,
-            _job: job_guard,
+            job: job_guard,
         });
         let job = Job {
             plan,
@@ -708,7 +708,7 @@ impl App {
         }
         while let Ok((id, ticket, result)) = self.format.results.try_recv() {
             if !ticket.cancelled() {
-                self.formatting_done(id, result);
+                self.formatting_done(id, &ticket, result);
             }
         }
     }
@@ -716,7 +716,12 @@ impl App {
     /// 处理文档 `id` 的格式化（修复）结果 `result`：应用修改并在状态栏提示。
     ///
     /// 作为保存流程一部分的任务，处理后继续保存流程。
-    fn formatting_done(&mut self, id: DocumentId, result: Result<Formatted, FormatError>) {
+    fn formatting_done(
+        &mut self,
+        id: DocumentId,
+        ticket: &inlay_host::Ticket,
+        result: Result<Formatted, FormatError>,
+    ) {
         // 标签已关闭或任务已取消时，任务不在 `running` 中，丢弃结果。
         let Some(index) = self.format.running.iter().position(|r| r.id == id) else {
             return;
@@ -730,7 +735,11 @@ impl App {
             Err(e) => return self.task_failed(task, id, &e),
         };
         let (lines, tool) = (formatted.lines, formatted.tool);
-        let applied = self.apply_formatted(id, &running.sent, formatted.changes);
+        let applied = self
+            .editor
+            .document(id)
+            .is_some_and(|d| running.job.owner().accepts(ticket, d.revision))
+            && self.apply_formatted(id, &running.sent, formatted.changes);
         let (key, count) = (task.key(), lines);
 
         if running.save {
