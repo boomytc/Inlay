@@ -1,7 +1,5 @@
 //! 远端主机的系统和登录 shell：连接时由引导脚本得知，在主机上运行命令、启动终端时按它选择写法。
 
-use std::sync::PoisonError;
-
 use crate::Target;
 
 /// 远端主机的系统和登录 shell 的种类：在主机上运行命令、启动终端时按它选择写法。
@@ -34,10 +32,5 @@ impl Host {
 /// 返回 `target` 上的系统和登录 shell；没有登记连接时返回 `None`。不等待网络，可以在界面线程
 /// 上调用。
 pub fn host(target: &Target) -> Option<Host> {
-    let connections = super::CONNECTIONS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    (connections.as_ref())
-        .and_then(|all| all.get(target))
-        .map(|connection| connection.host)
+    super::registry::inspect(target, |c| c.host)
 }

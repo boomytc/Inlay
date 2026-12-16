@@ -34,6 +34,8 @@ use crate::field::TextField;
 /// 面板的内容。
 pub(crate) struct RemoteList {
     pub(crate) stage: Stage,
+    session: Option<(u64, inlay_host::Cleanup)>,
+    results: Arc<Mutex<Vec<Listed>>>,
     /// 当前显示的各行，由 [`App::remote_picker_refresh`] 按输入重新生成。
     pub(crate) rows: Vec<Row>,
     /// 读过的目录，按主机（本机为 `None`）和路径。
@@ -171,10 +173,6 @@ enum RowAction {
 
 /// 后台读好的目录：主机（本机为 `None`）、路径，以及其中可以选择的项或失败的原因。
 type Listed = (Option<Target>, String, Result<Entries, String>);
-
-/// 后台读取目录的结果，由 [`App::poll_remote_listings`] 取走。
-#[derive(Default)]
-pub(crate) struct Listings(Arc<Mutex<Vec<Listed>>>);
 
 /// 返回目录 `dir` 中名为 `name` 的子目录的路径。
 fn child(dir: &str, name: &str) -> String {
@@ -388,9 +386,26 @@ impl App {
         if self.overlays.picker.open && self.overlays.picker.remote.is_some() {
             self.turn_card(Card::Picker);
         }
-        // 已读过的目录留着：从目录阶段回到主机阶段再进来时不必重读。
-        let listings =
-            (self.overlays.picker.remote.take()).map_or_else(HashMap::new, |list| list.listings);
+        let mut previous = self.overlays.picker.remote.take();
+        let former = previous
+            .as_ref()
+            .and_then(|list| list.session.as_ref().map(|s| s.0));
+        let session = match &stage {
+            Stage::Hosts => previous.as_mut().and_then(|list| list.session.take()),
+            Stage::Browse {
+                target: Some(target),
+                ..
+            } => inlay_backend::remote::acquire(target).and_then(|session| {
+                let serial = session.generation();
+                self.retain_session(session).map(|guard| (serial, guard))
+            }),
+            _ => None,
+        };
+        // 保留同一代连接的目录缓存，换代时丢弃旧的后台结果槽。
+        let (listings, results) = previous
+            .filter(|_| former == session.as_ref().map(|s| s.0))
+            .map(|list| (list.listings, list.results))
+            .unwrap_or_default();
         let input = &mut self.overlays.picker.input;
         match &stage {
             Stage::Hosts => input.set_text(""),
@@ -400,6 +415,8 @@ impl App {
             stage,
             rows: Vec::new(),
             listings,
+            results,
+            session,
             purpose,
         });
         self.overlays.picker.open = true;
@@ -714,7 +731,7 @@ impl App {
         let purpose = list.purpose.clone();
         match (action, browsing) {
             (RowAction::Recent(folder), _) => {
-                self.close_picker();
+                let _handoff = self.finish_remote_picker();
                 self.reopen_remote(&folder);
             }
             (RowAction::NewHost, _) => {
@@ -728,7 +745,7 @@ impl App {
             // 连接在对话框中进行：进度、需要的输入和失败的原因都在那里，成功后回到面板选目录。
             (RowAction::Host(target), _) => self.connect_from_picker(&target, true),
             (RowAction::Destination(target, folder), _) => {
-                self.close_picker();
+                let _handoff = self.finish_remote_picker();
                 self.remote_open(target, folder, After::Open);
             }
             (RowAction::Here, Some((target, dir))) => self.choose_folder(target, dir, purpose),
@@ -754,7 +771,7 @@ impl App {
     /// 关闭面板，按 `purpose` 处理选定的主机 `target`（本机为 `None`）上的路径 `path`：打开、
     /// 加入项目，或交回原来的流程。
     fn choose_folder(&mut self, target: Option<Target>, path: String, purpose: Purpose) {
-        self.close_picker();
+        let _handoff = self.finish_remote_picker();
         match (purpose, target) {
             (Purpose::Open, Some(target)) => self.remote_open(target, path, After::Open),
             (Purpose::Add, Some(target)) => {
@@ -768,9 +785,21 @@ impl App {
         }
     }
 
+    /// 从选择器交接到下一次打开请求，避免关面板时提早断开同一代连接。
+    fn finish_remote_picker(&mut self) -> Option<inlay_host::Cleanup> {
+        let lease = self
+            .overlays
+            .picker
+            .remote
+            .as_mut()
+            .and_then(|list| list.session.take());
+        self.close_picker();
+        lease.map(|s| s.1)
+    }
+
     /// 关闭面板，在连接对话框中填上 `target`；`start` 为真时立即开始连接，否则留给用户修改。
     fn connect_from_picker(&mut self, target: &Target, start: bool) {
-        self.close_picker();
+        let _handoff = self.finish_remote_picker();
         let port = target
             .port()
             .map(|port| port.to_string())
@@ -894,7 +923,7 @@ impl App {
             return;
         }
         list.listings.insert(key, Listing::Loading);
-        let results = Arc::clone(&self.remote.listed.0);
+        let results = Arc::clone(&list.results);
         let (target, dir) = (target.cloned(), dir.to_owned());
         self.spawn_blocking_then(UserEvent::RemoteListed, move || {
             let listed = entries(target.as_ref(), &dir);
@@ -924,13 +953,11 @@ impl App {
 
     /// 收下后台读好的目录；正在浏览的目录读好时重新生成各行，选中的行保持不变。
     pub(in crate::app) fn poll_remote_listings(&mut self) {
-        let listed: Vec<Listed> = {
-            let mut results = (self.remote.listed.0.lock()).unwrap_or_else(PoisonError::into_inner);
-            std::mem::take(&mut *results)
-        };
         let Some(list) = self.overlays.picker.remote.as_mut() else {
             return;
         };
+        let listed =
+            std::mem::take(&mut *list.results.lock().unwrap_or_else(PoisonError::into_inner));
         let mut shown = false;
         for (target, dir, entries) in listed {
             if let Stage::Browse {

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Exec, Ssh, Unavailable, is_connected, shared, ssh_options, unavailable};
+use super::{Exec, Session, Ssh, Unavailable, registry, shared, ssh_options, unavailable};
 use crate::Target;
 
 /// 等待转发就绪的最长时间（30 秒）：另起 `ssh` 时含连接和登录，不复用连接时可能要等用户的
@@ -69,16 +69,17 @@ static ESTABLISHING: Mutex<()> = Mutex::new(());
 /// [`io::ErrorKind::ConnectionRefused`]；`ssh` 无法转发时返回它报告的原因；超过等待时间时
 /// 返回 [`io::ErrorKind::TimedOut`]。
 pub fn forward_port(
-    target: &Target,
+    session: &Session,
     host: &str,
     port: u16,
     options: Ssh,
     prepare: &dyn Fn(&mut Command),
 ) -> io::Result<u16> {
-    if !is_connected(target) {
+    let _establishing = ESTABLISHING.lock().unwrap_or_else(PoisonError::into_inner);
+    let target = session.target();
+    if !session.is_current() {
         return Err(unavailable(Unavailable::NotConnected));
     }
-    let _establishing = ESTABLISHING.lock().unwrap_or_else(PoisonError::into_inner);
     let remote = (host.to_owned(), port);
     {
         let mut forwards = lock();
@@ -89,28 +90,39 @@ pub fn forward_port(
             return Ok(found.local);
         }
     }
-    let address = listening(target, host, port)?;
-    let (local, child) = establish(target, &address, port, options, prepare)?;
-    lock().push(Forward {
-        target: target.clone(),
-        remote,
-        local,
-        #[cfg(windows)]
-        _job: child.as_ref().and_then(super::server::tree::job_for),
-        child,
+    let address = listening(session, host, port)?;
+    let (local, mut child) = establish(session, &address, port, options, prepare)?;
+    // 断开和转发登记共用同一代检查，迟到的转发不能挂到重连后的主机。
+    let installed = registry::current(target, session.generation(), |_| {
+        lock().push(Forward {
+            target: target.clone(),
+            remote,
+            local,
+            #[cfg(windows)]
+            _job: child.as_ref().and_then(super::server::tree::job_for),
+            child: child.take(),
+        })
     });
+    if installed.is_none() {
+        if let Some(mut child) = child {
+            end(&mut child);
+            let _ = child.wait();
+        }
+        return Err(unavailable(Unavailable::NotConnected));
+    }
     Ok(local)
 }
 
 /// 把 `target` 上的 `address:port` 转发到本机空闲的端口，返回本机的端口，以及不复用连接时另起
 /// 的 `ssh`；参数见 [`forward_port`]。
 fn establish(
-    target: &Target,
+    session: &Session,
     address: &str,
     port: u16,
     options: Ssh,
     prepare: &dyn Fn(&mut Command),
 ) -> io::Result<(u16, Option<Child>)> {
+    let target = session.target();
     // 远端的 IPv6 地址写在方括号中；本机监听 `localhost` 的 IPv4 和 IPv6 回环地址。
     let address = match address.contains(':') {
         true => format!("[{address}]"),
@@ -118,6 +130,9 @@ fn establish(
     };
     let mut attempts = 0;
     loop {
+        if !session.is_current() {
+            return Err(unavailable(Unavailable::NotConnected));
+        }
         let local = free_port(port)?;
         let spec = format!("localhost:{local}:{address}:{port}");
         let established = match shared(target) {
@@ -152,7 +167,7 @@ fn establish(
 /// # Errors
 ///
 /// 都没有程序监听时返回 [`io::ErrorKind::ConnectionRefused`]；连接的错误原样返回。
-fn listening(target: &Target, host: &str, port: u16) -> io::Result<String> {
+fn listening(session: &Session, host: &str, port: u16) -> io::Result<String> {
     let candidates: &[&str] = match host {
         "localhost" | "0.0.0.0" => &["127.0.0.1", "::1"],
         "::" => &["::1", "127.0.0.1"],
@@ -163,8 +178,7 @@ fn listening(target: &Target, host: &str, port: u16) -> io::Result<String> {
         |exec, address| exec.arg(address),
     );
     let deadline = Instant::now() + LISTENING;
-    let home = crate::virtual_path(target, b"/");
-    let output = super::exec(&home, &exec, &|| Instant::now() >= deadline)?;
+    let output = session.exec(&exec, &|| Instant::now() >= deadline)?;
     let found = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     match output.code {
         Some(NOT_LISTENING) => Err(io::ErrorKind::ConnectionRefused.into()),

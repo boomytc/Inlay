@@ -16,6 +16,7 @@ use inlay_pty::protocol::Modes;
 
 mod diff;
 mod features;
+mod lifecycle;
 mod project;
 mod terminal_open;
 

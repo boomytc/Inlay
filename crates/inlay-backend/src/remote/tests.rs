@@ -250,3 +250,59 @@ fn a_command_that_outlives_its_limit_is_stopped() {
     assert_eq!(output_within(&mut sh("exec sleep 30"), brief), None);
     assert!(started.elapsed() < limit);
 }
+
+fn session_connection() -> Connection {
+    let (requests, to_server) = io::pipe().unwrap();
+    let (replies, from_server) = io::pipe().unwrap();
+    thread::spawn(move || {
+        let _ = serve(requests, from_server);
+    });
+    Connection::over(replies, to_server).unwrap()
+}
+
+#[test]
+fn only_the_last_session_retires_its_own_generation() {
+    let target = Target::new("scoped-connection").unwrap();
+    let pending = Abort::default();
+    let a = pending
+        .publish(target.clone(), session_connection())
+        .unwrap();
+    let b = acquire(&target).unwrap();
+    pending.abort();
+    assert!(b.is_current());
+    drop(a);
+    assert!(is_connected(&target));
+    let next = Abort::default()
+        .publish(target.clone(), session_connection())
+        .unwrap();
+    assert!(!b.is_registered());
+    assert!(b.exec(&Exec::this_server(), &|| false).is_err());
+    drop(b);
+    assert!(next.is_current());
+    let job = connection(&target).unwrap();
+    drop(next);
+    assert!(!is_connected(&target));
+    assert!(connection(&target).is_err());
+    // 已发出的请求仍可完成，此后不能通过虚拟路径取得旧连接。
+    assert!(job.hello().is_ok());
+    drop(job);
+}
+
+#[test]
+fn cancelled_deploy_cannot_publish_late_or_replace_an_active_connection() {
+    let target = Target::new("late-deploy").unwrap();
+    let active = Abort::default()
+        .publish(target.clone(), session_connection())
+        .unwrap();
+    let pending = Abort::default();
+    pending.abort();
+    assert!(
+        pending
+            .publish(target.clone(), session_connection())
+            .is_none()
+    );
+    assert!(active.is_current());
+    disconnect(&target);
+    assert!(!active.is_registered());
+    drop(active);
+}

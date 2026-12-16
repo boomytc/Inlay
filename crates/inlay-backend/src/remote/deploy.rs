@@ -424,6 +424,17 @@ impl Abort {
         }
     }
 
+    /// 登记握手完成的连接。登记与中止共用一把锁，成功后取消只中止当前请求，
+    /// 不再杀死其他窗口也已使用的连接。
+    pub fn publish(&self, target: crate::Target, connection: Connection) -> Option<super::Session> {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.aborted {
+            return None;
+        }
+        state.link = None;
+        Some(super::registry::publish(target, connection))
+    }
+
     /// 是否已中止。
     pub fn is_aborted(&self) -> bool {
         (self.0.lock().unwrap_or_else(PoisonError::into_inner)).aborted

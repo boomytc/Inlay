@@ -1,6 +1,9 @@
-//! 远端主机上的 shell 准备：连接后把集成脚本写到主机上并列出其上的 shell，终端据此启动。
+//! 远端主机上的 shell 准备：首次创建远端终端时按需准备。同一代连接的多个窗口共用一次工作。
 
-use std::sync::{Mutex, PoisonError};
+use super::{App, RemoteState, UserEvent};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use inlay_backend::Target;
 use inlay_backend::remote::{self, Exec};
@@ -16,98 +19,218 @@ const INSTALL_SHELL: &str = concat!(
     r#"shift 2; done"#,
 );
 
-/// 集成脚本已经写好的主机：在这些主机上开的终端注入 shell 集成。
-static SHELL_READY: Mutex<Vec<Target>> = Mutex::new(Vec::new());
+/// 只在需要远端终端时登记。关闭终端时撤销清理令牌，最后一名使用者同时取消仍在执行的请求。
+#[derive(Default)]
+pub(super) struct Clients(HashMap<Target, (u64, bool, inlay_host::Cleanup)>);
 
-/// 各台主机上检测到的 shell，供终端的 shell 菜单列出。
-static SHELLS: Mutex<Vec<(Target, Vec<ShellChoice>)>> = Mutex::new(Vec::new());
+impl RemoteState {
+    pub(in crate::app) fn drop_shells(&mut self) {
+        self.terminal = Clients::default();
+    }
+}
 
-/// 写集成脚本、列出主机上的 shell 各自最长等待的时间：5 秒，与查询远端环境的时限相同，超时按
-/// 没有写好、没有检测到处理。
+impl App {
+    /// 只从终端的新建队列调用。无事件循环的离屏测试使用显式的模拟准备结果。
+    pub(in crate::app) fn prepare_remote_shells(&mut self, target: &Target) {
+        if !self.remote_enabled() || !self.terminal_enabled() {
+            return;
+        }
+        let Some(proxy) = self.link.proxy.clone() else {
+            return;
+        };
+        let Some(session) = remote::acquire(target) else {
+            return;
+        };
+        let generation = session.generation();
+        let install = self.config.terminal_shell_integration != Some(false);
+        if self
+            .remote
+            .terminal
+            .0
+            .get(target)
+            .is_some_and(|(id, integrated, _)| *id == generation && *integrated == install)
+        {
+            return;
+        }
+        let Some(owner) = self.module_process(inlay_modules::Module::Terminal) else {
+            return;
+        };
+        let (client, job) = join(session, install);
+        let Ok(guard) = owner.on_release(move || drop(client)) else {
+            return;
+        };
+        self.remote
+            .terminal
+            .0
+            .insert(target.clone(), (generation, install, guard));
+        if let Some(mut job) = job {
+            job.done = Some(Box::new(move || {
+                let _ = proxy.send_event(UserEvent::RemoteShells);
+            }));
+            // 线程无法启动时 Setup 的析构仍会唤醒所有等待者，终端降级为普通登录。
+            let _ = std::thread::Builder::new()
+                .name("inlay-remote-shell".into())
+                .spawn(move || job.run(install));
+        }
+    }
+}
+
 const SHELLS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+type Cache = HashMap<Target, Entry>;
+static SHELLS: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
+fn cache() -> std::sync::MutexGuard<'static, Cache> {
+    SHELLS.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
-/// 正在写集成脚本、列出 shell 的主机，每个 [`Setup`] 一项；这些主机上的终端等完成后再启动。
-static SHELL_SETUP: Mutex<Vec<Target>> = Mutex::new(Vec::new());
+#[derive(Default)]
+struct Entry {
+    generation: u64,
+    integrated: bool,
+    cancelled: Arc<AtomicBool>,
+    clients: usize,
+    waiting: usize,
+    ready: bool,
+    shells: Vec<ShellChoice>,
+}
 
-/// 为一台主机进行中的一次准备；析构时结束并调用 `done`，线程中途退出时同样执行。
+pub(in crate::app) struct Client {
+    target: Target,
+    cancelled: Arc<AtomicBool>,
+}
+impl Drop for Client {
+    fn drop(&mut self) {
+        let mut known = cache();
+        if let Some(entry) = known
+            .get_mut(&self.target)
+            .filter(|e| Arc::ptr_eq(&e.cancelled, &self.cancelled))
+        {
+            entry.clients -= 1;
+            if entry.clients == 0 {
+                entry.cancelled.store(true, Ordering::Release);
+                known.remove(&self.target);
+            }
+        }
+    }
+}
+
+pub(in crate::app) fn join(session: remote::Session, install: bool) -> (Client, Option<Setup>) {
+    let target = session.target().clone();
+    let mut known = cache();
+    let entry = known.entry(target.clone()).or_default();
+    let fresh = entry.generation != session.generation() || entry.integrated != install;
+    if fresh {
+        entry.cancelled.store(true, Ordering::Release);
+        *entry = Entry {
+            generation: session.generation(),
+            integrated: install,
+            waiting: 1,
+            ..Entry::default()
+        };
+    }
+    entry.clients += 1;
+    let client = Client {
+        target: target.clone(),
+        cancelled: entry.cancelled.clone(),
+    };
+    let setup = fresh.then(|| Setup {
+        target,
+        session: Some(session),
+        cancelled: entry.cancelled.clone(),
+        done: None,
+    });
+    (client, setup)
+}
+
+/// 一个准备任务。工作完成或中途退出都必须结束等待状态。
 pub(crate) struct Setup {
     target: Target,
+    session: Option<remote::Session>,
+    cancelled: Arc<AtomicBool>,
     done: Option<Box<dyn Fn() + Send>>,
 }
 
 impl Setup {
-    /// 记下开始为 `target` 准备；结束后调用 `done`。
+    #[cfg(test)]
     pub(crate) fn begin(target: &Target, done: Option<Box<dyn Fn() + Send>>) -> Self {
-        let mut setup = SHELL_SETUP.lock().unwrap_or_else(PoisonError::into_inner);
-        setup.push(target.clone());
-        let target = target.clone();
-        Self { target, done }
+        let mut known = cache();
+        let entry = known.entry(target.clone()).or_default();
+        entry.waiting += 1;
+        Self {
+            target: target.clone(),
+            session: None,
+            cancelled: entry.cancelled.clone(),
+            done,
+        }
     }
 
-    /// 同时写集成脚本、列出 shell，各一次往返；应在后台线程调用。
-    ///
-    /// 登录 shell 是 cmd 或 PowerShell 的 Windows 主机上没有 `sh`，也没有为它们准备的集成脚本：
-    /// 只由服务进程列出 shell，终端不带集成，与本机 Windows 上的终端相同。
-    pub(super) fn run(self) {
+    pub(in crate::app) fn run(self, install: bool) {
         use inlay_backend::remote::{Host, Shell};
-
-        if let Some(Host::Windows(Shell::Cmd | Shell::PowerShell)) = remote::host(&self.target) {
-            detect_windows_shells(&self.target);
+        let Some(session) = &self.session else {
+            return;
+        };
+        let deadline = std::time::Instant::now() + SHELLS_TIMEOUT;
+        let stop =
+            || self.cancelled.load(Ordering::Acquire) || std::time::Instant::now() >= deadline;
+        if stop() || !session.is_current() {
             return;
         }
-        std::thread::scope(|scope| {
-            scope.spawn(|| install_shell_scripts(&self.target));
-            detect_shells(&self.target);
-        });
+        let (ready, choices) = match remote::host(&self.target) {
+            Some(Host::Windows(Shell::Cmd | Shell::PowerShell)) => {
+                (false, detect_windows_shells(session, &stop))
+            }
+            _ if !install => (false, detect_shells(session, &stop)),
+            _ => std::thread::scope(|scope| {
+                let writing = scope.spawn(|| install_shell_scripts(session, &stop));
+                let found = detect_shells(session, &stop);
+                (writing.join().unwrap_or(false), found)
+            }),
+        };
+        if let Some(entry) = cache()
+            .get_mut(&self.target)
+            .filter(|e| Arc::ptr_eq(&e.cancelled, &self.cancelled))
+        {
+            entry.shells = choices;
+            entry.ready = ready;
+        }
     }
 }
 
 impl Drop for Setup {
     fn drop(&mut self) {
-        let mut setup = SHELL_SETUP.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(at) = setup.iter().position(|host| *host == self.target) {
-            setup.swap_remove(at);
+        if let Some(entry) = cache()
+            .get_mut(&self.target)
+            .filter(|e| Arc::ptr_eq(&e.cancelled, &self.cancelled))
+        {
+            entry.waiting -= 1;
         }
-        drop(setup);
-        if let Some(done) = &self.done {
+        if let Some(done) = self.done.take() {
             done();
         }
     }
 }
 
-/// 是否还在为 `target` 写集成脚本、列出 shell。
 pub(crate) fn shell_pending(target: &Target) -> bool {
-    let setup = SHELL_SETUP.lock().unwrap_or_else(PoisonError::into_inner);
-    setup.contains(target)
+    cache().get(target).is_some_and(|e| e.waiting != 0)
 }
-
-/// 测试中直接记下 `target` 上的集成脚本是否写好，代替经连接写入。
+pub(crate) fn shell_ready(target: &Target) -> bool {
+    cache().get(target).is_some_and(|e| e.ready)
+}
+pub(crate) fn shells(target: &Target) -> Vec<ShellChoice> {
+    cache()
+        .get(target)
+        .map_or_else(Vec::new, |e| e.shells.clone())
+}
 #[cfg(all(test, unix))]
 pub(crate) fn set_shell_ready(target: &Target, written: bool) {
-    let mut ready = SHELL_READY.lock().unwrap_or_else(PoisonError::into_inner);
-    ready.retain(|known| known != target);
-    if written {
-        ready.push(target.clone());
-    }
+    cache().entry(target.clone()).or_default().ready = written;
 }
-
-/// 返回 `target` 上检测到的 shell，登录 shell 排在最前；尚未检测完或检测失败时为空。
-pub(crate) fn shells(target: &Target) -> Vec<ShellChoice> {
-    let known = SHELLS.lock().unwrap_or_else(PoisonError::into_inner);
-    let found = known.iter().find(|(host, _)| host == target);
-    found.map(|(_, shells)| shells.clone()).unwrap_or_default()
-}
-
-/// 测试中直接记下 `target` 上的 shell，代替经连接检测；用到它的测试只在 Unix 上编译。
 #[cfg(all(test, unix))]
 pub(crate) fn set_shells(target: &Target, shells: Vec<ShellChoice>) {
-    let mut known = SHELLS.lock().unwrap_or_else(PoisonError::into_inner);
-    known.retain(|(host, _)| host != target);
-    known.push((target.clone(), shells));
+    cache().entry(target.clone()).or_default().shells = shells;
 }
 
 /// 列出 `target` 上的 shell 并记下来，一次往返；每次连接都重新检测。
-fn detect_shells(target: &Target) {
+fn detect_shells(session: &remote::Session, stop: &dyn Fn() -> bool) -> Vec<ShellChoice> {
     let mut exec = Exec::new("sh")
         .arg("-c")
         .arg(crate::app::terminal::shells::REMOTE_DETECT)
@@ -115,30 +238,24 @@ fn detect_shells(target: &Target) {
     for path in crate::app::terminal::shells::remote_candidates() {
         exec = exec.arg(path);
     }
-    let home = inlay_backend::virtual_path(target, b"/");
-    let deadline = std::time::Instant::now() + SHELLS_TIMEOUT;
-    let output = remote::exec(&home, &exec, &|| std::time::Instant::now() >= deadline);
-    let found = output.ok().map_or_else(Vec::new, |output| {
-        crate::app::terminal::shells::remote_shells(&String::from_utf8_lossy(&output.stdout))
-    });
-    let mut known = SHELLS.lock().unwrap_or_else(PoisonError::into_inner);
-    known.retain(|(host, _)| host != target);
-    known.push((target.clone(), found));
+    session
+        .exec(&exec, stop)
+        .ok()
+        .map_or_else(Vec::new, |output| {
+            crate::app::terminal::shells::remote_shells(&String::from_utf8_lossy(&output.stdout))
+        })
 }
 
 /// 列出 Windows 主机 `target` 上的 shell 并记下来：先取得服务进程的环境变量，再请它判断
 /// 可能的程序是否存在，两次往返。
-fn detect_windows_shells(target: &Target) {
+fn detect_windows_shells(session: &remote::Session, stop: &dyn Fn() -> bool) -> Vec<ShellChoice> {
     use std::collections::{HashMap, HashSet};
 
-    let home = inlay_backend::virtual_path(target, b"/");
-    let deadline = std::time::Instant::now() + SHELLS_TIMEOUT;
-    let stop = || std::time::Instant::now() >= deadline;
     let ask = |exec: &Exec| {
-        let output = remote::exec(&home, exec, &stop).ok()?;
+        let output = session.exec(exec, stop).ok()?;
         (output.code == Some(0)).then(|| String::from_utf8_lossy(&output.stdout).into_owned())
     };
-    let found = ask(&Exec::this_server().arg("env")).map_or_else(Vec::new, |env| {
+    ask(&Exec::this_server().arg("env")).map_or_else(Vec::new, |env| {
         // Windows 的环境变量名不区分大小写。
         let env: HashMap<String, String> = (env.lines())
             .filter_map(|line| line.split_once('='))
@@ -152,21 +269,11 @@ fn detect_windows_shells(target: &Target) {
             .map(|out| out.lines().map(str::to_owned).collect())
             .unwrap_or_default();
         crate::app::terminal::shells::remote_windows_shells(var, |path| existing.contains(path))
-    });
-    let mut known = SHELLS.lock().unwrap_or_else(PoisonError::into_inner);
-    known.retain(|(host, _)| host != target);
-    known.push((target.clone(), found));
+    })
 }
 
-/// 是否 `target` 上的 shell 集成脚本已经写好。
-pub(crate) fn shell_ready(target: &Target) -> bool {
-    let ready = SHELL_READY.lock().unwrap_or_else(PoisonError::into_inner);
-    ready.contains(target)
-}
-
-/// 把 shell 集成脚本写到 `target` 上，一次往返；写不成（主目录只读）时那台主机上的终端不带
-/// 集成，其余不受影响。脚本每次连接都重写：内容随本程序的版本变化。
-fn install_shell_scripts(target: &Target) {
+/// 在启用集成时写脚本。主目录只读等失败情况下该主机的终端仍可普通登录。
+fn install_shell_scripts(session: &remote::Session, stop: &dyn Fn() -> bool) -> bool {
     let mut exec = Exec::new("sh")
         .arg("-c")
         .arg(INSTALL_SHELL)
@@ -175,15 +282,9 @@ fn install_shell_scripts(target: &Target) {
     for (name, content) in inlay_pty::scripts::remote() {
         exec = exec.arg(name).arg(content.as_ref());
     }
-    let home = inlay_backend::virtual_path(target, b"/");
-    let deadline = std::time::Instant::now() + SHELLS_TIMEOUT;
-    let written = remote::exec(&home, &exec, &|| std::time::Instant::now() >= deadline)
-        .is_ok_and(|output| output.code == Some(0));
-    let mut ready = SHELL_READY.lock().unwrap_or_else(PoisonError::into_inner);
-    ready.retain(|known| known != target);
-    if written {
-        ready.push(target.clone());
-    }
+    session
+        .exec(&exec, stop)
+        .is_ok_and(|output| output.code == Some(0))
 }
 
 #[cfg(test)]

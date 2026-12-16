@@ -170,9 +170,9 @@ Host -oProxyCommand=x a;b
 #[ignore = "需要一台可以免输入登录的主机"]
 fn over_ssh() {
     let target = Target::new(&std::env::var("INLAY_TEST_SSH_TARGET").unwrap()).unwrap();
-    let home = open(&target, "~", None, None, &remote::Abort::default(), &|_| {})
-        .unwrap()
-        .into_folder();
+    let (reached, _session) =
+        open(&target, "~", None, None, &remote::Abort::default(), &|_| {}).unwrap();
+    let home = reached.into_folder();
     assert!(inlay_backend::fs::is_dir(&home), "{}", home.display());
     let sub = open(
         &target,
@@ -183,6 +183,7 @@ fn over_ssh() {
         &|_| {},
     )
     .unwrap()
+    .0
     .into_folder();
     assert_eq!(sub, home.join(".ssh"));
     // 不存在的目录：给出主目录和仍然存在的最近一级上级目录。
@@ -194,11 +195,14 @@ fn over_ssh() {
         &remote::Abort::default(),
         &|_| {},
     );
-    let Ok(Reached::Missing {
-        wanted,
-        home: found,
-        nearest,
-    }) = missing
+    let Ok((
+        Reached::Missing {
+            wanted,
+            home: found,
+            nearest,
+        },
+        _,
+    )) = missing
     else {
         panic!("{missing:?}");
     };
@@ -220,7 +224,7 @@ fn over_ssh() {
         &|_| {},
     );
     assert!(
-        matches!(&missing, Ok(Reached::Missing { nearest, .. }) if *nearest == sub),
+        matches!(&missing, Ok((Reached::Missing { nearest, .. },_)) if *nearest == sub),
         "{missing:?}"
     );
 
@@ -233,11 +237,10 @@ fn over_ssh() {
     assert!(sh.is_absolute() && sh.ends_with("sh"), "{}", sh.display());
     assert_eq!(found[1], None);
 
-    // shell 集成脚本在连接之后写到那台主机上，只有用户本人可以读；shell 随后列出。
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while shell_pending(&target) && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    // 连接与文件操作不得提前准备终端。只有明确请求后才写脚本并探测。
+    assert!(!shell_pending(&target) && !shell_ready(&target) && shells(&target).is_empty());
+    let (_subscriber, job) = shell_setup::join(remote::acquire(&target).unwrap(), true);
+    job.unwrap().run(true);
     assert!(shell_ready(&target));
     let found = shells(&target);
     assert!(found.iter().all(|shell| shell.command.starts_with('/')));

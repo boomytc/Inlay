@@ -489,6 +489,7 @@ impl App {
         }
         self.close_settings();
         self.leave_lsp();
+        self.shutdown_remote_window();
         self.hide_window();
     }
 

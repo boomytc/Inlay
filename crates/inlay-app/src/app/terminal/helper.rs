@@ -262,6 +262,7 @@ impl App {
     /// 辅助进程意外退出了：标签和主程序这边的最后一屏留着，标签栏上写「终端组件已退出」，按 ↩
     /// 或点「重新启动」重来（[`App::restart_terminal_tab`]）。
     pub(in crate::app) fn terminal_helper_gone(&mut self) {
+        self.remote.drop_shells();
         let t = &mut self.terminal;
         t.client = None;
         t.ready = false;
@@ -407,6 +408,7 @@ impl App {
     ///
     /// 保留面板高度和检测到的 shell；后者与面板无关，设置中的「默认 Shell」菜单仍需列出。
     pub(crate) fn stop_terminal(&mut self) {
+        self.remote.drop_shells();
         let documents: Vec<_> = self
             .terminal
             .groups
@@ -564,6 +566,17 @@ impl App {
         } else {
             Vec::new()
         };
+        if self.remote_enabled() && !self.terminal.want.is_empty() && self.terminal.error.is_none()
+        {
+            let cwd = self.terminal_cwd();
+            for index in 0..self.terminal.want.len() {
+                let want = &self.terminal.want[index];
+                let dir = if want.is_empty() { &cwd } else { want };
+                if let Some(at) = inlay_backend::locate(&bytes_path(dir)) {
+                    self.prepare_remote_shells(&at.target);
+                }
+            }
+        }
         // 待建标签的目录中有尚未询问过的 Python 环境时先询问，回答之后再建。
         let python = (!self.terminal.want.is_empty() && self.terminal_awaited_host().is_none())
             .then(|| self.python_choices())

@@ -74,6 +74,8 @@ impl Loopback {
 /// 一次转发的结果，交回界面线程打开。
 #[derive(Debug)]
 pub(crate) struct Forwarded {
+    session: remote::Session,
+    ticket: inlay_host::Ticket,
     target: Target,
     url: Loopback,
     /// 本机的端口，或失败的原因。
@@ -87,6 +89,17 @@ impl App {
         let Some(url) = Loopback::parse(url) else {
             return false;
         };
+        let Some(owner) = self.module_process(inlay_modules::Module::Remote) else {
+            return true;
+        };
+        let Some(session) = remote::acquire(&target) else {
+            self.notify(
+                NoticeKind::Error,
+                t!("workspace-remote-lost", host = target.as_str()),
+            );
+            return true;
+        };
+        let ticket = owner.ticket(session.generation());
         let allowed = self.config.remote_remember_passwords == Some(true);
         let job = move || {
             // 不复用连接时另起的 `ssh` 只用保存的密码登录，不再弹出对话框。
@@ -109,8 +122,14 @@ impl App {
                         .env(inlay_git::ASKPASS_ENDPOINT, &askpass.endpoint);
                 }
             };
-            let local = remote::forward_port(&target, &url.host, url.port, options, &prepare);
-            Forwarded { target, url, local }
+            let local = remote::forward_port(&session, &url.host, url.port, options, &prepare);
+            Forwarded {
+                target,
+                url,
+                local,
+                session,
+                ticket,
+            }
         };
         match self.link.proxy.clone() {
             Some(proxy) => inlay_editor::background::spawn_blocking(move || {
@@ -127,7 +146,16 @@ impl App {
     /// 端口转发完成：打开本机的地址；本机的端口与远端不同时说明一声，失败时报告原因，远端没有
     /// 服务在监听时直接说明。
     pub(in crate::app) fn port_forwarded(&mut self, done: Forwarded) {
-        let Forwarded { target, url, local } = done;
+        let Forwarded {
+            target,
+            url,
+            local,
+            session,
+            ticket,
+        } = done;
+        if ticket.cancelled() || !session.is_current() {
+            return;
+        }
         let (host, remote) = (target.as_str(), url.port.to_string());
         match local {
             Ok(local) => {

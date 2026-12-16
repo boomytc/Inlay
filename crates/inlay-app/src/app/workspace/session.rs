@@ -251,6 +251,7 @@ impl App {
         {
             self.update_state(move |state| state.rename_folder(&real, &root));
         }
+        self.remote_folder_changed();
         self.folder_opened();
         self.focus = match self.panels.sidebar.view {
             SidebarView::Files => Focus::Tree,
@@ -397,6 +398,7 @@ impl App {
             });
         }
         self.editor.workspace = None;
+        self.remote_folder_changed();
         self.disk.restoring = None;
         // 标签都关了，没有要备份的：放开这个目录的备份锁（见 `release_folder_lock`）。
         self.release_folder_lock();

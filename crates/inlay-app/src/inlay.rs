@@ -243,6 +243,8 @@ pub struct Shared {
     pub clipboard_writes: Arc<AtomicU64>,
     /// 各窗口共享的 Notebook 预览像素占用。首次请求内嵌图片时才分配计数器。
     pub(crate) notebook_pixels: std::cell::OnceCell<Arc<AtomicU64>>,
+    /// 工作区或文档变化后，在所有窗口完成移交时统一核对连接。
+    pub(crate) remote_changed: Cell<bool>,
     /// 最近一次连接时在后台读好的远端项目文件；界面线程上不读取远端文件（见
     /// `App::folder_target`）。
     ///
@@ -658,6 +660,12 @@ impl Inlay {
             _ => true,
         });
         requests.extend(dropped.map(|key| Request::Focus(key, None)));
+        if requests.is_empty() && self.shared.remote_changed.replace(false) {
+            let mut retired = Vec::new();
+            for slot in &mut self.windows {
+                slot.app.sync_remote_sessions(&mut retired);
+            }
+        }
         (requests, exit)
     }
 
@@ -869,6 +877,7 @@ impl Inlay {
                     .all(|((k, r), (key, root))| *k == key && r == root)
         };
         if !same {
+            self.shared.remote_changed.set(true);
             let fresh = roots().map(|(key, root)| (key, root.to_path_buf()));
             *self.shared.roots.borrow_mut() = fresh.collect();
         }
@@ -886,6 +895,7 @@ impl Inlay {
                     .all(|((k, f), (key, folder))| *k == key && f == folder)
         };
         if !same {
+            self.shared.remote_changed.set(true);
             let fresh = extra().map(|(key, folder)| (key, folder.clone()));
             *self.shared.extra.borrow_mut() = fresh.collect();
         }
@@ -910,6 +920,7 @@ impl Inlay {
                     .all(|((k, p), (key, path))| *k == key && p == path)
         };
         if !same {
+            self.shared.remote_changed.set(true);
             let fresh = documents().map(|(key, path)| (key, path.to_path_buf()));
             *self.shared.documents.borrow_mut() = fresh.collect();
         }
@@ -1389,6 +1400,12 @@ impl ApplicationHandler<Envelope> for Inlay {
                 self.apply_theme_reload(started, themes, problems);
             }
             // 连接由各窗口共用，每个窗口都处理。
+            UserEvent::RemoteClosed(target) => {
+                for slot in &mut self.windows {
+                    slot.app
+                        .user_event(event_loop, UserEvent::RemoteClosed(target.clone()));
+                }
+            }
             UserEvent::RemoteShells => {
                 for slot in &mut self.windows {
                     slot.app.user_event(event_loop, UserEvent::RemoteShells);

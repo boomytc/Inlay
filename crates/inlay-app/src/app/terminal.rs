@@ -647,6 +647,7 @@ impl App {
     /// 调用方须先确认运行中的程序（[`Self::confirm_terminal_quit`]），并把标签记入原目录的
     /// 现场。
     pub(super) fn close_all_terminal_tabs(&mut self) {
+        self.remote.drop_shells();
         let t = &mut self.terminal;
         let documents: Vec<_> = t.groups.iter().filter_map(|group| group.editor).collect();
         let all: Vec<(u16, bool)> = (t.all_tabs().flat_map(TermTab::panes))
@@ -984,6 +985,7 @@ impl App {
         // 还会被当成辅助进程中止）。
         let last = t.tab_count() == 0 && t.want.is_empty() && t.run_queue.is_empty();
         if last {
+            self.remote.drop_shells();
             t.client = None;
             t.ready = false;
             t.crashed = false;
