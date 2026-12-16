@@ -1,3 +1,19 @@
+## 0.0.095 · 2026-12-16
+
+### Improvements
+
+- **Large notebooks**. Inlay lays out cells near the viewport first. It builds the text index when you search or select across sections. Hidden tabs release image, table, and preview caches.
+- **On-demand loading**. Opening general settings no longer probes the terminal or formatting tools. Language extensions load and compile highlighting rules on first use. Their comment and indentation settings now apply while editing.
+- **Markdown images**. Remote images show alternative text by default. You can enable remote images in Settings. Inlay keeps your existing choice and cancels pending downloads in every pane when you turn the option off.
+
+### Fixes
+
+- **Disabling the terminal**. With close confirmation enabled, Inlay checks running tasks across windows before disabling the terminal. Canceling preserves sessions and settings, including during configuration imports and reloads.
+- **Switching projects**. Late Git results can no longer overwrite the current repository. Disabling Git cancels automatic fetches and removes extra watches. Language servers stop when the last matching document closes.
+- **SSH**. Multiple windows can share one connection. Canceling a connection or closing the last user cleans up the associated processes and private control socket.
+- **Tabs and edits**. Tool output preserves reading and diff tabs with the same title. Inlay discards outdated formatting results even after you undo an edit.
+- **Offline use**. Reinstalling the same extension version refreshes its contributions. Extensions can be installed disabled at the syntax limit. Verified offline components work with a read-only cache.
+
 ## 0.0.072 · 2026-12-16
 
 ### New features
