@@ -118,27 +118,29 @@ impl App {
                     Ok(candidate) => {
                         let index = app.themes.extensions.index.clone();
                         let pkg = candidate.package();
-                        if !app.themes.extensions.accepts(pkg) {
-                            return app
-                                .extension_problem(t!("settings-extension-capacity").to_owned());
-                        }
-                        let detail = app.extension_preview(pkg, &shown);
+                        let mut detail = app.extension_preview(pkg, &shown);
                         let title = format!("{}   {}", pkg.name(), pkg.version());
                         let verb = if index.entries().iter().any(|e| e.id() == pkg.id()) {
                             t!("settings-extension-update")
                         } else {
                             t!("settings-extension-install")
                         };
-                        let choices = vec![
-                            AlertButton::new(verb),
-                            AlertButton::new(t!("settings-extension-inactive-install")),
-                            AlertButton::cancel(t!("common-cancel")),
-                        ];
+                        let mut choices = Vec::new();
+                        if app.themes.extensions.accepts(pkg) {
+                            choices.push(AlertButton::new(verb));
+                        } else {
+                            detail.push_str("\n\n");
+                            detail.push_str(t!("settings-extension-capacity"));
+                        }
+                        // 安装后保持停用不占用语法注册表的名额。
+                        let inactive = choices.len();
+                        choices.push(AlertButton::new(t!("settings-extension-inactive-install")));
+                        choices.push(AlertButton::cancel(t!("common-cancel")));
                         app.show_alert(&title, &detail, choices, None, move |i, _| {
-                            if i > 1 {
+                            if i > inactive {
                                 return None;
                             }
-                            let change = Change::Install(candidate.clone(), i == 0);
+                            let change = Change::Install(candidate.clone(), i < inactive);
                             let index = index.clone();
                             Some(callback(move |app| app.apply_extension(index, change)))
                         });
@@ -311,6 +313,7 @@ impl App {
         let Some(path) = self.store.config_path.clone() else {
             return;
         };
+        let active_after_change = !rollback || entry.enabled();
         let id = entry.id().to_owned();
         self.prepare(
             move || {
@@ -327,7 +330,7 @@ impl App {
                     Ok(p) => p,
                     Err(reason) => return app.extension_problem(reason),
                 };
-                if !app.themes.extensions.accepts(&pkg) {
+                if active_after_change && !app.themes.extensions.accepts(&pkg) {
                     return app.extension_problem(t!("settings-extension-capacity").to_owned());
                 }
                 let detail = app.extension_preview(&pkg, "");

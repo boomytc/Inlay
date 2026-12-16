@@ -327,3 +327,80 @@ fn extension_language_rules_edit_existing_document_without_granting_tool_identit
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_full_language_registry_only_restricts_activation() {
+    use std::fs;
+    let root = sample_folder("extension-capacity");
+    let full = root.join("languages-pack");
+    fs::create_dir_all(full.join("languages")).unwrap();
+    let count = inlay_syntax::runtime::MAX_LANGUAGES;
+    let mut paths = Vec::new();
+    for i in 0..count {
+        let id = format!("flower{i}");
+        let path = format!("languages/{id}.syntax");
+        fs::write(
+            full.join(&path),
+            format!("language {id}\nname {id}\nextensions {id}\nmode code\n  /hello/ keyword\n"),
+        )
+        .unwrap();
+        paths.push(format!(r#""{path}""#));
+    }
+    fs::write(
+        full.join("manifest.json"),
+        r#"{"id":"demo.pack","name":"Pack","publisher":"demo","version":"1.0.0",
+        "schemaVersion":1,"apiVersion":1,"contributes":{"languages":[LIST]}}"#
+            .replace("LIST", &paths.join(",")),
+    )
+    .unwrap();
+    let mut app = app_with(&root, false);
+    app.store.config_path = Some(root.join("config/config.json"));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Modules);
+    select(&mut app, &full);
+    press(&mut app, 0);
+    assert_eq!(app.themes.extensions.language_ids["demo.pack"].len(), count);
+
+    let next = root.join("next");
+    for version in ["1.0.0", "2.0.0"] {
+        write_bundle(&next, version);
+        select(&mut app, &next);
+        assert!(
+            app.overlays
+                .alert
+                .as_ref()
+                .unwrap()
+                .detail
+                .contains(inlay_i18n::t!("settings-extension-capacity"))
+        );
+        press(&mut app, 0);
+        let extra = &app.themes.extensions.index.entries()[1];
+        assert_eq!(extra.version(), version);
+        assert!(!extra.enabled());
+        assert_eq!(app.enabled_extensions().count(), 1);
+        assert!(crate::extensions::file_icon("new.orchid").is_none());
+    }
+    let manage = |app: &mut App, i| click_part(app, SettingsPart::Action(Setting::Extension(i)));
+    manage(&mut app, 1);
+    press(&mut app, 1);
+    press(&mut app, 0);
+    let extra = &app.themes.extensions.index.entries()[1];
+    assert_eq!(extra.version(), "1.0.0");
+    assert!(!extra.enabled());
+    manage(&mut app, 1);
+    press(&mut app, 0);
+    assert!(!app.themes.extensions.index.entries()[1].enabled());
+    assert!(app.overlays.alert.is_none());
+
+    manage(&mut app, 0);
+    press(&mut app, 0);
+    manage(&mut app, 0);
+    press(&mut app, 0);
+    press(&mut app, 0);
+    assert_eq!(app.enabled_extensions().next().unwrap().0, "demo.orchid");
+    assert!(crate::extensions::file_icon("new.orchid").is_some());
+    manage(&mut app, 1);
+    press(&mut app, 0);
+    assert_eq!(app.enabled_extensions().count(), 0);
+    fs::remove_dir_all(root).unwrap();
+}
