@@ -13,6 +13,7 @@ terminal-disable-confirm = { $count ->
         [one] Disable the terminal and stop the running program?
        *[other] Disable the terminal and stop { $count } running programs?
     }
+terminal-disable-unknown = Some terminals may still be running programs. Disable the terminal?
 terminal-disable-confirm-detail = All terminal sessions in all windows will close. Cancel to keep the current settings and running programs.
 terminal-disable-confirm-action = Disable Terminal
 
