@@ -265,9 +265,12 @@ impl Hub {
         }
         let result = match client {
             Ok(client) => {
+                server.client = Some(
+                    module
+                        .try_own(client, |_| {})
+                        .map_err(|err| format!("{err:?}"))?,
+                );
                 self.running += 1;
-                module.ready();
-                server.client = Some(module.own(client, |_| {}));
                 Ok(())
             }
             Err(error) => {
@@ -596,6 +599,7 @@ impl Hub {
         for event in client.drain() {
             match event {
                 Event::Ready(caps) => {
+                    client.owner().ready();
                     server.caps = Some(Rc::new(caps));
                     changed = true;
                     ready = true;

@@ -297,7 +297,7 @@ pub(crate) struct GitState {
     /// 后台深层查找（[`App::git_scan_repositories`]）的结果。
     scanned: Arc<Mutex<Option<ScannedRepositories>>>,
     /// 正在运行的深层查找；重新查找时取消。
-    scan_running: Option<inlay_host::ResourceLease<Cancel>>,
+    scan_running: Option<inlay_host::Cleanup>,
     /// 没有当前仓库时，查找进行期间是否又报告了 `.git` 的出现或重新扫描；查找结束后再查找一次。
     scan_again: bool,
     /// 共用的 `git`（[`SharedGit`]），第一次使用时在后台查找。
@@ -651,7 +651,11 @@ impl App {
         let Some(owner) = self.module_process(inlay_modules::Module::Git) else {
             return;
         };
-        self.git.scan_running = Some(owner.own(cancel.clone(), |c| c.cancel()));
+        let signal = cancel.clone();
+        let Ok(job) = owner.on_release(move || signal.cancel()) else {
+            return;
+        };
+        self.git.scan_running = Some(job);
         let slot = Arc::clone(&self.git.scanned);
         let extra = self.extra_folders();
         let added = self.git.edits.added.clone();

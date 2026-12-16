@@ -103,7 +103,7 @@ struct Running {
     /// 状态栏是否已经显示「正在格式化…」。
     shown: bool,
     /// 取消令牌，用于停止工具进程。
-    _job: inlay_host::ResourceLease<Cancel>,
+    _job: inlay_host::Cleanup,
 }
 
 impl FormatState {
@@ -555,6 +555,10 @@ impl App {
         owner.ready();
         let ticket = owner.ticket(self.editor.document(id).map_or(0, |d| d.revision));
         let cancel = Cancel::default();
+        let signal = cancel.clone();
+        let job_guard = owner
+            .on_release(move || signal.cancel())
+            .map_err(|e| FormatError::Unavailable(format!("{e:?}")))?;
         self.format.running.push(Running {
             id,
             task,
@@ -563,7 +567,7 @@ impl App {
             partial: plan.is_restricted(),
             started: Instant::now(),
             shown: false,
-            _job: owner.own(cancel.clone(), |c| c.cancel()),
+            _job: job_guard,
         });
         let job = Job {
             plan,

@@ -158,7 +158,10 @@ impl App {
         };
         match process.and_then(|child| Client::attach(child, wake)) {
             Ok(client) => {
-                self.terminal.client = Some(owner.own(client, |_| {}));
+                let Ok(client) = owner.try_own(client, |_| {}) else {
+                    return;
+                };
+                self.terminal.client = Some(client);
                 self.terminal.ready = false;
                 self.terminal.error = None;
             }

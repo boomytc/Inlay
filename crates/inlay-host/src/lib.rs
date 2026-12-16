@@ -14,6 +14,10 @@ use std::sync::{
 pub enum ModuleError {
     /// 用户已关闭。
     Disabled,
+    /// 旧代实例仍有独占资源，不接受新请求。
+    Releasing,
+    /// 已结束的实例不能再取得资源。
+    Released,
     /// 清单不合法、重复或依赖成环。
     Invalid(String),
     /// 不在能力上限之内。
@@ -81,6 +85,8 @@ pub enum Phase {
     Running,
     /// 已失败，需显式重试。
     Failed,
+    /// 已停止接收工作，等待独占资源析构。
+    Releasing,
     /// 已作废，不再接受回调。
     Released,
 }
@@ -112,10 +118,32 @@ struct Instance {
     revoked: Arc<AtomicBool>,
     resources: Cell<usize>,
     reason: Activation,
+    next: Cell<u64>,
+    callbacks: RefCell<BTreeMap<u64, Box<dyn FnOnce()>>>,
 }
-impl Drop for Instance {
-    fn drop(&mut self) {
-        self.revoked.store(true, Ordering::Release);
+impl Instance {
+    fn revoke(&self) {
+        if self.revoked.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // 关闭准入以后再调用外部清理逻辑。回调可以查询诊断、丢弃其他租约或再次撤销。
+        let retiring = std::mem::take(&mut *self.callbacks.borrow_mut());
+        for callback in retiring.into_values() {
+            callback();
+            self.release();
+        }
+        self.retire_if_empty();
+    }
+
+    fn release(&self) {
+        self.resources.set(self.resources.get() - 1);
+        self.retire_if_empty();
+    }
+
+    fn retire_if_empty(&self) {
+        if self.resources.get() != 0 || !self.revoked.load(Ordering::Acquire) {
+            return;
+        }
         if let Some(store) = self.owner.upgrade() {
             let mut store = store.borrow_mut();
             if store
@@ -125,6 +153,19 @@ impl Drop for Instance {
             {
                 store.slots.remove(&self.key);
             }
+        }
+    }
+}
+
+impl Drop for Instance {
+    fn drop(&mut self) {
+        self.revoke();
+    }
+}
+impl Drop for Store {
+    fn drop(&mut self) {
+        for active in self.slots.values().filter_map(Weak::upgrade) {
+            active.revoke();
         }
     }
 }
@@ -160,7 +201,11 @@ impl ModuleHandle {
     /// 当前阶段。
     pub fn phase(&self) -> Phase {
         if self.0.revoked.load(Ordering::Acquire) {
-            Phase::Released
+            if self.0.resources.get() == 0 {
+                Phase::Released
+            } else {
+                Phase::Releasing
+            }
         } else if self.0.ready.get() {
             Phase::Running
         } else {
@@ -169,15 +214,14 @@ impl ModuleHandle {
     }
     /// 终止本代的所有回调，并记录错误。
     pub fn fail(&self, reason: String) {
-        if self.phase() == Phase::Released {
+        if matches!(self.phase(), Phase::Released | Phase::Releasing) {
             return;
         }
         if let Some(store) = self.0.owner.upgrade() {
             let mut store = store.borrow_mut();
-            store.slots.remove(&self.0.key);
             store.errors.insert(self.0.key.clone(), reason);
         }
-        self.0.revoked.store(true, Ordering::Release);
+        self.0.revoke();
     }
     /// 发出一个文档版本的任务。
     pub fn ticket(&self, revision: u64) -> Ticket {
@@ -194,22 +238,89 @@ impl ModuleHandle {
             && Arc::ptr_eq(&self.0.revoked, &ticket.revoked)
             && !ticket.cancelled()
     }
-    /// 把资源和相应清理操作绑定到使用者。
-    pub fn own<T>(&self, value: T, cleanup: fn(&mut T)) -> ResourceLease<T> {
-        self.0.resources.set(self.0.resources.get() + 1);
-        ResourceLease {
+    fn admit(&self) -> Result<(), ModuleError> {
+        match self.phase() {
+            Phase::Released => Err(ModuleError::Released),
+            Phase::Releasing => Err(ModuleError::Releasing),
+            _ => {
+                self.0.resources.set(self.0.resources.get() + 1);
+                Ok(())
+            }
+        }
+    }
+    /// 绑定可同步撤销的操作，例如取消、退订。结束作用域或丢弃令牌都会执行，恰好一次。
+    ///
+    /// # Errors
+    /// 旧代不接受资源，调用方仍需处理尚未发出的操作。
+    pub fn on_release(&self, cleanup: impl FnOnce() + 'static) -> Result<Cleanup, ModuleError> {
+        self.admit()?;
+        let id = self.0.next.get();
+        self.0.next.set(id + 1);
+        self.0.callbacks.borrow_mut().insert(id, Box::new(cleanup));
+        Ok(Cleanup {
             owner: self.clone(),
+            id,
+        })
+    }
+    /// 独占资源在业务代码还持有借用时不能被强行移走。宿主等到其析构后才允许重启。
+    /// 要提前中断阻塞操作时，另外绑定可共享的取消信号。
+    ///
+    /// # Errors
+    /// 旧代拒绝申请并立即清理传入的资源。
+    pub fn try_own<T>(
+        &self,
+        mut value: T,
+        cleanup: fn(&mut T),
+    ) -> Result<ResourceLease<T>, ModuleError> {
+        if let Err(err) = self.admit() {
+            cleanup(&mut value);
+            return Err(err);
+        }
+        Ok(ResourceLease {
             value,
             cleanup,
+            counter: Counter(self.clone()),
+        })
+    }
+}
+
+/// 可撤销订阅的持有者。
+#[must_use]
+#[derive(Debug)]
+pub struct Cleanup {
+    owner: ModuleHandle,
+    id: u64,
+}
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let callback = self.owner.0.callbacks.borrow_mut().remove(&self.id);
+        if let Some(callback) = callback {
+            callback();
+            self.owner.0.release();
         }
     }
 }
-/// 带资源计数的所有权。先释放资源，再退出模块。
+
+#[derive(Debug)]
+struct Counter(ModuleHandle);
+impl Drop for Counter {
+    fn drop(&mut self) {
+        self.0.0.release();
+    }
+}
+
+/// 带资源计数的所有权。字段按声明顺序析构，确保在资源析构期间仍可观察到计数。
 #[derive(Debug)]
 pub struct ResourceLease<T> {
     value: T,
-    owner: ModuleHandle,
     cleanup: fn(&mut T),
+    counter: Counter,
+}
+impl<T> ResourceLease<T> {
+    /// 资源所属的实例。
+    pub fn owner(&self) -> &ModuleHandle {
+        &self.counter.0
+    }
 }
 impl<T> std::ops::Deref for ResourceLease<T> {
     type Target = T;
@@ -225,8 +336,6 @@ impl<T> std::ops::DerefMut for ResourceLease<T> {
 impl<T> Drop for ResourceLease<T> {
     fn drop(&mut self) {
         (self.cleanup)(&mut self.value);
-        let count = &self.owner.0.resources;
-        count.set(count.get() - 1);
     }
 }
 
@@ -234,10 +343,36 @@ impl Host {
     /// 用户在设置中禁用、卸载或替换了实例。
     pub fn revoke(&self, id: &ModuleId, scope: Scope) {
         let key = (id.clone(), scope);
-        let mut store = self.0.borrow_mut();
-        store.errors.remove(&key);
-        if let Some(inst) = store.slots.remove(&key).and_then(|w| w.upgrade()) {
-            inst.revoked.store(true, Ordering::Release);
+        let instance = {
+            let mut store = self.0.borrow_mut();
+            store.errors.remove(&key);
+            store.slots.get(&key).and_then(Weak::upgrade)
+        };
+        if let Some(inst) = instance {
+            inst.revoke();
+        }
+    }
+    /// 窗口真正退出时清理它的失败记录、工作区、文档和窗口服务，其他窗口不受影响。
+    pub fn close_window(&self, window: u64) {
+        self.close_matching(|s| matches!(s,Scope::Window(id)|Scope::Workspace(id)|Scope::Document(id,_) if id==window));
+    }
+    /// 结束指定范围，包括该范围内失败的实例。
+    pub fn close_scope(&self, scope: Scope) {
+        self.close_matching(|s| s == scope);
+    }
+    fn close_matching(&self, matches: impl Fn(Scope) -> bool) {
+        let closing: Vec<_> = {
+            let mut store = self.0.borrow_mut();
+            store.errors.retain(|(_, s), _| !matches(*s));
+            store
+                .slots
+                .iter()
+                .filter(|((_, s), _)| matches(*s))
+                .filter_map(|(_, w)| w.upgrade())
+                .collect()
+        };
+        for active in closing {
+            active.revoke();
         }
     }
     /// 注册外部声明。原子更新，仅在版本变化或卸载后作废原来的实例。
@@ -296,7 +431,11 @@ impl Host {
         retry: bool,
     ) -> Result<(ModuleHandle, bool), ModuleError> {
         let spec = module.spec();
-        if spec.switch.is_some_and(|m| !enabled.enabled(m)) {
+        fn available(enabled: Modules, spec: &ModuleSpec) -> bool {
+            spec.switch.is_none_or(|m| enabled.enabled(m))
+                && spec.requires.iter().all(|d| available(enabled, d.spec()))
+        }
+        if !available(enabled, spec) {
             return Err(ModuleError::Disabled);
         }
         if !spec.permissions.contains(&permission) {
@@ -312,6 +451,9 @@ impl Host {
     ) -> Result<(ModuleHandle, bool), ModuleError> {
         let mut store = self.0.borrow_mut();
         if let Some(active) = store.slots.get(&key).and_then(Weak::upgrade) {
+            if active.revoked.load(Ordering::Acquire) {
+                return Err(ModuleError::Releasing);
+            }
             return Ok((ModuleHandle(active), false));
         }
         if retry {
@@ -328,6 +470,8 @@ impl Host {
             revoked: Arc::default(),
             resources: Cell::default(),
             reason,
+            next: Cell::default(),
+            callbacks: RefCell::default(),
         });
         store.slots.insert(key, Rc::downgrade(&instance));
         Ok((ModuleHandle(instance), true))
@@ -357,6 +501,9 @@ impl Host {
             }
         }
         for ((id, scope), error) in &store.errors {
+            if store.slots.contains_key(&(id.clone(), *scope)) {
+                continue;
+            }
             let reason = Builtin::ALL
                 .iter()
                 .find(|b| b.spec().id == *id)

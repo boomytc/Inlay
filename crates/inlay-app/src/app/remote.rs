@@ -942,7 +942,10 @@ impl App {
         let stage = Arc::clone(&self.remote.stage);
         *stage.lock().unwrap_or_else(PoisonError::into_inner) = None;
         let abort = remote::Abort::default();
-        self.remote.abort = Some(owner.own(abort.clone(), |_| {}));
+        let Ok(lease) = owner.try_own(abort.clone(), |_| {}) else {
+            return;
+        };
+        self.remote.abort = Some(lease);
         self.remote.connecting = Some(target.clone());
         self.remote.after = after;
         self.remote.declined = false;
@@ -1204,7 +1207,7 @@ impl App {
             )
             .unwrap()
             .0;
-        self.remote.abort = Some(h.own(abort.clone(), |_| {}));
+        self.remote.abort = Some(h.try_own(abort.clone(), |_| {}).unwrap());
         self.remote.connecting = Target::new("devbox");
         abort
     }

@@ -93,7 +93,7 @@ fn disabled_denied_and_scoped_release() {
                 false,
             )
             .unwrap();
-        let slot = instance.own(cleaned.clone(), |c| c.set(true));
+        let slot = instance.try_own(cleaned.clone(), |c| c.set(true)).unwrap();
         let ticket = instance.ticket(1);
         drop(instance);
         assert_eq!(host.diagnostics("1")[0].resources, 1);
@@ -101,4 +101,83 @@ fn disabled_denied_and_scoped_release() {
         assert!(cleaned.get() && ticket.cancelled());
         assert!(host.diagnostics("1").is_empty());
     }
+}
+
+#[test]
+fn revoke_closes_admission_first_and_waits_for_borrowed_resources() {
+    let host = Host::default();
+    let scope = Scope::Document(7, 4);
+    let request = || {
+        host.activate(
+            Modules::default(),
+            Builtin::Notebook,
+            scope,
+            Permission::Snapshot,
+            false,
+        )
+    };
+    let owner = request().unwrap().0;
+    let job = owner.try_own(12, |_| {}).unwrap();
+    let cleanup = Rc::new(Cell::new(0));
+    let once = cleanup.clone();
+    let observation = host.clone();
+    let subscription = owner
+        .on_release(move || {
+            assert_eq!(observation.diagnostics("")[0].phase, Phase::Releasing);
+            observation.close_scope(scope);
+            once.set(once.get() + 1);
+        })
+        .unwrap();
+    let ticket = owner.ticket(0);
+    host.close_window(7);
+    assert!(ticket.cancelled());
+    assert_eq!(cleanup.get(), 1);
+    assert_eq!(host.diagnostics("")[0].resources, 1);
+    assert!(matches!(
+        owner.try_own(4, |_| {}),
+        Err(ModuleError::Releasing)
+    ));
+    assert!(matches!(request(), Err(ModuleError::Releasing)));
+    drop(subscription);
+    drop(job);
+    assert!(host.diagnostics("").is_empty());
+    assert_eq!(owner.phase(), Phase::Released);
+    let now = request().unwrap().0;
+    assert!(matches!(
+        owner.on_release(|| {}),
+        Err(ModuleError::Released)
+    ));
+    assert!(now.ready());
+    assert_eq!(cleanup.get(), 1);
+}
+#[test]
+fn ending_a_window_forgets_its_errors_and_preserves_neighbors() {
+    let host = Host::default();
+    let req = |id| {
+        host.activate(
+            Modules {
+                terminal: true,
+                ..Default::default()
+            },
+            Builtin::Terminal,
+            Scope::Window(id),
+            Permission::Process,
+            false,
+        )
+        .unwrap()
+        .0
+    };
+    let survivor = req(100);
+    for win in 0..100 {
+        let old = req(win);
+        old.fail("stopped".into());
+        host.close_window(win);
+    }
+    assert_eq!(host.diagnostics("").len(), 1);
+    let cancelled = Rc::new(Cell::new(false));
+    let c = cancelled.clone();
+    let _guard = survivor.on_release(move || c.set(true)).unwrap();
+    drop(host);
+    assert!(cancelled.get());
+    assert_eq!(survivor.phase(), Phase::Released);
 }
