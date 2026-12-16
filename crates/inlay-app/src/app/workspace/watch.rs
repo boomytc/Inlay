@@ -202,11 +202,13 @@ impl App {
         let mut watching = false;
         for (folder, watcher) in started {
             self.disk.starting.retain(|starting| *starting != folder);
-            let Some(watcher) = watcher else {
+            let Some(mut watcher) = watcher else {
                 continue;
             };
+            watcher.set_git_enabled(self.git_enabled());
             let watched = |w: &Watcher| w.root() == folder;
             if Some(folder.as_path()) == self.editor.root() {
+                self.attach_git_watch(&mut watcher);
                 self.disk.watcher = Some(watcher);
                 watching = true;
             } else if extra.contains(&folder) && !self.disk.extra_watchers.iter().any(watched) {

@@ -540,3 +540,36 @@ fn switching_back_shows_the_kept_stashes_and_fold_states_at_once() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn disabled_git_releases_workspace_and_external_directory() {
+    let dir = search_folder("git-detached-watcher")
+        .canonicalize()
+        .unwrap();
+    if !make_repo(&dir) {
+        return;
+    }
+    let root = dir.join("src");
+    let mut app = app_with(&root, false);
+    let watcher = inlay_editor::Watcher::start(&root, || {}).unwrap();
+    app.disk.watcher = Some(watcher);
+    app.settings_toggle(Setting::GitModule);
+    if git_unusable(&app) {
+        return;
+    }
+    assert!(app.git.status.is_some());
+    let host = app.link.shared.modules.clone();
+    let (cancel, _job) = app.git_job().unwrap();
+    app.settings_toggle(Setting::GitModule);
+    assert!(cancel.is_cancelled());
+    assert!(app.git.detached());
+    assert!(
+        host.diagnostics("test")
+            .iter()
+            .all(|d| !d.id.as_str().ends_with("git"))
+    );
+    app.settings_toggle(Setting::GitModule);
+    assert!(app.git.status.is_some());
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}

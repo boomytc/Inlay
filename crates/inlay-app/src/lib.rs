@@ -347,7 +347,6 @@ pub fn run() {
     let mut app = App::new(editor, proxy, bench, config, fonts, themes);
     // 第一个窗口出示启动本进程时给出的激活令牌，合成器随之结束启动通知。
     app.set_activation(tokens.for_window(is_wayland(&event_loop)));
-    app.watch_git_output();
     inlay_tools::proxy::configure(&app.config);
     app.store.config_path = config_path;
     app.git.commit.set_flat(!state.commit_tree);

@@ -550,13 +550,17 @@ impl App {
 
     /// 在只读标签中显示 Git 的输出记录；标签开着时内容实时更新（[`App::refresh_git_output`]）。
     pub(in crate::app) fn show_git_output(&mut self) {
+        if self.git_enabled() {
+            self.subscribe_git_output();
+        }
         let (text, written) = inlay_git::output_snapshot();
         let shown = if text.is_empty() {
             t!("git-output-empty").to_owned()
         } else {
             text
         };
-        self.editor.show_output(t!("git-output-title"), &shown);
+        let at = self.editor.show_output(t!("git-output-title"), &shown);
+        self.git.output_document = Some(self.editor.documents[at].id);
         self.git.output_shown = written;
         self.focus = Focus::Editor;
         self.relayout();
@@ -564,20 +568,14 @@ impl App {
         self.request_redraw();
     }
 
-    /// 让 Git 输出的新内容送到本窗口：记录每写入一次就向事件循环发一个事件，窗口关闭后不再发。
-    ///
-    /// 测试中没有事件循环，不登记；测试直接调用 [`App::refresh_git_output`]。
-    pub(crate) fn watch_git_output(&self) {
-        if let Some(proxy) = self.link.proxy.clone() {
-            inlay_git::on_output(move || proxy.send_event(UserEvent::GitOutput).is_ok());
-        }
-    }
-
     /// Git 输出的标签开着时，把新写入的内容接在末尾：命令一开始、输出每到一行都看得到，不用关掉
     /// 重开。
     ///
     /// 标签没开着时不做事；不抢焦点、不切换标签，正在看的位置不动。
     pub(in crate::app) fn refresh_git_output(&mut self) {
+        if !self.git_enabled() {
+            return;
+        }
         let title = t!("git-output-title");
         // 标签里是「暂无输出」的说明，或者接不上（最早的内容已被丢弃）：整篇换掉。
         let (more, text, written) = match inlay_git::output_since(self.git.output_shown) {

@@ -417,3 +417,16 @@ fn links_to_folders_that_contain_them_or_home_are_watched_one_level_deep() {
     }
     assert!(!is_wide(link, Path::new("/srv"), None));
 }
+
+#[test]
+fn disabled_git_does_not_wake_a_project_for_refs() {
+    let base = std::path::Path::new("project");
+    let mut pending = Pending {
+        ignore_git: true,
+        ..Pending::default()
+    };
+    pending.add_paths(base, [base.join(".git/HEAD"), base.join(".git/index")]);
+    assert!(!pending.wake_due());
+    pending.add_paths(base, [base.join("main.rs")]);
+    assert!(pending.wake_due());
+}

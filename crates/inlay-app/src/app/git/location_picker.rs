@@ -16,8 +16,8 @@ use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, MenuTar
 use crate::app::input::palette::{needle, rate};
 use crate::app::{App, Focus, GitAnchor, UserEvent};
 
+use super::SUMMARY_REPOSITORIES;
 use super::worktree::worktree_name;
-use super::{Cancel, SUMMARY_REPOSITORIES};
 
 /// 一个可以工作的位置：只有一个工作树的仓库，或者仓库里的一个工作树。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -377,14 +377,14 @@ impl App {
     ///
     /// 最多读 [`SUMMARY_REPOSITORIES`] 个位置。
     pub(in crate::app) fn git_read_summaries(&mut self) {
-        if let Some(cancel) = self.git.summaries_running.take() {
-            cancel.cancel();
-        }
+        self.git.summaries_running = None;
         if !self.git_has_locations() {
             return;
         }
-        let cancel = Cancel::default();
-        self.git.summaries_running = Some(cancel.clone());
+        let Some((cancel, guard)) = self.git_job() else {
+            return;
+        };
+        self.git.summaries_running = Some(guard);
         let repositories = self.git.repositories.clone();
         let summaries = Arc::clone(&self.git.summaries);
         let version = Arc::clone(&self.git.summaries_version);

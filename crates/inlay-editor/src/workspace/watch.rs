@@ -52,6 +52,7 @@ impl Changes {
 
 #[derive(Default)]
 struct Pending {
+    ignore_git: bool,
     paths: HashSet<PathBuf>,
     rescan: bool,
     git: bool,
@@ -70,6 +71,9 @@ impl Pending {
         // 已经要重新扫描时不再记录路径（反正用不上），只看 `.git` 是否变化。
         for path in paths {
             if git_state(&path) {
+                if self.ignore_git {
+                    continue;
+                }
                 self.git = true;
                 self.repository |= path.file_name() == Some(std::ffi::OsStr::new(".git"));
             } else if (self.git_dir.as_ref()).is_some_and(|dir| path.starts_with(dir)) {
@@ -260,6 +264,21 @@ impl Watcher {
         std::mem::take(&mut pending.limit)
     }
 
+    /// 工作区文件树与 Git 共用监视器。停用时摘掉外部目录并停止 Git 专用通知。
+    pub fn set_git_enabled(&mut self, enabled: bool) {
+        {
+            let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+            pending.ignore_git = !enabled;
+            if !enabled {
+                pending.git = false;
+                pending.repository = false;
+            }
+        }
+        if !enabled {
+            self.watch_git_dir(None);
+        }
+    }
+
     /// 让监视跟上当前仓库的公共 Git 目录 `dir`：不在打开的目录里时（附属工作树、打开的是仓库的
     /// 子目录）另外监视它，提交、分支这些状态都记在那里。监视不了时打开的目录仍然监视。
     pub fn watch_git_dir(&mut self, dir: Option<&Path>) {
@@ -268,7 +287,7 @@ impl Watcher {
         // 互相等待。
         let old = {
             let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
-            if pending.git_dir.as_deref() == dir {
+            if (pending.ignore_git && dir.is_some()) || pending.git_dir.as_deref() == dir {
                 return;
             }
             std::mem::replace(&mut pending.git_dir, dir.map(Path::to_path_buf))

@@ -32,14 +32,29 @@ static LOG: Mutex<Log> = Mutex::new(Log {
 });
 
 /// 有新内容写入时要通知的各方；返回 `false` 的不再通知（窗口已经关闭）。
-type Listener = Box<dyn Fn() -> bool + Send>;
+type Listener = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// 只有打开的 Git 输出视图订阅新消息，关闭时同步退订。
+#[must_use]
+pub struct OutputSubscription(Listener);
+
+impl Drop for OutputSubscription {
+    fn drop(&mut self) {
+        let mut listeners = LISTENERS.lock().unwrap_or_else(PoisonError::into_inner);
+        listeners.retain(|f| !Arc::ptr_eq(f, &self.0));
+    }
+}
 static LISTENERS: Mutex<Vec<Listener>> = Mutex::new(Vec::new());
 
 /// 登记一个在记录有新内容时调用的 `listener`：它在写入的线程上调用，应当只把事情转给界面线程；
 /// 返回 `false` 时不再调用。
-pub fn on_output(listener: impl Fn() -> bool + Send + 'static) {
-    let mut listeners = LISTENERS.lock().unwrap_or_else(PoisonError::into_inner);
-    listeners.push(Box::new(listener));
+pub fn on_output(listener: impl Fn() -> bool + Send + Sync + 'static) -> OutputSubscription {
+    let listener: Listener = Arc::new(listener);
+    LISTENERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(listener.clone());
+    OutputSubscription(listener)
 }
 
 /// 把 `text` 接在记录末尾，超出 [`LOG_LIMIT`] 时从最早的整行起丢弃，然后通知各方。
@@ -53,8 +68,16 @@ fn append(text: &str) {
         let cut = trim_front(&mut log.text, LOG_LIMIT);
         log.dropped += cut as u64;
     }
-    let mut listeners = LISTENERS.lock().unwrap_or_else(PoisonError::into_inner);
-    listeners.retain(|listener| listener());
+    // 事件投递允许同步关闭订阅，因此调用时不持有全局锁。
+    let listeners = LISTENERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    for listener in listeners {
+        if !listener() {
+            drop(OutputSubscription(listener));
+        }
+    }
 }
 
 /// `text` 超过 `limit` 字节时从开头起丢弃整行，直到不超过为止，返回丢弃的字节数。

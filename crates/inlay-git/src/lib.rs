@@ -31,7 +31,7 @@ pub use branch::BranchDeleted;
 pub use commit::RecentHistory;
 pub use contents::VersionContent;
 pub use ignore_rules::{IgnoreFile, add_ignore_rule};
-pub use output::{on_output, output_since, output_snapshot, output_text};
+pub use output::{OutputSubscription, on_output, output_since, output_snapshot, output_text};
 pub use pending::{FilePatch, PatchLimits, PendingPatch};
 pub use rebase::{RebaseAction, RebaseCommit, RebasePlan, RebaseStep, rebase_todo};
 pub use remote::{CloneProgress, Remote, TagTarget, repository_dir_name, valid_dir_name};

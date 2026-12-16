@@ -106,3 +106,15 @@ fn trimming_the_front_keeps_whole_lines_of_any_text() {
     assert_eq!(trim_front(&mut text, 3), "没有换行的一整段".len());
     assert!(text.is_empty());
 }
+
+#[test]
+fn listeners_are_released_without_needing_another_output() {
+    let marker = Arc::new(());
+    for _ in 0..100 {
+        let owned = marker.clone();
+        let watch = on_output(move || Arc::strong_count(&owned) > 0);
+        assert_eq!(Arc::strong_count(&marker), 2);
+        drop(watch);
+    }
+    assert_eq!(Arc::strong_count(&marker), 1);
+}

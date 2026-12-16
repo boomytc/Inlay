@@ -15,9 +15,7 @@ impl App {
     ///
     /// 提交视图不在侧栏中时不统计，切换到提交视图时再统计（见 [`App::set_sidebar_view`]）。
     pub(in crate::app) fn git_count_lines(&mut self) {
-        if let Some(cancel) = self.git.line_counts_running.take() {
-            cancel.cancel();
-        }
+        self.git.line_counts_running = None;
         let shown = self.panels.sidebar.view == crate::layout::SidebarView::Commit;
         if !self.git_line_counts_shown() || !shown {
             return;
@@ -33,8 +31,10 @@ impl App {
         };
         self.git.line_counts_serial += 1;
         let serial = self.git.line_counts_serial;
-        let cancel = Cancel::default();
-        self.git.line_counts_running = Some(cancel.clone());
+        let Some((cancel, guard)) = self.git_job() else {
+            return;
+        };
+        self.git.line_counts_running = Some(guard);
         let slot = Arc::clone(&self.git.line_counts_done);
         let cache = Arc::clone(&self.git.untracked_lines);
         self.spawn_git(UserEvent::GitStatus, move |tool| {

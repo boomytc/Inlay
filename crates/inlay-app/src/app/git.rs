@@ -14,6 +14,7 @@ pub(super) mod commit;
 mod diffs;
 pub(super) mod fetch;
 pub(crate) mod form;
+mod lifetime;
 mod line_counts;
 pub(crate) mod location_picker;
 pub(crate) mod log;
@@ -266,7 +267,7 @@ pub(crate) struct GitState {
     /// 后台查找手动添加的仓库的结果，见 [`App::git_take_added`]。
     added: Arc<Mutex<Option<repo_list::Added>>>,
     /// 正在进行的增删行数统计，见 `line_counts` 模块。
-    line_counts_running: Option<Cancel>,
+    line_counts_running: Option<inlay_host::Cleanup>,
     /// 最近一次开始的增删行数统计的代数，只采用这一次的结果。
     line_counts_serial: u64,
     /// 后台统计完成的增删行数：（代数，结果）。
@@ -293,7 +294,7 @@ pub(crate) struct GitState {
     /// 当前仓库各工作树相对当前 `HEAD` 的差异，与 `summaries` 一起读取。
     summary_divergence: Arc<Mutex<HashMap<PathBuf, location_picker::Divergence>>>,
     /// 正在运行的读取；重新读取时取消。
-    summaries_running: Option<Cancel>,
+    summaries_running: Option<inlay_host::Cleanup>,
     /// 后台深层查找（[`App::git_scan_repositories`]）的结果。
     scanned: Arc<Mutex<Option<ScannedRepositories>>>,
     /// 正在运行的深层查找；重新查找时取消。
@@ -337,7 +338,7 @@ pub(crate) struct GitState {
     /// 文件树以淡色绘制这些路径，其下的变化不触发状态刷新。
     ignored_paths: HashSet<PathBuf>,
     /// 正在运行的刷新；`None` 表示没有在运行。
-    running: Option<Cancel>,
+    running: Option<inlay_host::Cleanup>,
     /// 下一次补查本地状态的时刻；Git 视图不可见时不安排。
     recheck_due: Option<Instant>,
     /// 运行期间是否又收到刷新请求；为真时完成后再刷新一次。
@@ -413,6 +414,9 @@ pub(crate) struct GitState {
     /// 开着的 Git 输出标签已经显示到记录的第几个字节（见 `inlay_git::output_snapshot`）；
     /// 标签里是「暂无输出」的说明时为 0。
     pub output_shown: u64,
+    workspace: Option<lifetime::Workspace>,
+    output_document: Option<DocumentId>,
+    output_subscription: Option<inlay_host::Cleanup>,
     /// 分支选择器里改变过默认展开状态的目录：（是否远程，目录路径）。
     pub branch_folders: HashSet<(bool, String)>,
 }
@@ -482,6 +486,9 @@ impl Default for GitState {
             merge: Default::default(),
             location_all: false,
             output_shown: 0,
+            workspace: None,
+            output_document: None,
+            output_subscription: None,
             push_preview: Arc::default(),
             transfer_commits: Arc::default(),
             clone_check: Arc::default(),
@@ -554,9 +561,7 @@ impl GitState {
     ///
     /// 未找到 `git` 的结论同样清除，下次重新查找。
     fn clear(&mut self) {
-        if let Some(cancel) = self.running.take() {
-            cancel.cancel();
-        }
+        self.running = None;
         self.again = false;
         self.conflict_preview = None;
         self.recheck_due = None;
@@ -601,36 +606,6 @@ impl App {
     pub(super) fn git_program_changed(&mut self) {
         self.git.tool.forget();
         self.git_refresh();
-    }
-
-    /// 在打开的目录或模块开关变化后重新确定仓库，并刷新一次。
-    ///
-    /// 目录本身不是仓库而第一层子目录中有仓库时使用第一个，其余仓库在位置选择器中切换；更深的
-    /// 仓库由后台查找（[`App::git_scan_repositories`]）加入。
-    pub(super) fn git_folder_changed(&mut self) {
-        self.git.repositories.clear();
-        self.load_repository_edits();
-        self.git.followed = None;
-        // 切换到同一仓库的另一个工作树时，已读取的状态仍然有效，切换后可立即显示。
-        let same_repository = (self.editor.root()).is_some_and(|r| self.git.shares_repository(r));
-        if !same_repository {
-            self.git
-                .summaries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clear();
-            self.git.summaries_changed();
-            self.git
-                .summary_worktrees
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clear();
-            self.git.kept.clear();
-        }
-        self.git_discover();
-        let root = self.git.repositories.first().cloned();
-        self.git_set_root(root);
-        self.git_scan_repositories();
     }
 
     /// 在后台按配置的层数查找打开的目录下的仓库，结果由 [`App::git_take_scan`] 加入列表。
@@ -881,7 +856,7 @@ impl App {
 
     #[cfg(test)]
     pub(super) fn set_git_running(&mut self, active: bool) {
-        self.git.running = active.then(Cancel::default);
+        self.git.running = active.then(|| self.git_job().expect("enabled Git").1);
     }
 
     /// 将当前仓库切换为 `root`；没有变化时不做任何操作。
@@ -889,6 +864,7 @@ impl App {
         if root == self.git.root {
             return;
         }
+        self.update_git_watch(None);
         // 未完成的提交信息按位置保存，切换回来时恢复。多仓库时列表里的各个仓库共用一条提交信息、
         // 切换当前仓库不改动各个仓库的暂存区。
         let carried = self
@@ -1044,8 +1020,10 @@ impl App {
         self.git.recheck_due = Some(Instant::now() + STATUS_RECHECK);
         // 尚未读取到状态时（刚打开、上次出错）同样没有分支列表，因此一并读取。
         let refs = std::mem::take(&mut self.git.refs_wanted) || self.git.status.is_none();
-        let cancel = Cancel::default();
-        self.git.running = Some(cancel.clone());
+        let Some((cancel, guard)) = self.git_job() else {
+            return;
+        };
+        self.git.running = Some(guard);
         let sender = self.git.sender.clone();
         let read_version = !self.git.old_git_warned && self.git.version_read.insert(root.clone());
         let head = self.git.status.as_ref().and_then(|s| s.oid.clone());
@@ -1247,9 +1225,7 @@ impl App {
                             self.git.my_email = history.me;
                             self.git.commit.message_history_changed();
                         }
-                        if let Some(watcher) = &mut self.disk.watcher {
-                            watcher.watch_git_dir(refs.common_dir.as_deref());
-                        }
+                        self.update_git_watch(refs.common_dir);
                         self.branch_picker_refreshed(&before);
                         let mut listed = false;
                         if let Some(worktrees) = refs.worktrees
@@ -1460,6 +1436,10 @@ impl App {
     /// 没有其他标签打开同一文件时，同时释放该文件在 `HEAD` 中的内容（基准）；日志都已关闭时，日志
     /// 的位置回到设置（见 [`App::settle_log_placement`]）。
     pub(super) fn forget_git_document(&mut self, id: DocumentId, path: Option<&Path>) {
+        if self.git.output_document == Some(id) {
+            self.git.output_subscription = None;
+            self.git.output_document = None;
+        }
         self.git.blame.forget(id);
         self.git.log.forget(id);
         self.settle_log_placement();
