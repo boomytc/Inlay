@@ -66,7 +66,7 @@ impl App {
             return false;
         }
         let formatter = self.format.formatter.clone();
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         // 选择工具要逐级检查项目中的文件，与格式化一起在后台进行。
         // 后台核对用户对项目工具的选择时，使用开始整理时状态的副本。
         let workspace = self.editor.root().map(Path::to_path_buf);

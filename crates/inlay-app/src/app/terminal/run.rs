@@ -8,8 +8,8 @@
 //!
 //! 打开的目录和各个附加的目录各有自己的配置，依次列出；配置的工作目录相对于所属的目录。
 
+use crate::app::mailbox::Mailbox;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
 
 use inlay_config::{
     RunConfig, affects_detected_configs, create_run_configs, detected_run_configs,
@@ -59,6 +59,7 @@ impl RunEntry {
 }
 
 /// 窗口中各目录的运行配置。
+#[derive(Default)]
 pub(crate) struct RunConfigs {
     /// 各目录的配置，打开的目录的在前，附加的目录的按添加的顺序在后。
     pub list: Vec<RunEntry>,
@@ -69,22 +70,9 @@ pub(crate) struct RunConfigs {
     /// 向后台发出过几次读取；只采用最后一次的结果。
     loads: u64,
     /// 后台读好的配置的通道：发送端交给工作线程，接收端由界面线程轮询。
-    results: (mpsc::Sender<Loaded>, mpsc::Receiver<Loaded>),
+    results: Mailbox<Loaded>,
     /// 等配置读好后在界面线程上继续做的事（运行、打开菜单）。
     after: Vec<AfterLoad>,
-}
-
-impl Default for RunConfigs {
-    fn default() -> Self {
-        Self {
-            list: Vec::new(),
-            selected: None,
-            problems: Vec::new(),
-            loads: 0,
-            results: mpsc::channel(),
-            after: Vec::new(),
-        }
-    }
 }
 
 /// 运行配置读好后在界面线程上继续做的事。
@@ -316,7 +304,7 @@ impl App {
             self.run_configs_loaded(Vec::new(), Vec::new());
             return;
         }
-        let sender = self.run.results.0.clone();
+        let sender = self.run.results.sender();
         self.spawn_then(UserEvent::RunConfigsLoaded, move || {
             let (list, problems) = load_folders(&folders);
             let _ = sender.send(Loaded {
@@ -339,7 +327,7 @@ impl App {
 
     /// 收取后台读好的运行配置：只采用最后一次读取的，期间换了目录的丢弃。
     pub(in crate::app) fn poll_run_configs(&mut self) {
-        while let Ok(loaded) = self.run.results.1.try_recv() {
+        while let Ok(loaded) = self.run.results.try_recv() {
             if loaded.load != self.run.loads {
                 continue;
             }

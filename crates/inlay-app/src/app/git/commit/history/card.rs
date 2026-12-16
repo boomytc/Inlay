@@ -41,7 +41,7 @@ impl App {
         }
         let (oid, parent) = (commit.oid.clone(), commit.parents.first().cloned());
         (self.git.commit.history.cards).insert(oid.clone(), CardState::Loading);
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.run_git_job(move |git, root| {
             let cancel = inlay_tools::format::Cancel::default();
             let card = git.and_then(|git| {

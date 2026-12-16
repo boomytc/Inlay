@@ -5,10 +5,11 @@
 //! 后台运行，同一时刻只做一件，运行期间状态栏的分支名后面显示在做什么；做完在状态栏说结论（失败
 //! 时右上角说原因）、刷新仓库状态，并重新读被改动过的文件。
 
+use crate::app::mailbox::Mailbox;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use inlay_git::{Branch, BranchDeleted, Carried, Git, Operation, Remote, Stash};
@@ -221,9 +222,10 @@ struct Done {
 }
 
 /// 输入请求从后台线程到界面线程的通道，每项是所属操作的编号和请求。
-type QuestionChannel = (Sender<(u64, Question)>, Receiver<(u64, Question)>);
+type QuestionChannel = Mailbox<(u64, Question)>;
 
 /// 分支操作的状态。
+#[derive(Default)]
 pub(crate) struct BranchState {
     /// 正在做的事；状态栏的分支名后面显示它。
     pub running: Option<String>,
@@ -231,7 +233,7 @@ pub(crate) struct BranchState {
     pub finished: Option<Clock>,
     /// 起过几个操作；正在做的是第几个。
     pub(in crate::app) started: u64,
-    results: (Sender<Done>, Receiver<Done>),
+    results: Mailbox<Done>,
     /// 后台送达的输入请求及其所属操作的编号。
     pub(super) questions: QuestionChannel,
     /// 对话框正在处理的请求：所属操作的编号和答复通道；丢弃通道表示取消。
@@ -247,24 +249,6 @@ pub(crate) struct BranchState {
     /// 登录对话框中填写的密码、提问的来源及其远程地址，用于答复同一来源随后的密码请求，
     /// 该来源结束时清除。
     pub(in crate::app) password: Option<(super::question::Asker, String, String)>,
-}
-
-impl Default for BranchState {
-    fn default() -> Self {
-        BranchState {
-            running: None,
-            finished: None,
-            started: 0,
-            results: channel(),
-            questions: channel(),
-            asking: None,
-            remember: None,
-            declined: false,
-            cancel: None,
-            notice_due: None,
-            password: None,
-        }
-    }
 }
 
 /// 提交视图「⋯」里的 Git 操作：进行中的合并、变基的继续、跳过和中止，储藏更改，远程仓库
@@ -895,7 +879,7 @@ impl App {
             return;
         }
         let root = self.git.root.clone();
-        let sender = self.git.branch.results.0.clone();
+        let sender = self.git.branch.results.sender();
         self.git.branch.running = Some(what.clone());
         self.git.branch.finished = None;
         self.git.branch.declined = false;
@@ -905,7 +889,7 @@ impl App {
         self.git.branch.cancel = Some((id, cancel.clone()));
         self.git.branch.notice_due = Some(Instant::now() + OP_NOTICE_DELAY);
         let wake = self.link.proxy.clone();
-        let questions = self.git.branch.questions.0.clone();
+        let questions = self.git.branch.questions.sender();
         // 凭据只为本机运行的 `git` 保存：远端主机和发行版中的 `git` 访问不到本机的凭据存储。
         let remember =
             self.config.git_remember_credentials != Some(false) && inlay_git::runs_here(&dir);
@@ -986,7 +970,7 @@ impl App {
 
     /// 收下后台做完的分支操作。
     pub(in crate::app) fn poll_branch_ops(&mut self) {
-        while let Ok(done) = self.git.branch.results.1.try_recv() {
+        while let Ok(done) = self.git.branch.results.try_recv() {
             self.end_git_questions(done.id);
             if self
                 .git

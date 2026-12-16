@@ -52,13 +52,13 @@ use state::*;
 pub(crate) use state::{CommitScope, stages_by_hunk};
 pub(in crate::app::git) use state::{NaturalName, only_subdir};
 
+use crate::app::mailbox::Mailbox;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::ops::{Deref, Range};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use cpui_render::Rect;
@@ -886,7 +886,7 @@ pub(crate) struct CommitState {
     /// 绘制 `commit_hits` 时的状态版本（`GitState::generation`）；之后状态变了，记下的行号就
     /// 对不上了，点击不处理，等下一帧。
     pub(crate) hits_generation: u64,
-    results: (Sender<Outcome>, Receiver<Outcome>),
+    results: Mailbox<Outcome>,
 }
 
 impl CommitState {
@@ -989,7 +989,7 @@ impl Default for CommitState {
             last: None,
             last_for: None,
             hits_generation: 0,
-            results: channel(),
+            results: Mailbox::default(),
         }
     }
 }

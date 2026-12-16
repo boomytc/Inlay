@@ -9,7 +9,7 @@ impl App {
     pub(in crate::app) fn pulled_in(&mut self, root: &Path) {
         let what = "拉取".to_owned();
         // 换目录之前起的操作：编号比后来起的都小。
-        let _ = self.git.branch.results.0.send(Done {
+        let _ = self.git.branch.results.sender().send(Done {
             id: 0,
             root: Some(root.into()),
             what,
@@ -177,7 +177,7 @@ fn long_running_git_op_promotes_to_cancellable_notice_and_clears() {
     assert!(!app.notices.shows(NoticeKey::GitOp));
 
     // 后台操作收到取消退出并回传结果后，释放 `running` 槽位且不弹错误通知。
-    let _ = app.git.branch.results.0.send(Done {
+    let _ = app.git.branch.results.sender().send(Done {
         id: 1,
         root: app.git.root.clone(),
         what: t!("git-op-pull").to_owned(),
@@ -196,7 +196,7 @@ fn long_running_git_op_promotes_to_cancellable_notice_and_clears() {
     app.git.branch.notice_due = Some(now + OP_NOTICE_DELAY);
     app.git_op_tick(now + OP_NOTICE_DELAY);
     assert!(app.notices.shows(NoticeKey::GitOp));
-    let _ = app.git.branch.results.0.send(Done {
+    let _ = app.git.branch.results.sender().send(Done {
         id: 2,
         root: app.git.root.clone(),
         what: t!("git-op-fetch").to_owned(),

@@ -650,7 +650,7 @@ impl App {
         let committed: Vec<PathBuf> = others.iter().map(|(root, _)| root.clone()).collect();
         self.git.commit.others_left = self.others_left(&committed);
         self.git.commit.committed_with = committed;
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.git.commit.busy = true;
         self.run_git_job(move |git, root| {
             // 先提交当前仓库，再依次提交其他仓库暂存的内容；其中一个失败就停下，已经提交的保留。
@@ -899,7 +899,7 @@ impl App {
             }
             return;
         }
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.git.commit.busy |= current;
         self.spawn_git(UserEvent::GitCommit, move |tool| {
             let result = tool.as_ref().map_err(unusable).and_then(|git| {
@@ -915,7 +915,7 @@ impl App {
 
     /// 收下后台交回来的提交、回滚结果和上一次提交的信息。
     pub(in crate::app) fn poll_commit(&mut self) {
-        while let Ok(outcome) = self.git.commit.results.1.try_recv() {
+        while let Ok(outcome) = self.git.commit.results.try_recv() {
             match outcome {
                 Outcome::PeekFiles(request, oid, name, files) => {
                     self.peek_files_arrived(request, oid, name, files);

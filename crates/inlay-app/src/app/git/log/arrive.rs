@@ -82,7 +82,7 @@ impl App {
 
     /// 接收后台返回的结果。
     pub(in crate::app) fn poll_log(&mut self) {
-        while let Ok(loaded) = self.git.log.results.1.try_recv() {
+        while let Ok(loaded) = self.git.log.results.try_recv() {
             match loaded {
                 Loaded::GoTo { revision, result } => match result {
                     Ok((oid, listed)) => self.show_log_commit(&oid, !listed),

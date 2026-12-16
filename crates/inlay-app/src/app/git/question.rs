@@ -358,7 +358,7 @@ pub(in crate::app) fn forget_credentials() {
 impl App {
     /// 处理后台送达的输入请求；所属操作已结束的请求被丢弃，askpass 程序按取消处理。
     pub(in crate::app) fn poll_git_questions(&mut self) {
-        while let Ok((id, question)) = self.git.branch.questions.1.try_recv() {
+        while let Ok((id, question)) = self.git.branch.questions.try_recv() {
             if self.git.branch.running.is_some() && self.git.branch.started == id {
                 self.open_git_question(id, question);
             }

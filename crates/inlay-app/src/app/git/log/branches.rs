@@ -59,7 +59,7 @@ impl App {
         if details.branches.is_some() || !self.git.log.branches_fetching.insert(oid.clone()) {
             return;
         }
-        let sender = self.git.log.results.0.clone();
+        let sender = self.git.log.results.sender();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let cancel = Cancel::default();
             let result = match tool {

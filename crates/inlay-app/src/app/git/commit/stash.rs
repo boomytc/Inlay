@@ -155,7 +155,7 @@ impl App {
             return;
         }
         let request = self.next_peek_request();
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.run_git_job(move |git, root| {
             let files = git.and_then(|git| stash_files(git, root, &stash));
             let _ = sender.send(Outcome::PeekFiles(request, stash.oid, stash.name, files));

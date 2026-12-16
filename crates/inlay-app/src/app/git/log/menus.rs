@@ -38,7 +38,7 @@ impl App {
             name = name.as_str(),
             rev = short(&rev)
         );
-        let sender = self.git.log.results.0.clone();
+        let sender = self.git.log.results.sender();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let view = tool
                 .map_err(|e| unusable(&e))
@@ -50,7 +50,7 @@ impl App {
 
     /// 在后台取仓库 `root` 中提交 `oid` 的补丁，取到后复制到剪贴板（见 [`Loaded::Patch`]）。
     pub(super) fn copy_log_patch(&mut self, root: PathBuf, oid: String) {
-        let sender = self.git.log.results.0.clone();
+        let sender = self.git.log.results.sender();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let result = match tool {
                 Ok(git) => git.commit_patch(&root, &oid, &Cancel::default()),

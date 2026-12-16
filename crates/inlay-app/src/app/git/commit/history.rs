@@ -461,7 +461,7 @@ impl App {
         };
         history.asked = Some(key.clone());
         history.running = true;
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.run_git_job(move |git, root| {
             let upstream = key.upstream.as_ref().map(|(name, _)| name.as_str());
             let recent = git.and_then(|git| git.recent(root, &key.scope, upstream));
@@ -835,7 +835,7 @@ impl App {
 
     /// 在后台读取提交 `oid` 的完整说明，读取到后复制到剪贴板。
     pub(in crate::app) fn copy_history_message(&mut self, oid: String) {
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.run_git_job(move |git, root| {
             let cancel = inlay_tools::format::Cancel::default();
             let message = git.and_then(|git| git.commit_message(root, &oid, &cancel));

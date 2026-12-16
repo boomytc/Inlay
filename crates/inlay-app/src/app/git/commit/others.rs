@@ -864,7 +864,7 @@ impl App {
             return;
         };
         self.git.commit.other_stage_running = true;
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.run_git_job(move |git, _| {
             let result = git.and_then(|git| match on {
                 true => git.stage(&other, &paths).map(drop),

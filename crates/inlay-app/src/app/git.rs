@@ -31,11 +31,11 @@ mod web;
 pub(crate) mod worktree;
 
 use crate::app::NoticeAction;
+use crate::app::mailbox::Mailbox;
 use crate::app::scroll::set_scroll_line;
 use inlay_git::log::LogView;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -254,6 +254,9 @@ impl PushPreview {
     }
 }
 
+/// 后台与窗口首次交换数据时才创建同步槽。
+type SharedSlot<T> = std::cell::LazyCell<Arc<Mutex<T>>>;
+
 /// Git 模块的状态。
 pub(crate) struct GitState {
     /// 当前仓库的根目录；模块关闭或目录中没有仓库时为 `None`。
@@ -265,38 +268,38 @@ pub(crate) struct GitState {
     /// 用户对该目录仓库列表的调整：手动添加的仓库和从列表中移除的仓库。
     pub(crate) edits: inlay_config::SessionRepositories,
     /// 后台查找手动添加的仓库的结果，见 [`App::git_take_added`]。
-    added: Arc<Mutex<Option<repo_list::Added>>>,
+    added: SharedSlot<Option<repo_list::Added>>,
     /// 正在进行的增删行数统计，见 `line_counts` 模块。
     line_counts_running: Option<inlay_host::Cleanup>,
     /// 最近一次开始的增删行数统计的代数，只采用这一次的结果。
     line_counts_serial: u64,
     /// 后台统计完成的增删行数：（代数，结果）。
-    line_counts_done: Arc<Mutex<Option<(u64, inlay_git::LineCounts)>>>,
+    line_counts_done: SharedSlot<Option<(u64, inlay_git::LineCounts)>>,
     /// 各仓库未跟踪文件的行数缓存：统计增删行数时只重新读取有变化的未跟踪文件。
-    untracked_lines: Arc<inlay_git::UntrackedLines>,
+    untracked_lines: std::cell::LazyCell<Arc<inlay_git::UntrackedLines>>,
     /// 上次查找嵌套仓库时的（状态的代数，各仓库状态的版本），见
     /// [`App::adopt_nested_repositories`]。
     nested_seen: (u64, u64),
     /// 各仓库最近一次读取的状态；位置选择器据此显示分支和改动数，切换仓库时先显示该状态。
-    summaries: Arc<Mutex<HashMap<PathBuf, Status>>>,
+    summaries: SharedSlot<HashMap<PathBuf, Status>>,
     /// `summaries` 每改一次加 1（后台读到新状态、切换仓库时放进、取出）：按它缓存由这些状态
     /// 排出来的东西（见 `App::commit_other_rows`）。
-    summaries_version: Arc<std::sync::atomic::AtomicU64>,
+    summaries_version: std::cell::LazyCell<Arc<std::sync::atomic::AtomicU64>>,
     /// 上次按其他仓库的状态更新差异标签时 `summaries_version` 的值（见
     /// [`App::refresh_other_diffs`]）。
     diffs_seen: u64,
     /// 各仓库最近一次读取的工作树；位置选择器据此在仓库下列出工作树。
-    summary_worktrees: Arc<Mutex<HashMap<PathBuf, Vec<Worktree>>>>,
+    summary_worktrees: SharedSlot<HashMap<PathBuf, Vec<Worktree>>>,
     /// 离开各仓库时记下的分支、储藏、工作树和上一次提交，切换回去时先显示。
     kept: HashMap<PathBuf, location_picker::KeptRefs>,
     /// 排好的全部位置，见 `App::cached_places`。
     places: std::cell::RefCell<Option<location_picker::PlacesCache>>,
     /// 当前仓库各工作树相对当前 `HEAD` 的差异，与 `summaries` 一起读取。
-    summary_divergence: Arc<Mutex<HashMap<PathBuf, location_picker::Divergence>>>,
+    summary_divergence: SharedSlot<HashMap<PathBuf, location_picker::Divergence>>,
     /// 正在运行的读取；重新读取时取消。
     summaries_running: Option<inlay_host::Cleanup>,
     /// 后台深层查找（[`App::git_scan_repositories`]）的结果。
-    scanned: Arc<Mutex<Option<ScannedRepositories>>>,
+    scanned: SharedSlot<Option<ScannedRepositories>>,
     /// 正在运行的深层查找；重新查找时取消。
     scan_running: Option<inlay_host::Cleanup>,
     /// 没有当前仓库时，查找进行期间是否又报告了 `.git` 的出现或重新扫描；查找结束后再查找一次。
@@ -366,9 +369,8 @@ pub(crate) struct GitState {
     /// 需要询问是否信任、但提示框未能弹出（窗口上已有其他提示框）；为 `true` 时由
     /// [`App::tick`] 再次询问。
     trust_due: bool,
-    sender: Sender<Outcome>,
-    receiver: Receiver<Outcome>,
-    prepared: (Sender<Prepared>, Receiver<Prepared>),
+    outcomes: Mailbox<Outcome>,
+    prepared: Mailbox<Prepared>,
     /// 提交视图：勾选、提交信息。
     pub commit: commit::CommitState,
     /// 行号栏的改动标记和已展开的改动卡片。
@@ -387,11 +389,11 @@ pub(crate) struct GitState {
     pub location_all: bool,
     /// 后台读到的、等着确认的推送：要做的推送、会送出的提交的标题和总数（见
     /// [`App::ask_push`]）。
-    pub push_preview: Arc<Mutex<Option<PushPreview>>>,
+    pub push_preview: SharedSlot<Option<PushPreview>>,
     /// 推送或拉取对话框改了目标后在后台读到的提交（见 [`App::refresh_transfer_list`]）。
-    pub(super) transfer_commits: Arc<Mutex<Option<form::TransferCommits>>>,
+    pub(super) transfer_commits: SharedSlot<Option<form::TransferCommits>>,
     /// 克隆对话框的目标目录在后台检查的结果，按完成的先后排列（见 [`App::refresh_clone_check`]）。
-    pub(in crate::app) clone_check: Arc<Mutex<Vec<(PathBuf, clone::CloneTarget)>>>,
+    pub(in crate::app) clone_check: SharedSlot<Vec<(PathBuf, clone::CloneTarget)>>,
     /// 正在进行的克隆的总进度（百分点），由克隆的线程写入（见 [`App::submit_clone`]）；还没有
     /// 进度时为 [`clone::NO_PROGRESS`]。
     pub(in crate::app) clone_progress: Arc<std::sync::atomic::AtomicU8>,
@@ -423,27 +425,26 @@ pub(crate) struct GitState {
 
 impl Default for GitState {
     fn default() -> Self {
-        let (sender, receiver) = channel();
         GitState {
             root: None,
             repositories: Vec::new(),
             followed: None,
             edits: Default::default(),
-            added: Arc::default(),
+            added: Default::default(),
             line_counts_running: None,
             line_counts_serial: 0,
-            line_counts_done: Arc::default(),
-            untracked_lines: Arc::default(),
+            line_counts_done: Default::default(),
+            untracked_lines: Default::default(),
             nested_seen: (u64::MAX, u64::MAX),
-            summaries: Arc::default(),
-            summaries_version: Arc::default(),
+            summaries: Default::default(),
+            summaries_version: Default::default(),
             diffs_seen: 0,
-            summary_worktrees: Arc::default(),
+            summary_worktrees: Default::default(),
             kept: HashMap::new(),
             places: std::cell::RefCell::new(None),
-            summary_divergence: Arc::default(),
+            summary_divergence: Default::default(),
             summaries_running: None,
-            scanned: Arc::default(),
+            scanned: Default::default(),
             scan_running: None,
             scan_again: false,
             tool: SharedGit::default(),
@@ -475,8 +476,7 @@ impl Default for GitState {
             conflict_preview: None,
             asked_trust: Vec::new(),
             trust_due: false,
-            sender,
-            receiver,
+            outcomes: Mailbox::default(),
             commit: Default::default(),
             changes: Default::default(),
             log: Default::default(),
@@ -489,9 +489,9 @@ impl Default for GitState {
             workspace: None,
             output_document: None,
             output_subscription: None,
-            push_preview: Arc::default(),
-            transfer_commits: Arc::default(),
-            clone_check: Arc::default(),
+            push_preview: Default::default(),
+            transfer_commits: Default::default(),
+            clone_check: Default::default(),
             clone_progress: Arc::new(clone::NO_PROGRESS.into()),
             old_git_warned: false,
             version_read: HashSet::new(),
@@ -501,7 +501,7 @@ impl Default for GitState {
             authors_for: None,
             auto_fetch: fetch::AutoFetch::default(),
             branch_folders: HashSet::new(),
-            prepared: channel(),
+            prepared: Mailbox::default(),
         }
     }
 }
@@ -611,7 +611,7 @@ impl App {
     /// 在后台按配置的层数查找打开的目录下的仓库，结果由 [`App::git_take_scan`] 加入列表。
     pub(in crate::app) fn git_scan_repositories(&mut self) {
         // 每一轮使用独立结果槽，上一轮的迟到结果不能覆盖同一目录的新扫描。
-        self.git.scanned = Arc::default();
+        self.git.scanned = Default::default();
         self.git.scan_running = None;
         let Some(dir) = self
             .editor
@@ -1024,7 +1024,7 @@ impl App {
             return;
         };
         self.git.running = Some(guard);
-        let sender = self.git.sender.clone();
+        let sender = self.git.outcomes.sender();
         let read_version = !self.git.old_git_warned && self.git.version_read.insert(root.clone());
         let head = self.git.status.as_ref().and_then(|s| s.oid.clone());
         let authors_key = (root.clone(), head);
@@ -1166,7 +1166,7 @@ impl App {
         let mut refreshed = false;
         let mut reread = false;
         let mut others = false;
-        while let Ok(outcome) = self.git.receiver.try_recv() {
+        while let Ok(outcome) = self.git.outcomes.try_recv() {
             if self.git.root.as_deref() != Some(outcome.root.as_path()) {
                 continue;
             }

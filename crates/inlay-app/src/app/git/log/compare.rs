@@ -54,7 +54,7 @@ impl App {
         });
         view.details_scroll = 0.0;
         self.git.log.waiting = Some(Instant::now() + LOADING_DELAY);
-        let sender = self.git.log.results.0.clone();
+        let sender = self.git.log.results.sender();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let files = match tool {
                 Ok(git) => git.commit_files(&root, Some(&from), &to, &Cancel::default()),
@@ -99,7 +99,7 @@ impl App {
         }) else {
             return;
         };
-        let sender = self.git.log.results.0.clone();
+        let sender = self.git.log.results.sender();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let result = tool.map_err(|e| unusable(&e)).and_then(|git| {
                 let cancel = Cancel::default();
@@ -176,7 +176,7 @@ impl App {
         }) else {
             return;
         };
-        let sender = self.git.log.results.0.clone();
+        let sender = self.git.log.results.sender();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let revision = sides.label.clone();
             let result = tool.map_err(|e| unusable(&e)).and_then(|git| {

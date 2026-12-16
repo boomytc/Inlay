@@ -287,7 +287,7 @@ impl App {
             return;
         };
         self.git.commit.staging_running = true;
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.run_git_job(move |git, root| {
             let result = git.and_then(|git| match job {
                 StageJob::Add(paths) => git.stage(root, &paths).map(drop),
@@ -363,7 +363,7 @@ impl App {
             return;
         }
         let version = self.git.commit.index_version;
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.run_git_job(move |git, root| {
             let Ok(git) = git else {
                 return;

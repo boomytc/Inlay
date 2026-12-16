@@ -15,7 +15,7 @@ impl App {
             return;
         }
         self.git.commit.draft = Some(self.git.commit.message.text().to_owned());
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.run_git_job(move |git, root| {
             let message = match git {
                 Ok(git) => git.last_message(root),
@@ -38,7 +38,7 @@ impl App {
         if oid.is_none() {
             return;
         }
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.run_git_job(move |git, root| {
             let last = git.ok().and_then(|git| git.last_commit(root));
             let _ = sender.send(Outcome::Last(last, root.to_path_buf()));
@@ -108,7 +108,7 @@ impl App {
         // 那一行先收起，不会再按一次；失败时重新取。
         self.git.commit.last = None;
         self.git.commit.committed = None;
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.run_git_job(move |git, root| {
             let result = git.and_then(|git| git.undo_commit(root, &last.oid));
             let _ = sender.send(Outcome::Undone(result, last, root.to_path_buf()));

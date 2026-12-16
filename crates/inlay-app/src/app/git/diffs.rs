@@ -433,7 +433,7 @@ impl App {
                 .map(crate::app::diff::media::prepare::ReuseMedia::from_media),
             _ => None,
         };
-        let sender = self.git.prepared.0.clone();
+        let sender = self.git.prepared.sender();
         let links = self.editor.folder_links();
         self.spawn_git(UserEvent::GitContent, move |tool| {
             let view = match &tool {
@@ -464,7 +464,7 @@ impl App {
     ///
     /// 仓库已更换、预览请求不是最新的一次或原地更新失败时丢弃结果。
     pub(in crate::app) fn poll_git_content(&mut self) {
-        while let Ok(prepared) = self.git.prepared.1.try_recv() {
+        while let Ok(prepared) = self.git.prepared.try_recv() {
             // 等待结果期间更换了目录：文件属于旧目录中的仓库，不在新目录或开始页中打开标签。
             let known = self.git.root.as_ref() == Some(&prepared.root)
                 || self.git.repositories.contains(&prepared.root);

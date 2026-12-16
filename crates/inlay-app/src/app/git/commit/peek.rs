@@ -125,7 +125,7 @@ impl App {
         let name = inlay_editor::display_name(&file.path).into_owned();
         let title = format!("{name} · {}", view.name);
         let request = self.next_peek_request();
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.run_git_job(move |git, root| {
             let diff = git.and_then(|git| {
                 crate::app::git::log::commit_diff(git, root, old.as_deref(), &new, &file)

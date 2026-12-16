@@ -6,12 +6,12 @@
 //! 缓存，文本变化时在后台重新计算；回滚、跳转和打开卡片需要准确的行号，标记不是最新时当场计算。
 //! 绘制由 `view/git/changes.rs` 完成。
 
+use crate::app::mailbox::Mailbox;
 use crate::app::scroll::set_scroll_line;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
 
 use ropey::Rope;
 
@@ -186,6 +186,7 @@ struct Fetched {
 }
 
 /// 行号栏改动标记的状态。
+#[derive(Default)]
 pub(crate) struct LineChanges {
     /// 各文件的基准；`None` 表示该文件不显示标记（不在 `HEAD` 中、二进制、过大）。
     bases: HashMap<PathBuf, Option<Arc<str>>>,
@@ -198,17 +199,17 @@ pub(crate) struct LineChanges {
     marks: HashMap<DocumentId, Marks>,
     /// 正在后台重新计算的文档及其版本号；同一文档同一时刻只计算一次。
     computing: HashMap<DocumentId, u64>,
-    computed: (Sender<Computed>, Receiver<Computed>),
+    computed: Mailbox<Computed>,
     /// 已打开的卡片。
     pub popup: Option<ChangePopup>,
     /// 卡片中的原内容。
     preview: Option<Rc<Preview>>,
-    results: (Sender<Fetched>, Receiver<Fetched>),
+    results: Mailbox<Fetched>,
     /// 各文档已保存的版本，见 [`BaseKind::Saved`]。
     saved: HashMap<DocumentId, SavedBase>,
     /// 正在后台读取已保存版本的文档。
     saved_pending: HashSet<DocumentId>,
-    saved_results: (Sender<SavedFetched>, Receiver<SavedFetched>),
+    saved_results: Mailbox<SavedFetched>,
 }
 
 #[cfg(test)]
@@ -216,26 +217,6 @@ impl LineChanges {
     /// 返回完成读取的 Git 基准数。
     pub(in crate::app) fn loaded_head_bases(&self) -> usize {
         self.bases.len()
-    }
-}
-
-impl Default for LineChanges {
-    fn default() -> Self {
-        LineChanges {
-            bases: HashMap::new(),
-            pending: HashSet::new(),
-            oid: None,
-            epoch: 0,
-            marks: HashMap::new(),
-            computing: HashMap::new(),
-            computed: channel(),
-            popup: None,
-            preview: None,
-            results: channel(),
-            saved: HashMap::new(),
-            saved_pending: HashSet::new(),
-            saved_results: channel(),
-        }
     }
 }
 
@@ -404,7 +385,7 @@ impl App {
             return;
         };
         self.git.changes.computing.insert(id, revision);
-        let sender = self.git.changes.computed.0.clone();
+        let sender = self.git.changes.computed.sender();
         self.spawn_then(UserEvent::GitBase, move || {
             let hunks = compare(&base, &rope);
             let _ = sender.send(Computed {
@@ -517,7 +498,7 @@ impl App {
         let Some(root) = self.git.root.clone() else {
             return;
         };
-        let sender = self.git.changes.results.0.clone();
+        let sender = self.git.changes.results.sender();
         let epoch = self.git.changes.epoch;
         self.spawn_git(UserEvent::GitBase, move |tool| {
             let text = tool
@@ -538,7 +519,7 @@ impl App {
         encoding: inlay_editor::Encoding,
         stamp: DiskStamp,
     ) {
-        let sender = self.git.changes.saved_results.0.clone();
+        let sender = self.git.changes.saved_results.sender();
         self.spawn_then(UserEvent::GitBase, move || {
             let text = inlay_editor::saved_text(&path, encoding)
                 .ok()
@@ -549,7 +530,7 @@ impl App {
 
     /// 接收后台读取的基准与计算完成的改动。
     pub(in crate::app) fn poll_bases(&mut self) {
-        while let Ok(fetched) = self.git.changes.saved_results.1.try_recv() {
+        while let Ok(fetched) = self.git.changes.saved_results.try_recv() {
             // 等待期间文档已关闭时 `saved_pending` 中已没有它。
             if self.git.changes.saved_pending.remove(&fetched.id) {
                 let (stamp, text) = (fetched.stamp, fetched.text);
@@ -559,7 +540,7 @@ impl App {
                     .insert(fetched.id, SavedBase { stamp, text });
             }
         }
-        while let Ok(fetched) = self.git.changes.results.1.try_recv() {
+        while let Ok(fetched) = self.git.changes.results.try_recv() {
             if fetched.epoch != self.git.changes.epoch {
                 continue;
             }
@@ -567,7 +548,7 @@ impl App {
                 self.git.changes.bases.insert(fetched.path, fetched.text);
             }
         }
-        while let Ok(computed) = self.git.changes.computed.1.try_recv() {
+        while let Ok(computed) = self.git.changes.computed.try_recv() {
             // 作废前发出的结果直接丢弃，且不从 `computing` 中移除：作废时 `computing` 已清空，
             // 其中再出现的该文档属于作废后新发出的请求。
             if computed.epoch != self.git.changes.epoch {

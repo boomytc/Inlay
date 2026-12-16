@@ -149,7 +149,7 @@ impl App {
                 return;
             }
         };
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.run_git_job(move |git, _| {
             let result = git.and_then(|git| selection.read(git, &cancel));
             let _ = sender.send(Outcome::Prompt(Box::new(Completed {

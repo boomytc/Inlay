@@ -6,10 +6,10 @@
 //! 停止输入 [`BLAME_IDLE`] 后或保存后在后台重新计算。该栏由 `view/editor.rs` 在行号栏中绘制。当前行
 //! 追溯（`git.inlineBlame`）用同一份结果，在光标所在行的末尾写出一行说明。
 
+use crate::app::mailbox::Mailbox;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use ropey::Rope;
@@ -94,6 +94,7 @@ struct BlameMessageLoaded {
 }
 
 /// 逐行追溯的状态。
+#[derive(Default)]
 pub(crate) struct BlameState {
     /// 开启了逐行追溯的文档；差异两侧的开关记在差异中（`DiffView::blamed`）。
     on: HashSet<DocumentId>,
@@ -103,24 +104,10 @@ pub(crate) struct BlameState {
     computing: HashMap<BlameKey, u64>,
     /// 已原地平移、需要在对应时刻重新运行 `git blame` 的对象；过了时刻的等到再次需要结果时计算。
     due: HashMap<BlameKey, Instant>,
-    results: (Sender<Computed>, Receiver<Computed>),
+    results: Mailbox<Computed>,
     /// 按完整提交号缓存的完整提交说明，供当前行追溯的悬停提示使用。
     messages: HashMap<String, BlameMessage>,
-    message_results: (Sender<BlameMessageLoaded>, Receiver<BlameMessageLoaded>),
-}
-
-impl Default for BlameState {
-    fn default() -> Self {
-        BlameState {
-            on: HashSet::new(),
-            data: HashMap::new(),
-            computing: HashMap::new(),
-            due: HashMap::new(),
-            results: channel(),
-            messages: HashMap::new(),
-            message_results: channel(),
-        }
-    }
+    message_results: Mailbox<BlameMessageLoaded>,
 }
 
 impl BlameState {
@@ -443,7 +430,7 @@ impl App {
         }
         self.git.blame.due.remove(&key);
         self.git.blame.computing.insert(key, revision);
-        let sender = self.git.blame.results.0.clone();
+        let sender = self.git.blame.results.sender();
         self.spawn_git(UserEvent::GitBlame, move |tool| {
             let cancel = Cancel::default();
             let (root, path) = (source.root.clone(), source.path.clone());
@@ -533,7 +520,7 @@ impl App {
     /// 开着追溯一栏时，失败（文件尚未被跟踪）提示原因并关闭逐行追溯。只用于当前行追溯时不提示，
     /// 记下一份空结果：这一行不显示说明，文本不变时也不反复运行 `git`。
     pub(in crate::app) fn poll_blame(&mut self) {
-        while let Ok(done) = self.git.blame.results.1.try_recv() {
+        while let Ok(done) = self.git.blame.results.try_recv() {
             self.git.blame.computing.remove(&done.key);
             if !self.blame_wanted(done.key) {
                 continue;
@@ -572,7 +559,7 @@ impl App {
                 }
             }
         }
-        while let Ok(loaded) = self.git.blame.message_results.1.try_recv() {
+        while let Ok(loaded) = self.git.blame.message_results.try_recv() {
             let state = match loaded.message {
                 Some(text) => BlameMessage::Ready(text),
                 None => BlameMessage::Failed,
@@ -671,7 +658,7 @@ impl App {
             .blame
             .messages
             .insert(oid.clone(), BlameMessage::Loading);
-        let sender = self.git.blame.message_results.0.clone();
+        let sender = self.git.blame.message_results.sender();
         self.spawn_git(UserEvent::GitBlame, move |tool| {
             let cancel = Cancel::default();
             let message = match tool {

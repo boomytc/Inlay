@@ -76,7 +76,7 @@ impl App {
         let Some(scopes) = self.commit_scopes() else {
             return false;
         };
-        let sender = self.git.commit.results.0.clone();
+        let sender = self.git.commit.results.sender();
         self.git.commit.busy = true;
         self.run_git_job(move |git, root| {
             let mut lines = Vec::new();

@@ -38,12 +38,12 @@ pub(crate) use parts::{
 pub(crate) use time::*;
 pub(crate) use tree::LogDiffTree;
 
+use crate::app::mailbox::Mailbox;
 use crate::app::scroll::set_scroll_line;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use cpui_render::Rect;
@@ -353,7 +353,7 @@ impl LogDiffSource {
 
 /// 日志标签的状态：与后台之间的通道和点击区域；标签的数据存放在 `Document::log` 中。
 pub(crate) struct LogState {
-    results: (Sender<Loaded>, Receiver<Loaded>),
+    results: Mailbox<Loaded>,
     /// 列表标题栏的筛选输入框（按说明或提交号查找）。
     ///
     /// 所有日志标签共用一个输入框，切换标签时换为该标签的筛选文字。
@@ -544,7 +544,7 @@ impl LogState {
 impl Default for LogState {
     fn default() -> Self {
         LogState {
-            results: channel(),
+            results: Mailbox::default(),
             filter: TextField::default(),
             branch_filter: TextField::default(),
             authors: Vec::new(),
@@ -725,7 +725,7 @@ impl App {
         let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
             return;
         };
-        let sender = self.git.log.results.0.clone();
+        let sender = self.git.log.results.sender();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let result = tool.map_err(|e| unusable(&e)).and_then(|git| {
                 let cancel = Cancel::default();
@@ -775,7 +775,7 @@ impl App {
             return;
         };
         let query = view.query.clone();
-        let sender = self.git.log.results.0.clone();
+        let sender = self.git.log.results.sender();
         // 从上一批的流继续读取；从头读取（`skip` 为 0）或已重新读取时新建流，旧的流随之结束。
         let held = self
             .git
@@ -967,7 +967,7 @@ impl App {
         // 按路径筛选时列表上的父提交是改写过的：改动的文件要和真正的第一个父提交比。
         let view = self.log_document(id).and_then(|d| d.panel_ref::<LogView>());
         let rewritten = view.is_some_and(|v| v.query.rewrites_parents());
-        let sender = self.git.log.results.0.clone();
+        let sender = self.git.log.results.sender();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let cancel = Cancel::default();
             let (message, files, base) = match tool {
@@ -1202,7 +1202,7 @@ impl App {
         let title = format!("{name} · {}", source.version);
         self.git.log.diff_request += 1;
         let request = self.git.log.diff_request;
-        let sender = self.git.log.results.0.clone();
+        let sender = self.git.log.results.sender();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let view = match tool {
                 Ok(git) => prepare_log_file(&git, &source, &source.files[i]),
