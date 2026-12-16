@@ -50,7 +50,7 @@ impl App {
         let theme_choice = config.theme.unwrap_or(ThemeChoice::Auto);
         let dark = forced_theme(&theme_choice) != Some(Theme::Light);
         let slot = super::appearance::configured_theme_slot(&config, &themes, dark);
-        let palette = Arc::clone(&themes.list(dark)[slot].palette);
+        let palette = Arc::clone(themes.list(dark)[slot].palette());
 
         let mut app = Self {
             editor,

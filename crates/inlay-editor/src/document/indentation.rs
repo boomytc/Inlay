@@ -14,7 +14,7 @@ impl Document {
         }
         let found = self
             .detected_indent
-            .unwrap_or_else(|| Indent::of_unit(self.highlighter.language().indent_unit));
+            .unwrap_or_else(|| Indent::of_unit(self.highlighter.indent_unit()));
         self.editorconfig.indent(found).unwrap_or(found)
     }
 

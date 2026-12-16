@@ -75,10 +75,9 @@ fn offline_install_activate_disable_update_revert_and_remove() {
     select(&mut app, &folder);
     std::fs::remove_dir_all(&folder).unwrap();
     press(&mut app, 0);
-    assert_eq!(
-        app.enabled_extensions().next(),
-        Some(("demo.orchid", "1.0.0", [true; 4]))
-    );
+    let (id, version, flags, digest) = app.enabled_extensions().next().unwrap();
+    assert_eq!((id, version, flags), ("demo.orchid", "1.0.0", [true; 4]));
+    assert_eq!(digest.len(), 64);
     shoot_if_asked(&mut app, "extensions");
     assert!(app.themes.index_of(false, "demo.orchid.petal").is_some());
     assert_eq!(app.palette.file_icon("f.orchid").0, FileGlyph::Database);
@@ -240,6 +239,10 @@ fn extension_recovery_is_reported_and_disabling_restores_builtin_resources() {
     app.reload_themes(std::sync::Arc::new(themes));
     assert_eq!(app.enabled_extensions().next().unwrap().1, "1.0.0");
     assert_eq!(
+        Some(app.enabled_extensions().next().unwrap().3),
+        app.themes.extensions.index.entries()[0].fingerprint(true)
+    );
+    assert_eq!(
         app.editor.active().unwrap().highlighter.syntax_name(),
         Some("Orchid")
     );
@@ -250,5 +253,77 @@ fn extension_recovery_is_reported_and_disabling_restores_builtin_resources() {
     assert_eq!(app.enabled_extensions().count(), 0);
     assert_eq!(app.editor.active().unwrap().highlighter.syntax_name(), None);
     assert_eq!(fs::read_to_string(&current).unwrap(), "{}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn extension_language_rules_edit_existing_document_without_granting_tool_identity() {
+    use inlay_editor::Command;
+    use std::fs;
+
+    let root = sample_folder("extension-editing-rules");
+    let folder = root.join("source");
+    write_bundle(&folder, "1.0.0");
+    let rules = folder.join("languages/orchid.syntax");
+    let source = "language orchid\nname Orchid\nextensions orchid\ncomment line \"##\"\nindent-unit \"  \"\nindent-after \":\"\nmode code\n  /hello/ keyword\n";
+    fs::write(&rules, source).unwrap();
+    let path = root.join("test.orchid");
+    fs::write(&path, "hello:").unwrap();
+    let mut app = app_with(&path, false);
+    let previous = app.editor.active().unwrap().highlighter.language().id;
+    app.store.config_path = Some(root.join("cfg/config.json"));
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Modules);
+    select(&mut app, &folder);
+    press(&mut app, 0);
+    let fingerprint = app.enabled_extensions().next().unwrap().3.to_owned();
+    let id = inlay_modules::ModuleId::extension("demo.orchid").unwrap();
+    let host = app.link.shared.modules.clone();
+    let (owner, created) = host.extension(&id).unwrap();
+    assert!(!created);
+    let ticket = owner.ticket(1);
+    let doc = app.editor.active_mut().unwrap();
+    assert_eq!(doc.highlighter.language().id, previous);
+    assert_eq!(doc.indent().unit(), "  ");
+    doc.execute(Command::ToggleComment, 10, 4);
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "## hello:");
+    doc.execute(Command::ToggleComment, 10, 4);
+    doc.selection = inlay_core::Selection::point(6);
+    doc.execute(Command::Newline, 10, 4);
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "hello:\n  ");
+    doc.execute(Command::Undo, 10, 4);
+    doc.set_indent_size(7);
+    assert_eq!(doc.indent().unit(), "       ");
+
+    // 同版本、同贡献种类重新安装，旧票据必须失效。文档的显式缩进保留。
+    fs::write(
+        &rules,
+        source.replace("comment line \"##\"", "comment block \"/*\" \"*/\""),
+    )
+    .unwrap();
+    select(&mut app, &folder);
+    press(&mut app, 0);
+    assert_ne!(app.enabled_extensions().next().unwrap().3, fingerprint);
+    assert!(ticket.cancelled());
+    let doc = app.editor.active_mut().unwrap();
+    assert_eq!(doc.indent().unit(), "       ");
+    doc.execute(Command::ToggleComment, 10, 4);
+    let commented = doc.text_range(0, usize::MAX).unwrap();
+    assert!(
+        commented.contains("/*") && commented.contains("*/"),
+        "{commented}"
+    );
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "hello:");
+    doc.choose_language(inlay_syntax::by_id("rust").unwrap());
+    assert_eq!(doc.highlighter.syntax_name(), None);
+    doc.execute(Command::ToggleComment, 10, 4);
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "// hello:");
+    click_part(&mut app, SettingsPart::Action(Setting::Extension(0)));
+    press(&mut app, 0);
+    assert_eq!(
+        app.editor.active().unwrap().highlighter.language().id,
+        "rust"
+    );
     fs::remove_dir_all(root).unwrap();
 }

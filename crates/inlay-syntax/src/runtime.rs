@@ -49,9 +49,20 @@ enum Job {
     Removed,
 }
 
-/// 经过语法和标识校验的同一份不可变定义。安装校验、关联表、编译任务共享解析结果。
-#[derive(Debug, Clone)]
-pub struct SyntaxDefinition(Arc<Def>);
+type ReadRules = dyn Fn() -> Result<SyntaxDefinition, String> + Send + Sync;
+
+/// 已校验的语言定义。注册时可只提供关联和编辑声明，把完整规则留给首次编译的后台任务。
+#[derive(Clone)]
+pub struct SyntaxDefinition(Arc<Def>, Option<Arc<ReadRules>>);
+
+impl std::fmt::Debug for SyntaxDefinition {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyntaxDefinition")
+            .field("id", &self.id)
+            .field("deferred", &self.1.is_some())
+            .finish_non_exhaustive()
+    }
+}
 
 impl std::ops::Deref for SyntaxDefinition {
     type Target = Def;
@@ -80,7 +91,26 @@ impl SyntaxDefinition {
                 file.display()
             ));
         }
-        Ok(Self(Arc::new(definition)))
+        Ok(Self(Arc::new(definition), None))
+    }
+
+    /// 由扩展安装器提供内容寻址的读入函数。注册或查询编辑规则都不会调用它。
+    pub fn load_on_use(&mut self, load: impl Fn() -> Result<Self, String> + Send + Sync + 'static) {
+        self.1 = Some(Arc::new(load));
+    }
+
+    fn materialize(&self) -> Result<Self, String> {
+        let Some(read) = &self.1 else {
+            return Ok(self.clone());
+        };
+        let definition = read()?;
+        if definition.1.is_some() || definition.id != self.id || definition.extends.is_some() {
+            return Err(format!(
+                "{}:1: invalid deferred grammar",
+                self.file.display()
+            ));
+        }
+        Ok(definition)
     }
 
     /// 在独立注册表试编译第三方规则，供扩展安装器后台校验，不写入运行时缓存。
@@ -395,6 +425,11 @@ impl Inner {
 
     /// 按当前注册的定义和片段编译 `entry`。
     fn compile(&self, entry: &Entry) -> Job {
+        // 读取磁盘前没有持有注册表锁。包的摘要不再匹配时仅令这一种语法失败。
+        let definition = match entry.definition.materialize() {
+            Ok(definition) => definition,
+            Err(e) => return Job::Failed(e),
+        };
         let (definitions, fragments) = {
             let data = self.data.lock().unwrap_or_else(PoisonError::into_inner);
             // 自包含语言无需复制其余扩展的整套定义和规则。
@@ -408,7 +443,7 @@ impl Inner {
             };
             (definitions, data.fragments.clone())
         };
-        let compiled = definition::resolve(&entry.definition, &definitions)
+        let compiled = definition::resolve(&definition, &definitions)
             .and_then(|def| Program::from_definition(&def, &fragments))
             .and_then(scanner::Compiled::new);
         match compiled {

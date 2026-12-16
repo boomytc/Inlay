@@ -4,19 +4,19 @@ use std::borrow::Cow;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use inlay_i18n::t;
 
 use super::*;
 
 /// 主题的配置标识及其共享配色。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ThemeEntry {
     /// 配置文件中的主题 id（如 `inlay-night`）。
     pub id: Cow<'static, str>,
     /// 主题的配色，各窗口共用。
-    pub palette: Arc<Palette>,
+    palette: OnceLock<Arc<Palette>>,
     /// 用户主题文件中的 `name`；内置主题为 `None`，显示名随界面语言取译文。
     display_name: Option<String>,
     /// 推算配色所用的基本颜色，以此主题为起点新建主题时写进文件。
@@ -27,7 +27,24 @@ pub struct ThemeEntry {
     path: Option<PathBuf>,
 }
 
+// 缓存是否已使用与用户声明无关。热重载时只比较决定配色和显示的原始信息。
+impl PartialEq for ThemeEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.display_name == other.display_name
+            && self.tokens == other.tokens
+            && self.base == other.base
+            && self.path == other.path
+    }
+}
+
 impl ThemeEntry {
+    /// 首次实际显示时构造配色，后续切换及其他窗口复用同一份颜色表。
+    pub fn palette(&self) -> &Arc<Palette> {
+        self.palette
+            .get_or_init(|| Arc::new(super::custom::palette(self.base, self.tokens)))
+    }
+
     /// 与用户主题使用同一套颜色语法，扩展主题只读且按扩展命名空间区分。
     pub(crate) fn from_extension(id: &str, source: &str) -> Result<Self, String> {
         let (theme, warnings) = super::custom::parse_theme(id, source)?;
@@ -39,7 +56,7 @@ impl ThemeEntry {
         }
         Ok(Self {
             id: Cow::Owned(theme.id),
-            palette: Arc::new(theme.palette),
+            palette: OnceLock::new(),
             display_name: Some(theme.name),
             tokens: theme.tokens,
             base: theme.base,
@@ -209,7 +226,7 @@ impl Themes {
             };
             list.push(ThemeEntry {
                 id: Cow::Borrowed(theme.id),
-                palette: Arc::new(theme.palette.clone()),
+                palette: OnceLock::from(Arc::new(theme.palette.clone())),
                 display_name: None,
                 tokens: theme.tokens,
                 base: theme.id,
@@ -239,7 +256,7 @@ impl Themes {
     }
 
     pub(crate) fn contribute(&mut self, entry: ThemeEntry) {
-        let list = if entry.palette.dark {
+        let list = if entry.tokens.dark {
             &mut self.dark
         } else {
             &mut self.light
@@ -326,7 +343,7 @@ impl Themes {
             };
             list.push(ThemeEntry {
                 id: Cow::Owned(theme.id),
-                palette: Arc::new(theme.palette),
+                palette: OnceLock::new(),
                 display_name: Some(theme.name),
                 tokens: theme.tokens,
                 base: theme.base,
@@ -350,4 +367,22 @@ impl Themes {
     pub fn index(&self, dark: bool, id: Option<&str>) -> usize {
         id.and_then(|id| self.index_of(dark, id)).unwrap_or(0)
     }
+}
+
+#[test]
+fn extension_palette_is_materialized_only_on_use_and_equality_keeps_it_cold() {
+    let entry =
+        ThemeEntry::from_extension("test.colors", r#"{"name":"Lazy","base":"paper"}"#).unwrap();
+    let other = entry.clone();
+    let mut themes = Themes::built_in();
+    themes.contribute(entry);
+    let first = themes.list(false).last().unwrap();
+    assert_eq!(first, &other);
+    assert!(first.palette.get().is_none());
+    assert_eq!(first.name(), "Lazy");
+    assert!(first.palette.get().is_none());
+    assert_eq!(**first.palette(), PAPER);
+    assert!(Arc::ptr_eq(first.palette(), first.palette()));
+    assert_eq!(first, &other);
+    assert!(other.palette.get().is_none());
 }

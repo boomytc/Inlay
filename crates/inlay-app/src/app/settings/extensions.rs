@@ -55,12 +55,12 @@ fn summarize(items: Vec<String>) -> String {
 
 impl App {
     /// 向模块宿主提供已启用、通过校验的扩展身份和贡献，顺序为主题、图标、语法、快捷键。
-    pub(crate) fn enabled_extensions(&self) -> impl Iterator<Item = (&str, &str, [bool; 4])> {
+    pub(crate) fn enabled_extensions(&self) -> impl Iterator<Item = (&str, &str, [bool; 4], &str)> {
         self.themes
             .extensions
             .enabled
             .iter()
-            .map(|(id, v, c)| (id.as_str(), v.as_str(), *c))
+            .map(|(id, v, c, hash)| (id.as_str(), v.as_str(), *c, hash.as_str()))
     }
 
     /// 在提交后由每个窗口切换到同一个已验证的资源快照。
@@ -254,9 +254,7 @@ impl App {
                 ));
             }
         }
-        if let Some((_, _, flags)) = self
-            .enabled_extensions()
-            .find(|(id, _, _)| *id == entry.id())
+        if let Some((_, _, flags, _)) = self.enabled_extensions().find(|(id, ..)| *id == entry.id())
         {
             let kinds = [
                 t!("settings-extension-themes"),

@@ -47,14 +47,16 @@ fn only_one_activation_and_no_stale_completions() {
 fn extension_upgrade_and_uninstall() {
     let host = Host::default();
     let s = ModuleSpec::extension("test.theme", vec![Capability::Theme]).unwrap();
-    host.extensions([(s.clone(), "1".into())]).unwrap();
+    host.installations([(s.clone(), "1".into(), "first".into())])
+        .unwrap();
     let old = host.extension(&s.id).unwrap().0.ticket(0);
     assert!(old.cancelled());
     let owner = host.extension(&s.id).unwrap().0;
-    host.extensions([(s.clone(), "2".into())]).unwrap();
+    host.installations([(s.clone(), "2".into(), "second".into())])
+        .unwrap();
     assert_eq!(owner.phase(), Phase::Released);
     let next = host.extension(&s.id).unwrap().0;
-    host.extensions([]).unwrap();
+    host.installations([]).unwrap();
     assert_eq!(next.phase(), Phase::Released);
     assert!(host.extension(&s.id).is_err());
 }

@@ -4,7 +4,7 @@ use super::*;
 
 /// 当前配色是否为 `dark` 外观列表中的第 `i` 个主题。
 pub(super) fn shows_theme(app: &App, dark: bool, i: usize) -> bool {
-    Arc::ptr_eq(&app.palette, &app.themes.list(dark)[i].palette)
+    Arc::ptr_eq(&app.palette, app.themes.list(dark)[i].palette())
 }
 
 #[test]
@@ -51,7 +51,7 @@ fn custom_themes_apply_at_startup_and_wrap_in_settings() {
         let first_id = format!("{mode}-00");
         let first = themes.index(dark, Some(&first_id));
         assert_eq!(list[first].id, first_id);
-        assert!(Arc::ptr_eq(&app.palette, &list[first].palette));
+        assert!(Arc::ptr_eq(&app.palette, list[first].palette()));
         assert_eq!(app.palette.frame_bg, Color::hex(0x123456));
         app.frame.renderer = Some(offscreen(&app, SIZE, SCALE));
         app.measure_fonts();
@@ -93,14 +93,14 @@ fn custom_themes_apply_at_startup_and_wrap_in_settings() {
             &app.config.light_theme
         };
         assert_eq!(id.as_deref(), Some(list[last].id.as_ref()));
-        assert!(Arc::ptr_eq(&app.palette, &list[last].palette));
+        assert!(Arc::ptr_eq(&app.palette, list[last].palette()));
 
         app.settings_step(false);
         assert_eq!(app.theme_slot(dark), last - 1);
         app.settings_step(true);
         app.settings_step(true);
         assert_eq!(app.theme_slot(dark), last);
-        assert!(Arc::ptr_eq(&app.palette, &list[last].palette));
+        assert!(Arc::ptr_eq(&app.palette, list[last].palette()));
         let (x, y) = settings_point(&app, SettingsPart::NamedTheme(dark, last));
         assert_eq!(
             app.settings_part_at(x, y),
@@ -131,7 +131,7 @@ fn custom_themes_apply_at_startup_and_wrap_in_settings() {
         let command = MenuCommand::NamedTheme(dark, first);
         assert_eq!(app.menu_label(command).title, format!("Custom {first_id}"));
         app.run_menu_command(command);
-        assert!(Arc::ptr_eq(&app.palette, &list[first].palette));
+        assert!(Arc::ptr_eq(&app.palette, list[first].palette()));
     }
 }
 
@@ -539,7 +539,7 @@ fn deleting_a_custom_theme_confirms_the_file_and_persists_the_fallback() {
     app.new_theme(true);
     app.set_named_theme(false, 1);
     app.new_theme(false);
-    assert_ne!(app.palette, app.themes.list(false)[0].palette);
+    assert_ne!(&app.palette, app.themes.list(false)[0].palette());
     app.run_action(crate::keymap::Action::SplitRight);
     assert!(app.editor.panes.is_split());
     app.open_settings();
@@ -605,7 +605,7 @@ fn deleting_a_custom_theme_confirms_the_file_and_persists_the_fallback() {
     assert!(app.themes.index_of(false, "another").is_some());
     assert_eq!(app.config.light_theme, None);
     assert_eq!(app.theme_slot(false), 0);
-    assert_eq!(*app.palette, *app.themes.list(false)[0].palette);
+    assert_eq!(*app.palette, **app.themes.list(false)[0].palette());
     assert_eq!(app.config.dark_theme.as_deref(), Some("my-theme"));
 
     let (saved, problems) =
@@ -634,7 +634,7 @@ fn deleting_a_custom_theme_keeps_the_selection_on_failure_or_when_unused() {
     assert!(file.with_extension("trashed").is_file());
     assert!(app.themes.index_of(true, "my-theme").is_none());
     assert_eq!(app.config.dark_theme, selected);
-    assert_eq!(*app.palette, *app.themes.list(true)[1].palette);
+    assert_eq!(*app.palette, **app.themes.list(true)[1].palette());
 
     // 确认前文件已在外部被删时，刷新主题列表并保留当前配置。
     app.new_theme(true);
@@ -752,6 +752,6 @@ fn vscode_theme_preview_cancel_save_copy_and_replace() {
     let (loaded, warnings) = crate::theme::Themes::load(Some(&root.join("themes")));
     assert!(warnings.is_empty());
     let saved = &loaded.list(true)[loaded.index_of(true, "vscode-evening").unwrap()];
-    assert_eq!(*saved.palette, *app.palette);
+    assert_eq!(**saved.palette(), *app.palette);
     std::fs::remove_dir_all(root).unwrap();
 }

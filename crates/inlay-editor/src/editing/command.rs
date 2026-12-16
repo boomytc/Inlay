@@ -500,14 +500,15 @@ impl Document {
             | Command::OpenLine { .. } => self.highlighter.comment_scope(text, sel, STATE_SCAN),
             _ => (Some(sel), language),
         };
+        let rules = self.highlighter.editing_rules(code);
         let options = EditOptions {
             tab_width,
             indent_unit: self.indent().unit(),
             line_ending,
-            indent_after: language.indent_after,
-            tag_indent: language.tag_indent,
-            line_comment: code.comment_prefix(),
-            block_comment: code.block_comments.first().copied(),
+            indent_after: rules.indent_after,
+            tag_indent: rules.tag_indent,
+            line_comment: rules.line_comment,
+            block_comment: rules.block_comment,
             single_quote_string: language.single_quote_string,
         };
 

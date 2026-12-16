@@ -145,7 +145,7 @@ fn blank_app(dark: bool) -> App {
         cold = Some(renderer);
         fonts
     });
-    app.palette = Arc::clone(&app.themes.list(dark)[0].palette);
+    app.palette = Arc::clone(app.themes.list(dark)[0].palette());
     app.frame.renderer = Some(if let Some(mut renderer) = cold {
         renderer.set_background(app.palette.frame_bg);
         OffscreenRenderer {
@@ -479,7 +479,7 @@ fn shoot_icon_state_if_asked(app: &mut App, name: &str) {
     let size = original.logical_size();
     let palette = Arc::clone(&app.palette);
     for (theme, dark) in [("light", false), ("dark", true)] {
-        app.palette = Arc::clone(&app.themes.list(dark)[0].palette);
+        app.palette = Arc::clone(app.themes.list(dark)[0].palette());
         for scale in [1.0, 2.0] {
             app.frame.renderer = Some(offscreen(app, size, scale));
             shoot(app, &format!("{name}-{theme}-{scale}x"));

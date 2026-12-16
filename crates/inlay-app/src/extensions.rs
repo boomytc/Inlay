@@ -175,7 +175,7 @@ pub(crate) struct Catalog {
     // 只保留当前启用的已校验数据。更新一个包时，其他包不重读、不重解析。
     prepared: BTreeMap<String, Arc<Checked>>,
     stamps: BTreeMap<String, (u64, std::time::SystemTime)>,
-    pub(crate) enabled: Vec<(String, String, [bool; 4])>,
+    pub(crate) enabled: Vec<(String, String, [bool; 4], String)>,
     pub(crate) languages: BTreeMap<String, String>,
     pub(crate) language_ids: BTreeMap<String, BTreeSet<String>>,
     pub(crate) syntax: Option<Arc<Associations>>,
@@ -249,7 +249,7 @@ impl Catalog {
     ) -> Arc<Self> {
         let store = Store::beside(path);
         let catalog = store
-            .index()
+            .startup_index()
             .and_then(|index| {
                 let stamps = index
                     .entries()
@@ -357,6 +357,10 @@ impl Catalog {
                     !package.languages.is_empty(),
                     has_keys,
                 ],
+                entry
+                    .fingerprint(self.failed.contains_key(id))
+                    .ok_or("missing extension snapshot")?
+                    .to_owned(),
             ));
             self.prepared.insert(id.to_owned(), package);
         }
@@ -379,7 +383,7 @@ impl Catalog {
     fn resolve(&mut self, store: &Store, entry: &Entry) -> Result<Arc<Checked>, String> {
         let read = |previous| {
             store
-                .package(entry, previous)
+                .declarations(entry, previous)
                 .and_then(|pkg| check(&pkg))
                 .map(Arc::new)
         };
@@ -396,8 +400,8 @@ impl Catalog {
     fn syntax_packages(&self) -> impl Iterator<Item = &Arc<Checked>> {
         self.enabled
             .iter()
-            .filter(|(_, _, c)| c[2])
-            .filter_map(|(id, _, _)| self.prepared.get(id))
+            .filter(|(_, _, c, _)| c[2])
+            .filter_map(|(id, ..)| self.prepared.get(id))
     }
 
     fn same_syntax(&self, other: &Self) -> bool {

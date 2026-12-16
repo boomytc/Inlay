@@ -119,7 +119,7 @@ fn theme_reload_updates_every_window_and_retains_the_configured_id() {
     }
     reload(&mut inlay);
     let app = inlay.app(dark);
-    assert_eq!(app.palette, themes.list(true)[0].palette);
+    assert_eq!(&app.palette, themes.list(true)[0].palette());
     assert_eq!(app.config.dark_theme.as_deref(), Some("custom"));
     assert_eq!(fs::read_to_string(config_path).unwrap(), config_text);
 

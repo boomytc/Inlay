@@ -242,3 +242,111 @@ fn recovery_keeps_the_last_good_snapshot_and_respects_disabled_versions() {
     fs::write(path, legacy.compact()).unwrap();
     assert_eq!(store.index().unwrap(), v4);
 }
+
+fn language_fixture(directives: &str) -> tempfile::TempDir {
+    let source = tempfile::tempdir().unwrap();
+    fs::create_dir_all(source.path().join("languages")).unwrap();
+    let manifest = SAMPLE
+        .replace("themes/paper.json", "languages/flower.syntax")
+        .replace("\"themes\"", "\"languages\"");
+    fs::write(source.path().join(MANIFEST), manifest).unwrap();
+    let syntax = format!(
+        "language flower\nname Flower\nextensions petal\n{directives}\nmode code\n  /hello/ keyword\n# {}\n",
+        "x".repeat(50_000)
+    );
+    fs::write(source.path().join("languages/flower.syntax"), syntax).unwrap();
+    source
+}
+
+#[test]
+fn extension_routes_defer_rules_verify_on_use_and_recover_if_index_cache_is_bad() {
+    let source = language_fixture("indent-unit \"  \"\ncomment line \"#\"");
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    let index = store
+        .commit(&Index::default(), &install(source.path()))
+        .unwrap();
+    let entry = &index.entries()[0];
+    let hash = entry.fingerprint(false).unwrap();
+    let dir = root.path().join("extensions");
+    let routes = dir.join(format!("routes-{hash}.map"));
+    let snapshot = dir.join(format!("{hash}.json"));
+    assert!(fs::metadata(&routes).unwrap().len() < 1024);
+    let package = store.declarations(entry, false).unwrap();
+    let definition = &package.resources().languages["flower"];
+    assert!(definition.modes.is_empty());
+    assert_eq!(definition.editing.indent_unit.as_deref(), Some("  "));
+    assert_eq!(definition.line_comments, ["#"]);
+    definition.validate().unwrap();
+    // 目录损坏须回到经校验的完整快照，不能直接采用目录中的修改。
+    let replaced = fs::read_to_string(&routes)
+        .unwrap()
+        .replace("petal", "other");
+    fs::write(routes, replaced).unwrap();
+    let repaired = store.declarations(entry, false).unwrap();
+    assert_eq!(
+        repaired.resources().languages["flower"].extensions,
+        ["petal"]
+    );
+    // 真正着色时重新核验内容。之前的验证不能替代本次读盘。
+    fs::write(snapshot, "{}").unwrap();
+    assert!(definition.validate().unwrap_err().contains("checksum"));
+    assert!(store.declarations(entry, false).is_err());
+}
+
+#[test]
+fn extension_routes_migrate_old_indexes_only_when_enabled() {
+    let source = language_fixture("");
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    let index = store
+        .commit(&Index::default(), &install(source.path()))
+        .unwrap();
+    let entry = &index.entries()[0];
+    let hash = entry.fingerprint(false).unwrap();
+    let dir = root.path().join("extensions");
+    let routes = dir.join(format!("routes-{hash}.map"));
+    fs::remove_file(&routes).unwrap();
+    let path = dir.join("index.json");
+    let mut data = json(&fs::read_to_string(&path).unwrap()).unwrap();
+    let Json::Object(ref mut outer) = data else {
+        unreachable!()
+    };
+    let Json::Array(entries) = outer.get_mut("extensions").unwrap() else {
+        unreachable!()
+    };
+    let Json::Object(entry) = &mut entries[0] else {
+        unreachable!()
+    };
+    let Json::Object(version) = entry.get_mut("current").unwrap() else {
+        unreachable!()
+    };
+    version.remove("routes");
+    entry.insert("enabled".into(), Json::Bool(false));
+    fs::write(path, data.compact()).unwrap();
+    let old = store.startup_index().unwrap();
+    assert!(!routes.exists());
+    store
+        .commit(&old, &Change::Enable(ID.to_owned(), true))
+        .unwrap();
+    let active = store.startup_index().unwrap();
+    assert!(routes.is_file());
+    assert_eq!(active, store.index().unwrap());
+    let loaded = store.declarations(&active.entries()[0], false).unwrap();
+    assert!(loaded.resources().languages["flower"].modes.is_empty());
+    loaded.validate_syntax().unwrap();
+}
+
+#[test]
+fn extension_language_configuration_rejects_invalid_editing_text() {
+    for rule in [
+        "indent-unit \" \\t\"",
+        "indent-unit \"         \"",
+        "comment line \"   \"",
+        "comment block \"x\" \"\"",
+        "indent-after abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz",
+    ] {
+        let folder = language_fixture(rule);
+        assert!(Candidate::read(folder.path()).is_err(), "{rule}");
+    }
+}

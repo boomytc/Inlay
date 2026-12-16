@@ -1293,7 +1293,7 @@ fn draw_theme_grid(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rec
                 clip,
             );
         }
-        mini_window(frame, &theme.palette, thumb, clip);
+        mini_window(frame, theme.palette(), thumb, clip);
         // 缩略图自带一圈很淡的边，和组底色相近的缩略图（深色放在深色上）也有清楚的轮廓。
         outline(frame, p.popup_border, thumb, THUMB_RADIUS, clip);
 

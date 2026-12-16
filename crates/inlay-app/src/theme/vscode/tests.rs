@@ -38,7 +38,7 @@ fn inherited_jsonc_preserves_colors_and_ignores_language_specific_overrides() {
     let (loaded, warnings) = custom::parse_theme("saved", &file).unwrap();
     assert!(warnings.is_empty());
     assert_eq!(
-        loaded.palette.syntax_function,
+        custom::palette(loaded.base, loaded.tokens).syntax_function,
         theme.palette.syntax_function
     );
 }

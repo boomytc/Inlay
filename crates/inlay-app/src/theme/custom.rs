@@ -19,8 +19,15 @@ pub(super) struct UserTheme {
     pub(super) base: &'static str,
     /// 合并了文件中颜色之后的基本颜色。
     pub(super) tokens: Tokens,
-    /// 构建完成的配色。
-    pub(super) palette: Palette,
+}
+
+/// 根据声明生成实际颜色表，仅选中主题或绘制可见预览时调用。
+pub(super) fn palette(base: &str, tokens: Tokens) -> Palette {
+    if let Some(base) = BuiltIn::by_id(base).filter(|base| base.tokens.dark == tokens.dark) {
+        base.build(tokens)
+    } else {
+        Palette::build(tokens)
+    }
 }
 
 /// `colors` 中单独一种颜色的键，顺序即新建主题文件中的顺序。
@@ -127,11 +134,6 @@ pub(super) fn parse_theme(id: &str, text: &str) -> Result<(UserTheme, Vec<String
         apply_colors(&mut tokens, colors, &mut problems);
     }
 
-    let palette = if dark == base.tokens.dark {
-        base.build(tokens)
-    } else {
-        Palette::build(tokens)
-    };
     Ok((
         UserTheme {
             id: id.to_owned(),
@@ -139,7 +141,6 @@ pub(super) fn parse_theme(id: &str, text: &str) -> Result<(UserTheme, Vec<String
             dark,
             base: base.id,
             tokens,
-            palette,
         },
         problems,
     ))
@@ -285,7 +286,12 @@ mod tests {
             let (theme, problems) = parse_theme("copy", &text).unwrap();
             assert!(problems.is_empty(), "{}: {problems:?}", entry.id);
             assert_eq!(theme.name, "名称 \"引号\"");
-            assert_eq!(theme.palette, *entry.palette, "{}", entry.id);
+            assert_eq!(
+                palette(theme.base, theme.tokens),
+                **entry.palette(),
+                "{}",
+                entry.id
+            );
         }
     }
 
@@ -328,7 +334,7 @@ mod tests {
         assert!(theme.dark);
         let base = BuiltIn::by_id("inlay-night").unwrap();
         assert_eq!(
-            theme.palette,
+            palette(theme.base, theme.tokens),
             base.build(Tokens {
                 accent: Color::hex(0xAABBCC),
                 ..base.tokens
@@ -345,7 +351,7 @@ mod tests {
             assert!(problems.iter().any(|problem| problem.contains(path)));
         }
         assert!(!theme.dark);
-        assert_eq!(theme.palette, INLAY_DAY);
+        assert_eq!(palette(theme.base, theme.tokens), INLAY_DAY);
     }
 
     #[test]
@@ -367,7 +373,7 @@ mod tests {
         assert_eq!(theme.name, "My paper");
         let base = BuiltIn::by_id("inlay-day").unwrap();
         assert_eq!(
-            theme.palette,
+            palette(theme.base, theme.tokens),
             base.build(Tokens {
                 tinted_tab: true,
                 accent: Color::hex(0x123456),

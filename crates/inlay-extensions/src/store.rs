@@ -1,4 +1,6 @@
 //! 只有索引决定哪些版本可见。包按内容摘要保存，只在索引提交后回收已不再被引用的旧快照。
+mod routes;
+
 use super::*;
 use inlay_config::files::{create_temporary, replace_file, sync_dir, sync_file};
 use std::io::Write;
@@ -13,32 +15,41 @@ struct Version {
     name: String,
     version: String,
     hash: String,
+    routes: Option<String>,
 }
 
 impl Version {
     fn parse(v: &Json) -> Result<Self, String> {
-        strict(v, &["name", "version", "hash"])?;
-        let hash = label(v, "hash")?;
-        if hash.len() != 64
-            || !hash
-                .bytes()
-                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-        {
-            return Err("invalid content hash".into());
-        }
+        strict(v, &["name", "version", "hash", "routes"])?;
+        let checksum = |key| {
+            let hash = label(v, key)?;
+            if hash.len() != 64
+                || !hash
+                    .bytes()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            {
+                return Err("invalid content hash".to_owned());
+            }
+            Ok(hash)
+        };
         Ok(Self {
             name: label(v, "name")?,
             version: manifest::version(v)?,
-            hash,
+            hash: checksum("hash")?,
+            routes: v.get("routes").map(|_| checksum("routes")).transpose()?,
         })
     }
 
     fn json(&self) -> Json {
-        Json::object([
-            ("name", Json::String(self.name.clone())),
-            ("version", Json::String(self.version.clone())),
-            ("hash", Json::String(self.hash.clone())),
-        ])
+        let mut fields = BTreeMap::from([
+            ("name".to_owned(), Json::String(self.name.clone())),
+            ("version".to_owned(), Json::String(self.version.clone())),
+            ("hash".to_owned(), Json::String(self.hash.clone())),
+        ]);
+        if let Some(routes) = &self.routes {
+            fields.insert("routes".into(), Json::String(routes.clone()));
+        }
+        Json::Object(fields)
     }
 }
 
@@ -64,6 +75,14 @@ impl Entry {
     /// 当前版本。
     pub fn version(&self) -> &str {
         &self.current.version
+    }
+    /// 实际使用版本的内容摘要。同版本重装不同内容时也会改变。
+    pub fn fingerprint(&self, previous: bool) -> Option<&str> {
+        if previous {
+            self.previous.as_ref().map(|v| v.hash.as_str())
+        } else {
+            Some(&self.current.hash)
+        }
     }
     /// 上一版本，可用来回退。
     pub fn previous(&self) -> Option<&str> {
@@ -249,16 +268,21 @@ impl Store {
     ///
     /// 缺失、损坏或不兼容时保留文件，交给宿主显示不可用原因。
     pub fn package(&self, entry: &Entry, previous: bool) -> Result<Package, String> {
-        let version = if previous {
-            entry.previous.as_ref().ok_or("no previous version")?
-        } else {
-            &entry.current
-        };
-        let text = read_file(&self.path(&version.hash), MAX_SNAPSHOT)?;
-        if digest(&text) != version.hash {
+        let version = entry.snapshot(previous)?;
+        let text = self.snapshot_text(&version.hash)?;
+        Self::decode(entry, version, &text)
+    }
+
+    fn snapshot_text(&self, hash: &str) -> Result<String, String> {
+        let text = read_file(&self.path(hash), MAX_SNAPSHOT)?;
+        if digest(&text) != hash {
             return Err("extension checksum mismatch".into());
         }
-        let files = json(&text)?;
+        Ok(text)
+    }
+
+    fn decode(entry: &Entry, version: &Version, text: &str) -> Result<Package, String> {
+        let files = json(text)?;
         let package = Package::parse(|file| {
             files
                 .get(file)
@@ -276,12 +300,7 @@ impl Store {
         Ok(package)
     }
 
-    /// 在锁内再次比较用户确认时的索引，先落盘数据，再原子替换索引。
-    ///
-    /// # Errors
-    ///
-    /// 选择已失效、校验或写入失败时不改变现有索引。
-    pub fn commit(&self, expected: &Index, change: &Change) -> Result<Index, String> {
+    fn write_lock(&self) -> Result<std::fs::File, String> {
         std::fs::create_dir_all(&self.0).map_err(|e| e.to_string())?;
         if !std::fs::symlink_metadata(&self.0).is_ok_and(|m| m.is_dir()) {
             return Err("invalid extension root".into());
@@ -297,6 +316,16 @@ impl Store {
             .open(&lock_path)
             .map_err(|e| e.to_string())?;
         lock.lock().map_err(|e| e.to_string())?;
+        Ok(lock)
+    }
+
+    /// 在锁内再次比较用户确认时的索引，先落盘数据，再原子替换索引。
+    ///
+    /// # Errors
+    ///
+    /// 选择已失效、校验或写入失败时不改变现有索引。
+    pub fn commit(&self, expected: &Index, change: &Change) -> Result<Index, String> {
+        let _lock = self.write_lock()?;
         let mut next = self.index()?;
         if &next != expected {
             return Err("extensions changed; reopen the extension manager".into());
@@ -323,6 +352,11 @@ impl Store {
                     }
                     Some(e) => (Some(e.current), e.enabled),
                 };
+                if !path.try_exists().map_err(|e| e.to_string())? {
+                    staged = Some(hash.clone());
+                }
+                atomic(&path, &candidate.bytes)?;
+                let routes = self.write_routes(&hash, &candidate.bytes).ok();
                 next.0.push(Entry {
                     id: package.id.clone(),
                     enabled: *enabled,
@@ -330,14 +364,11 @@ impl Store {
                         name: package.name.clone(),
                         version: package.version.clone(),
                         hash,
+                        routes,
                     },
                     previous,
                     previous_enabled,
                 });
-                if !path.try_exists().map_err(|e| e.to_string())? {
-                    staged = Some(path.clone());
-                }
-                atomic(&path, &candidate.bytes)?;
             }
             Change::Enable(id, enabled) => {
                 let mut entry = next.take(id)?;
@@ -362,8 +393,8 @@ impl Store {
             }
         }
         if let Err(error) = atomic(&self.0.join(INDEX), &next.encoded()) {
-            if let Some(path) = staged {
-                let _ = std::fs::remove_file(path);
+            if let Some(hash) = staged {
+                self.remove_snapshot(&hash);
             }
             return Err(error);
         }
@@ -371,7 +402,7 @@ impl Store {
             .hashes()
             .filter(|old| !next.hashes().any(|new| new == *old))
         {
-            let _ = std::fs::remove_file(self.path(hash));
+            self.remove_snapshot(hash);
         }
         Ok(next)
     }

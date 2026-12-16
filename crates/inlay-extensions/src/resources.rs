@@ -107,6 +107,25 @@ impl Contributions {
                         .into(),
                 );
             }
+            let invalid =
+                |s: &str| s.trim().is_empty() || s.len() > 64 || s.chars().any(char::is_control);
+            if def.line_comments.iter().any(|s| invalid(s))
+                || def
+                    .block_comments
+                    .iter()
+                    .any(|(a, b)| invalid(a) || invalid(b))
+                || def.editing.indent_unit.as_deref().is_some_and(|unit| {
+                    unit != "\t"
+                        && (!(1..=8).contains(&unit.len()) || !unit.bytes().all(|b| b == b' '))
+                })
+                || def
+                    .editing
+                    .indent_after
+                    .as_ref()
+                    .is_some_and(|s| s.chars().count() > 32 || s.chars().any(char::is_control))
+            {
+                return Err("invalid comment or indentation rule".into());
+            }
             self.languages.insert(id, def);
             return Ok(());
         }

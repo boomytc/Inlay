@@ -3,6 +3,8 @@ name Orchid
 extensions orchid
 files Orchidfile
 comment line "#"
+indent-unit "  "
+indent-after ":"
 keywords keyword
   show unit let end
 

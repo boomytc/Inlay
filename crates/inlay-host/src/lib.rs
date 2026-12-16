@@ -407,17 +407,6 @@ impl Host {
             active.revoke();
         }
     }
-    /// 注册外部声明。原子更新，仅在版本变化或卸载后作废原来的实例。
-    ///
-    /// # Errors
-    /// 非声明式能力、无效标识或重复包。
-    pub fn extensions(
-        &self,
-        items: impl IntoIterator<Item = (ModuleSpec, String)>,
-    ) -> Result<(), ModuleError> {
-        self.installations(items.into_iter().map(|(s, v)| (s, v.clone(), v)))
-    }
-
     /// 按实际载入的快照标识更换整份目录。同版本重装或损坏升级回退同样会使旧票据失效。
     ///
     /// # Errors

@@ -109,7 +109,7 @@ impl App {
 
     /// 深色（`dark`）或浅色外观时用的主题。
     pub(crate) fn theme_palette(&self, dark: bool) -> Arc<Palette> {
-        Arc::clone(&self.themes.list(dark)[self.theme_slot(dark)].palette)
+        Arc::clone(self.themes.list(dark)[self.theme_slot(dark)].palette())
     }
 
     /// 切到 `theme` 对应的主题，终端跟着换配色。
