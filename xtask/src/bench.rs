@@ -188,24 +188,34 @@ pub fn bench(runs: usize) -> Result<bool, String> {
     // 静默基准不读取用户的显示偏好。同一份字节按 JSON 源码和默认阅读模式分别打开。
     if cfg!(target_os = "macos") {
         let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let json = tmp.path().join("log.json");
-        let log = dir.join("log.ipynb");
-        std::fs::copy(&log, &json).map_err(|e| e.to_string())?;
-        if let (Some((source, _)), Some((preview, _))) = (
-            memory_once(&exe, &json, "idle")?,
-            memory_once(&exe, &log, "idle")?,
-        ) {
-            let delta = preview - source;
-            let review = if delta > 15.0 {
-                "超过 15 MB 优化目标，须复测"
-            } else {
-                "在 15 MB 目标内"
-            };
-            println!(
-                "Notebook 12000 行日志  JSON {source:.1} MB  预览 {preview:.1} MB  增量 {delta:+.1} MB  {review}"
-            );
-            if std::env::var_os("INLAY_TREND").is_some() {
-                println!("TREND notebook_log_delta_MB {delta:.4}");
+        for (stem, label) in [
+            ("log", "12000 行日志"),
+            ("cells-500", "500 个单元格"),
+            ("cells-5000", "5000 个单元格"),
+            ("cells-10000", "10000 个单元格"),
+        ] {
+            let json = tmp.path().join(format!("{stem}.json"));
+            let book = dir.join(format!("{stem}.ipynb"));
+            std::fs::copy(&book, &json).map_err(|e| e.to_string())?;
+            if let (Some((source, _)), Some((preview, _))) = (
+                memory_once(&exe, &json, "idle")?,
+                memory_once(&exe, &book, "idle")?,
+            ) {
+                let delta = preview - source;
+                let review = if stem != "log" {
+                    "仅供参考"
+                } else if delta > 15.0 {
+                    "超过 15 MB 优化目标，须复测"
+                } else {
+                    "在 15 MB 目标内"
+                };
+                println!(
+                    "Notebook {label}  JSON {source:.1} MB  预览 {preview:.1} MB  增量 {delta:+.1} MB  {review}"
+                );
+                if std::env::var_os("INLAY_TREND").is_some() {
+                    let key = stem.replace('-', "_");
+                    println!("TREND notebook_{key}_delta_MB {delta:.4}");
+                }
             }
         }
     }

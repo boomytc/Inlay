@@ -24,7 +24,10 @@ pub fn samples() -> std::io::Result<()> {
     let dir = samples_dir();
     std::fs::create_dir_all(&dir)?;
 
-    let jobs: [(&str, Writer); 9] = [
+    let jobs: [(&str, Writer); 12] = [
+        ("cells-500.ipynb", |p| cells(p, 500)),
+        ("cells-5000.ipynb", |p| cells(p, 5000)),
+        ("cells-10000.ipynb", |p| cells(p, 10000)),
         ("log.ipynb", |p| notebook(p, 12000, 0)),
         ("images.ipynb", |p| notebook(p, 0, 160)),
         ("short.ipynb", |p| notebook(p, 200, 0)),
@@ -235,5 +238,22 @@ fn notebook(path: &Path, lines: usize, images: usize) -> std::io::Result<()> {
         out.write_all(br#",{"output_type":"display_data","metadata":{},"data":{"image/png":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"}}"#)?;
     }
     out.write_all(b"]}]}")?;
+    out.flush()
+}
+
+/// 大量短单元格与少数长输出分别测量，基准只改变文件扩展名。
+fn cells(path: &Path, count: usize) -> std::io::Result<()> {
+    let mut out = BufWriter::new(File::create(path)?);
+    out.write_all(br#"{"nbformat":4,"nbformat_minor":4,"metadata":{"language_info":{"name":"python"}},"cells":["#)?;
+    for i in 0..count {
+        if i != 0 {
+            out.write_all(b",\n")?;
+        }
+        write!(
+            out,
+            r#"{{"cell_type":"code","metadata":{{}},"source":"print({i})","outputs":[],"execution_count":{i}}}"#
+        )?;
+    }
+    out.write_all(b"]}")?;
     out.flush()
 }

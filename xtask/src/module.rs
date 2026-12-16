@@ -24,9 +24,28 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
                 ][..],
                 &[
                     "-p",
+                    "inlay-git",
+                    "-p",
+                    "inlay-editor",
+                    "--lib",
+                    "--",
+                    "listeners_are_released",
+                    "disabled_git",
+                    "watch::tests",
+                ],
+                &[
+                    "-p",
                     "inlay-app",
                     "--lib",
                     "--",
+                    "dormant_modules",
+                    "unrelated_settings",
+                    "terminal_shutdown",
+                    "remote::lifecycle",
+                    "disabled_git_releases",
+                    "bitmap_is_owned",
+                    "table_follows_",
+                    "revoking_the_document",
                     "optional_resources",
                     "notebook",
                     "extension",
@@ -197,6 +216,7 @@ fn idle(baseline: &Path) -> Result<bool, String> {
     }
     crate::samples::samples().map_err(|e| e.to_string())?;
     let here = root();
+    use std::time::{Duration, Instant};
     let mut clean = true;
     let mut peak_before = 0;
     let mut floor_after = usize::MAX;
@@ -206,45 +226,47 @@ fn idle(baseline: &Path) -> Result<bool, String> {
         ("current", &here),
         ("baseline", baseline),
     ] {
+        let home = tempfile::tempdir().map_err(|e| e.to_string())?;
         let mut child = Command::new(dir.join("target/release/inlay"))
             .arg(crate::samples::samples_dir().join("large.rs"))
             .env("INLAY_BENCH", "idle")
+            .env("HOME", home.path())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| e.to_string())?;
-        std::thread::sleep(std::time::Duration::from_millis(2500));
+        let start = Instant::now();
         let pid = child.id().to_string();
-        let rows = |command: &str, args: &[&str], allow_empty: bool| -> Result<usize, String> {
-            let out = Command::new(command)
-                .args(args)
-                .output()
-                .map_err(|e| format!("{command} {e}"))?;
-            if !out.status.success()
-                && !(allow_empty && out.status.code() == Some(1) && out.stderr.is_empty())
-            {
-                return Err(format!(
-                    "{command} 采样失败 {}",
-                    String::from_utf8_lossy(&out.stderr)
-                ));
+        let mut observe = || -> Result<usize, String> {
+            let mut stable = usize::MAX;
+            for ms in [100, 250, 500, 1000, 1500, 2000, 2500, 3000, 4000, 6000] {
+                std::thread::sleep(Duration::from_millis(ms).saturating_sub(start.elapsed()));
+                let threads = rows("ps", &["-M", "-p", &pid], false)?
+                    .checked_sub(1)
+                    .filter(|n| *n > 0)
+                    .ok_or("被测窗口已退出")?;
+                let children = rows("pgrep", &["-P", &pid], true)?;
+                let sockets =
+                    rows("lsof", &["-nP", "-a", "-p", &pid, "-i"], true)?.saturating_sub(1);
+                println!(
+                    "{label} {ms} ms  线程 {threads}  子进程 {children}  网络套接字 {sockets}"
+                );
+                if label == "current" && (children != 0 || sockets != 0) {
+                    clean = false;
+                }
+                if ms >= 2500 {
+                    stable = stable.min(threads);
+                }
             }
-            Ok(String::from_utf8_lossy(&out.stdout).lines().count())
+            Ok(stable)
         };
-        let threads = rows("ps", &["-M", "-p", &pid], false);
-        let children = rows("pgrep", &["-P", &pid], true);
-        let sockets = rows("lsof", &["-nP", "-a", "-p", &pid, "-i"], true);
+        // 无论采样结果为何，都先终止并等待测试窗口。
+        let sample = observe();
         let _ = child.kill();
         child.wait().map_err(|e| e.to_string())?;
-        let threads = threads?
-            .checked_sub(1)
-            .filter(|n| *n > 0)
-            .ok_or("被测窗口已退出")?;
-        let children = children?;
-        let sockets = sockets?.saturating_sub(1);
-        println!("{label}  线程 {threads}  子进程 {children}  网络套接字 {sockets}");
+        let threads = sample?;
         if label == "current" {
             floor_after = floor_after.min(threads);
-            clean &= children == 0 && sockets == 0;
         } else {
             peak_before = peak_before.max(threads);
         }
@@ -255,6 +277,22 @@ fn idle(baseline: &Path) -> Result<bool, String> {
         clean = false;
     }
     Ok(clean)
+}
+
+fn rows(command: &str, args: &[&str], allow_empty: bool) -> Result<usize, String> {
+    let out = std::process::Command::new(command)
+        .args(args)
+        .output()
+        .map_err(|e| format!("{command} {e}"))?;
+    if !(out.status.success()
+        || allow_empty && out.status.code() == Some(1) && out.stderr.is_empty())
+    {
+        return Err(format!(
+            "{command} 采样失败 {}",
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).lines().count())
 }
 
 #[cfg(test)]
