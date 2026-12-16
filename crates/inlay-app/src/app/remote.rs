@@ -18,7 +18,6 @@ use sessions::{Pending, Uses};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use inlay_backend::Target;
@@ -463,7 +462,7 @@ fn connect(
         batch: askpass.is_none(),
         ..remote::Ssh::filling(target)
     };
-    let prepare = |mut command: Command| {
+    let prepare = |mut command: remote::SshCommand| {
         if let Some(askpass) = &askpass {
             // `SSH_ASKPASS_REQUIRE` 使 `ssh` 不依赖 `DISPLAY` 和控制终端。
             command

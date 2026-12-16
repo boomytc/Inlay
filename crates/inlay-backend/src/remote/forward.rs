@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Exec, Session, Ssh, Unavailable, registry, shared, ssh_options, unavailable};
+use super::{Exec, Session, Ssh, Unavailable, registry, ssh_options, unavailable};
 use crate::Target;
 
 /// 等待转发就绪的最长时间（30 秒）：另起 `ssh` 时含连接和登录，不复用连接时可能要等用户的
@@ -130,12 +130,13 @@ fn establish(
     };
     let mut attempts = 0;
     loop {
-        if !session.is_current() {
-            return Err(unavailable(Unavailable::NotConnected));
-        }
+        let shared = registry::current(target, session.generation(), |connection| {
+            connection.shared()
+        })
+        .ok_or_else(|| unavailable(Unavailable::NotConnected))?;
         let local = free_port(port)?;
         let spec = format!("localhost:{local}:{address}:{port}");
-        let established = match shared(target) {
+        let established = match shared {
             Some(shared) => control(target, &shared, &spec).map(|()| None),
             None => {
                 let options = Ssh {

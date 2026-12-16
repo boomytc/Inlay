@@ -20,13 +20,13 @@
 //! 报告超时（见 [`UPLOAD_STALL`]）。
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Connection, Host, Shell, Ssh, quote, ssh};
+use super::{Connection, Host, Shell, Ssh, SshCommand, quote, ssh};
 use crate::Target;
 
 /// 引导脚本，经标准输入交给远端的 `sh -s` 运行。参数依次是上传目录，以及每个服务进程的系统、
@@ -200,12 +200,12 @@ impl Deploy {
     /// # Errors
     ///
     /// 同 [`Deploy::command`]。
-    pub fn ssh_command(&self, target: &Target, options: Ssh) -> io::Result<Command> {
+    pub fn ssh_command(&self, target: &Target, options: Ssh) -> io::Result<SshCommand> {
         let words = self.command()?;
         let (program, values) = words.split_at(3);
         let mut command = ssh(target, options);
-        command.args(PROBE).args(program);
-        command.args(values.iter().map(|word| quote(word)));
+        command.command.args(PROBE).args(program);
+        command.command.args(values.iter().map(|word| quote(word)));
         Ok(command)
     }
 }
@@ -222,13 +222,14 @@ impl Deploy {
     /// # Errors
     ///
     /// 同 [`Deploy::command`]。
-    pub fn windows_ssh_command(&self, target: &Target, options: Ssh) -> io::Result<Command> {
+    pub fn windows_ssh_command(&self, target: &Target, options: Ssh) -> io::Result<SshCommand> {
         // 与引导脚本相同的检查。
         self.command()?;
         let script = self.windows_script();
         let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
         let mut command = ssh(target, options);
         command
+            .command
             .args(["powershell", "-NoLogo", "-NoProfile", "-NonInteractive"])
             .args([
                 "-InputFormat",
@@ -446,16 +447,7 @@ impl Abort {
         state.child.take().filter(|_| !state.aborted)
     }
 
-    /// 结束引导阶段的子进程，但不算作中止：子进程留待 [`Abort::take`] 交出，读写随即失败，由
-    /// 调用方说明原因。
-    fn kill(&self) {
-        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(child) = state.child.as_mut() {
-            abandon(child);
-        }
-    }
-
-    /// 结束并回收子进程。
+    /// 取出并回收子进程。回收后的进程号可能复用，不能再向旧进程组发送信号。
     fn end(&self) {
         let child = (self.0.lock())
             .unwrap_or_else(PoisonError::into_inner)
@@ -478,7 +470,11 @@ impl Connection {
     /// # Errors
     ///
     /// 见 [`ConnectError`]。失败时子进程已经结束。
-    pub fn deploy(command: Command, deploy: &Deploy, abort: &Abort) -> Result<Self, ConnectError> {
+    pub fn deploy(
+        command: impl Into<SshCommand>,
+        deploy: &Deploy,
+        abort: &Abort,
+    ) -> Result<Self, ConnectError> {
         Self::deploy_reporting(command, deploy, abort, &|_| {})
     }
 
@@ -489,7 +485,7 @@ impl Connection {
     ///
     /// 见 [`ConnectError`]。失败时子进程已经结束。
     pub fn deploy_reporting(
-        command: Command,
+        command: impl Into<SshCommand>,
         deploy: &Deploy,
         abort: &Abort,
         report: &dyn Fn(Stage),
@@ -504,7 +500,7 @@ impl Connection {
     ///
     /// 见 [`ConnectError`]。失败时子进程已经结束。
     pub fn deploy_windows(
-        command: Command,
+        command: impl Into<SshCommand>,
         deploy: &Deploy,
         shell: Shell,
         abort: &Abort,
@@ -515,12 +511,16 @@ impl Connection {
 
     /// 启动 `command` 并完成引导；`windows` 为 `Some` 时远端是登录 shell 为该种类的 Windows 主机。
     fn start(
-        mut command: Command,
+        command: impl Into<SshCommand>,
         deploy: &Deploy,
         abort: &Abort,
         report: &dyn Fn(Stage),
         windows: Option<Shell>,
     ) -> Result<Self, ConnectError> {
+        let SshCommand {
+            mut command,
+            control,
+        } = command.into();
         // 自成一个进程组：中止时连同它启动的进程一起结束（见 `abandon`）。
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -571,6 +571,9 @@ impl Connection {
             }),
         };
         let Some(child) = abort.take() else {
+            if watch.fired() && !abort.is_aborted() {
+                return Err(ConnectError::TimedOut);
+            }
             return Err(ConnectError::Aborted);
         };
         let mut child = child;
@@ -601,6 +604,7 @@ impl Connection {
         // 引导阶段已读入缓冲区的内容属于服务进程的应答，连同缓冲区一起交出。
         let mut connection = Self::attach(input, output, Some(child));
         connection.host = host;
+        connection.control = control;
         {
             let mut state = abort.0.lock().unwrap_or_else(PoisonError::into_inner);
             if state.aborted {
@@ -796,7 +800,7 @@ impl Watch {
                     Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         fired.store(true, Ordering::SeqCst);
-                        abort.kill();
+                        abort.end();
                         return;
                     }
                 }

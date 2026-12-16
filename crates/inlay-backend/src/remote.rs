@@ -7,6 +7,7 @@
 //! 网络的调用不能发生在界面线程上，见 [`forbid_blocking`]。除文件操作外，还可以在远端运行
 //! 命令，见 [`exec`]。
 
+mod control;
 mod deploy;
 mod files;
 mod forward;
@@ -29,6 +30,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub use control::SshCommand;
 pub use deploy::{Abort, ConnectError, Deploy, Program, Stage};
 pub use forward::{forward_port, stop_port_forwards};
 pub use host::{Host, Shell, host};
@@ -55,6 +57,7 @@ use crate::fs::{Kind, Metadata, SaveError};
 /// 多个线程可以同时发出请求，各自等待自己的应答：一个运行很久的命令不妨碍其他线程读取文件。
 /// 丢弃时关闭子进程的标准输入并结束子进程；服务进程在输入结束时结束它启动的命令并退出。
 pub struct Connection {
+    control: Option<control::ControlSocket>,
     link: Arc<Link>,
     reader: Option<thread::JoinHandle<()>>,
     /// 对端主机的系统和登录 shell；建立在其他字节流上的连接（见 [`Connection::over`]）为 Unix。
@@ -271,6 +274,7 @@ impl Link {
         if let Some(child) = (self.child.lock())
             .unwrap_or_else(PoisonError::into_inner)
             .as_mut()
+            && matches!(child.try_wait(), Ok(None))
         {
             #[cfg(unix)]
             deploy::kill_group(child);
@@ -322,7 +326,11 @@ impl Connection {
     /// # Errors
     ///
     /// 无法启动命令、对端不是服务进程，或协议版本不一致时返回对应的 `io::Error`。
-    pub fn spawn(mut command: Command) -> io::Result<Self> {
+    pub fn spawn(command: impl Into<SshCommand>) -> io::Result<Self> {
+        let SshCommand {
+            mut command,
+            control,
+        } = command.into();
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -332,7 +340,9 @@ impl Connection {
         let (Some(input), Some(output)) = (input, output) else {
             return Err(io::Error::other("connection has no standard streams"));
         };
-        Self::establish(input, output, Some(child))
+        let mut connection = Self::establish(input, output, Some(child))?;
+        connection.control = control;
+        Ok(connection)
     }
 
     /// 在一对字节流上建立连接，并与对端交换协议版本：对端从 `output` 的另一端读取请求，把应答
@@ -386,6 +396,7 @@ impl Connection {
         Self {
             link,
             reader: Some(reader),
+            control: None,
             host: Host::Unix,
         }
     }
@@ -618,7 +629,11 @@ impl Drop for Connection {
         self.link.shutting.store(true, Ordering::Relaxed);
         self.link.close();
         let (link, reader) = (Arc::clone(&self.link), self.reader.take());
-        let reap = move || link.reap(reader);
+        let control = self.control.take();
+        let reap = move || {
+            link.reap(reader);
+            drop(control);
+        };
         // 线程起不来时就在这里做：子进程不能留着。
         if let Err(reap) = spawn_or_return(reap) {
             reap();
@@ -1008,47 +1023,27 @@ pub fn identity(target: &Target) -> Option<String> {
     keys.as_ref()?.get(target).cloned()
 }
 
-/// 套接字地址中路径的最大长度（字节）：取所支持的系统中最小的一个（macOS 的 `sun_path` 为
-/// 104 字节，Linux 为 108）。
-const SOCKET_PATH_MAX: usize = 104;
-
-/// 控制套接字文件名的长度（字节）：前缀 `inlay-`、`%C` 展开成的 40 个十六进制字符，以及
-/// `ssh` 创建套接字时临时加上的 17 个字符的后缀。
-const CONTROL_NAME: usize = 5 + 40 + 17;
-
-/// 已经以可复用的方式建立过连接的目标（见 [`Ssh::share`]）。
-static SHARED: Mutex<Vec<Target>> = Mutex::new(Vec::new());
-
-/// 返回供复用的连接使用的控制套接字（`ControlPath` 的值）：用户的 `~/.ssh` 目录中，按目标
-/// 区分（`%C` 是 `ssh` 对本机名、主机、端口和用户算出的摘要）。
-///
-/// `~/.ssh` 只有用户本人可以进入，套接字由 `ssh` 以只有本人可以访问的权限创建。不支持连接
-/// 复用的系统、目录不存在或路径放不进套接字地址时返回 `None`，这时不复用。
-fn control_path() -> Option<String> {
-    if !cfg!(unix) {
-        return None;
-    }
-    let dir = std::path::PathBuf::from(std::env::var_os("HOME")?).join(".ssh");
-    let text = dir.to_str()?;
-    let fits = text.len() + 1 + CONTROL_NAME < SOCKET_PATH_MAX;
-    // `%` 在 `ControlPath` 中引出替换，目录本身的 `%` 写成 `%%`。
-    (fits && dir.is_dir()).then(|| format!("{}/inlay-%C", text.replace('%', "%%")))
-}
-
 /// 登录 `target` 的另一条 `ssh`（终端）复用已建立的连接所需的选项；该目标没有以可复用的
 /// 方式连接过时返回 `None`。
 ///
 /// `ControlMaster=no` 使它只使用已有的连接，自己不成为被复用的一方；已有的连接不在了，或
 /// 服务器不允许再开会话时，`ssh` 自行改为单独登录。
 pub fn shared(target: &Target) -> Option<[String; 4]> {
-    let known = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
-    let path = control_path().filter(|_| known.contains(target))?;
-    Some([
-        "-o".to_owned(),
-        "ControlMaster=no".to_owned(),
-        "-o".to_owned(),
-        format!("ControlPath={path}"),
-    ])
+    registry::inspect(target, |connection| connection.shared())?
+}
+
+impl Connection {
+    fn shared(&self) -> Option<[String; 4]> {
+        let socket = self.control.as_ref()?;
+        (!self.link.closed()).then(|| {
+            [
+                "-o".to_owned(),
+                "ControlMaster=no".to_owned(),
+                "-o".to_owned(),
+                socket.option.clone(),
+            ]
+        })
+    }
 }
 
 /// `ssh` 的可选行为。
@@ -1168,17 +1163,17 @@ fn hide_console(command: &mut Command) {
 /// 目标和 `ssh` 的其余设置取自用户的 `~/.ssh/config`。`-T` 不分配终端，`RemoteCommand=none`
 /// 使配置中为该主机设置的登录命令不替换这里的程序；`server` 作为一个整体交给远端的 shell，
 /// 其中的字符不被解释。
-pub fn ssh_command(target: &Target, server: &str, options: Ssh) -> Command {
+pub fn ssh_command(target: &Target, server: &str, options: Ssh) -> SshCommand {
     let mut command = ssh(target, options);
-    command.arg(quote(server));
+    command.command.arg(quote(server));
     command
 }
 
 /// 返回连接 `target` 的 `ssh` 命令，其后追加的参数是在远端运行的命令；参数的含义见
 /// [`ssh_command`]。选项都写在主机之前：主机之后的参数属于远端的命令。
-fn ssh(target: &Target, options: Ssh) -> Command {
-    let mut command = ssh_options(target, options);
-    command.arg(&*target.host()).arg("--");
+fn ssh(target: &Target, options: Ssh) -> SshCommand {
+    let mut command = SshCommand::new(ssh_options(target, options), options.share);
+    command.command.arg(&*target.host()).arg("--");
     command
 }
 
@@ -1195,14 +1190,6 @@ fn ssh_options(target: &Target, options: Ssh) -> Command {
     }
     if options.connect_timeout {
         command.args(["-o", CONNECT_TIMEOUT]);
-    }
-    if let Some(path) = control_path().filter(|_| options.share) {
-        command.args(["-o", "ControlMaster=auto", "-o", "ControlPersist=no", "-o"]);
-        command.arg(format!("ControlPath={path}"));
-        let mut known = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
-        if !known.contains(target) {
-            known.push(target.clone());
-        }
     }
     // 密钥文件是 `-i` 的值，单独一个参数：以 `-` 开头也不会被当作选项。
     if let Some(key) = identity(target) {
