@@ -1,7 +1,7 @@
 //! 设置里「格式化」一页：按语言列出的工具和命令、自动选择、保存时跳过、加减语言。
 
+use crate::app::mailbox::Mailbox;
 use std::collections::HashMap;
-use std::sync::mpsc::{self, Receiver, Sender};
 
 use inlay_i18n::t;
 use inlay_tools::format::{Survey, ToolPlace};
@@ -30,7 +30,7 @@ pub struct ToolPlans {
     /// 是否有一次计算正在后台进行；同时只进行一次。
     running: bool,
     /// 后台送回结果的通道。
-    channel: (Sender<Computed>, Receiver<Computed>),
+    channel: Mailbox<Computed>,
 }
 
 impl Default for ToolPlans {
@@ -41,12 +41,17 @@ impl Default for ToolPlans {
             round: 0,
             plans: HashMap::new(),
             running: false,
-            channel: mpsc::channel(),
+            channel: Mailbox::default(),
         }
     }
 }
 
 impl ToolPlans {
+    #[cfg(test)]
+    pub(super) fn started(&self) -> bool {
+        self.channel.opened()
+    }
+
     /// 丢弃已算出的选择，此后按目录 `dir` 重新计算。
     pub(super) fn restart(&mut self, dir: PathBuf) {
         self.place = ToolPlace::of(&dir);
@@ -110,8 +115,10 @@ impl App {
             })
             .collect();
         self.settings.tool_rows.extend(rows);
-        self.plan_tools(&project);
-        self.probe_tools(&project);
+        if self.settings.discovered.format {
+            self.plan_tools(&project);
+            self.probe_tools(&project);
+        }
     }
 
     /// 界面语言改变后重新生成各行。选不出工具的结果带有按旧语言写出的原因，丢弃后在后台重算；
@@ -155,7 +162,7 @@ impl App {
 
         let file = plans.dir.join("_");
         let round = plans.round;
-        let sender = plans.channel.0.clone();
+        let sender = plans.channel.sender();
         let root = self.editor.root().map(Path::to_path_buf);
         let formatter = self.format.formatter.clone();
         self.settings.tool_plans.running = true;
@@ -190,7 +197,7 @@ impl App {
     pub(in crate::app) fn poll_tool_plans(&mut self) {
         let plans = &mut self.settings.tool_plans;
         let first = !plans.has_auto();
-        while let Ok((round, chosen)) = plans.channel.1.try_recv() {
+        while let Ok((round, chosen)) = plans.channel.try_recv() {
             if round == plans.round {
                 plans.plans.extend(chosen);
             }
@@ -497,7 +504,7 @@ impl App {
     /// 用户 shell 的环境取到之后调用：此时才能确定能否找到工具，因此补上提醒，
     /// 并列出装了可用工具的语言（追加在后面，已经列出的不改变位置）。
     pub(in crate::app) fn formatter_ready(&mut self) {
-        if self.settings.open {
+        if self.settings.open && self.settings.discovered.format {
             self.refresh_format_rows(true);
             self.request_redraw();
         }

@@ -1,7 +1,7 @@
 //! 格式化和修复文档（`⇧⌥F`、右键菜单、保存时）：在后台运行外部工具，结果返回时作为一次修改应用。
 
+use crate::app::mailbox::Mailbox;
 use std::collections::BTreeMap;
-use std::sync::mpsc::{self, Receiver, Sender};
 
 use inlay_core::Change;
 use inlay_i18n::t;
@@ -75,13 +75,10 @@ pub struct FormatState {
     /// 选择工具要逐级检查项目中的文件（远端的文件要读取那台主机上的文件），不能在界面线程上进行。
     planning: Vec<(DocumentId, bool)>,
     /// 后台查好的工具送回的通道。
-    planned: (Sender<Planned>, Receiver<Planned>),
+    planned: Mailbox<Planned>,
     /// 保存前完成修复和格式化的文件，保存后在状态栏显示的提示（例如「使用 ruff 修复了 2 行」）。
     notes: Vec<(DocumentId, String)>,
-    /// 后台线程送回结果的通道的发送端。
-    sender: Sender<Outcome>,
-    /// 后台线程送回结果的通道的接收端。
-    receiver: Receiver<Outcome>,
+    results: Mailbox<Outcome>,
 }
 
 /// 一个正在后台格式化（修复）的文档。
@@ -109,16 +106,14 @@ struct Running {
 impl FormatState {
     /// 创建格式化状态，`formatter` 为使用的格式化器。
     pub fn new(formatter: Formatter) -> Self {
-        let (sender, receiver) = mpsc::channel();
         FormatState {
             formatter,
             then_close: None,
             running: Vec::new(),
             planning: Vec::new(),
-            planned: mpsc::channel(),
+            planned: Mailbox::default(),
             notes: Vec::new(),
-            sender,
-            receiver,
+            results: Mailbox::default(),
         }
     }
 }
@@ -497,7 +492,7 @@ impl App {
         };
         // 选择工具要逐级检查项目中的文件，在后台进行，选好后由 [`App::poll_formatting`] 继续处理。
         self.format.planning.push((id, save));
-        let sender = self.format.planned.0.clone();
+        let sender = self.format.planned.sender();
         let formatter = self.format.formatter.clone();
         self.spawn_blocking_then(UserEvent::FormatPlanned, move || {
             let root = launch.root.as_deref();
@@ -575,7 +570,7 @@ impl App {
             line_ending,
             timeout: if save { SAVE_TIMEOUT } else { TIMEOUT },
         };
-        let (formatter, sender) = (self.format.formatter.clone(), self.format.sender.clone());
+        let (formatter, sender) = (self.format.formatter.clone(), self.format.results.sender());
         let proxy = self.link.proxy.clone();
         // 格式化工具最长运行 `TIMEOUT`（30 秒），在单独的线程上等待，不占用共用的线程池。
         inlay_editor::background::spawn_blocking(move || {
@@ -695,7 +690,7 @@ impl App {
     /// 接收后台线程送回的格式化结果。
     pub(in crate::app) fn poll_formatting(&mut self) {
         // 后台选好了工具：随后询问、运行；期间又要求保存的一并保存。
-        while let Ok((mut launch, plan)) = self.format.planned.1.try_recv() {
+        while let Ok((mut launch, plan)) = self.format.planned.try_recv() {
             let (task, id) = (launch.task, launch.id);
             // 选择工具期间标签已关闭（见 [`App::cancel_format`]）：丢弃结果，不运行工具。
             let Some(at) = self.format.planning.iter().position(|p| p.0 == id) else {
@@ -711,7 +706,7 @@ impl App {
                 }
             }
         }
-        while let Ok((id, ticket, result)) = self.format.receiver.try_recv() {
+        while let Ok((id, ticket, result)) = self.format.results.try_recv() {
             if !ticket.cancelled() {
                 self.formatting_done(id, result);
             }

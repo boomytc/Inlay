@@ -454,7 +454,7 @@ fn wait_for_tool(app: &mut App) {
     }
 }
 
-/// 打开设置时找一次 TeX 程序，「LaTeX 程序」一行留空时写出找到的程序或没找到。
+/// 进入 Markdown 设置页时找一次 TeX 程序，「LaTeX 程序」一行留空时写出找到的程序或没找到。
 #[cfg(target_os = "macos")]
 #[test]
 fn settings_show_which_tex_was_found() {
@@ -463,6 +463,8 @@ fn settings_show_which_tex_was_found() {
     assert_eq!(app.latex_tool_label(), "自动查找");
     app.config.latex_path = Some(fake_latexmk(&dir).display().to_string());
     app.open_settings();
+    assert_eq!(app.latex_tool_label(), "自动查找");
+    app.settings_show_page(crate::layout::SettingsPage::Markdown);
     wait_for_tool(&mut app);
     assert_eq!(app.latex_tool_label(), "自动：latexmk");
     // 改成不存在的程序：随即重新找，写「未找到」。

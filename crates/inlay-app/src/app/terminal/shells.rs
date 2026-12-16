@@ -374,10 +374,15 @@ pub(super) fn still_usable(command: &str) -> bool {
 }
 
 impl App {
-    /// 第一次启动终端或打开设置时在后台检测本机的 shell，结果由事件
+    #[cfg(test)]
+    pub(in crate::app) fn shells_requested(&self) -> bool {
+        self.terminal.shells_detected
+    }
+
+    /// 第一次启动终端或进入终端设置页时在后台检测本机的 shell，结果由事件
     /// [`UserEvent::TerminalShells`] 送回。
     pub(in crate::app) fn detect_terminal_shells(&mut self) {
-        if std::mem::replace(&mut self.terminal.shells_detected, true) {
+        if !self.terminal_enabled() || std::mem::replace(&mut self.terminal.shells_detected, true) {
             return;
         }
         let Some(proxy) = self.link.proxy.clone() else {

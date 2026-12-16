@@ -1,8 +1,9 @@
 //! LaTeX 的预览：用本机的 TeX 编译并显示 PDF，编译不了时显示转换出的阅读视图。
 
+use crate::app::mailbox::Mailbox;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, mpsc};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use cpui_render::Rect;
 use inlay_core::Lines;
@@ -38,6 +39,7 @@ pub(crate) struct LatexProblemHit {
 }
 
 /// 各文档的编译。
+#[derive(Default)]
 pub(crate) struct LatexBuilds {
     /// 找到的 TeX 程序；还没找到时为 `None`。
     tool: Option<Toolchain>,
@@ -46,17 +48,14 @@ pub(crate) struct LatexBuilds {
     /// 设置的程序改过几次，旧设置下的结果不再记下。
     generation: u64,
     /// 正在为设置页找程序时，按第几次的设置找。
-    finding: Option<u64>,
-    /// 上一帧设置是否开着。
-    settings_open: bool,
+    finding: Option<(u64, inlay_host::ModuleHandle)>,
     /// 显示过预览的各文档的编译。
     builds: HashMap<DocumentId, Build>,
     /// 最近一次编译的序号。
     serial: u64,
     /// 已经问过要不要运行的项目 `latexmkrc`：同一份只问一次。
     asked: Vec<ProjectRcFile>,
-    sender: mpsc::Sender<Done>,
-    receiver: mpsc::Receiver<Done>,
+    results: Mailbox<Done>,
     /// 上一次对齐时的（文档、PDF 的序号、左侧的滚动位置）。
     synced: Option<(DocumentId, u64, u64)>,
     /// 右上角编译状态的宽度（逻辑像素）；没有显示时为 `None`。
@@ -65,35 +64,10 @@ pub(crate) struct LatexBuilds {
     pub(crate) status_motion: Option<Spring>,
 }
 
-impl Default for LatexBuilds {
-    fn default() -> Self {
-        let (sender, receiver) = mpsc::channel();
-        LatexBuilds {
-            tool: None,
-            missing: false,
-            generation: 0,
-            finding: None,
-            settings_open: false,
-            builds: HashMap::new(),
-            serial: 0,
-            asked: Vec::new(),
-            sender,
-            receiver,
-            synced: None,
-            status_width: None,
-            status_motion: None,
-        }
-    }
-}
-
 impl LatexBuilds {
     /// 取消文档 `id` 的编译并丢掉结果。
     pub(crate) fn forget(&mut self, id: DocumentId) {
-        if let Some(build) = self.builds.remove(&id)
-            && let Some((_, cancel)) = build.running
-        {
-            cancel.cancel();
-        }
+        self.builds.remove(&id);
     }
 
     /// 是否有编译正在进行。
@@ -105,6 +79,7 @@ impl LatexBuilds {
     /// 设置的 TeX 程序改了，丢掉找到的程序。
     pub(crate) fn forget_tool(&mut self) {
         self.generation += 1;
+        self.finding = None;
         self.tool = None;
         self.missing = false;
     }
@@ -114,7 +89,7 @@ impl LatexBuilds {
 #[derive(Default)]
 struct Build {
     /// 正在进行的编译的序号和取消标记，以及它进行到哪一步。
-    running: Option<(u64, Cancel)>,
+    running: Option<(u64, inlay_host::Cleanup)>,
     progress: Option<Progress>,
     /// 是否完成过一次编译。
     done: bool,
@@ -178,13 +153,8 @@ impl App {
         shown.then_some((doc.id, path, serial))
     }
 
-    /// 按需开始编译，设置刚打开时重新找 TeX 程序；每次绘制前调用。
+    /// 仅显示 LaTeX 预览时推进编译。
     pub(crate) fn advance_latex(&mut self) {
-        let open = self.settings.open;
-        if open && !std::mem::replace(&mut self.preview.latex.settings_open, true) {
-            self.find_latex_tool();
-        }
-        self.preview.latex.settings_open = open;
         let Some((id, _)) = self.latex_doc() else {
             return;
         };
@@ -225,21 +195,28 @@ impl App {
         let shell = self.format.formatter.shell().clone();
         let setting = self.config.latex_path.clone();
         let folder = self.editor.root().map(Path::to_path_buf);
+        let Some(owner) =
+            self.tex_owner(inlay_modules::Scope::Document(self.module_window(), id.0))
+        else {
+            return;
+        };
         let cache = self.latex_cache();
         let proxy = self.link.proxy.clone();
         let latex = &mut self.preview.latex;
         latex.serial += 1;
         let serial = latex.serial;
         let build = latex.builds.entry(id).or_default();
-        if let Some((_, cancel)) = build.running.take() {
-            cancel.cancel();
-        }
+        build.running = None;
         let cancel = Cancel::default();
-        build.running = Some((serial, cancel.clone()));
+        let signal = cancel.clone();
+        let Ok(job) = owner.on_release(move || signal.cancel()) else {
+            return;
+        };
+        build.running = Some((serial, job));
         build.progress = None;
         build.stale = false;
         let (tool, sender, generation) =
-            (latex.tool.clone(), latex.sender.clone(), latex.generation);
+            (latex.tool.clone(), latex.results.sender(), latex.generation);
         let approved = self.state.approved_commands().to_vec();
         // 进度在读取输出的线程上送来，和上一步相同的不送。
         let report = Mutex::new((sender.clone(), proxy.clone(), None));
@@ -297,20 +274,48 @@ impl App {
         });
     }
 
+    fn tex_owner(&self, scope: inlay_modules::Scope) -> Option<inlay_host::ModuleHandle> {
+        let (owner, _) = self
+            .link
+            .shared
+            .modules
+            .activate(
+                self.settings_modules(),
+                inlay_modules::Builtin::Tex,
+                scope,
+                inlay_modules::Permission::Process,
+                false,
+            )
+            .ok()?;
+        owner.ready();
+        Some(owner)
+    }
     /// 在后台找 TeX 程序。
     pub(in crate::app) fn find_latex_tool(&mut self) {
+        let Some(owner) = self.tex_owner(inlay_modules::Scope::Window(self.module_window())) else {
+            return;
+        };
         let latex = &mut self.preview.latex;
         let generation = latex.generation;
-        if latex.finding == Some(generation) {
+        if latex
+            .finding
+            .as_ref()
+            .is_some_and(|(g, _)| *g == generation)
+        {
             return;
         }
-        latex.finding = Some(generation);
-        let (sender, proxy) = (latex.sender.clone(), self.link.proxy.clone());
+        let ticket = owner.ticket(generation);
+        latex.finding = Some((generation, owner));
+        let (sender, proxy) = (latex.results.sender(), self.link.proxy.clone());
         let shell = self.format.formatter.shell().clone();
         let setting = self.config.latex_path.clone();
         inlay_editor::background::spawn(move || {
+            if ticket.cancelled() {
+                return;
+            }
             let found = latex::find(&shell, setting.as_deref());
-            if sender.send(Done::Found(generation, found)).is_ok()
+            if !ticket.cancelled()
+                && sender.send(Done::Found(generation, found)).is_ok()
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(UserEvent::Latex);
@@ -358,7 +363,7 @@ impl App {
         let latex = &mut self.preview.latex;
         let mut changed = false;
         let mut ask = None;
-        while let Ok(done) = latex.receiver.try_recv() {
+        while let Ok(done) = latex.results.try_recv() {
             let built = match done {
                 Done::Found(generation, found) => {
                     if generation == latex.generation {

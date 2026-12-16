@@ -7,6 +7,7 @@ pub(crate) mod about;
 mod adopt;
 mod card;
 mod choices;
+mod discovery;
 mod extensions;
 mod fields;
 mod fonts;
@@ -87,6 +88,7 @@ pub struct SettingsState {
     pub tool_rows: Vec<(Setting, FormatRow)>,
     /// 格式化页各行所用的工具选择，在后台计算。
     pub tool_plans: formatters::ToolPlans,
+    discovered: discovery::Discovery,
     /// 正在后台查询工具所在的系统中装了哪些工具，查完后重新计算各行。
     pub probing: bool,
     /// 分类栏顶部的搜索框：按设置项的名称、配置键和说明搜索，不为空白时正文换成搜索结果。
@@ -259,10 +261,8 @@ impl App {
             .animator
             .remove_layout(super::animation::LayoutKey::SettingsNavPill);
         self.refresh_vim_key_rows();
-        // 每次打开设置重新检查项目中的文件和工具的安装情况，新增的配置、新安装的工具随之列出。
-        self.format.formatter.forget_tools();
-        self.settings.tool_plans.restart(self.format_dir());
-        self.refresh_format_rows(true);
+        self.discovered_settings_reset();
+        self.discover_settings_tools();
         self.reset_lsp_settings();
         self.settings.integration = crate::shell_integration::read();
         self.refresh_changed_settings();
@@ -271,16 +271,6 @@ impl App {
         self.settings.nav_scroll = self.settings.nav_scroll.clamp(0.0, layout.nav_max_scroll);
         let (_, max_scroll) = self.settings_scroll_area();
         self.settings.scroll = self.settings.scroll.clamp(0.0, max_scroll);
-        // 列出字体要读取字体文件，先在后台读好，打开字体菜单时不必等待；「默认 Shell」菜单中的
-        // shell 同样在后台检测。
-        std::thread::spawn(cpui_render::installed_fonts);
-        self.detect_terminal_shells();
-        // 能否找到工具取决于用户 shell 中的 `PATH`，因此在后台获取该环境，取到之后再补上提醒。
-        if let Some(proxy) = self.link.proxy.clone() {
-            self.format.formatter.prepare(move || {
-                let _ = proxy.send_event(UserEvent::FormatterReady);
-            });
-        }
         self.focus = if self.settings.selected.page() == SettingsPage::Keys {
             Focus::KeySearch
         } else {
@@ -304,6 +294,7 @@ impl App {
             self.pointer.drag = Drag::None;
         }
         self.settings.open = false;
+        self.discovered_settings_reset();
         self.settings.extension_request = self.settings.extension_request.wrapping_add(1);
         self.settings.theme_preview = None;
         self.settings.replace_theme = None;
@@ -570,6 +561,7 @@ impl App {
         {
             self.settings.selected = before;
         }
+        self.discover_settings_tools();
         self.request_redraw();
     }
 
@@ -615,6 +607,7 @@ impl App {
             self.settings.error = self.broken_font(page);
         }
         self.set_recording(false);
+        self.discover_settings_tools();
         self.focus = if page == SettingsPage::Keys {
             Focus::KeySearch
         } else {

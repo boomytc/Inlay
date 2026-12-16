@@ -477,6 +477,7 @@ fn project_settings_win_but_run_only_after_asking() {
 
     // 设置页：JavaScript 这一行的 `project` 字段为项目设置中的命令，且没有警告。
     app.open_settings();
+    app.settings_show_page(crate::layout::SettingsPage::Format);
     let row = app.settings.format_row("javascript").unwrap();
     assert_eq!(
         row.project.as_deref(),
