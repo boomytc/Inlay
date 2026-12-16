@@ -232,3 +232,20 @@ pub(super) fn resolve_layout(
         before,
     }
 }
+
+/// 笔记本的代码框与正文共用内容列，左侧单独留出折叠与执行编号的位置。
+pub(super) fn column(app: &App, area: Rect, notebook: bool) -> (f32, f32, f32) {
+    let pad = if area.w >= 600.0 { PAD } else { PAD_NARROW };
+    let widest = match app.config.markdown_text_width.unwrap_or_default() {
+        inlay_config::TextWidth::Standard => MAX_WIDTH,
+        inlay_config::TextWidth::Wide => WIDE_WIDTH,
+        inlay_config::TextWidth::Full => f32::MAX,
+    };
+    let (left, width) = if notebook {
+        super::notebook::column(area)
+    } else {
+        let width = (area.w - pad * 2.0).clamp(1.0, widest).floor();
+        ((area.x + (area.w - width) / 2.0).round(), width)
+    };
+    (pad, left, width)
+}

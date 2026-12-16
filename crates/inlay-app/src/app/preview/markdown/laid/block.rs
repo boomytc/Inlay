@@ -126,6 +126,7 @@ pub(super) fn with_cx<R>(
         cell: None,
         preedit: false,
         line_numbers: key.numbers,
+        block_style: Default::default(),
         tall: key.tall,
         repeat: 0,
         toggles: HashMap::new(),
@@ -192,4 +193,47 @@ pub(super) fn lay_block(
     laid.scrolls = out.scrolls;
     laid.preview = out.preview;
     laid
+}
+
+/// 常规 Markdown 保留自己的块间距。单元格里的段落自然连续，输出紧跟源代码。
+pub(super) fn prepare(
+    cx: &mut Cx<'_, '_>,
+    cells: Option<&[inlay_preview::notebook::Cell]>,
+    index: usize,
+    block: &Block,
+) -> (f32, f32) {
+    use inlay_preview::notebook::Kind;
+    use inlay_typeset::BlockStyle;
+    let base = cx.base;
+    let (mut before, mut after) = inlay_typeset::margins(block, base, false);
+    cx.block_style = BlockStyle::Default;
+    let Some(cells) = cells else {
+        return (before, after);
+    };
+    let Some(cell) = cells
+        .get(cells.partition_point(|c| c.blocks.end <= index))
+        .filter(|c| c.blocks.contains(&index))
+    else {
+        return (before, after);
+    };
+    cx.block_style = match cell.kind {
+        Kind::Markdown => BlockStyle::Article,
+        Kind::Code => BlockStyle::Input,
+        Kind::Raw => BlockStyle::Raw,
+        _ => BlockStyle::Output,
+    };
+    if index == cell.blocks.start {
+        before = base
+            * match cx.block_style {
+                BlockStyle::Output => 0.28,
+                BlockStyle::Article if matches!(block, Block::Heading(..)) => 2.23,
+                _ => 1.86,
+            };
+    }
+    if index + 1 == cell.blocks.end {
+        after = 0.;
+    } else if matches!(block, Block::Heading(..)) {
+        after = base * 1.64;
+    }
+    (before.round(), after.round())
 }

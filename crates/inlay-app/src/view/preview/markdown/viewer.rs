@@ -133,7 +133,7 @@ fn draw_image_content(
     let target = if app.notebook_preview() {
         app.preview
             .markdown
-            .notebook_raster_size(path, super::notebook_size((raw_w, raw_h)))
+            .notebook_raster_size(path, super::notebook::raster_size((raw_w, raw_h)))
     } else if raw_w.max(raw_h) > MAX_RASTER_EDGE {
         let ratio = MAX_RASTER_EDGE as f32 / raw_w.max(raw_h) as f32;
         (
@@ -257,6 +257,7 @@ fn lay_diagram(
         cell: None,
         preedit: false,
         line_numbers: false,
+        block_style: Default::default(),
         tall: f32::INFINITY,
         repeat: 0,
         toggles: HashMap::new(),

@@ -40,7 +40,7 @@ fn notebook_reading_uses_one_edit_history_and_the_current_buffer() {
     );
     assert!(app.external_notebook().is_some());
     let shown = laid::full_text(&app).unwrap();
-    for s in ["季度报告", "print(9)", "saved: 9", "In [1]"] {
+    for s in ["季度报告", "print(9)", "saved: 9"] {
         assert!(shown.contains(s), "{shown}");
     }
     assert!(app.markdown_find_doc().is_some());
@@ -370,11 +370,23 @@ fn notebook_rich_outputs_use_their_text_fallback_in_the_reading_view() {
     }"##;
     let (mut app, dir) = open_sample("reading", text);
     let shown = laid::full_text(&app).unwrap();
-    for part in ["In [1]", "Out [1]", "36.0", "Out [2]", "统计单位为分钟。"] {
+    for part in ["36.0", "55", "统计单位为分钟。"] {
         assert!(shown.contains(part), "{part}");
     }
     assert!(!shown.contains("unsafe") && !shown.contains("alert(1)"));
+    let cells = app.preview.markdown.cells().unwrap();
+    assert_eq!(cells.len(), 6);
+    assert_eq!(cells[1].count, Some(1));
+    assert_eq!(cells[2].count, Some(1));
+    assert_eq!(cells[3].count, Some(2));
+    assert_eq!(cells[4].count, Some(2));
+    assert!(!shown.contains("In [") && !shown.contains("Out [") && !shown.contains("Markdown"));
+    assert!(!app.preview.markdown.layout.as_ref().unwrap().key.numbers);
     shoot_if_asked(&mut app, "notebook");
+    app.set_theme(winit::window::Theme::Dark);
+    settle(&mut app);
+    shoot_if_asked(&mut app, "notebook-dark");
+    app.set_theme(winit::window::Theme::Light);
     app.choose_preview_mode(PreviewMode::Source);
     settle(&mut app);
     assert!(app.active_shows_text());
@@ -458,5 +470,44 @@ fn notebook_dense_windows_keep_folding_search_and_global_copy() {
     app.advance_previews();
     assert!(app.preview.markdown.notebook_text().is_none());
     assert!(app.preview.markdown.find_doc.is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn notebook_gutter_clicks_fold_only_one_cell_and_never_cover_code() {
+    let (mut app, dir) = open_sample("nb-compact", SAMPLE);
+    app.set_sidebar(false);
+    app.frame.renderer = Some(offscreen(&app, (392., 710.), SCALE));
+    app.relayout();
+    settle(&mut app);
+    let control = |app: &App, index: usize| {
+        let target = format!("{CONTROL}{index}");
+        app.hits
+            .markdown_links
+            .iter()
+            .find(|(_, url, _)| *url == target)
+            .unwrap()
+            .0
+    };
+    let gutter = control(&app, 1);
+    let code = app.hits.markdown_codes[0];
+    let area = app.preview.markdown.area;
+    assert!(gutter.x >= area.x && gutter.right() <= code.x && code.right() <= area.right());
+    let hit = |app: &mut App| {
+        let r = control(app, 1);
+        let point = (r.x + r.w / 2., r.y + r.h / 2.);
+        app.on_mouse_move(point.0, point.1);
+        paint(app);
+        click(app, point);
+        settle(app);
+    };
+    hit(&mut app);
+    let collapsed = laid::full_text(&app).unwrap();
+    assert!(!collapsed.contains("print(9)") && collapsed.contains("saved: 9"));
+    assert!(app.preview.markdown.cells().unwrap()[1].folded);
+    shoot_if_asked(&mut app, "notebook-folded");
+    hit(&mut app);
+    assert!(laid::full_text(&app).unwrap().contains("print(9)"));
+    assert!(!app.editor.active().unwrap().is_dirty());
     std::fs::remove_dir_all(dir).unwrap();
 }

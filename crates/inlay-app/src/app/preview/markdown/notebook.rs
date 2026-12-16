@@ -15,6 +15,17 @@ pub(crate) enum CodeCopy {
 }
 
 impl MarkdownPreview {
+    pub(crate) fn cells(&self) -> Option<&Arc<[inlay_preview::notebook::Cell]>> {
+        self.notebook.as_ref().map(|r| &r.cells)
+    }
+
+    pub(crate) fn cell_language(&self) -> &str {
+        let Some(reader) = &self.notebook else {
+            return "";
+        };
+        reader.language.unwrap_or_else(|| reader.index.language())
+    }
+
     pub(crate) fn code_copy(&self, block: usize, text: &Arc<str>) -> CodeCopy {
         if self.notebook.is_some() {
             CodeCopy::Notebook {
@@ -29,6 +40,7 @@ impl MarkdownPreview {
 }
 
 pub(super) struct Reader {
+    language: Option<&'static str>,
     index: Arc<Notebook>,
     geometry: Arc<Geometry>,
     window: std::ops::Range<usize>,
@@ -39,6 +51,7 @@ pub(super) struct Reader {
     jump: Option<usize>,
     view: View,
     actions: Vec<Action>,
+    cells: Arc<[inlay_preview::notebook::Cell]>,
     pub(super) images: HashMap<String, Attachment>,
     rasters: HashMap<PathBuf, Raster>,
     revision: u64,
@@ -175,11 +188,13 @@ impl App {
                     parsed,
                     images,
                     actions,
+                    cells,
                 } = index
                     .render_range(&view, window.clone(), &cancelled)
                     .ok_or_else(String::new)?;
                 Ok((
                     Reader {
+                        language: inlay_syntax::find(index.language()).map(|l| l.name),
                         index,
                         geometry,
                         window,
@@ -192,6 +207,7 @@ impl App {
                         rasters: HashMap::new(),
                         revision,
                         actions,
+                        cells: cells.into(),
                     },
                     parsed,
                 ))

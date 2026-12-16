@@ -23,15 +23,38 @@ const BATCH_BYTES: usize = 2 * 1024 * 1024;
 /// 只由阅读器生成。笔记本原有超链接先按允许的协议过滤。
 pub const CONTROL: &str = "\u{1}notebook:";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+/// 原始输入或保存结果的语义类型，不依赖绘制方式。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// 排版后的正文。
     Markdown,
+    /// 源代码输入。
     Code,
+    /// 原文输入。
     Raw,
+    /// 文本结果或日志。
     Text,
+    /// 错误输出。
     Error,
+    /// 内嵌的栅格结果。
     Image,
+    /// 缺少安全的替代内容。
     Unsupported,
+}
+
+/// 本批阅读块与单元格的对应关系。控件独立于可选取的正文和代码。
+#[derive(Debug)]
+pub struct Cell {
+    /// 属于本单元格的顶层块范围，收起时有一个空块。
+    pub blocks: Range<usize>,
+    /// 对应的折叠操作编号。
+    pub toggle: usize,
+    /// 输入或结果类型。
+    pub kind: Kind,
+    /// 文件中已保存的执行编号。
+    pub count: Option<u64>,
+    /// 仅展开状态影响排版，无须从显示内容中反推状态。
+    pub folded: bool,
 }
 
 #[derive(Debug)]
@@ -140,6 +163,8 @@ pub struct Rendered {
     pub images: HashMap<String, Attachment>,
     /// 控件序号到预览操作。
     pub actions: Vec<Action>,
+    /// 按首块排序，只为实际请求的范围生成。
+    pub cells: Vec<Cell>,
 }
 
 /// 已校验的 JSON 值原文在快照中的位置。
@@ -355,95 +380,97 @@ impl Notebook {
                 break;
             }
             let folded = view.folded.contains(&i);
-            result.button(self.title(i, view), Action::Toggle(i), range.clone());
-            if folded {
-                continue;
-            }
-            let value = Value(&self.text[part.value.clone()]);
-            let mut more = false;
-            match part.kind {
-                Kind::Markdown if value.0.len() <= MAX_MARKUP => {
-                    let source = multiline(value, usize::MAX, usize::MAX, false).0;
-                    used += source.len();
-                    let mut blocks = markdown::parse(&source).blocks;
-                    restrict(&mut blocks, &mut |url| {
-                        let name = url.strip_prefix("attachment:")?;
-                        let img = part.attachments.get(name)?;
-                        Some(result.attach(self, img.clone()))
-                    });
-                    for block in blocks {
-                        result.add(block, range.clone());
+            let first = result.parsed.blocks.len();
+            let toggle = result.actions.len();
+            result.actions.push(Action::Toggle(i));
+            if !folded {
+                let value = Value(&self.text[part.value.clone()]);
+                let mut more = false;
+                match part.kind {
+                    Kind::Markdown if value.0.len() <= MAX_MARKUP => {
+                        let source = multiline(value, usize::MAX, usize::MAX, false).0;
+                        used += source.len();
+                        let mut blocks = markdown::parse(&source).blocks;
+                        restrict(&mut blocks, &mut |url| {
+                            let name = url.strip_prefix("attachment:")?;
+                            let img = part.attachments.get(name)?;
+                            Some(result.attach(self, img.clone()))
+                        });
+                        for block in blocks {
+                            result.add(block, range.clone());
+                        }
+                    }
+                    Kind::Image => {
+                        let url = result.attach(self, part.value.clone());
+                        let mut inline = label(markdown::IMAGE_MARK.to_string(), false);
+                        inline.images.push(Image {
+                            url,
+                            alt: t!("preview-notebook-image").to_owned(),
+                            ..Default::default()
+                        });
+                        result.add(Block::Paragraph(inline), range);
+                    }
+                    Kind::Unsupported => {
+                        result.add(
+                            Block::Paragraph(label(
+                                t!("preview-notebook-unsupported").to_owned(),
+                                false,
+                            )),
+                            range,
+                        );
+                    }
+                    _ => {
+                        let (text, truncated) = window::body(value, part.kind, i, view);
+                        more = truncated;
+                        used += text.len();
+                        let lang = if part.kind == Kind::Code {
+                            self.language.clone()
+                        } else {
+                            String::new()
+                        };
+                        result.add(
+                            Block::Code {
+                                lang,
+                                text,
+                                map: Default::default(),
+                            },
+                            range,
+                        );
                     }
                 }
-                Kind::Image => {
-                    let url = result.attach(self, part.value.clone());
-                    let mut inline = label(markdown::IMAGE_MARK.to_string(), false);
-                    inline.images.push(Image {
-                        url,
-                        alt: t!("preview-notebook-image").to_owned(),
-                        ..Default::default()
-                    });
-                    result.add(Block::Paragraph(inline), range);
-                }
-                Kind::Unsupported => {
-                    result.add(
-                        Block::Paragraph(label(
-                            t!("preview-notebook-unsupported").to_owned(),
-                            false,
-                        )),
-                        range,
-                    );
-                }
-                _ => {
-                    let (text, truncated) = window::body(value, part.kind, i, view);
-                    more = truncated;
-                    used += text.len();
-                    let lang = if part.kind == Kind::Code {
-                        self.language.clone()
-                    } else {
-                        String::new()
-                    };
-                    result.add(
-                        Block::Code {
-                            lang,
-                            text,
-                            map: Default::default(),
-                        },
-                        range,
+                if more {
+                    result.button(
+                        t!("preview-notebook-more").to_owned(),
+                        Action::More(i),
+                        part.range.clone(),
                     );
                 }
             }
-            if more {
-                result.button(
-                    t!("preview-notebook-more").to_owned(),
-                    Action::More(i),
-                    part.range.clone(),
-                );
+            if first == result.parsed.blocks.len() {
+                result.add(Block::Paragraph(Inline::default()), part.range.clone());
             }
+            let blocks = first..result.parsed.blocks.len();
+            // 同样的文字可能既是输入又是输出，缓存必须区分排版角色。
+            for hash in &mut result.parsed.hashes[blocks.clone()] {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (*hash, part.kind, folded).hash(&mut h);
+                *hash = h.finish();
+            }
+            result.cells.push(Cell {
+                blocks,
+                toggle,
+                kind: part.kind,
+                count: part.count,
+                folded,
+            });
         }
         (!cancelled()).then_some(result)
     }
 
-    fn title(&self, i: usize, view: &View) -> String {
-        let part = &self.parts[i];
-        let count = part
-            .count
-            .map(|c| c.to_string())
-            .unwrap_or_else(|| " ".into());
-        let name = match part.kind {
-            Kind::Code => format!("In [{count}]  {}", self.language),
-            Kind::Markdown => "Markdown".into(),
-            Kind::Raw => "Raw".into(),
-            Kind::Error => t!("preview-notebook-error").to_owned(),
-            _ if part.count.is_some() => format!("Out [{count}]"),
-            _ => t!("preview-notebook-output").to_owned(),
-        };
-        let marker = if view.folded.contains(&i) {
-            "▸"
-        } else {
-            "▾"
-        };
-        format!("{marker}  {name}")
+    /// 代码单元格原始语言标识，缺省为空。
+    pub fn language(&self) -> &str {
+        &self.language
     }
 }
 

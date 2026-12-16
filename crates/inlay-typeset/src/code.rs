@@ -12,12 +12,41 @@ pub fn runs_in_terminal(lang: &str) -> bool {
             .is_some_and(|l| matches!(l.id, "shell" | "fish" | "powershell"))
 }
 
+/// 连续正文、独立代码编辑框和结果使用不同的内边距。纯文本结果没有语言着色或行号。
+#[derive(Debug, Copy, Clone, Default, PartialEq, Eq)]
+pub enum BlockStyle {
+    /// 常规 Markdown。
+    #[default]
+    Default,
+    /// 无分割线的文章正文。
+    Article,
+    /// 独立代码单元格，底部给状态信息留出空间。
+    Input,
+    /// 紧贴上方代码的输出。
+    Output,
+    /// 展开后保留原有换行的原文。
+    Raw,
+}
+
+impl BlockStyle {
+    fn insets(self, base: f32, width: f32) -> (f32, f32, f32) {
+        let side = (base * 2.).min(width * 0.085).round();
+        match self {
+            Self::Input => (side, (base * 0.78).round(), (base * 1.5).round()),
+            Self::Output => (side, (base * 0.38).round(), (base * 0.38).round()),
+            Self::Raw => (base.min(side), base * 0.5, base * 0.5),
+            Self::Default | Self::Article => (base, base, base),
+        }
+    }
+}
+
 impl Cx<'_, '_> {
     /// 只测量视口外的代码块。保留精确折行高度和可查找的文字，不着色、不生成绘制项。
     pub fn measure_code(&mut self, text: &str, width: f32) -> LaidBlock {
         let (row, _, _) = self.code_row(text, width);
         let mut normalized = text.replace('\t', " ");
-        let mut height = self.base;
+        let (_, before, after) = self.block_style.insets(self.base, width);
+        let mut height = before;
         for line in normalized.split('\n') {
             let widths = self
                 .frame
@@ -35,7 +64,7 @@ impl Cx<'_, '_> {
         normalized.push('\n');
         let chars = normalized.chars().count();
         let mut block = LaidBlock::new(
-            height + self.base,
+            height + after,
             Vec::new(),
             Vec::new(),
             normalized.into(),
@@ -47,8 +76,13 @@ impl Cx<'_, '_> {
     }
 
     fn code_row(&mut self, text: &str, width: f32) -> (Row, f32, f32) {
-        let pad = self.base;
-        let size = self.base * 0.85;
+        let (pad, _, _) = self.block_style.insets(self.base, width);
+        let size = self.base
+            * if self.block_style == BlockStyle::Default {
+                0.85
+            } else {
+                0.87
+            };
         let line_h = (size * 1.45).round();
         let m = self.frame.metrics(Font::mono(size));
         // 行号栏：容得下最大行号的位数，与代码之间隔一个字宽。
@@ -79,13 +113,13 @@ impl Cx<'_, '_> {
         width: f32,
         out: &mut Vec<Item>,
     ) -> Flow {
-        let pad = self.base;
+        let (pad, before, after) = self.block_style.insets(self.base, width);
         let (row, gutter, cell) = self.code_row(text, width);
         let size = row.size;
         let language = inlay_syntax::find(lang);
         let tokens = language.map_or_else(Vec::new, |l| inlay_syntax::highlight_block(l, text));
         let bg_at = out.len();
-        let mut top = y + pad;
+        let mut top = y + before;
         let mut first_baseline = None;
         let mut line_start = 0;
         for (n, line) in text.split('\n').enumerate() {
@@ -110,19 +144,45 @@ impl Cx<'_, '_> {
                     span: None,
                 });
             }
+            if self.block_style == BlockStyle::Input
+                && let Some(unit) = language
+                    .map(|lang| lang.indent_unit)
+                    .filter(|s| !s.is_empty())
+            {
+                // 只给源代码的实际缩进画引导线，自动折行不增加缩进层级。
+                let step = unit.len();
+                let whitespace = line
+                    .bytes()
+                    .take_while(|&c| c == b' ' || c == b'\t')
+                    .count();
+                let count = (whitespace / step).min(32);
+                for depth in 0..count {
+                    let offset = (depth * step) as f32 * cell;
+                    if offset + cell > row.room {
+                        break;
+                    }
+                    out.push(Item::Fill {
+                        rect: Rect::new((x + pad + gutter + offset).round(), top, 1., row.line_h),
+                        color: self.colors.text.alpha(0.14),
+                        radius: 0.,
+                    });
+                }
+            }
             self.paste(&piece, x + pad + gutter, top, source, out);
             top += piece.height;
         }
-        let height = top + pad - y;
+        let height = top + after - y;
         let rect = Rect::new(x, y, width, height);
-        out.insert(
-            bg_at,
-            Item::Fill {
-                rect,
-                color: self.colors.code_block,
-                radius: 6.0,
-            },
-        );
+        if matches!(self.block_style, BlockStyle::Default | BlockStyle::Article) {
+            out.insert(
+                bg_at,
+                Item::Fill {
+                    rect,
+                    color: self.colors.code_block,
+                    radius: 6.0,
+                },
+            );
+        }
         // 放在代码后面：按钮盖在文字上。
         out.push(Item::Code {
             rect,

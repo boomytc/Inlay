@@ -1,7 +1,8 @@
-## 0.0.095 · 2026-12-16
+## 0.0.096 · 2026-12-16
 
 ### Improvements
 
+- **A cleaner notebook layout**. Headings flow directly into the text. Code cells show the language in the lower right, with execution counts and folding controls in the left margin. Results follow the code without line numbers. Search and copy exclude cell labels.
 - **Large notebooks**. Inlay lays out cells near the viewport first. It builds the text index when you search or select across sections. Hidden tabs release image, table, and preview caches.
 - **On-demand loading**. Opening general settings no longer probes the terminal or formatting tools. Language extensions load and compile highlighting rules on first use. Their comment and indentation settings now apply while editing.
 - **Markdown images**. Remote images show alternative text by default. You can enable remote images in Settings. Inlay keeps your existing choice and cancels pending downloads in every pane when you turn the option off.

@@ -17,7 +17,13 @@ impl Cx<'_, '_> {
     ) -> Flow {
         let base = self.base;
         let scale = [2.0, 1.5, 1.25, 1.0, 0.875, 0.85][(level as usize).clamp(1, 6) - 1];
-        let size = base * scale;
+        let article = self.block_style == BlockStyle::Article;
+        let size = base
+            * match (article, level) {
+                (true, 1) => 2.14,
+                (true, 2) => 1.8,
+                _ => scale,
+            };
         let color = if level == 6 {
             self.colors.muted
         } else {
@@ -25,14 +31,14 @@ impl Cx<'_, '_> {
         };
         let para = Para {
             size,
-            bold: true,
+            bold: !article || level > 2,
             color,
             line: 1.25,
             align: Align::None,
         };
         out.anchors.push((slug(&inline.text), y));
         let mut flow = self.flow(inline, x, y, width, para, &mut out.items);
-        if level <= 2 {
+        if level <= 2 && self.block_style == BlockStyle::Default {
             let line_y = y + flow.height + size * 0.3;
             out.items.push(Item::Fill {
                 rect: Rect::new(x, line_y, width, 1.0),

@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cpui_render::{Color, Frame, Rect};
-use inlay_typeset::{Item, LaidBlock, Span, margins};
+use inlay_typeset::{Item, LaidBlock, Span};
 
 pub(crate) use inlay_typeset::{DETAILS, Memo};
 
@@ -470,6 +470,7 @@ pub(crate) fn lay_out(
     let notebook = app.notebook_preview();
     let near = near.filter(|_| notebook || parsed.blocks.len() > SHED_BLOCKS);
     let origin = app.preview.markdown.notebook_origin();
+    let cells = app.preview.markdown.cells().cloned();
     let (blocks, tops, starts, chars, y, stale, wanted) = with_cx(app, frame, key, |cx, env| {
         let mut blocks = Vec::with_capacity(parsed.blocks.len());
         let mut tops = Vec::with_capacity(parsed.blocks.len());
@@ -522,7 +523,7 @@ pub(crate) fn lay_out(
                 stale[i] = true;
             }
             // 沿用的结果已经释放了要画的项，而这一块在需要保留的范围内：重新排版。
-            let (margin, _) = margins(block, key.base, false);
+            let (margin, margin_bottom) = block::prepare(cx, cells.as_deref(), i, block);
             let top = y + below.map_or(0.0, |below: f32| below.max(margin));
             let wanted = |laid: &LaidBlock| {
                 let needed = near
@@ -562,10 +563,7 @@ pub(crate) fn lay_out(
             };
             starts.push(chars);
             chars += laid.chars;
-            let (margin_top, margin_bottom) = margins(block, key.base, false);
-            if let Some(below) = below {
-                y += f32::max(below, margin_top);
-            }
+            y = top;
             tops.push(y);
             y += laid.height;
             below = Some(margin_bottom);
@@ -665,6 +663,7 @@ impl Laid {
             .collect();
         if !entering.is_empty() {
             let key = self.key;
+            let cells = app.preview.markdown.cells().cloned();
             let wanted = with_cx(app, frame, key, |cx, env| {
                 for i in entering {
                     let (block, hash) = (&parsed.blocks[i], parsed.hashes[i]);
@@ -673,6 +672,7 @@ impl Laid {
                         true => parsed.hashes[..i].iter().filter(|&&h| h == hash).count() as u32,
                         false => 0,
                     };
+                    block::prepare(cx, cells.as_deref(), i, block);
                     self.blocks[i].block = Arc::new(lay_block(cx, block, key.width, env, None));
                 }
                 std::mem::take(&mut cx.wanted)

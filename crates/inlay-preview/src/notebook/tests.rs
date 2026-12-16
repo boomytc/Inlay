@@ -69,7 +69,11 @@ fn truncates_at_whole_characters_and_stops_on_the_first_limit() {
     view.apply(Action::More(1));
     assert!(!doc.render(&view).actions.contains(&Action::More(1)));
     view.apply(Action::Toggle(1));
-    assert_eq!(doc.render(&view).parsed.blocks.len(), 3);
+    let folded = doc.render(&view);
+    assert_eq!(folded.parsed.blocks.len(), 2);
+    assert!(folded.cells[1].folded);
+    assert_eq!(folded.cells[1].kind, Kind::Text);
+    assert_eq!(folded.actions[folded.cells[1].toggle], Action::Toggle(1));
     let log = "x\\n".repeat(12_000);
     let doc = index(&source.replace(&text, &log));
     let size = |v: &View| {
@@ -170,4 +174,19 @@ fn expanded_outputs_do_not_prevent_jumping_to_the_following_cell() {
     let rendered = notebook.render_range(&view, after, &|| false).unwrap();
     assert!(rendered.actions.contains(&Action::Toggle(101)));
     assert!(!rendered.actions.contains(&Action::Continue));
+}
+
+#[test]
+fn cell_headers_do_not_participate_in_copy_or_find_and_identical_outputs_use_their_own_style() {
+    let book = index(
+        r#"{"cell_type":"code","source":"42","execution_count":27,"outputs":[{"output_type":"execute_result","execution_count":27,"data":{"text/plain":"42"}}]}"#,
+    );
+    let view = View::default();
+    let shown = book.render(&view);
+    assert_eq!(shown.cells.len(), 2);
+    assert_eq!(shown.cells[0].kind, Kind::Code);
+    assert_eq!(shown.cells[1].kind, Kind::Text);
+    assert!(shown.cells.iter().all(|c| c.count == Some(27)));
+    assert_ne!(shown.parsed.hashes[0], shown.parsed.hashes[1]);
+    assert_eq!(TextIndex::new(&book, &view).text(), "42\n42\n");
 }

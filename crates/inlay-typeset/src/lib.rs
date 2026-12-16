@@ -49,7 +49,7 @@ mod slice;
 mod table;
 mod words;
 
-pub use code::runs_in_terminal;
+pub use code::{BlockStyle, runs_in_terminal};
 pub use memo::Memo;
 pub use memo::{key as memo_key, shift};
 pub use slice::TextSlice;
@@ -720,6 +720,8 @@ pub struct Cx<'a, 'f> {
     pub preedit: bool,
     /// 代码块是否在左侧显示从 1 起的行号。
     pub line_numbers: bool,
+    /// 顶层内容的版式。块内的相对坐标、测量和绘制共用同一规则。
+    pub block_style: BlockStyle,
     /// mermaid 图的高度上限（逻辑像素），不限时为无穷大。
     pub tall: f32,
     /// 当前顶层块是文中第几个内容相同的块（从 0 起），见 `Cx::toggle_id`。

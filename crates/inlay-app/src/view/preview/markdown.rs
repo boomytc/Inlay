@@ -18,6 +18,7 @@ use crate::icons;
 use crate::theme::{PROSE_FONT, Palette};
 
 mod layout;
+mod notebook;
 mod resize;
 mod table;
 mod toolbar;
@@ -129,14 +130,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let Some(parsed) = app.preview.markdown.parsed.clone() else {
         return;
     };
-    let pad = if area.w >= 600.0 { PAD } else { PAD_NARROW };
-    let widest = match app.config.markdown_text_width.unwrap_or_default() {
-        inlay_config::TextWidth::Standard => MAX_WIDTH,
-        inlay_config::TextWidth::Wide => WIDE_WIDTH,
-        inlay_config::TextWidth::Full => f32::MAX,
-    };
-    let width = (area.w - pad * 2.0).clamp(1.0, widest).floor();
-    let left = (area.x + (area.w - width) / 2.0).round();
+    let notebook = app.notebook_preview();
+    let (pad, left, width) = layout::column(app, area, notebook);
     // 有标题列表时正文左侧为指示条留出位置，留白不足时正文右移并变窄。钉住的列表占一列，
     // 同样由正文让出；让出后正文窄于 `TOC_PINNED_BODY` 时只保留指示条的位置。
     let numbers = number_room(app, frame);
@@ -187,7 +182,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         background: p.editor_bg,
         images: app.preview.markdown.images_version,
         // 可编辑的预览在左侧按原文编行号，代码块里不再另编。
-        numbers: app.markdown_line_numbers_on() && !app.markdown_live(),
+        numbers: !notebook && app.markdown_line_numbers_on() && !app.markdown_live(),
         tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
         bleed,
     };
@@ -280,7 +275,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         (f32::NAN, f32::NAN)
     };
     // 代码块的运行按钮把命令送到终端：终端模块关着时不出。
-    let notebook = app.notebook_preview();
     let runnable = app.terminal_enabled() && !app.embedded_preview();
     // 分栏时编辑区光标在预览上的位置。
     let mirrored = (area != app.layout.editor)
@@ -323,6 +317,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let at = app.preedit_cursor(preedit);
         at.map(|at| (preedit[..at].chars().count(), preedit.chars().count()))
     };
+    if notebook {
+        notebook::draw(app, frame, area, &laid, origin_y, mouse);
+    }
     let md = &mut app.preview.markdown;
     let selection = md
         .selection
@@ -563,7 +560,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         let scale = frame.scale();
                         let logical = ((r.w * scale).round() as u32, (r.h * scale).round() as u32);
                         let size = if notebook {
-                            md.notebook_raster_size(path, notebook_size(logical))
+                            md.notebook_raster_size(path, notebook::raster_size(logical))
                         } else {
                             logical
                         };
@@ -885,7 +882,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     super::media::draw_links(app, frame, area, media_items);
     draw_table_scrollbar(app, frame, chosen, area);
-    let (arrows, covered) = draw_heading_folds(app, frame, area, caret_bar);
+    let (arrows, covered) = if notebook {
+        (Vec::new(), false)
+    } else {
+        draw_heading_folds(app, frame, area, caret_bar)
+    };
     if let Some(bar) = caret_bar.filter(|_| !covered) {
         frame.rect_clipped(bar, 1.0, p.accent.alpha(0.7), area);
     }
@@ -1005,7 +1006,9 @@ fn has_tables(parsed: &inlay_preview::markdown::Markdown) -> bool {
 
 /// 设置中是否打开了标题目录（`markdown.outline`）。
 fn shows_outline(app: &App) -> bool {
-    app.config.markdown_outline != Some(false)
+    app.config
+        .markdown_outline
+        .unwrap_or_else(|| !app.notebook_preview() || app.state.markdown_toc_pinned)
 }
 
 /// 文档是否有标题列表：至少两个文字不为空的标题，与 [`draw_toc`] 的条件相同。
@@ -1478,10 +1481,3 @@ fn draw_check(frame: &mut Frame<'_>, p: &Palette, r: Rect, checked: bool, clip: 
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-/// 笔记本嵌入图片的预览缓存只保留一个绘制尺寸。超限时按比例取样。
-fn notebook_size((w, h): (u32, u32)) -> (u32, u32) {
-    let ratio = 2048f32 / w.max(h).max(2048) as f32;
-    let side = |value| (value as f32 * ratio).round().clamp(1.0, 2048.0) as u32;
-    (side(w), side(h))
-}

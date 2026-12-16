@@ -31,14 +31,14 @@ impl Geometry {
                     .filter(|pair| *pair == b"\\n")
                     .take(PAGE_LINES)
                     .count();
-                let padding = if part.kind == Kind::Markdown {
-                    28.0
-                } else {
-                    64.0
+                let padding = match part.kind {
+                    Kind::Code => 76.0,
+                    Kind::Markdown => 48.0,
+                    _ => 36.0,
                 };
                 padding + lines as f32 * 19.0
             };
-            top += 36.0 + body;
+            top += body.max(36.0);
             tops.push(top);
         }
         Some(Self { tops })
@@ -148,8 +148,6 @@ impl TextIndex {
         starts.push(chars);
         for (i, part) in book.parts.iter().enumerate() {
             let from = text.len();
-            text.push_str(&book.title(i, view));
-            text.push('\n');
             if !view.folded.contains(&i) {
                 let value = Value(&book.text[part.value.clone()]);
                 match part.kind {
