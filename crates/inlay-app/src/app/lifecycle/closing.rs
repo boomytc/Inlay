@@ -632,7 +632,7 @@ impl App {
         if self.editor.documents.is_empty() {
             // 最后一个标签关闭后，查找条和跳转条随之关闭。「只显示匹配的行」也必须关闭，
             // 否则之后打开其他文件并查找下一个时，该文件会因残留的筛选状态而被隐藏一部分行。
-            self.bars.find.open = false;
+            self.bars.find.hide();
             self.bars.find.filter_lines = false;
             let goto_open = self.bars.goto_input.take().is_some();
 

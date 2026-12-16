@@ -494,6 +494,7 @@ impl App {
         }
         let dirty = self.dirty_ropes();
         let proxy = self.link.proxy.clone();
+        let owner = self.search_module();
         let d = &mut self.search_dialog;
         d.due = None;
         d.rerun = false;
@@ -505,6 +506,10 @@ impl App {
                     let _ = proxy.send_event(UserEvent::Searched);
                 }
             };
+            let Some(owner) = owner else {
+                return;
+            };
+            d.engine.bind(owner);
             let query = d.query_of();
             d.engine.set_extra_folders(extra);
             d.engine.start(&root, &query, dirty, wake);

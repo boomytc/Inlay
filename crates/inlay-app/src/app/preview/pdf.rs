@@ -204,8 +204,7 @@ pub(crate) struct PdfPreview {
     wanted: Arc<Mutex<HashMap<(usize, u32), usize>>>,
     /// 已发给渲染线程、尚未送回的（页号，位图宽度）。
     requested: HashSet<(usize, u32)>,
-    sender: mpsc::Sender<Done>,
-    receiver: mpsc::Receiver<Done>,
+    results: crate::app::mailbox::Mailbox<Done>,
     /// 打开的结果：各页大小（点），或失败的原因；尚未打开完时为 `None`。
     pub pages: Option<Result<Arc<[PageSize]>, String>>,
     /// 目录（书签），在侧栏的大纲里列出；尚未读完时为 `None`，读完没有目录时为空。
@@ -245,7 +244,6 @@ pub(crate) struct PdfPreview {
 
 impl Default for PdfPreview {
     fn default() -> Self {
-        let (sender, receiver) = mpsc::channel();
         PdfPreview {
             doc: None,
             path: None,
@@ -256,8 +254,7 @@ impl Default for PdfPreview {
             requests: None,
             wanted: Arc::default(),
             requested: HashSet::new(),
-            sender,
-            receiver,
+            results: Default::default(),
             pages: None,
             outline: None,
             rendered: HashMap::new(),
@@ -451,7 +448,7 @@ impl App {
         pdf.requests = Some(requests);
         let (generation, sender, wanted, proxy) = (
             pdf.generation,
-            pdf.sender.clone(),
+            pdf.results.sender(),
             Arc::clone(&pdf.wanted),
             self.link.proxy.clone(),
         );
@@ -460,7 +457,7 @@ impl App {
                 let _ = proxy.send_event(UserEvent::ImageReady);
             }
         };
-        let (outline_sender, outline_notify) = (pdf.sender.clone(), notify.clone());
+        let (outline_sender, outline_notify) = (pdf.results.sender(), notify.clone());
         let outline = move |items| {
             if outline_sender
                 .send(Done::Outline(generation, items))
@@ -540,7 +537,7 @@ impl App {
     /// 收下渲染线程送回的结果。
     pub(crate) fn poll_pdf(&mut self) {
         let mut changed = false;
-        while let Ok(done) = self.preview.pdf.receiver.try_recv() {
+        while let Ok(done) = self.preview.pdf.results.try_recv() {
             let pdf = &mut self.preview.pdf;
             match done {
                 Done::Opened(generation, opened) if generation == pdf.generation => {
@@ -861,7 +858,7 @@ impl App {
     pub(crate) fn fail_pdf_page(&mut self, page: usize, width: u32, reason: &str) {
         let failed = Err(reason.to_owned());
         let done = Done::Rendered(self.preview.pdf.generation, page, width, false, failed);
-        let _ = self.preview.pdf.sender.send(done);
+        let _ = self.preview.pdf.results.sender().send(done);
         self.poll_pdf();
     }
 

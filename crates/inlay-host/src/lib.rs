@@ -64,7 +64,7 @@ struct Store {
     slots: HashMap<Key, Weak<Instance>>,
     retiring: HashMap<Key, (Arc<AtomicUsize>, Activation)>,
     errors: HashMap<Key, String>,
-    packages: BTreeMap<ModuleId, (ModuleSpec, String)>,
+    packages: BTreeMap<ModuleId, (ModuleSpec, String, String)>,
 }
 /// 各窗口共享。注册和资源操作不创建专属线程。
 #[derive(Default, Clone)]
@@ -415,26 +415,37 @@ impl Host {
         &self,
         items: impl IntoIterator<Item = (ModuleSpec, String)>,
     ) -> Result<(), ModuleError> {
+        self.installations(items.into_iter().map(|(s, v)| (s, v.clone(), v)))
+    }
+
+    /// 按实际载入的快照标识更换整份目录。同版本重装或损坏升级回退同样会使旧票据失效。
+    ///
+    /// # Errors
+    /// 清单包含非声明式能力、非法 ID、空摘要或重复项。校验失败时原目录不变。
+    pub fn installations(
+        &self,
+        items: impl IntoIterator<Item = (ModuleSpec, String, String)>,
+    ) -> Result<(), ModuleError> {
         let mut next = BTreeMap::new();
-        for (spec, version) in items {
+        for (spec, version, digest) in items {
             let id = spec.id.clone();
             let Some(safe) = ModuleSpec::extension(id.as_str(), spec.capabilities.into_owned())
             else {
                 return Err(ModuleError::Denied);
             };
-            if next.insert(id.clone(), (safe, version)).is_some() {
+            if digest.is_empty()
+                || version.is_empty()
+                || safe.capabilities.is_empty()
+                || next.insert(id.clone(), (safe, version, digest)).is_some()
+            {
                 return Err(ModuleError::Invalid(id.as_str().into()));
             }
         }
         let old = std::mem::replace(&mut self.0.borrow_mut().packages, next);
-        for (id, (spec, version)) in old {
-            if !self
-                .0
-                .borrow()
-                .packages
-                .get(&id)
-                .is_some_and(|(s, v)| *v == version && s.capabilities == spec.capabilities)
-            {
+        for (id, (spec, version, digest)) in old {
+            if !self.0.borrow().packages.get(&id).is_some_and(|(s, v, h)| {
+                *v == version && *h == digest && s.capabilities == spec.capabilities
+            }) {
                 self.revoke(&id, Scope::Application);
             }
         }
@@ -449,6 +460,23 @@ impl Host {
             return Err(ModuleError::Disabled);
         }
         self.join((id.clone(), Scope::Application), Activation::Enabled, false)
+    }
+    /// 按能力和权限同时取得使用权，不能用某个模块的一项授权访问未声明能力。
+    ///
+    /// # Errors
+    /// 能力未声明、权限不足、模块关闭、上次失败或仍在回收中。
+    pub fn acquire(
+        &self,
+        enabled: Modules,
+        module: Builtin,
+        scope: Scope,
+        capability: inlay_modules::Capability,
+        permission: Permission,
+    ) -> Result<(ModuleHandle, bool), ModuleError> {
+        if !module.spec().capabilities.contains(&capability) {
+            return Err(ModuleError::Denied);
+        }
+        self.activate(enabled, module, scope, permission, false)
     }
     /// 取得一个实例。布尔值表示该调用方负责首次启动，其他使用者只加入。
     ///
@@ -525,7 +553,7 @@ impl Host {
             store
                 .packages
                 .get(id)
-                .map_or_else(|| builtin_version.into(), |(_, v)| v.clone())
+                .map_or_else(|| builtin_version.into(), |(_, v, _)| v.clone())
         };
         let mut result = Vec::new();
         for ((id, scope), slot) in &store.slots {
@@ -580,3 +608,10 @@ impl Host {
 
 #[cfg(test)]
 mod tests;
+
+impl inlay_modules::TaskLease for Cleanup {}
+impl inlay_modules::TaskScope for ModuleHandle {
+    fn begin(&self, cancel: Box<dyn FnOnce()>) -> Option<Box<dyn inlay_modules::TaskLease>> {
+        Some(Box::new(self.on_release(cancel).ok()?))
+    }
+}

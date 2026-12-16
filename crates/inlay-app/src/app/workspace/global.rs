@@ -608,6 +608,10 @@ impl App {
             }
         };
 
+        let Some(owner) = self.search_module() else {
+            return;
+        };
+        self.panels.global.engine.bind(owner);
         (self.panels.global.engine).set_extra_folders(self.extra_folders());
         if self.searches_open_only() {
             let (files, untitled) = self.open_search_documents();

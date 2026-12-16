@@ -15,11 +15,11 @@ impl App {
             let done = self
                 .preview
                 .tables
-                .receiver
+                .results
                 .recv_timeout(wait)
                 .expect("表格一直没读好");
             // 放回通道，按正常路径收下。
-            let _ = self.preview.tables.sender.send(done);
+            let _ = self.preview.tables.results.sender().send(done);
             self.poll_tables();
         }
         crate::app::snapshot::paint(self);

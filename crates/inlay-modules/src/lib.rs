@@ -257,3 +257,11 @@ pub trait PanelModel: std::any::Any + Send {
     /// 供通用滚动计算使用的行数。
     fn row_count(&self) -> usize;
 }
+
+/// 业务任务存活期间持有的注册。任务结束时析构即退订，具体资源由宿主管理。
+pub trait TaskLease {}
+/// 向宿主登记可中断任务。工作线程无需依赖宿主或窗口类型。
+pub trait TaskScope {
+    /// 被撤销的作用域拒绝登记，调用方不得派发任务。
+    fn begin(&self, cancel: Box<dyn FnOnce()>) -> Option<Box<dyn TaskLease>>;
+}

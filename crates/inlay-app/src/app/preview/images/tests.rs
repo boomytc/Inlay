@@ -50,7 +50,7 @@ impl App {
         let wait = std::time::Duration::from_secs(10);
         self.advance_previews();
         while !self.preview.images.pending.is_empty() {
-            match self.preview.images.receiver.recv_timeout(wait) {
+            match self.preview.images.results.recv_timeout(wait) {
                 Ok(done) => self.dispatch_image(done),
                 Err(_) => panic!("图片一直没解好"),
             }

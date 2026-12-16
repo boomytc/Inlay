@@ -4,7 +4,7 @@
 //! 因此恢复上次打开的多个图片标签时不会同时解码全部图片。
 
 use std::collections::HashSet;
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, OnceLock};
 
 use cpui_render::{FontSpec, FontWeight, GenericFamily, OutlineFont};
 
@@ -31,20 +31,17 @@ type Rendered = (DocumentId, Arc<Picture>, Raster, bool);
 type Drawing = (DocumentId, usize, (u32, u32), [u32; 4], bool);
 
 /// 图片与 SVG 的后台任务状态：任务结果的通道，以及进行中的任务记录。
+#[derive(Default)]
 pub(crate) struct ImageJobs {
-    sender: mpsc::Sender<Done>,
-    receiver: mpsc::Receiver<Done>,
+    results: crate::app::mailbox::Mailbox<Done>,
     /// 已提交后台、尚未返回的加载任务，键为（文档，文档版本号）。
     pending: HashSet<(DocumentId, u64)>,
-    rendered_sender: mpsc::Sender<Rendered>,
-    rendered: mpsc::Receiver<Rendered>,
+    rendered: crate::app::mailbox::Mailbox<Rendered>,
     /// 正在后台绘制的图片；完成前不提交新的绘制（见 [`App::render_picture`]）。
     drawing: Option<Drawing>,
-    split_sender: mpsc::Sender<Done>,
-    split_done: mpsc::Receiver<Done>,
-    copied_sender: mpsc::Sender<copy::Copied>,
+    split_done: crate::app::mailbox::Mailbox<Done>,
     /// 后台完成的复制图片，见 [`App::copy_shown_picture`]。
-    copied: mpsc::Receiver<copy::Copied>,
+    copied: crate::app::mailbox::Mailbox<copy::Copied>,
 }
 
 /// 分栏预览（[`PreviewMode::Split`]）右边那张图：跟着文字实时重画。
@@ -64,27 +61,6 @@ pub(crate) struct SplitPreview {
     checked: Option<u64>,
     /// 正在后台解析的版本。
     pending: Option<u64>,
-}
-
-impl Default for ImageJobs {
-    fn default() -> Self {
-        let (sender, receiver) = mpsc::channel();
-        let (rendered_sender, rendered) = mpsc::channel();
-        let (split_sender, split_done) = mpsc::channel();
-        let (copied_sender, copied) = mpsc::channel();
-        Self {
-            sender,
-            receiver,
-            pending: HashSet::new(),
-            rendered_sender,
-            rendered,
-            drawing: None,
-            split_sender,
-            split_done,
-            copied_sender,
-            copied,
-        }
-    }
 }
 
 /// 使用系统字体绘制 SVG 中的文字。
@@ -195,7 +171,10 @@ impl App {
         };
         let ticket = session.handle.ticket(key.1);
         self.preview.images.pending.insert(key);
-        let (sender, proxy) = (self.preview.images.sender.clone(), self.link.proxy.clone());
+        let (sender, proxy) = (
+            self.preview.images.results.sender(),
+            self.link.proxy.clone(),
+        );
         inlay_editor::background::spawn(move || {
             let result = job();
             if sender.send((key.0, key.1, ticket, result)).is_ok()
@@ -237,7 +216,7 @@ impl App {
         let ticket = session.handle.ticket(revision);
         self.preview.split.pending = Some(revision);
         let (sender, proxy) = (
-            self.preview.images.split_sender.clone(),
+            self.preview.images.split_done.sender(),
             self.link.proxy.clone(),
         );
         inlay_editor::background::spawn(move || {
@@ -294,7 +273,7 @@ impl App {
         }
         self.preview.images.drawing = Some((id, Arc::as_ptr(picture) as usize, size, region, base));
         let (sender, proxy, picture) = (
-            self.preview.images.rendered_sender.clone(),
+            self.preview.images.rendered.sender(),
             self.link.proxy.clone(),
             Arc::clone(picture),
         );
@@ -317,7 +296,7 @@ impl App {
 
     /// 接收后台完成的结果：加载好的图片放入对应文档，绘制好的部分放入缩放缓存。
     pub(crate) fn poll_images(&mut self) {
-        while let Ok(done) = self.preview.images.receiver.try_recv() {
+        while let Ok(done) = self.preview.images.results.try_recv() {
             self.dispatch_image(done);
         }
         while let Ok(done) = self.preview.images.split_done.try_recv() {

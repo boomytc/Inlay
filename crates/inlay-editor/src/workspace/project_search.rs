@@ -115,6 +115,7 @@ enum Message {
 
 /// 正在进行的一次搜索。
 struct Job {
+    _lease: Option<Box<dyn inlay_modules::TaskLease>>,
     run: Arc<Run>,
     receiver: Receiver<Message>,
     /// 后台重新搜索一批文件时的请求；为 `None` 时是从头开始的整体搜索。
@@ -144,6 +145,7 @@ impl Drop for Job {
 /// 全局搜索的状态：条件、结果和后台任务。
 #[derive(Default)]
 pub struct ProjectSearch {
+    owner: Option<Box<dyn inlay_modules::TaskScope>>,
     /// 按路径排序；搜索过程中陆续插入新文件的结果。
     pub results: Vec<FileResult>,
     /// 当前结果对应的条件和工作区根目录。
@@ -168,6 +170,11 @@ pub struct ProjectSearch {
 }
 
 impl ProjectSearch {
+    /// 为本次搜索和后续文件刷新指定作用域，命令行和离屏算法测试可以独立使用。
+    pub fn bind(&mut self, owner: impl inlay_modules::TaskScope + 'static) {
+        self.owner = Some(Box::new(owner));
+    }
+
     /// 设置与工作区根目录一并搜索的附加目录，下一次 [`Self::start`] 起生效。
     ///
     /// 其中的文件的相对路径以该目录的前缀开头（与快速打开的文件表相同）。包含、排除的通配相对于
@@ -232,7 +239,7 @@ impl ProjectSearch {
         wake: Arc<dyn Fn() + Send + Sync>,
         mode: Mode,
     ) {
-        self.clear();
+        self.reset();
         self.query = Some(query.clone());
         self.root = root.to_path_buf();
         let labels = crate::workspace::tree::folder_prefixes(root, &self.extra);
@@ -283,6 +290,10 @@ impl ProjectSearch {
     ///
     /// 结果占用的内存一并释放。
     pub fn clear(&mut self) {
+        self.reset();
+        self.owner = None;
+    }
+    fn reset(&mut self) {
         self.version += 1;
         self.job = None;
         self.results = Vec::new();

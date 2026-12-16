@@ -257,6 +257,7 @@ impl App {
                 dirty: true,
             },
             link: crate::app::lifecycle::AppLink {
+                native: Default::default(),
                 proxy,
                 #[cfg(target_os = "macos")]
                 traffic_lights: None,

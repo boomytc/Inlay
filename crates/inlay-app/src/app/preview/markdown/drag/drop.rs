@@ -223,7 +223,7 @@ impl App {
         if md.cost.is_some_and(|cost| cost <= INLINE_PARSE) {
             return self.apply_checked_drop(check());
         }
-        let (sender, proxy) = (md.sender.clone(), self.link.proxy.clone());
+        let (sender, proxy) = (md.results.sender(), self.link.proxy.clone());
         self.preview.markdown.drag.checking = Some(serial);
         inlay_editor::background::spawn(move || {
             if sender.send(Done::DropChecked(Box::new(check()))).is_ok()

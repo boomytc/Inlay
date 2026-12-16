@@ -2,6 +2,15 @@
 use std::cell::OnceCell;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
+#[cfg(test)]
+thread_local! {
+    static CREATED:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};
+}
+#[cfg(test)]
+pub(super) fn created() -> usize {
+    CREATED.get()
+}
+
 pub(crate) struct Mailbox<T>(OnceCell<(Sender<T>, Receiver<T>)>);
 impl<T> Default for Mailbox<T> {
     fn default() -> Self {
@@ -17,7 +26,14 @@ impl<T> std::fmt::Debug for Mailbox<T> {
 }
 impl<T> Mailbox<T> {
     pub(crate) fn sender(&self) -> Sender<T> {
-        self.0.get_or_init(mpsc::channel).0.clone()
+        self.0
+            .get_or_init(|| {
+                #[cfg(test)]
+                CREATED.set(CREATED.get() + 1);
+                mpsc::channel()
+            })
+            .0
+            .clone()
     }
     pub(crate) fn try_recv(&self) -> Result<T, TryRecvError> {
         self.0.get().ok_or(TryRecvError::Empty)?.1.try_recv()

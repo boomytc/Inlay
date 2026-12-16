@@ -27,6 +27,15 @@ impl ProjectSearch {
         };
         let (sender, receiver) = mpsc::channel();
         let run = Arc::new(Run::default());
+        let lease = if let Some(owner) = &self.owner {
+            let pending = Arc::clone(&run);
+            let Some(lease) = owner.begin(Box::new(move || pending.stop())) else {
+                return;
+            };
+            Some(lease)
+        } else {
+            None
+        };
         let walk = Walk {
             root: self.root.clone(),
             extra: Arc::clone(&self.labelled),
@@ -40,6 +49,7 @@ impl ProjectSearch {
         };
         crate::background::spawn_blocking(move || walk.run(&sender));
         self.job = Some(Job {
+            _lease: lease,
             run,
             receiver,
             refresh,

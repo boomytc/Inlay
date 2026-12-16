@@ -55,10 +55,7 @@ impl App {
     fn copy_image(&mut self, origin: Origin) {
         let ticket = self.clipboard.image_ticket();
         let at = ticket.at();
-        let (sender, proxy) = (
-            self.preview.images.copied_sender.clone(),
-            self.link.proxy.clone(),
-        );
+        let (sender, proxy) = (self.preview.images.copied.sender(), self.link.proxy.clone());
         inlay_editor::background::spawn(move || {
             let result = pixels_of(origin).map(|pixels| ticket.write(pixels));
             if sender.send((at, result)).is_ok()

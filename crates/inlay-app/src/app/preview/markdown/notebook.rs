@@ -146,7 +146,7 @@ impl App {
             });
         let serial = md.parse_serial;
         md.pending = Some(revision);
-        let (sender, proxy) = (md.sender.clone(), self.link.proxy.clone());
+        let (sender, proxy) = (md.results.sender(), self.link.proxy.clone());
         inlay_editor::background::spawn(move || {
             let load = || {
                 let cancelled = || ticket.cancelled() || pane.strong_count() == 0;

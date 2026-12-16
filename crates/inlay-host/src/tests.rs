@@ -212,3 +212,39 @@ fn actual_worker_exit_controls_reactivation_even_after_the_ui_lets_go() {
     assert!(host.diagnostics("").is_empty());
     assert!(request().unwrap().1);
 }
+
+#[test]
+fn actually_loaded_revision_controls_extension_instances() {
+    let host = Host::default();
+    let spec = ModuleSpec::extension("local.theme", vec![Capability::Theme]).unwrap();
+    let snapshot = |key: &str| (spec.clone(), "1.0.0".to_owned(), key.to_owned());
+    host.installations([snapshot("old")]).unwrap();
+    let handle = host.extension(&spec.id).unwrap().0;
+    let t = handle.ticket(1);
+    host.installations([snapshot("old")]).unwrap();
+    assert!(!t.cancelled());
+    assert!(
+        host.installations([snapshot("bad"), snapshot("other")])
+            .is_err()
+    );
+    assert!(!t.cancelled());
+    host.installations([snapshot("new")]).unwrap();
+    assert!(t.cancelled());
+    assert!(host.extension(&spec.id).unwrap().1);
+}
+
+#[test]
+fn typed_capability_cannot_be_swapped_for_another_one() {
+    let host = Host::default();
+    let req = |cap| {
+        host.acquire(
+            Modules::default(),
+            Builtin::Notebook,
+            Scope::Document(4, 3),
+            cap,
+            Permission::Snapshot,
+        )
+    };
+    assert!(matches!(req(Capability::Tool), Err(ModuleError::Denied)));
+    assert!(req(Capability::Preview).is_ok());
+}

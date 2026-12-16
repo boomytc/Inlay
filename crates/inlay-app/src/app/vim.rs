@@ -50,6 +50,7 @@ fn shared() -> MutexGuard<'static, Shared> {
 /// 一个窗口的 Vim 状态；Vim 模式关闭时不存在。
 #[derive(Debug, Default)]
 pub(crate) struct VimState {
+    owner: Option<inlay_host::ModuleHandle>,
     /// 模式、未完成的按键等。
     vim: Vim,
     /// 状态所属的文档；切换文档时回到普通模式。
@@ -234,11 +235,24 @@ impl App {
             .is_none_or(|state| state.vim.mode() == Mode::Insert)
     }
 
+    pub(super) fn bind_vim(&mut self) {
+        let owner = self.native(
+            inlay_modules::Builtin::Vim,
+            inlay_modules::Scope::Window(self.module_window()),
+            inlay_modules::Capability::Command,
+            inlay_modules::Permission::Edit,
+        );
+        if let Some(state) = self.vim.as_mut() {
+            state.owner = owner;
+        }
+    }
+
     /// 使 Vim 状态的有无与配置一致：开启时创建，关闭时结束未完成的撤销分组并销毁。
     pub(in crate::app) fn vim_apply_config(&mut self) {
         let enabled = self.config.vim_enabled == Some(true);
         if enabled && self.vim.is_none() {
             self.vim = Some(Box::default());
+            self.bind_vim();
             self.vim_restore_history();
         } else if !enabled && self.vim.is_some() {
             self.vim_persist();

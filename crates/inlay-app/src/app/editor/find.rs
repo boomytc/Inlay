@@ -57,6 +57,15 @@ impl App {
         }
 
         let was_open = self.bars.find.open;
+        let Some(owner) = self.native(
+            inlay_modules::Builtin::Search,
+            inlay_modules::Scope::Window(self.module_window()),
+            inlay_modules::Capability::Command,
+            inlay_modules::Permission::Snapshot,
+        ) else {
+            return;
+        };
+        self.bars.find.owner = Some(owner);
         self.bars.find.open = true;
         self.bars.search.set_include_empty_matches(true);
         // 预览只读，不能替换；查找条已开着时平滑展开或收起替换行。
@@ -177,7 +186,7 @@ impl App {
         self.bars.find.vim = None;
         self.remember_search();
         self.stop_line_filter();
-        self.bars.find.open = false;
+        self.bars.find.hide();
         self.bars.find.replace_motion = None;
         let vim_highlights = self.vim_highlights();
         self.bars.search.set_include_empty_matches(!vim_highlights);
@@ -827,6 +836,7 @@ fn usable_seed(
 /// 查找条的界面状态：是否打开、输入框、只显示匹配行的筛选，以及等待执行的跳转。
 #[derive(Default)]
 pub struct FindBar {
+    owner: Option<inlay_host::ModuleHandle>,
     pub(in crate::app) open: bool,
     pub(crate) replace_open: bool,
     /// 替换行展开、收起的过渡弹簧（0 到 1）；不在过渡中时为 `None`。
@@ -847,6 +857,11 @@ pub struct FindBar {
 }
 
 impl FindBar {
+    pub(in crate::app) fn hide(&mut self) {
+        self.open = false;
+        self.owner = None;
+    }
+
     /// 返回替换行展开的进度（0 到 1）；不在过渡中时直接返回目标值。
     pub(crate) fn replace_share(&self) -> f32 {
         let target = f32::from(u8::from(self.replace_open));

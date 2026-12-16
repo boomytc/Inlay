@@ -132,6 +132,7 @@ impl App {
         if self.disk.watcher.as_ref().map(Watcher::root) == root.as_deref() {
             return;
         }
+        self.bind_workspace();
         self.disk.watcher = None;
         self.disk.changes_due = None;
         // 换了目录或关闭了目录：原来附加的目录不再监视。

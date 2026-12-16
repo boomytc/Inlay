@@ -5,7 +5,6 @@
 mod split;
 
 use std::collections::HashSet;
-use std::sync::mpsc;
 
 use cpui_render::Rect;
 use inlay_editor::{DocumentId, PreviewMode};
@@ -19,22 +18,11 @@ use crate::layout::{hscrollbar_thumb, scroll_for_thumb, scrollbar_thumb};
 type Done = (DocumentId, u64, inlay_host::Ticket, Result<Table, String>);
 
 /// 表格的后台任务状态。
+#[derive(Default)]
 pub(crate) struct TableJobs {
-    sender: mpsc::Sender<Done>,
-    receiver: mpsc::Receiver<Done>,
+    results: crate::app::mailbox::Mailbox<Done>,
     /// 已提交后台、尚未返回的任务，键为（文档，文档版本号）。
     pending: HashSet<(DocumentId, u64)>,
-}
-
-impl Default for TableJobs {
-    fn default() -> Self {
-        let (sender, receiver) = mpsc::channel();
-        Self {
-            sender,
-            receiver,
-            pending: HashSet::new(),
-        }
-    }
 }
 
 impl App {
@@ -89,7 +77,10 @@ impl App {
         };
         let ticket = session.handle.ticket(key.1);
         self.preview.tables.pending.insert(key);
-        let (sender, proxy) = (self.preview.tables.sender.clone(), self.link.proxy.clone());
+        let (sender, proxy) = (
+            self.preview.tables.results.sender(),
+            self.link.proxy.clone(),
+        );
         inlay_editor::background::spawn(move || {
             let result = job();
             if sender.send((key.0, key.1, ticket, result)).is_ok()
@@ -102,7 +93,7 @@ impl App {
 
     /// 接收后台读好的表格，放入对应的文档。
     pub(crate) fn poll_tables(&mut self) {
-        while let Ok(done) = self.preview.tables.receiver.try_recv() {
+        while let Ok(done) = self.preview.tables.results.try_recv() {
             self.preview.tables.pending.remove(&(done.0, done.1));
             self.offer_to_panes(done, Self::accept_table);
             self.request_redraw();

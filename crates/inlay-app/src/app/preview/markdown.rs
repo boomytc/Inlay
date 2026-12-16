@@ -9,7 +9,7 @@ use crate::app::ScrollTarget;
 use crate::app::scroll::set_scroll_line;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 
 use inlay_core::Lines;
 use inlay_editor::{DocumentId, PreviewKind, PreviewMode};
@@ -319,8 +319,7 @@ pub(crate) struct MarkdownPreview {
     /// 偏移每次更新按该时长推进。
     #[cfg(test)]
     pub frozen: Option<std::time::Duration>,
-    sender: mpsc::Sender<Done>,
-    receiver: mpsc::Receiver<Done>,
+    results: crate::app::mailbox::Mailbox<Done>,
     /// 补全链接地址的列表。
     pub(crate) suggest: suggest::Suggest,
     /// 收起的标题（`Section::key`），按文档分开记。
@@ -416,7 +415,6 @@ impl BlockMotion {
 
 impl Default for MarkdownPreview {
     fn default() -> Self {
-        let (sender, receiver) = mpsc::channel();
         Self {
             doc: None,
             parsed: None,
@@ -477,8 +475,7 @@ impl Default for MarkdownPreview {
             motion: None,
             #[cfg(test)]
             frozen: None,
-            sender,
-            receiver,
+            results: Default::default(),
             suggest: Default::default(),
             links: Default::default(),
             toolbar: None,
@@ -715,7 +712,7 @@ impl App {
                 return;
             };
             md.pending = Some(revision);
-            let (sender, proxy) = (md.sender.clone(), self.link.proxy.clone());
+            let (sender, proxy) = (md.results.sender(), self.link.proxy.clone());
             inlay_editor::background::spawn(move || {
                 let result = inlay_preview::reading::load(kind, &path);
                 if sender
@@ -744,7 +741,7 @@ impl App {
         let kind = doc.preview_kind();
         let edited = reading.is_none();
         md.pending = Some(revision);
-        let (sender, proxy) = (md.sender.clone(), self.link.proxy.clone());
+        let (sender, proxy) = (md.results.sender(), self.link.proxy.clone());
         inlay_editor::background::spawn(move || {
             let started = std::time::Instant::now();
             let text = reading.map_or_else(|| rope.to_string(), |text| text.to_string());
@@ -828,7 +825,7 @@ impl App {
         let mut changed = false;
         let mut converted = false;
         let mut book = None;
-        while let Ok(done) = self.preview.markdown.receiver.try_recv() {
+        while let Ok(done) = self.preview.markdown.results.try_recv() {
             let md = &mut self.preview.markdown;
             match done {
                 Done::Notebook(loaded) => self.install_notebook(*loaded),

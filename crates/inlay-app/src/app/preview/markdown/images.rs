@@ -14,7 +14,7 @@ impl App {
         md.images.insert(path.to_path_buf(), ImageSlot::Loading);
         md.urls.insert(path.to_path_buf(), url.to_owned());
         let (sender, proxy, path) = (
-            md.sender.clone(),
+            md.results.sender(),
             self.link.proxy.clone(),
             path.to_path_buf(),
         );
@@ -123,7 +123,7 @@ impl App {
             (is_remote(url), self.markdown_image_reader(path, url))
         });
         let (sender, proxy, path) = (
-            self.preview.markdown.sender.clone(),
+            self.preview.markdown.results.sender(),
             self.link.proxy.clone(),
             path.to_path_buf(),
         );

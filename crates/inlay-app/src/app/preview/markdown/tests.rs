@@ -17,7 +17,7 @@ impl MarkdownPreview {
 
     /// 测试用：等一个后台结果，最多等 10 秒。
     fn wait(&self) -> Option<Done> {
-        self.receiver
+        self.results
             .recv_timeout(std::time::Duration::from_secs(10))
             .ok()
     }
@@ -32,7 +32,7 @@ impl App {
         while self.preview.markdown.is_busy() {
             let done = self.preview.markdown.wait().expect("Markdown 预览超时");
             // 放回通道，按正常路径收下。
-            let _ = self.preview.markdown.sender.send(done);
+            let _ = self.preview.markdown.results.sender().send(done);
             self.poll_markdown();
         }
     }
