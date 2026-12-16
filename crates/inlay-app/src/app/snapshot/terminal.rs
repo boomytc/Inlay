@@ -373,10 +373,33 @@ fn terminal_runs_a_command_in_the_login_shell() {
     wait(&mut app, &|app| app.terminal.tabs.len() == 2);
     app.terminal_input(b"echo second-$((1+1))\r".to_vec());
     wait(&mut app, &|app| screen(app).contains("second-2"));
+    let second = app.terminal.tab().unwrap().id;
     app.activate_terminal_tab(0);
-    app.terminal_input(b"exit\r".to_vec());
+    assert_ne!(app.terminal.tab().unwrap().id, second);
+    app.terminal_input(b"exit 0\r".to_vec());
+    // 正常退出只关闭对应标签，另一个会话仍能接收输入。
+    wait(&mut app, &|app| app.terminal.tabs.len() == 1);
+    assert_eq!(app.terminal.tab().unwrap().id, second);
+    app.terminal_input(b"echo live-$((3*3))\r".to_vec());
+    wait(&mut app, &|app| screen(app).contains("live-9"));
+
+    // 异常退出保留标签、原有输出和退出码。
+    app.terminal_input(b"exit 3\r".to_vec());
     wait(&mut app, &|app| {
-        app.terminal.tab().is_some_and(|t| t.ended.is_some())
+        app.terminal
+            .tab()
+            .is_some_and(|t| t.ended == Some(terminal::TabEnd::Exited(3)))
+    });
+    assert_eq!(app.terminal.tab().unwrap().id, second);
+    assert!(screen(&app).contains("live-9"));
+    app.stop_terminal();
+    wait(&mut app, &|app| {
+        !app.link
+            .shared
+            .modules
+            .diagnostics("test")
+            .iter()
+            .any(|item| item.id == inlay_modules::Builtin::Terminal.spec().id)
     });
 
     std::fs::remove_dir_all(&dir).unwrap();

@@ -139,6 +139,16 @@ jobs:
         if: runner.os == 'macOS'
         run: cargo test --workspace --locked --no-fail-fast
 
+      - name: Check real PTY session exit and cleanup
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          cargo build --locked -p inlay-pty
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export HOME="$(mktemp -d)" SHELL=/bin/zsh INLAY_PTY="$PWD/target/debug/inlay-pty"
+          export ZDOTDIR="$HOME"
+          cargo test --locked -p inlay-app --lib -- terminal_runs_a_command_in_the_login_shell a_configuration_runs_in_a_real_terminal --ignored --test-threads=1
+
       - name: Run workspace tests (Windows)
         if: runner.os == 'Windows'
         run: cargo test --workspace --locked

@@ -267,6 +267,15 @@ fn imported_missing_terminal_flag_closes_tabs_just_like_the_switch() {
     let mut config = app.config.clone();
     config.terminal_enabled = None;
     app.adopt_config(config);
+    // ConPTY 没有前台进程名时必须确认，确认前配置和会话均不得改变。
+    assert_eq!(app.overlays.alert.is_some(), cfg!(windows));
+    #[cfg(windows)]
+    {
+        use winit::keyboard::{Key, NamedKey};
+        assert!(app.terminal_enabled());
+        assert_eq!(app.terminal.tab_count(), 1);
+        assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    }
     assert!(!app.terminal_enabled());
     assert_eq!(app.terminal.tab_count(), 0);
     assert!(!app.focus.in_terminal());

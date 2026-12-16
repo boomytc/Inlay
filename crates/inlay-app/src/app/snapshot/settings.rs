@@ -70,13 +70,16 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
 
     // 从第一页走到最后一页：依次经过通用到模块各页的每一行、快捷键页的搜索框，最后是关于页的各行，
     // 到达末尾后不再移动。越过一页的末项时自动换页，右侧显示该页内容。格式化页列出的语言随机器上装
-    // 了哪些工具而变，步数按全部设置项计算。
+    // 了哪些工具而变。首次进入格式化页才发现工具，按实际到达的末项判断停止。
     let mut seen = vec![app.settings.selected];
-    for _ in 0..Setting::all(&app.settings.listed, app.settings_modules()).len() + 2 {
+    loop {
         app.settings_move(true);
-        if seen.last() != Some(&app.settings.selected) {
-            seen.push(app.settings.selected);
+        let next = app.settings.selected;
+        if seen.last() == Some(&next) {
+            break;
         }
+        assert!(!seen.contains(&next), "重复经过 {next:?}");
+        seen.push(next);
     }
     assert_eq!(
         seen,
