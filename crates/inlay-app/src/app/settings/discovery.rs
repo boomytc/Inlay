@@ -38,7 +38,10 @@ impl App {
             self.settings.discovered.fonts = true;
             std::thread::spawn(cpui_render::installed_fonts);
         }
-        if page == SettingsPage::Markdown && !self.settings.discovered.tex {
+        if page == SettingsPage::Markdown
+            && (!self.settings_filtered() || self.settings.selected == Setting::LatexPath)
+            && !self.settings.discovered.tex
+        {
             self.settings.discovered.tex = true;
             self.find_latex_tool();
         }

@@ -684,6 +684,13 @@ fn the_menu_bar_lists_commands_with_their_keys() {
             .find(|i| i.title == title)
             .map(|i| (i.tag, i.key.clone()))
     };
+    let split = Action::SplitRight.title();
+    assert_eq!(
+        item(&app, 3, split).is_some(),
+        app.action_available(Action::SplitRight)
+    );
+    app.new_file();
+    assert!(item(&app, 3, split).is_some());
     let save = Action::Save.title();
     assert_eq!(
         item(&app, 0, save).unwrap().1,

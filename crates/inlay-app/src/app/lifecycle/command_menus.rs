@@ -7,7 +7,7 @@ use std::cell::Cell;
 use inlay_i18n::{Locale, t};
 
 use super::*;
-use crate::keymap::{self, Action, Context, Module};
+use crate::keymap::{self, Action, Context};
 use crate::macos::{CommandItem, CommandMenu, CommandMenuKind};
 
 /// 各命令菜单和其中的命令，`None` 是分隔线；关掉的模块的命令不列出。
@@ -98,8 +98,15 @@ const MENUS: [(CommandMenuKind, &[Option<Action>]); 5] = {
 /// 菜单项编号中菜单的序号所占的倍数：编号为菜单的序号乘以它，加上项的序号。
 const TAG_STRIDE: isize = 100;
 
-/// 建菜单时的状态：键位表、界面语言和各模块的开关；与上次相同时不重建。
-type Built = (usize, Locale, [bool; 4]);
+/// 键位、界面语言及静态菜单中可用的命令。上下文改变时才重建系统菜单。
+type Built = (usize, Locale, [u64; MENUS.len()]);
+const _: () = {
+    let mut index = 0;
+    while index < MENUS.len() {
+        assert!(MENUS[index].1.len() <= 64);
+        index += 1;
+    }
+};
 
 thread_local! {
     /// 上次建菜单时的状态；还没建过时为 `None`。只在主线程上使用。
@@ -113,9 +120,13 @@ impl App {
         if self.window.handle.is_none() {
             return;
         }
-        let modules = Module::ALL.map(|module| self.module_enabled(Some(module)));
+        let available = MENUS.map(|(_, items)| {
+            items.iter().enumerate().fold(0, |bits, (index, item)| {
+                bits | (u64::from(item.is_some_and(|a| self.action_available(a))) << index)
+            })
+        });
         let table = std::sync::Arc::as_ptr(&keymap::current()).cast::<()>() as usize;
-        let state = (table, inlay_i18n::locale(), modules);
+        let state = (table, inlay_i18n::locale(), available);
         if BUILT.get() == Some(state) {
             return;
         }
@@ -142,7 +153,7 @@ impl App {
                         }
                         continue;
                     };
-                    if self.module_enabled(action.module()) {
+                    if self.action_available(*action) {
                         items.push(Some(CommandItem {
                             title: action.title().to_owned(),
                             tag: m as isize * TAG_STRIDE + i as isize,

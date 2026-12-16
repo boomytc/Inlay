@@ -26,9 +26,14 @@ impl App {
             self.hint_combined_readonly();
             return false;
         }
-        if !self.action_available(action) {
+        let Some(command) = inlay_modules::CommandProvider::provide(&Commands(self), action) else {
             return false;
-        }
+        };
+        self.dispatch(command)
+    }
+
+    fn dispatch(&mut self, Routed(action): Routed) -> bool {
+        use Action::*;
         // 焦点在任意输入框（提交信息框、查找框、过滤框等）里：剪贴板、全选、撤销、重做
         // 优先作用于该输入框，避免编辑区的差异预览或菜单栏快捷键抢占焦点。
         if self.focused_field().is_some()
@@ -802,13 +807,23 @@ impl App {
 
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
-        inlay_modules::CommandProvider::provide(self, action)
+        inlay_modules::CommandProvider::provide(&Commands(self), action).is_some()
     }
 }
 
-impl inlay_modules::CommandProvider<Action> for App {
-    type Output = bool;
-    fn provide(&self, action: Action) -> bool {
+/// 私有构造保证实际分派只能取得本次上下文允许的命令。
+struct Routed(Action);
+struct Commands<'a>(&'a App);
+
+impl inlay_modules::CommandProvider<Action> for Commands<'_> {
+    type Output = Option<Routed>;
+    fn provide(&self, action: Action) -> Self::Output {
+        self.0.command_enabled(action).then_some(Routed(action))
+    }
+}
+
+impl App {
+    fn command_enabled(&self, action: Action) -> bool {
         if !self.module_enabled(action.module()) {
             return false;
         }

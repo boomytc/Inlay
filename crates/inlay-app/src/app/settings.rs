@@ -492,6 +492,7 @@ impl App {
         {
             self.settings.selected = before;
         }
+        self.discover_settings_tools();
         self.focus = Focus::Settings;
         self.request_redraw();
     }
@@ -721,6 +722,7 @@ impl App {
             self.settings.error = self.broken_font(all[next].page());
         }
         self.settings.selected = all[next];
+        self.discover_settings_tools();
         self.set_recording(false);
         self.focus = if all[next] == Setting::KeySearch {
             Focus::KeySearch
