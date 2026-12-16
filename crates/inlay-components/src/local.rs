@@ -4,13 +4,17 @@
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::atomic::AtomicBool;
 
 use ed25519_dalek::{Signature, VerifyingKey};
 
-use crate::{Artifact, Component, Delivery, Process, Protocol, protocol};
+use crate::{
+    Activation, Artifact, Cache, Catalog, Component, Connected, Delivery, LaunchError, Process,
+    Protocol,
+};
 
 /// 官方发布任务从更新公钥生成。未配置时为开发构建，仍检查握手协议。
-const PUBLIC_KEY: Option<&str> = option_env!("INLAY_COMPONENT_KEY_HEX");
+pub(crate) const PUBLIC_KEY: Option<&str> = option_env!("INLAY_COMPONENT_KEY_HEX");
 
 /// 由宿主定位的本机安装目录和平台。
 pub struct Bundled {
@@ -39,7 +43,7 @@ impl Bundled {
         } else {
             bin.clone()
         };
-        let system = system(std::env::consts::OS, std::env::consts::ARCH);
+        let system = current_system();
         Ok(Self {
             bin,
             resources,
@@ -48,43 +52,45 @@ impl Bundled {
     }
 }
 
-impl inlay_modules::ServiceProvider<Component> for Bundled {
+impl<'a> inlay_modules::ServiceProvider<Component<'a>> for Bundled {
     type Output = io::Result<Process>;
-    fn provide(&self, component: Component) -> Self::Output {
+    fn provide(&self, component: Component<'a>) -> Self::Output {
         let path = self.resolve(
             component,
             PUBLIC_KEY,
             std::env::var_os("INLAY_PTY").map(PathBuf::from),
         )?;
         let mut command = Command::new(path);
-        if matches!(component.protocol, Protocol::Pty(_)) {
-            Process::spawn_with_stderr(&mut command, Stdio::inherit())
-        } else {
-            Process::spawn(&mut command)
-        }
+        Process::spawn_with_stderr(&mut command, Stdio::inherit())
     }
 }
 
 impl Bundled {
-    /// 为使用通用协议的内置官方组件执行签名校验、启动和能力握手。
-    /// 宿主在后台执行，由返回的会话持有进程。
+    /// 仅从安装目录启动通用组件。与按需交付使用同一清单、安装及握手流程。
+    /// `catalog` 必须来自 [`crate::Requirement::bundled`] 对应的宿主声明。
     ///
     /// # Errors
     ///
-    /// 组件并非通用协议、无法验证或启动、握手失败时返回错误。
+    /// 交付类型不兼容、无法验证或启动、取消、握手失败时返回错误。
     pub fn connect(
         &self,
-        component: Component,
+        catalog: &Catalog,
         timeout: std::time::Duration,
-    ) -> Result<protocol::Session, protocol::Error> {
-        let Protocol::Framed(required) = component.protocol else {
-            return Err(protocol::Error::Incompatible);
-        };
-        protocol::Session::connect(
-            inlay_modules::ServiceProvider::provide(self, component)?,
-            required,
+        cancelled: &AtomicBool,
+    ) -> Result<Connected<()>, LaunchError<()>> {
+        let activation = Activation {
+            installed: std::slice::from_ref(&self.bin),
+            channels: "",
             timeout,
-        )
+            cancelled,
+        };
+        if catalog
+            .compatible()
+            .any(|item| item.component.delivery != Delivery::Bundled)
+        {
+            return Err(LaunchError::Fetch(crate::FetchError::Invalid));
+        }
+        Cache::default().connect(catalog, activation, |_, _, _, _| Err(()))
     }
 
     fn resolve(
@@ -93,7 +99,7 @@ impl Bundled {
         key: Option<&str>,
         dev_pty: Option<PathBuf>,
     ) -> io::Result<PathBuf> {
-        if component.delivery != Delivery::Bundled {
+        if !matches!(component.protocol, Protocol::Pty(_)) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let file = self.bin.join(format!(
@@ -102,11 +108,7 @@ impl Bundled {
             std::env::consts::EXE_SUFFIX
         ));
         let Some(key) = key else {
-            let file = if matches!(component.protocol, Protocol::Pty(_)) {
-                dev_pty.unwrap_or(file)
-            } else {
-                file
-            };
+            let file = dev_pty.unwrap_or(file);
             return std::path::absolute(file);
         };
         let invalid = || io::Error::from(io::ErrorKind::InvalidData);
@@ -127,7 +129,7 @@ impl Bundled {
     }
 }
 
-impl Artifact {
+impl Artifact<'_> {
     /// 对独立分发的制品清单逐项验签。签名覆盖完整目标元数据，核对文件本身仍用 [`Self::matches`]。
     /// 宿主构建时已经固定 SHA-256 的远端制品无需此步骤。
     ///
@@ -148,6 +150,11 @@ impl Artifact {
     }
 }
 
+/// 宿主当前目标，名称与正式发布制品一致。
+pub fn current_system() -> String {
+    system(std::env::consts::OS, std::env::consts::ARCH)
+}
+
 fn system(os: &str, arch: &str) -> String {
     match (os, arch) {
         ("macos", "aarch64") => "Darwin-arm64".into(),
@@ -158,7 +165,7 @@ fn system(os: &str, arch: &str) -> String {
     }
 }
 
-fn public_key(hex: &str) -> Option<VerifyingKey> {
+pub(crate) fn public_key(hex: &str) -> Option<VerifyingKey> {
     if hex.len() != 64 || !hex.is_ascii() {
         return None;
     }

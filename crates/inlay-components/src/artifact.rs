@@ -6,23 +6,51 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::{Component, Delivery};
+use crate::{Component, Delivery, Protocol};
 
 /// 当前远端程序为数 MiB。限制本地损坏文件和清单引起的一次性分配。
 pub(crate) const MAX_BINARY: u64 = 128 << 20;
 
 /// 某个目标平台上的官方组件制品。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Artifact {
-    pub(crate) component: Component,
+pub struct Artifact<'a> {
+    pub(crate) component: Component<'a>,
     system: String,
     size: u64,
     sha256: String,
 }
 
-impl Artifact {
+impl<'a> Artifact<'a> {
+    pub(crate) fn from_manifest(
+        component: Component<'a>,
+        system: &str,
+        size: &str,
+        digest: &str,
+    ) -> Option<Self> {
+        let size = size.parse::<u64>().ok()?;
+        if !is_system(system)
+            || !(1..=MAX_BINARY).contains(&size)
+            || digest.len() != 64
+            || !digest
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return None;
+        }
+        Some(Self {
+            component,
+            system: system.into(),
+            size,
+            sha256: digest.into(),
+        })
+    }
+
     /// 构造明确安装在本机的组件描述。无清单的开发构建使用，不能替代发布版校验。
-    pub fn from_file(component: Component, system: &str, path: &Path) -> Option<(Self, Vec<u8>)> {
+    pub fn from_file(
+        component: Component<'a>,
+        system: &str,
+        path: &Path,
+    ) -> Option<(Self, Vec<u8>)> {
         if !is_system(system) {
             return None;
         }
@@ -37,7 +65,7 @@ impl Artifact {
     }
 
     /// 产生该制品的组件及其版本和协议约定。
-    pub fn component(&self) -> Component {
+    pub fn component(&self) -> Component<'a> {
         self.component
     }
 
@@ -109,33 +137,19 @@ pub fn is_system(name: &str) -> bool {
 
 /// 解析宿主构建时内置的清单。每一项是 `系统:字节数:sha256`，以空白分隔。
 /// 空清单、重复平台、非法大小或摘要导致整份清单失效。
-pub fn parse_manifest(component: Component, text: &str) -> Option<Vec<Artifact>> {
-    if component.delivery != Delivery::OnDemand {
+pub fn parse_manifest<'a>(component: Component<'a>, text: &str) -> Option<Vec<Artifact<'a>>> {
+    if !matches!(component.protocol, Protocol::Remote(_)) {
         return None;
     }
     let mut entries = Vec::new();
     for word in text.split_whitespace() {
         let mut fields = word.split(':');
         let system = fields.next()?;
-        let size = fields.next()?.parse::<u64>().ok()?;
-        let digest = fields.next()?;
-        if !is_system(system)
-            || !(1..=MAX_BINARY).contains(&size)
-            || fields.next().is_some()
-            || digest.len() != 64
-            || !digest
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            || entries.iter().any(|e: &Artifact| e.system == system)
-        {
+        let item = Artifact::from_manifest(component, system, fields.next()?, fields.next()?)?;
+        if fields.next().is_some() || entries.iter().any(|e: &Artifact| e.system == system) {
             return None;
         }
-        entries.push(Artifact {
-            component,
-            system: system.into(),
-            size,
-            sha256: digest.into(),
-        });
+        entries.push(item);
     }
     (!entries.is_empty()).then_some(entries)
 }
@@ -186,7 +200,7 @@ impl Cache {
         Self { root }
     }
 
-    fn path(&self, item: &Artifact) -> Option<PathBuf> {
+    pub(crate) fn path(&self, item: &Artifact) -> Option<PathBuf> {
         let mut dir = self.root.clone()?;
         for part in ["components", item.component.name, item.system()] {
             dir.push(part);
@@ -211,37 +225,67 @@ impl Cache {
         item: &Artifact,
         installed: &[PathBuf],
         urls: &[String],
-        mut fetch: impl FnMut(&str, u64) -> Result<Vec<u8>, E>,
+        fetch: impl FnMut(&str, u64) -> Result<Vec<u8>, E>,
     ) -> Result<Vec<u8>, FetchError<E>> {
-        if item.component.delivery != Delivery::OnDemand {
+        if !matches!(item.component.protocol, Protocol::Remote(_)) {
             return Err(FetchError::Invalid);
         }
+        let (content, source) = self.obtain(item, installed, urls, fetch)?;
+        // SSH 握手沿用原协议。通用进程则在握手成功后才允许替换回退缓存。
+        if source == Source::Downloaded
+            && let Some(path) = self.path(item)
+        {
+            let _ = store(&path, &content);
+        }
+        Ok(content)
+    }
+
+    pub(crate) fn obtain<E>(
+        &self,
+        item: &Artifact,
+        installed: &[PathBuf],
+        urls: &[String],
+        mut fetch: impl FnMut(&str, u64) -> Result<Vec<u8>, E>,
+    ) -> Result<(Vec<u8>, Source), FetchError<E>> {
+        if item.component.delivery == Delivery::Bundled {
+            let name = format!("{}{}", item.component.name, std::env::consts::EXE_SUFFIX);
+            return installed
+                .iter()
+                .find_map(|dir| item.read(&dir.join(&name)))
+                .map(|bytes| (bytes, Source::Installed))
+                .ok_or(FetchError::Unavailable);
+        }
         let name = item.installed_name();
-        let cached = self.path(item);
+        let versioned = matches!(item.component.protocol, Protocol::Framed(_)).then(|| {
+            format!(
+                "{}-{}-{}{}",
+                item.component.name,
+                item.component.version,
+                item.system(),
+                std::env::consts::EXE_SUFFIX
+            )
+        });
         let legacy = self
             .root
             .as_ref()
             .filter(|_| item.component.name == "inlay-server")
             .map(|root| root.join("servers").join(item.digest()).join(&name));
-        for path in installed
-            .iter()
-            .map(|dir| dir.join(&name))
-            .chain(cached.clone())
-            .chain(legacy)
-        {
+        for dir in installed {
+            for filename in versioned.iter().chain(std::iter::once(&name)) {
+                if let Some(content) = item.read(&dir.join(filename)) {
+                    return Ok((content, Source::Installed));
+                }
+            }
+        }
+        for path in self.path(item).into_iter().chain(legacy) {
             if let Some(content) = item.read(&path) {
-                return Ok(content);
+                return Ok((content, Source::Cache));
             }
         }
         let mut first = None;
         for url in urls {
             let error = match fetch(url, item.size) {
-                Ok(content) if item.matches(&content) => {
-                    if let Some(path) = &cached {
-                        let _ = store(path, &content);
-                    }
-                    return Ok(content);
-                }
+                Ok(content) if item.matches(&content) => return Ok((content, Source::Downloaded)),
                 Ok(_) => FetchError::Invalid,
                 Err(e) => FetchError::Download(e),
             };
@@ -251,8 +295,15 @@ impl Cache {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    Installed,
+    Cache,
+    Downloaded,
+}
+
 /// 只有新制品核验通过且落盘成功后才淘汰历史副本。清理仅处理本组件、本平台的受管普通文件。
-fn store(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn store(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(dir)?;
     let mut file = tempfile::NamedTempFile::new_in(dir)?;

@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn listed(version: &'static str, content: &[u8]) -> Artifact {
+fn listed(version: &'static str, content: &[u8]) -> Artifact<'static> {
     let server = Component {
         version,
         ..Component::server(3)

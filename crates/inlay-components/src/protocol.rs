@@ -52,6 +52,12 @@ impl Offer {
             .then_some(version)
     }
 
+    /// 在宿主要求和清单声明的交集中握手，避免运行时协商超出清单的范围。
+    pub(crate) fn intersection(self, advertised: Self) -> Option<Self> {
+        let max = self.negotiate(advertised)?;
+        Self::new(self.min.max(advertised.min), max, self.capabilities)
+    }
+
     /// 提议或确认的能力集合。
     pub fn capabilities(self) -> u64 {
         self.capabilities
@@ -196,55 +202,84 @@ impl From<io::Error> for Error {
     }
 }
 
-/// 持有进程控制和两路有界管道。销毁连接时停止整个进程组。
+/// 字段顺序保证先终止进程组和关闭两路通道，再等待所有管道线程退出。
 struct Pipes {
     _process: Process,
     send: SyncSender<Message>,
     recv: Receiver<io::Result<Message>>,
+    workers: Workers,
+}
+
+struct Workers(Vec<thread::JoinHandle<()>>);
+
+impl Drop for Workers {
+    fn drop(&mut self) {
+        for worker in self.0.drain(..) {
+            let _ = worker.join();
+        }
+    }
 }
 
 impl Pipes {
-    fn start(mut process: Process) -> io::Result<Self> {
+    fn start(mut process: Process) -> io::Result<(Self, Receiver<io::Result<()>>)> {
         let mut input = process.take_stdin().ok_or(io::ErrorKind::BrokenPipe)?;
         let mut output = process.take_stdout().ok_or(io::ErrorKind::BrokenPipe)?;
-        // 业务错误在协议帧中返回。丢弃诊断日志时同样持续排空管道。
-        if let Some(mut errors) = process.take_stderr() {
-            thread::Builder::new()
-                .name("inlay-component stderr".into())
-                .spawn(move || {
-                    let _ = io::copy(&mut errors, &mut io::sink());
-                })?;
-        }
-        // 写管道可能在对端停止读取时阻塞。主机等待的是有期限的响应，超时后回收进程。
+        let errors = process.take_stderr();
         let (send, writer) = mpsc::sync_channel::<Message>(2);
         let (reader, recv) = mpsc::sync_channel(1);
+        let (ready, written) = mpsc::sync_channel(1);
         let failures = reader.clone();
-        thread::Builder::new()
-            .name("inlay-component stdin".into())
-            .spawn(move || {
-                while let Ok(message) = writer.recv() {
-                    if let Err(error) = message.write(&mut input) {
-                        let _ = failures.send(Err(error));
-                        break;
-                    }
-                }
-            })?;
-        thread::Builder::new()
-            .name("inlay-component stdout".into())
-            .spawn(move || {
-                loop {
-                    let frame = Message::read(&mut output);
-                    let failed = frame.is_err();
-                    if reader.send(frame).is_err() || failed {
-                        break;
-                    }
-                }
-            })?;
-        Ok(Self {
+        let mut pipes = Self {
             _process: process,
             send,
             recv,
-        })
+            workers: Workers(Vec::with_capacity(3)),
+        };
+        let workers = &mut pipes.workers.0;
+        // 业务错误在协议帧中返回。丢弃诊断日志时同样持续排空管道。
+        if let Some(mut errors) = errors {
+            workers.push(
+                thread::Builder::new()
+                    .name("inlay-component stderr".into())
+                    .spawn(move || {
+                        let _ = io::copy(&mut errors, &mut io::sink());
+                    })?,
+            );
+        }
+        // 写管道可能在对端停止读取时阻塞。主机等待的是有期限的响应，超时后回收进程。
+        workers.push(
+            thread::Builder::new()
+                .name("inlay-component stdin".into())
+                .spawn(move || {
+                    // 只有确认 Ready 已写入管道，宿主才会提交安装并接受业务调用。
+                    let Ok(first) = writer.recv() else { return };
+                    let result = first.write(&mut input);
+                    let failed = result.is_err();
+                    if ready.send(result).is_err() || failed {
+                        return;
+                    }
+                    while let Ok(message) = writer.recv() {
+                        if let Err(error) = message.write(&mut input) {
+                            let _ = failures.send(Err(error));
+                            break;
+                        }
+                    }
+                })?,
+        );
+        workers.push(
+            thread::Builder::new()
+                .name("inlay-component stdout".into())
+                .spawn(move || {
+                    loop {
+                        let frame = Message::read(&mut output);
+                        let failed = frame.is_err();
+                        if reader.send(frame).is_err() || failed {
+                            break;
+                        }
+                    }
+                })?,
+        );
+        Ok((pipes, written))
     }
 
     fn send(&self, message: Message) -> Result<(), Error> {
@@ -252,10 +287,35 @@ impl Pipes {
     }
 
     fn wait(&self, timeout: Duration) -> Result<Message, Error> {
-        match self.recv.recv_timeout(timeout) {
-            Ok(frame) => frame.map_err(Error::Io),
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(Error::Timeout),
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(Error::Closed),
+        receive(&self.recv, timeout)
+    }
+}
+
+fn receive<T>(receiver: &Receiver<io::Result<T>>, timeout: Duration) -> Result<T, Error> {
+    match receiver.recv_timeout(timeout) {
+        Ok(frame) => frame.map_err(Error::Io),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(Error::Timeout),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(Error::Closed),
+    }
+}
+
+fn handshake<T>(
+    receiver: &Receiver<io::Result<T>>,
+    deadline: Instant,
+    cancelled: &AtomicBool,
+) -> Result<T, Error> {
+    loop {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(Error::Timeout);
+        }
+        match receive(receiver, left.min(CANCEL_POLL)) {
+            Err(Error::Timeout) => continue,
+            _ if cancelled.load(Ordering::Acquire) => return Err(Error::Cancelled),
+            result => return result,
         }
     }
 }
@@ -274,8 +334,25 @@ impl Session {
     ///
     /// 超时、失联、协议或能力不相容时回收进程并返回错误。
     pub fn connect(process: Process, required: Offer, timeout: Duration) -> Result<Self, Error> {
-        let pipes = Pipes::start(process)?;
-        let Message::Hello(peer) = pipes.wait(timeout)? else {
+        Self::connect_cancellable(process, required, timeout, &AtomicBool::new(false))
+    }
+
+    /// 握手期间响应宿主取消。未收到有效首帧时不发送任何请求，关闭会话时回收进程。
+    ///
+    /// # Errors
+    /// 超时、失联、取消、协议或能力不相容时返回对应错误。
+    pub fn connect_cancellable(
+        process: Process,
+        required: Offer,
+        timeout: Duration,
+        cancelled: &AtomicBool,
+    ) -> Result<Self, Error> {
+        let deadline = Instant::now().checked_add(timeout).ok_or(Error::Timeout)?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        let (pipes, written) = Pipes::start(process)?;
+        let Message::Hello(peer) = handshake(&pipes.recv, deadline, cancelled)? else {
             return Err(Error::Invalid);
         };
         let version = required.negotiate(peer).ok_or(Error::Incompatible)?;
@@ -284,6 +361,7 @@ impl Session {
             max: version,
             ..required
         }))?;
+        handshake(&written, deadline, cancelled)?;
         Ok(Self {
             pipes: Some(pipes),
             version,

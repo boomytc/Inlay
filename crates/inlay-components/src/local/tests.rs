@@ -1,6 +1,7 @@
 //! 使用测试公钥核验最终制品。位置、应用版本或制品内容改变后都不能继续使用签名。
 
 use super::*;
+use crate::protocol;
 use ed25519_dalek::{Signer, SigningKey};
 
 #[test]
@@ -87,10 +88,6 @@ fn a_new_component_must_not_reuse_a_specialized_protocol_identity() {
     assert_eq!(id.name(), "inlay-example");
     assert!(id.accepts(Protocol::Framed(offer)));
     assert!(!id.accepts(Protocol::Remote(1)));
-    assert!(matches!(
-        Bundled::current()
-            .unwrap()
-            .connect(Component::terminal(11), std::time::Duration::ZERO),
-        Err(protocol::Error::Incompatible)
-    ));
+    // 即使拿到制品描述，也不能绕过受信清单与握手，从 PTY 入口启动。
+    assert!(Bundled::current().unwrap().resolve(id, None, None).is_err());
 }

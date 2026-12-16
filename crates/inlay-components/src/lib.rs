@@ -3,12 +3,16 @@
 //! 发布版的信任起点是随应用编译的公钥和构建清单。声明式扩展不参与组件发现。
 
 mod artifact;
+mod catalog;
+mod launch;
 mod local;
 pub mod protocol;
 
 pub use artifact::{Artifact, Cache, FetchError, is_system, parse_manifest};
+pub use catalog::{Catalog, CatalogError, Requirement};
 pub use inlay_process::{Control, Process};
-pub use local::Bundled;
+pub use launch::{Activation, Connected, LaunchError};
+pub use local::{Bundled, current_system};
 
 /// 官方组件的分发方式。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,16 +34,16 @@ pub enum Protocol {
     Framed(protocol::Offer),
 }
 
-/// 编译时声明的官方组件。标识由宿主提供，不能来自工作区文件。
+/// 官方组件的描述。标识由宿主提供，版本可以借用已验证清单中的文本。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Component {
+pub struct Component<'a> {
     name: &'static str,
-    version: &'static str,
+    version: &'a str,
     delivery: Delivery,
     protocol: Protocol,
 }
 
-impl Component {
+impl<'a> Component<'a> {
     /// 随当前版本安装的本机终端进程。
     pub const fn terminal(protocol: u32) -> Self {
         Self {
@@ -61,9 +65,9 @@ impl Component {
     }
 
     /// 使用通用协议的其他官方组件。名称和版本只允许单个安全路径段。
-    pub fn framed(
+    fn framed(
         name: &'static str,
-        version: &'static str,
+        version: &'a str,
         delivery: Delivery,
         offer: protocol::Offer,
     ) -> Option<Self> {
@@ -75,11 +79,7 @@ impl Component {
                     .all(|b| b.is_ascii_alphanumeric() || b"-._+".contains(&b))
                 && !s.ends_with('.')
         };
-        (valid(name)
-            && name.starts_with("inlay-")
-            && !matches!(name, "inlay-pty" | "inlay-server")
-            && valid(version))
-        .then_some(Self {
+        (official_name(name) && valid(version)).then_some(Self {
             name,
             version,
             delivery,
@@ -93,7 +93,7 @@ impl Component {
     }
 
     /// 组件版本。
-    pub const fn version(self) -> &'static str {
+    pub const fn version(self) -> &'a str {
         self.version
     }
 
@@ -117,4 +117,17 @@ impl Component {
             _ => false,
         }
     }
+}
+
+fn official_name(name: &str) -> bool {
+    let Some(tail) = name.strip_prefix("inlay-") else {
+        return false;
+    };
+    !tail.is_empty()
+        && name.len() <= 96
+        && !matches!(tail, "pty" | "server")
+        && tail.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
+        })
+        && !name.ends_with('.')
 }

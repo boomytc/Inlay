@@ -24,6 +24,41 @@ fn deployment_is_lazy_and_never_uses_an_unlisted_developer_binary_in_release_bui
 }
 
 #[test]
+fn ssh_deployment_requires_the_exact_host_release_and_ignores_framed_catalogs() {
+    use inlay_components::Protocol;
+
+    let temp = tempfile::tempdir().unwrap();
+    let dirs = [temp.path().to_owned()];
+    let name = "inlay-server-Linux-x86_64";
+    std::fs::write(temp.path().join(name), b"old").unwrap();
+    let digest = format!("{:x}", Sha256::digest(b"new"));
+    let other = format!(
+        "inlay-component-catalog-v1\ninlay-server\nLinux-x86_64:1.9.0:0.0.0:99.0.0:1:7:7:3:{digest}\n"
+    );
+    for release in [true, false] {
+        assert!(catalog(Some(&other), release, &dirs, None, "").is_empty());
+    }
+    let manifest = format!("Linux-x86_64:3:{digest}");
+    let server = parse_manifest(SERVER, &manifest).unwrap().remove(0);
+    let version = inlay_version::VERSION;
+    assert_eq!(server.component().version(), version);
+    assert_eq!(
+        server.component().protocol(),
+        Protocol::Remote(PROTOCOL_VERSION)
+    );
+    assert_eq!(
+        server.urls("official=https://components.invalid"),
+        [format!(
+            "https://components.invalid/inlay-server-{version}-Linux-x86_64"
+        )]
+    );
+    let servers = catalog(Some(&manifest), true, &dirs, Some(temp.path()), "");
+    assert!((servers[0].fetch)().is_err());
+    std::fs::write(temp.path().join(name), b"new").unwrap();
+    assert_eq!((servers[0].fetch)().unwrap(), b"new");
+}
+
+#[test]
 fn server_download_falls_back_when_primary_is_invalid_or_unavailable() {
     use std::io::{Read as _, Write as _};
     use std::net::TcpListener;
