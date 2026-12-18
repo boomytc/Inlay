@@ -1,3 +1,16 @@
+## 0.0.097 · 2026-12-19
+
+### New features
+
+- **Git hosting accounts**. Manage accounts from Settings → Git or the Command Palette. Sign in to GitHub and GitHub Enterprise in your browser, import an existing `gh` account, or add personal access tokens for GitHub, GitLab, Gitea, Bitbucket, and self-hosted instances. Keep multiple accounts side by side with a default account and per-repository bindings.
+- **Clone from GitHub**. Browse and filter your personal and organization repositories by account in the Clone dialog. Cloned repositories bind to the selected account automatically.
+- **Publish to GitHub**. Run “Publish to GitHub…” from an uninitialized folder or a local-only repository. Choose the name, owner, visibility, and protocol, pick files for an initial commit when needed, and initialize, commit, create the repository, and push in one step.
+- **Remote manager**. View and manage repository remotes in one place to add, edit URLs, rename, fetch, copy, open in your browser, or remove them.
+
+### Improvements
+
+- **Scoped credentials and authentication guidance**. Account tokens are stored in a dedicated OS keychain service and applied per host for local and WSL repositories without forwarding local tokens to remote SSH hosts. Authentication failures preserve key diagnostics and provide quick actions to sign in again or manage accounts.
+
 ## 0.0.096 · 2026-12-16
 
 ### Improvements
