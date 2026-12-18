@@ -654,6 +654,19 @@ impl App {
             GitShowOutput => self.show_git_output(),
             GitCopyPendingChangesAsPrompt => self.copy_pending_prompt(),
             GitClone => self.open_clone_dialog(),
+            GitPublishGitHub => self.open_publish_github_dialog(),
+            GitAddRemote => {
+                if self.git.root.is_none() {
+                    self.flash(inlay_i18n::t!("git-not-a-repository"));
+                } else {
+                    self.open_remote_dialog(None);
+                }
+            }
+            GitManageRemotes => self.open_remote_manager_picker(),
+            GitSignInGitHub => {
+                self.start_github_device_login("github.com".to_owned(), None);
+            }
+            GitManageAccounts => self.open_git_account_picker(),
             GitInit => self.git_init(),
             GitSwitchRepository => self.switch_location(true),
             GitAddRepository => self.open_add_repository_dialog(),

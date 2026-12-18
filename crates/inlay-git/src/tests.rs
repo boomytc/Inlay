@@ -1186,6 +1186,7 @@ fn operations_ask_through_the_askpass_program_and_keep_their_output() {
         program,
         endpoint: "the-endpoint".into(),
         credential_helper: false,
+        priority_origins: Vec::new(),
     }));
     assert!(git.operate(&root, &args).is_err());
     let auth = received

@@ -162,6 +162,8 @@ impl App {
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
+        self.overlays.picker.git_forge = None;
+        self.git.forge.clone_folder = None;
         self.overlays.picker.remote = None;
         self.overlays.picker.compare_file = None;
         self.overlays.picker.open = true;
@@ -206,6 +208,8 @@ impl App {
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
+        self.overlays.picker.git_forge = None;
+        self.git.forge.clone_folder = None;
         self.overlays.picker.remote = None;
         self.overlays.picker.compare_file = None;
         self.hits.picker_parts.clear();
@@ -430,6 +434,7 @@ impl App {
             && picker.python.is_none()
             && !picker.notices
             && picker.vim_list.is_none()
+            && picker.git_forge.is_none()
             && picker.remote.is_none()
     }
 
@@ -485,6 +490,11 @@ impl App {
         if self.overlays.picker.vim_list.is_some() {
             self.drop_symbols();
             self.vim_list_refresh();
+            return;
+        }
+        if self.overlays.picker.git_forge.is_some() {
+            self.drop_symbols();
+            self.filter_forge_picker();
             return;
         }
         if self.picker_lists_symbols() {
@@ -668,7 +678,8 @@ impl App {
             && self.overlays.picker.python.is_none()
             && !self.overlays.picker.notices
             && self.overlays.picker.remote.is_none()
-            && self.overlays.picker.vim_list.is_none();
+            && self.overlays.picker.vim_list.is_none()
+            && self.overlays.picker.git_forge.is_none();
         if self.overlays.picker.open && files && self.overlays.picker.places.is_none() {
             let scroll = self.overlays.picker.scroll;
             self.picker_refresh();
@@ -806,6 +817,10 @@ impl App {
         }
         if self.overlays.picker.vim_list.is_some() {
             self.vim_list_accept();
+            return;
+        }
+        if self.overlays.picker.git_forge.is_some() {
+            self.accept_forge_picker();
             return;
         }
         if self.picker_lists_commands() {
@@ -1004,6 +1019,8 @@ pub struct Picker {
     pub(crate) remote: Option<crate::app::remote::picker::RemoteList>,
     /// 面板列出 Vim 模式的寄存器、标记或文档时的各行；`Picker::hits` 是其中的下标。
     pub(crate) vim_list: Option<crate::app::vim::VimList>,
+    /// 面板列出托管账号、远程仓库、GitHub 选仓或无远程引导时的各行；`Picker::hits` 是其中的下标。
+    pub(crate) git_forge: Option<crate::app::git::forge::picker::ForgeList>,
     /// 分支选择器、位置选择器的展开位置。
     pub(crate) anchor: GitAnchor,
     /// 「与分支比较…」选中的仓库根目录与文件路径，选择分支后用于打开差异。
@@ -1058,6 +1075,7 @@ impl Default for Picker {
             notices: false,
             remote: None,
             vim_list: None,
+            git_forge: None,
             anchor: GitAnchor::Branch,
             compare_file: None,
             height: None,

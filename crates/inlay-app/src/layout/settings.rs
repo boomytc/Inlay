@@ -357,6 +357,12 @@ define_settings! {
         GitConfirmPush => ("git.confirmPush", t!("settings-git-confirm-push"), (t!("settings-git-confirm-push-desc"))),
         /// 允许记住 HTTP(S) 密码（`git.rememberCredentials`）。
         GitRememberCredentials => ("git.rememberCredentials", t!("settings-git-remember-credentials"), (t!("settings-git-remember-credentials-desc"))),
+        /// 克隆与发布默认使用的连接协议（`git.protocol`）。
+        GitProtocol => ("git.protocol", t!("settings-git-protocol"), (t!("settings-git-protocol-desc"))),
+        /// GitHub / GHE 设备授权流 OAuth Client ID（`git.githubClientId`）。
+        GitGithubClientId => ("git.githubClientId", t!("settings-git-github-client-id"), (t!("settings-git-github-client-id-desc"))),
+        /// 托管平台账号与已保存凭据管理入口。
+        GitAccounts => (_, t!("settings-git-accounts"), (t!("settings-git-accounts-desc"))),
         /// 信任所有仓库的配置（`git.trustAllRepositories`）。
         GitTrustAllRepositories => ("git.trustAllRepositories", t!("settings-git-trust-all"), (t!("settings-git-trust-all-desc"))),
         /// 光标所在行末尾的追溯提示（`git.inlineBlame`）。

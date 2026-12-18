@@ -439,10 +439,27 @@ impl App {
             | Then::ConfirmForceDelete(_)
             | Then::RebasePlan(_)
             | Then::History(_)
-            | Then::Warn(_) => return,
+            | Then::Warn(_)
+            | Then::RemoteFetchFailed(_) => return,
             Then::Refresh => {}
             Then::Open(path, true) => self.open_in_new_window(&path),
             Then::Open(path, false) => return self.switch_folder(&path),
+            Then::OpenBound {
+                path,
+                new_window,
+                host,
+                username,
+            } => {
+                let repo = path.clone();
+                self.update_state(move |state| {
+                    state.set_repo_git_account(&repo, &host, Some(&username));
+                });
+                if new_window {
+                    self.open_in_new_window(&path);
+                } else {
+                    return self.switch_folder(&path);
+                }
+            }
             Then::Rescan => return self.git_folder_changed(),
         }
         self.git_refresh();

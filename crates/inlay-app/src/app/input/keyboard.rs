@@ -1131,8 +1131,8 @@ impl App {
 
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => {
-                // 选择远端目录时先回到上一步（主机面板），再按一次才关闭。
-                if !self.remote_picker_back() {
+                // 选择远端目录或处于托管二级操作菜单时先回到上一级，再按一次才关闭。
+                if !self.remote_picker_back() && !self.forge_picker_back() {
                     self.close_picker();
                 }
                 return;

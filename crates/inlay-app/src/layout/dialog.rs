@@ -66,6 +66,8 @@ pub enum DialogPart {
     NewWindow,
     /// 新建分支的「创建后签出」。
     Checkout,
+    /// 「发布到 GitHub…」初始提交文件列表中的第几行。
+    PublishFile(usize),
 }
 
 /// 新建工作树对话框的整套几何；绘制、悬停和点击都从这里取位置。
@@ -428,7 +430,8 @@ impl DialogLayout {
         }
     }
 
-    /// 计算克隆仓库对话框的几何：地址、名称和位置三行，版式与询问对话框相同。
+    /// 计算克隆仓库对话框的几何：地址、名称和位置三行，版式与询问对话框相同；底部左侧为
+    /// 「从 GitHub 选择…」按钮（[`DialogLayout::base`]）。
     ///
     /// 主按钮克隆中显示「正在克隆…」，按字定宽：`confirm_w` 是这一帧的按钮宽度，不足标准宽度时
     /// 取标准宽度。
@@ -443,6 +446,106 @@ impl DialogLayout {
             rect.h - 4.0,
         );
         layout.location = Some((rect, change));
+        let left = layout.card.x + SETTINGS_PAD;
+        let max_w = (layout.cancel.x - 12.0 - left).max(0.0);
+        layout.base = Rect::new(left, layout.cancel.y, max_w.min(168.0), SETTINGS_CONTROL_H);
+        layout
+    }
+
+    /// 计算 PAT 登录对话框的几何：版式同询问对话框（主机、令牌、可选用户名三行），
+    /// 底部左侧附加「获取令牌…」按钮（[`DialogLayout::base`]）。
+    pub fn pat_auth(window: Rect, confirm_w: f32) -> Self {
+        let mut layout = Self::question(window, 2, 0, 3, false);
+        layout.widen_confirm(confirm_w);
+        let left = layout.card.x + SETTINGS_PAD;
+        let max_w = (layout.cancel.x - 12.0 - left).max(0.0);
+        layout.base = Rect::new(left, layout.cancel.y, max_w.min(128.0), SETTINGS_CONTROL_H);
+        layout
+    }
+
+    /// 计算「发布到 GitHub…」对话框的几何：归属、仓库名、简介三行，两个勾选项（私有仓库、
+    /// 使用 SSH 地址）；尚无提交时下方附带初始提交文件勾选列表。
+    pub fn publish_github(window: Rect, files_rows: usize, confirm_w: f32) -> Self {
+        let w = QUESTION_W.min(window.w - SETTINGS_MARGIN * 2.0).max(0.0);
+        let inner = (w - SETTINGS_PAD * 2.0).max(0.0);
+        let x = SETTINGS_PAD;
+        let cx = x + QUESTION_LABEL_W + DIALOG_LABEL_GAP;
+        let cw = (inner - QUESTION_LABEL_W - DIALOG_LABEL_GAP).max(0.0);
+        let header = Rect::new(0.0, 0.0, w, SETTINGS_HEADER);
+        let close = Rect::new(
+            w - 12.0 - BUTTON,
+            (SETTINGS_HEADER - BUTTON) / 2.0,
+            BUTTON,
+            BUTTON,
+        );
+        let mut y = header.bottom() + 4.0;
+        let mut labels = Vec::new();
+        let mut row = |y: &mut f32| {
+            labels.push(Rect::new(x, *y, QUESTION_LABEL_W, DIALOG_FIELD_H));
+            let control = Rect::new(cx, *y, cw, DIALOG_FIELD_H);
+            *y += DIALOG_FIELD_H + DIALOG_GAP;
+            control
+        };
+        let base = row(&mut y);
+        let branch = row(&mut y);
+        let second = row(&mut y);
+
+        let mut options = Vec::new();
+        for part in [DialogPart::Copy, DialogPart::NewWindow] {
+            let opt = Rect::new(cx, y, cw, DIALOG_FIELD_H);
+            y += opt.h;
+            options.push((part, opt));
+        }
+
+        let (message, list) = if files_rows > 0 {
+            y += 6.0;
+            labels.push(Rect::new(x, y, QUESTION_LABEL_W, QUESTION_LINE_H));
+            let msg = Rect::new(cx, y, cw, QUESTION_LINE_H);
+            y = msg.bottom() + 4.0;
+            let list_h = files_rows.min(6) as f32 * 24.0;
+            let list = Rect::new(cx, y, cw, list_h);
+            y = list.bottom() + 6.0;
+            (msg, list)
+        } else {
+            (Rect::default(), Rect::default())
+        };
+
+        y += 10.0;
+        let confirm = Rect::new(
+            x + inner - DIALOG_BUTTON_W,
+            y,
+            DIALOG_BUTTON_W,
+            SETTINGS_CONTROL_H,
+        );
+        let cancel = Rect::new(
+            confirm.x - 8.0 - DIALOG_BUTTON_W,
+            y,
+            DIALOG_BUTTON_W,
+            SETTINGS_CONTROL_H,
+        );
+        let h = confirm.bottom() + SETTINGS_PAD;
+        let room = (window.h - h).max(0.0);
+        let (dx, dy) = (
+            (window.x + (window.w - w) / 2.0).round(),
+            (window.y + room * 0.42).round(),
+        );
+        let at = |r: Rect| Rect::new(r.x + dx, r.y + dy, r.w, r.h);
+        let mut layout = DialogLayout {
+            card: at(Rect::new(0.0, 0.0, w, h)),
+            list: at(list),
+            message: at(message),
+            header: at(header),
+            close: at(close),
+            labels: labels.into_iter().map(at).collect(),
+            branch: at(branch),
+            second: at(second),
+            base: at(base),
+            options: options.into_iter().map(|(p, r)| (p, at(r))).collect(),
+            cancel: at(cancel),
+            confirm: at(confirm),
+            ..DialogLayout::default()
+        };
+        layout.widen_confirm(confirm_w);
         layout
     }
 
@@ -462,6 +565,13 @@ impl DialogLayout {
             rect.h - 4.0,
         ));
         layout
+    }
+
+    /// 返回主按钮加宽到 `w`（不比原来窄）后的布局；供需要动态加宽主按钮的询问类对话框使用。
+    #[must_use]
+    pub fn with_confirm_width(mut self, w: f32) -> Self {
+        self.widen_confirm(w);
+        self
     }
 
     /// 主按钮加宽到 `w`（不比原来窄）：右边缘不动，向左伸展，「取消」随之左移。

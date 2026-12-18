@@ -825,6 +825,7 @@ impl App {
         self.overlays.picker.python = None;
         self.overlays.picker.notices = false;
         self.overlays.picker.vim_list = None;
+        self.overlays.picker.git_forge = None;
         self.overlays.picker.remote = None;
         self.overlays.picker.places = Some(Places {
             kind,

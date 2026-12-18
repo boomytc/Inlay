@@ -416,7 +416,9 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         } else if app_mut.overlays.picker.remote.is_some() {
             // 目录阶段在右端显示正在浏览的主机。
             app_mut.remote_picker_host().unwrap_or_default().to_owned()
-        } else if app_mut.overlays.picker.vim_list.is_some() {
+        } else if app_mut.overlays.picker.vim_list.is_some()
+            || app_mut.overlays.picker.git_forge.is_some()
+        {
             String::new()
         } else if app_mut.overlays.picker.languages {
             let count = inlay_syntax::languages().len();
@@ -481,6 +483,8 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
             Some(_) => t!("workspace-picker-remote-folders-placeholder"),
             None => t!("workspace-picker-remote-hosts-placeholder"),
         }
+    } else if let Some(list) = &app.overlays.picker.git_forge {
+        list.placeholder()
     } else if let Some(list) = &app.overlays.picker.vim_list {
         match list.kind {
             inlay_vim::Listing::Registers => t!("workspace-picker-vim-registers"),
@@ -539,6 +543,10 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.overlays.picker.vim_list.is_some() {
         draw_vim_rows(app, frame, &parts);
+        return;
+    }
+    if app.overlays.picker.git_forge.is_some() {
+        picker::draw_forge_rows(app, frame, &parts);
         return;
     }
     if app.overlays.picker.languages {

@@ -51,6 +51,14 @@ pub enum NoticeAction {
     OpenProject(PathBuf),
     /// 「打开设置」：在设置中显示 `Ctrl` 与这个字符的组合归 Vim 还是编辑器的一行。
     VimKey(char),
+    /// 「在浏览器中打开」：打开指定网页地址（如刚发布到 GitHub 的仓库）。
+    OpenUrl(String),
+    /// 「登录或切换账号…」：HTTPS 认证失败后引导打开账号登录/管理面板。
+    GitAuthSignIn(Option<String>),
+    /// 「打开 SSH 配置」：SSH 认证失败后快捷打开 `~/.ssh/config`。
+    OpenSshConfig,
+    /// 「配置远程仓库…」：无远程仓库时引导发布到 GitHub 或添加远程。
+    GitNoRemoteGuide,
 }
 
 /// 提示的种类，决定提示条左侧的图标和颜色。
@@ -96,6 +104,10 @@ impl NoticeAction {
             NoticeAction::SaveAsAdmin(_) => t!("workspace-save-admin"),
             NoticeAction::OpenProject(_) => t!("workspace-notice-open-project"),
             NoticeAction::TrustGitRepository(_) => t!("workspace-notice-trust-repository"),
+            NoticeAction::OpenUrl(_) => t!("git-auth-open-in-browser"),
+            NoticeAction::GitAuthSignIn(_) => t!("git-auth-sign-in-button"),
+            NoticeAction::OpenSshConfig => t!("git-auth-open-ssh-config"),
+            NoticeAction::GitNoRemoteGuide => t!("git-auth-configure-remote"),
         }
     }
 }
@@ -435,6 +447,13 @@ impl App {
             }
             NoticeAction::OpenProject(file) => self.open_project_file(&file),
             NoticeAction::VimKey(c) => self.show_setting(Setting::VimKey(c)),
+            NoticeAction::OpenUrl(url) => self.open_web_link(url, false),
+            NoticeAction::GitAuthSignIn(host) => self.open_git_account_picker_for_host(
+                Some(crate::app::git::forge::AfterLogin::ManageAccounts),
+                host,
+            ),
+            NoticeAction::OpenSshConfig => self.open_ssh_config(),
+            NoticeAction::GitNoRemoteGuide => self.open_no_remote_guide(),
         }
         self.request_redraw();
     }

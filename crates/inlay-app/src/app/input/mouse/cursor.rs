@@ -39,7 +39,14 @@ impl App {
                     .bar
                     .contains(x, y)
             } else {
-                self.dialog_part_at(x, y) == Some(crate::layout::DialogPart::Branch)
+                matches!(
+                    self.dialog_part_at(x, y),
+                    Some(
+                        crate::layout::DialogPart::Branch
+                            | crate::layout::DialogPart::Second
+                            | crate::layout::DialogPart::Third
+                    )
+                )
             };
             let icon = if in_field {
                 CursorIcon::Text

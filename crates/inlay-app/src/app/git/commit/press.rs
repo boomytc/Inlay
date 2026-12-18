@@ -121,7 +121,9 @@ impl App {
             }
             CommitTarget::NextStep => self.git_sync(),
             CommitTarget::InitRepository => self.git_init(),
+            CommitTarget::PublishGitHub => self.open_publish_github_dialog(),
             CommitTarget::CloneRepository => self.open_clone_dialog(),
+            CommitTarget::AddRemote => self.open_remote_dialog(None),
             CommitTarget::Abort => self.confirm_abort(),
             CommitTarget::Undo => {
                 if let Some(last) = self.commit_undoable().cloned() {

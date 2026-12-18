@@ -44,14 +44,19 @@ impl App {
         let root = self.git.root.clone()?;
         let job = self.git_tool_job(inlay_modules::Permission::Network)?;
         let (cancel, done) = GitTask::start(&mut self.git.auto_fetch.running, job);
-        let remember =
-            self.config.git_remember_credentials != Some(false) && inlay_git::runs_here(&root);
+        let local_creds = inlay_git::shares_local_credentials(&root);
+        let remember = self.config.git_remember_credentials != Some(false) && local_creds;
+        let preferred = if local_creds {
+            self.preferred_git_accounts(Some(&root))
+        } else {
+            Vec::new()
+        };
         self.spawn_git(UserEvent::GitStatus, move |tool| {
             if let Ok(git) = tool
                 && !cancel.is_cancelled()
             {
                 // 端点只提供已保存的凭据，在获取结束时关闭。
-                let listener = super::question::listen_unattended(remember);
+                let listener = super::question::listen_unattended(remember, preferred);
                 let askpass = listener.as_ref().and_then(Listener::askpass);
                 let _ = git
                     .with_cancel(cancel)

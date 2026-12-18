@@ -17,7 +17,7 @@ pub use lsp::{
     LspCheck, LspPlace, VersionCheck, lsp_local_path, lsp_native_path, lsp_path, lsp_uri,
     validate_lsp_command,
 };
-pub use process::Cancel;
+pub use process::{Cancel, Output};
 
 /// 运行结果由退出码表示的工具。限制异常输出，取消或超时时回收整个进程组。
 ///
@@ -30,6 +30,20 @@ pub fn run_quiet(
 ) -> Result<bool, String> {
     process::run_capped(command, Vec::new(), 64 * 1024, timeout, cancel)
         .map(|result| result.status.success())
+        .map_err(|error| error.to_string())
+}
+
+/// 运行外部工具并取回受大小上限与超时保护的标准输出/错误，取消或超时时回收整个进程组。
+///
+/// # Errors
+/// 程序无法启动、输出超限、超时或取消时返回原因。
+pub fn run_output(
+    command: &mut Command,
+    limit: usize,
+    timeout: std::time::Duration,
+    cancel: &Cancel,
+) -> Result<Output, String> {
+    process::run_capped(command, Vec::new(), limit, timeout, cancel)
         .map_err(|error| error.to_string())
 }
 

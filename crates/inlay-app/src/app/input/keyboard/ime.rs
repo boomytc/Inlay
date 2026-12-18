@@ -31,7 +31,10 @@ impl App {
             // 组字文字只属于焦点所在的一处，另一处的清空。
             Ime::Preedit(text, cursor) => {
                 self.ime.preedit_cursor = cursor.map(|(_, end)| end);
-                if self.focus.is_field() {
+                if self.focus == Focus::Dialog && !self.dialog_focus_is_field() {
+                    self.ime.preedit.clear();
+                    self.ime.field_preedit.clear();
+                } else if self.focus.is_field() {
                     self.ime.field_preedit = text;
                     self.ime.preedit.clear();
                 } else {
@@ -50,6 +53,7 @@ impl App {
 
                 let focus = self.focus;
                 match focus {
+                    Focus::Dialog if !self.dialog_focus_is_field() => {}
                     focus if focus.is_field() => self.edit_field(|field| field.insert(&text)),
                     Focus::Editor if self.editor_occluded_by_dock() => {}
                     Focus::Editor if self.diff_edit_text(&text) => {}
@@ -111,6 +115,7 @@ impl App {
                             .is_some_and(|v| v.editing || v.read_caret().is_some())
                     })
             }
+            Focus::Dialog => self.dialog_focus_is_field(),
             focus => focus.is_field(),
         }
     }

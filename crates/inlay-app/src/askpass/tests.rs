@@ -237,6 +237,78 @@ fn only_http_sign_ins_can_be_remembered() {
     assert_eq!(origin("Enter passphrase for key '/k': "), None);
     assert_eq!(origin("alice@example.com's password: "), None);
     assert_eq!(origin("Password for 'ftp://example.com': "), None);
+    assert_eq!(
+        origin("Username for 'HTTPS://GitHub.COM/a/b.git': ").as_deref(),
+        Some("https://github.com")
+    );
+}
+
+/// 关闭 `remember` 时即使存在优先托管账号，也不展示记住密码、拒绝 `store`，仅允许为托管账号提供 `get`；
+/// 命中 `preferred` 但找不到该账号令牌时直接返回 `None`，不静默回退到其他账号。
+#[test]
+fn preferred_accounts_work_without_remember_and_never_fallback_silently() {
+    let origin = "https://managed.askpass.test";
+    let missing_origin = "https://missing.askpass.test";
+    assert!(credentials::save_account(origin, "work", "tok_work"));
+    assert!(credentials::save(
+        missing_origin,
+        &Credential {
+            username: "personal".into(),
+            password: "pw_personal".into(),
+        }
+    ));
+
+    let listener = Listener::bind_with_accounts(
+        false,
+        vec![
+            (origin.to_owned(), "work".to_owned()),
+            (missing_origin.to_owned(), "missing_user".to_owned()),
+        ],
+        |question: Question| {
+            // `remember = false` 时不得提供记住密码选项。
+            assert!(question.remember.is_none());
+            let _ = question.reply.send("typed".to_owned());
+        },
+    )
+    .unwrap();
+
+    // 1. `get` 命中托管账号时返回该账号令牌（大小写不敏感）。
+    assert_eq!(
+        credential_through(
+            &listener,
+            "get\nprotocol=https\nhost=MANAGED.ASKPASS.TEST\n"
+        )
+        .as_deref(),
+        Some("username=work\npassword=tok_work\n")
+    );
+    // 2. 命中 `preferred` 但找不到该账号令牌时返回 `None`，绝不回退到普通记住密码的 `personal`。
+    assert_eq!(
+        credential_through(
+            &listener,
+            "get\nprotocol=https\nhost=missing.askpass.test\n"
+        ),
+        None
+    );
+    // 3. `remember = false` 时 askpass 不勾选记住密码且 `store` 拒绝落盘。
+    assert_eq!(
+        ask(
+            &listener,
+            "Password for 'https://alice@nostore.askpass.test': "
+        )
+        .as_deref(),
+        Some("typed")
+    );
+    assert_eq!(
+        credential_through(
+            &listener,
+            "store\nprotocol=https\nhost=nostore.askpass.test\nusername=alice\npassword=typed\n"
+        ),
+        None
+    );
+    assert!(credentials::find("https://nostore.askpass.test", None).is_none());
+
+    credentials::forget_account(origin, "work");
+    credentials::forget_origin(missing_origin);
 }
 
 /// 用真实的 `git` 和已构建的 inlay 程序走完凭据助手协议：没有保存时询问，验证通过后保存，再次

@@ -462,8 +462,12 @@ pub enum CommitTarget {
     OtherBranch(usize),
     /// 打开的目录不是仓库时的「初始化仓库」。
     InitRepository,
+    /// 打开的目录不是仓库或尚未配置远程仓库时的「发布到 GitHub…」。
+    PublishGitHub,
     /// 打开的目录不是仓库时的「克隆仓库…」。
     CloneRepository,
+    /// 已初始化但尚未配置远程仓库时的「添加远程仓库…」。
+    AddRemote,
     /// 暂存区视图中另一个仓库已暂存的文件（仓库的下标，文件的下标）：切换过去并选中该文件。
     OtherStagedFile(usize, usize),
     /// 暂存区视图中另一个仓库文件行行尾的「＋」（第三项为真）或「−」：暂存或取消暂存该文件。

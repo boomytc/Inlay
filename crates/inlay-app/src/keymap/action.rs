@@ -442,6 +442,16 @@ define_actions! {
     GitCopyPendingChangesAsPrompt => (Group::View, t!("cmd-git-copy-pending-prompt"), "Git: Copy Pending Changes as Prompt", Module::Git),
     /// 克隆仓库。
     GitClone => (Group::View, t!("cmd-git-clone"), "Git: Clone Repository…", Module::Git),
+    /// 发布当前目录或仓库到 GitHub。
+    GitPublishGitHub => (Group::View, t!("cmd-git-publish-github"), "Git: Publish to GitHub…", Module::Git),
+    /// 添加远程仓库。
+    GitAddRemote => (Group::View, t!("cmd-git-add-remote"), "Git: Add Remote…", Module::Git),
+    /// 管理远程仓库（查看地址、编辑、重命名、移除）。
+    GitManageRemotes => (Group::View, t!("cmd-git-manage-remotes"), "Git: Manage Remotes…", Module::Git),
+    /// 登录 GitHub 账号。
+    GitSignInGitHub => (Group::View, t!("cmd-git-sign-in-github"), "Git: Sign In to GitHub…", Module::Git),
+    /// 管理 Git 托管账号与已保存凭据。
+    GitManageAccounts => (Group::View, t!("cmd-git-manage-accounts"), "Git: Manage Accounts & Credentials…", Module::Git),
     /// 在当前目录中初始化仓库。
     GitInit => (Group::View, t!("cmd-git-init"), "Git: Initialize Repository", Module::Git),
     /// 打开提交视图并展开位置选择器。

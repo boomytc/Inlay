@@ -161,6 +161,10 @@ pub struct State {
     ///
     /// 只记路径，不读取也不保存密钥的内容；路径原样交给 `ssh`。
     remote_keys: Vec<(String, String)>,
+    /// 已连接的 Git 托管平台账号元数据（不含令牌，令牌保存在操作系统凭据存储中）。
+    pub git_accounts: Vec<GitAccount>,
+    /// 按仓库覆盖绑定的托管平台账号：（仓库根目录，主机名，用户名）。
+    pub git_repo_accounts: Vec<(PathBuf, String, String)>,
     /// Vim 模式的大写标记：名字、文件路径、行号与列号（都从 0 起），按名字排序。
     pub vim_marks: Vec<(char, PathBuf, usize, usize)>,
     /// Vim 模式命令行的历史，从旧到新，最多 `MAX_VIM_HISTORY` 条。
@@ -577,6 +581,7 @@ impl State {
             }
         }
         state.read_recent_details(root);
+        state.read_git_accounts(root);
         Some(state)
     }
 
@@ -794,6 +799,7 @@ impl State {
             });
             fields.push(("trustedRepos", Json::Array(repos.collect())));
         }
+        self.write_git_accounts(&mut fields);
         self.vim_fields(&mut fields);
 
         let mut out = Json::object(fields).write(0);
@@ -1241,6 +1247,7 @@ fn window_frame(json: &std::collections::BTreeMap<String, Json>) -> Option<Windo
 
 mod aux_layout;
 mod chosen;
+mod git_accounts;
 mod places;
 mod recent;
 mod rename;
@@ -1249,6 +1256,7 @@ mod session;
 mod terminal;
 pub mod writer;
 pub use aux_layout::{AuxKind, AuxPanel, AuxSearch, AuxSession};
+pub use git_accounts::GitAccount;
 pub use places::{FilePlace, MAX_PLACES};
 use places::{read_file_places, write_file_places};
 pub use repositories::SessionRepositories;

@@ -8,7 +8,11 @@ impl Setting {
     pub fn is_text_field(self) -> bool {
         matches!(
             self,
-            Setting::GitPath | Setting::LatexPath | Setting::EditorRulers | Setting::FilesExclude
+            Setting::GitPath
+                | Setting::GitGithubClientId
+                | Setting::LatexPath
+                | Setting::EditorRulers
+                | Setting::FilesExclude
         ) || self.is_markdown_image()
     }
 
@@ -126,6 +130,7 @@ impl Setting {
             | Setting::TerminalShell
             | Setting::Proxy
             | Setting::GitPath
+            | Setting::GitGithubClientId
             | Setting::LatexPath
             | Setting::MarkdownImageFolder
             | Setting::MarkdownImageName
@@ -158,6 +163,7 @@ impl Setting {
             | Setting::GitLogPlacement
             | Setting::GitCommitHistory
             | Setting::GitPullMode
+            | Setting::GitProtocol
             | Setting::Keymap => SettingControl::Choice,
             Setting::AddLanguage
             | Setting::AddFixLanguage
@@ -177,9 +183,10 @@ impl Setting {
             | Setting::KeyMatches
             | Setting::InstallExtension
             | Setting::Extension(_) => SettingControl::Button,
-            Setting::ExportSettings | Setting::ImportSettings | Setting::QuickSetup => {
-                SettingControl::Button
-            }
+            Setting::ExportSettings
+            | Setting::ImportSettings
+            | Setting::QuickSetup
+            | Setting::GitAccounts => SettingControl::Button,
         }
     }
 }

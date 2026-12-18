@@ -335,6 +335,8 @@ pub enum MenuCommand {
     /// 设置中「拉取方式」菜单的一项，参数为 [`PullMode::ALL`](inlay_config::PullMode::ALL) 中的
     /// 序号（从 0 起）。
     PullMode(usize),
+    /// 设置中「默认连接协议」菜单的一项，参数为 [`GitProtocol::ALL`](inlay_config::GitProtocol::ALL) 中的序号。
+    GitProtocol(usize),
     /// 设置页「日志位置」菜单中的第几项（`inlay_config::LogPlacement::ALL` 的下标）。
     LogPlacement(usize),
     /// 设置页「提交历史」菜单中的第几项（`inlay_config::CommitHistory::ALL` 的下标）。
@@ -972,6 +974,9 @@ impl MenuCommand {
             MenuCommand::PullMode(i) => inlay_config::PullMode::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::pull_mode_label(choice)),
+            MenuCommand::GitProtocol(i) => inlay_config::GitProtocol::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::git_protocol_label(choice)),
             MenuCommand::LogPlacement(i) => inlay_config::LogPlacement::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::log_placement_label(choice)),
@@ -1266,6 +1271,7 @@ pub enum MenuTarget {
     OpenWorktree,
     /// 设置的 Git 页中的「拉取方式」。
     PullMode,
+    GitProtocol,
     /// 设置页的「日志位置」。
     LogPlacement,
     /// 设置页的「提交历史」。

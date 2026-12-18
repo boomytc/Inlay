@@ -351,10 +351,13 @@ impl SettingsPage {
                 group(
                     t!("settings-group-remote"),
                     vec![
+                        S::GitAccounts,
+                        S::GitProtocol,
                         S::GitPullMode,
                         S::GitConfirmPush,
                         S::GitRememberCredentials,
                         S::GitAutoFetch,
+                        S::GitGithubClientId,
                     ],
                 ),
             ],
@@ -581,7 +584,11 @@ impl Setting {
                 SettingsPage::Git
             }
             S::GitCommitHistory | S::GitLineCounts => SettingsPage::Git,
-            S::GitRememberCredentials | S::GitTrustAllRepositories => SettingsPage::Git,
+            S::GitRememberCredentials
+            | S::GitTrustAllRepositories
+            | S::GitProtocol
+            | S::GitGithubClientId
+            | S::GitAccounts => SettingsPage::Git,
             S::ExplorerMenu | S::FileAssociations => SettingsPage::General,
             S::ExportSettings | S::ImportSettings | S::QuickSetup => SettingsPage::General,
             S::GitModule | S::TerminalModule | S::RemoteModule | S::LspModule => {

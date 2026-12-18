@@ -30,6 +30,10 @@ impl App {
 
     /// 打开添加远程仓库（`remote` 为 `None`）或修改其地址的对话框。
     pub(in crate::app) fn open_remote_dialog(&mut self, remote: Option<Remote>) {
+        if self.git.root.is_none() {
+            self.flash(t!("git-not-a-repository"));
+            return;
+        }
         if self.overlays.form_dialog.is_some() {
             return;
         }
@@ -44,9 +48,19 @@ impl App {
             }
             None => {
                 let kind = FormKind::Remote { editing: None };
-                self.show_form_dialog(kind, ref_name_field(), DialogPart::Branch);
+                let mut name = ref_name_field();
+                let focus = if !self.git.remote_list.iter().any(|r| r.name == "origin") {
+                    name.set_text("origin");
+                    name.set_caret("origin".len(), false);
+                    DialogPart::Second
+                } else {
+                    DialogPart::Branch
+                };
+                self.show_form_dialog(kind, name, focus);
                 if let Some(dialog) = &mut self.overlays.form_dialog {
                     dialog.second = TextField::default();
+                    // `checkout` 复用作「添加后立即获取远程更新」，默认勾选。
+                    dialog.checkout = true;
                 }
             }
         }
@@ -90,22 +104,100 @@ impl App {
         };
         let first = dialog.name.text().trim().to_owned();
         let second = dialog.second.text().trim().to_owned();
+        let fetch_after = dialog.checkout;
         match editing {
             Some(name) => self.git_operate_then(
                 t!("git-op-remote-edit", name = name.as_str()),
                 move |git, root| {
-                    git.operate(root, &["remote", "set-url", "--", &name, &first])
+                    git.remote_set_url(root, &name, &first)
                         .map(|summary| (summary, Then::Refresh))
                 },
             ),
             None => self.git_operate_then(
                 t!("git-op-remote-add", name = first.as_str()),
                 move |git, root| {
-                    git.operate(root, &["remote", "add", "--", &first, &second])
-                        .map(|summary| (summary, Then::Refresh))
+                    let mut summary = git.remote_add(root, &first, &second)?;
+                    if fetch_after {
+                        match git.fetch_remote(root, &first) {
+                            Ok(fetched) => {
+                                if !fetched.is_empty() {
+                                    summary = fetched;
+                                }
+                            }
+                            Err(err) => {
+                                let message = t!(
+                                    "git-remote-add-fetch-failed",
+                                    name = first.as_str(),
+                                    error = err.as_str()
+                                );
+                                return Ok((summary, Then::RemoteFetchFailed(message)));
+                            }
+                        }
+                    }
+                    Ok((summary, Then::Refresh))
                 },
             ),
         }
+    }
+
+    /// 打开重命名远程仓库 `from` 的对话框。
+    pub(in crate::app) fn open_remote_rename_dialog(&mut self, from: String) {
+        if self.git.root.is_none() {
+            self.flash(t!("git-not-a-repository"));
+            return;
+        }
+        if self.overlays.form_dialog.is_some() {
+            return;
+        }
+        let mut field = ref_name_field();
+        field.set_text(&from);
+        field.set_caret(from.len(), false);
+        self.show_form_dialog(FormKind::RemoteRename { from }, field, DialogPart::Branch);
+    }
+
+    /// 按填写的新名称校验重命名远程仓库的结果。
+    pub(super) fn remote_rename_plan(&self, from: &str, new_name: &str) -> FormPlan {
+        let name = new_name.trim();
+        let exists = name != from && self.git.remote_list.iter().any(|r| r.name == name);
+        let problem = if name.starts_with('-') {
+            Some(t!("git-form-name-leading-dash"))
+        } else if exists {
+            Some(t!("git-remote-name-exists"))
+        } else {
+            None
+        };
+        FormPlan {
+            enabled: !name.is_empty() && name != from && problem.is_none(),
+            problem: problem.map(str::to_owned),
+            problem_in: None,
+            confirm: t!("git-remote-rename-button"),
+            base: String::new(),
+            base_enabled: false,
+            dir: None,
+        }
+    }
+
+    /// 提交重命名远程仓库的对话框。
+    pub(super) fn submit_remote_rename(&mut self, from: String) {
+        let Some(dialog) = &self.overlays.form_dialog else {
+            return;
+        };
+        let to = dialog.name.text().trim().to_owned();
+        self.git_operate_then(
+            t!("git-op-remote-rename", name = from.as_str()),
+            move |git, root| {
+                git.remote_rename(root, &from, &to)
+                    .map(|summary| (summary, Then::Refresh))
+            },
+        );
+    }
+
+    /// 立即从指定远程仓库 `name` 获取更新。
+    pub(in crate::app) fn fetch_remote_by_name(&mut self, name: String) {
+        self.git_operate_then(t!("git-op-fetch").into(), move |git, root| {
+            git.fetch_remote(root, &name)
+                .map(|summary| (summary, Then::Refresh))
+        });
     }
 
     /// 确认后移除远程仓库 `name`。
@@ -118,7 +210,7 @@ impl App {
         self.git_operate_then(
             t!("git-op-remote-remove", name = name.as_str()),
             move |git, root| {
-                git.operate(root, &["remote", "remove", "--", &name])
+                git.remote_remove(root, &name)
                     .map(|summary| (summary, Then::Refresh))
             },
         );

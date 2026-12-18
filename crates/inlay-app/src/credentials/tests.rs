@@ -82,3 +82,50 @@ fn ssh_passwords_are_kept_apart_from_git_credentials() {
     forget(name, None);
     assert!(!save_ssh("bad.credentials.test", "me\n@bad", "s3cret"));
 }
+
+/// 托管账号令牌与普通记住密码完全隔离：`forget_all` 不误删托管账号，且 `forget_origin` 清除
+/// 同一来源下的共享条目和全部每用户条目（不区分大小写）。
+#[test]
+fn managed_accounts_are_isolated_from_remembered_passwords_and_forget_origin_clears_all() {
+    let origin = "https://iso.credentials.test";
+    let upper = "HTTPS://ISO.CREDENTIALS.TEST/";
+    assert!(save(origin, &credential("alice")));
+    assert!(save(origin, &credential("bob")));
+    assert!(save_account_default(origin, "octo", "ghp_secret"));
+
+    // 托管账号在独立服务中，普通 `forget_origin` 只清理普通密码的全部条目。
+    forget_origin(upper);
+    assert!(find(origin, None).is_none());
+    assert!(find(origin, Some("alice")).is_none());
+    assert!(find(origin, Some("bob")).is_none());
+    assert!(!list_git_origins().contains(&origin.to_owned()));
+    assert_eq!(find_account(origin, "octo").unwrap().password, "ghp_secret");
+
+    // 托管账号存放在独立服务 `GIT_ACCOUNT` 中，不出现在 `imp::names(GIT)` 里，
+    // 因此 `forget_all()`（仅清理 `GIT`）绝不会触碰托管账号令牌。
+    assert!(imp::names(GIT_ACCOUNT).contains(&"https://octo@iso.credentials.test".to_owned()));
+    assert!(!imp::names(GIT).contains(&"https://octo@iso.credentials.test".to_owned()));
+    assert!(!imp::names(GIT).contains(&origin.to_owned()));
+    assert_eq!(find_account(origin, "octo").unwrap().password, "ghp_secret");
+
+    // `sync_default_account` 与 `forget_account` 协同维护默认共享条目。
+    assert!(save_account(origin, "work", "ghp_work"));
+    forget_account(origin, "octo");
+    sync_default_account(origin, Some("work"));
+    assert!(find_account(origin, "octo").is_none());
+    assert_eq!(find_account(origin, "work").unwrap().password, "ghp_work");
+    forget_account(origin, "work");
+    sync_default_account(origin, None);
+    assert!(find_account(origin, "work").is_none());
+
+    // 拒绝含 `\r` / `\n` 的用户名或密码。
+    assert!(!save(
+        origin,
+        &Credential {
+            username: "u".into(),
+            password: "p\ninjected=1".into(),
+        }
+    ));
+    assert!(!save_account(origin, "u\r", "tok"));
+    assert!(!save_account(origin, "u", "tok\r\n"));
+}

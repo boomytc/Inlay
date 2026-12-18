@@ -65,12 +65,46 @@ impl App {
         if self.overlays.form_dialog.is_some() {
             return;
         }
+        self.git.forge.clone_account = None;
         let kind = FormKind::Clone(CloneForm::default());
         self.show_form_dialog(kind, TextField::default(), DialogPart::Branch);
         if let Some(dialog) = &mut self.overlays.form_dialog {
             dialog.second = TextField::default();
         }
         self.refresh_clone_check();
+    }
+
+    /// 从 GitHub 仓库选择器选中仓库后，将地址回填到「克隆仓库」对话框并检查目标目录。
+    pub(in crate::app) fn fill_clone_repo_url(
+        &mut self,
+        url: &str,
+        folder: Option<PathBuf>,
+        account: Option<inlay_config::GitAccount>,
+    ) {
+        let already_clone = self
+            .overlays
+            .form_dialog
+            .as_ref()
+            .is_some_and(|d| matches!(d.kind, FormKind::Clone(_)));
+        if !already_clone {
+            if self.overlays.form_dialog.is_some() {
+                self.close_form_dialog();
+            }
+            self.open_clone_dialog();
+        }
+        self.git.forge.clone_account = account;
+        if let Some(dialog) = &mut self.overlays.form_dialog {
+            if let Some(folder) = folder {
+                dialog.folder = Some(folder);
+            }
+            dialog.name.set_text(url);
+            dialog.name.set_caret(url.len(), false);
+            dialog.error = None;
+            dialog.focus = DialogPart::Confirm;
+        }
+        self.focus = crate::app::Focus::Dialog;
+        self.refresh_clone_check();
+        self.request_redraw();
     }
 
     /// 返回克隆默认存放的目录：当前目录的上一级，没有打开目录时是主目录。
@@ -140,8 +174,9 @@ impl App {
             problem: problem.map(str::to_owned),
             problem_in,
             confirm: t!("git-clone-button"),
+            base: t!("git-clone-from-github").to_owned(),
+            base_enabled: dialog.error.is_none() && dialog.running.is_none(),
             dir: dir.or(parent),
-            ..FormPlan::default()
         }
     }
 
@@ -229,13 +264,39 @@ impl App {
         };
         let new_window = self.editor.root().is_some();
         let name = inlay_editor::display_name(&dir).into_owned();
+        let url_host = inlay_git::remote_host(&url);
+        let chosen_account = self
+            .git
+            .forge
+            .clone_account
+            .clone()
+            .filter(|a| url_host.as_deref() == Some(a.host.as_str()));
+        let preferred_override = chosen_account.as_ref().map(|account| {
+            let mut pairs = self.preferred_git_accounts(None);
+            let origin = super::forge::github::https_origin(&account.host);
+            pairs.retain(|(o, _)| *o != origin);
+            pairs.push((origin, account.username.clone()));
+            pairs
+        });
         let report = self.clone_reporter();
-        self.git_operate_in(
+        self.git_operate_in_with_accounts(
             parent,
             t!("git-op-clone", name = name.as_str()),
+            preferred_override,
             move |git, parent| {
                 git.clone_repository(parent, &url, &target, git.cancel(), report)
-                    .map(|summary| (summary, Then::Open(dir, new_window)))
+                    .map(|summary| {
+                        let then = match chosen_account {
+                            Some(account) => Then::OpenBound {
+                                path: dir,
+                                new_window,
+                                host: account.host,
+                                username: account.username,
+                            },
+                            None => Then::Open(dir, new_window),
+                        };
+                        (summary, then)
+                    })
             },
         );
     }

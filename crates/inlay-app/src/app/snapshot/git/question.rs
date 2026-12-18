@@ -256,7 +256,7 @@ fn a_question_from_a_remote_repository_names_the_host() {
             .as_ref()
             .unwrap()
             .kind
-            .view()
+            .view(&app.config.git_forges)
             .unwrap()
     };
     // 本机仓库的请求不带来源。

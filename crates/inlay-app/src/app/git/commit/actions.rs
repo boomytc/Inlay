@@ -124,7 +124,8 @@ impl App {
             SyncState::Push(_) => self.ask_push(PushIntent::Push),
             SyncState::Both { .. } => self.ask_push(PushIntent::Sync),
             SyncState::Pull(_) => self.run_git_sync(false),
-            SyncState::NoRemote | SyncState::Hidden | SyncState::InSync => {
+            SyncState::NoRemote => self.open_no_remote_guide(),
+            SyncState::Hidden | SyncState::InSync => {
                 self.run_branch_command(MenuCommand::GitFetch);
             }
         }
@@ -178,7 +179,11 @@ impl App {
         }
         let origin = self.git.remotes.iter().find(|r| *r == "origin");
         let Some(remote) = origin.or(self.git.remotes.first()).cloned() else {
-            self.notify(NoticeKind::Warning, t!("git-push-no-remote"));
+            self.notify_with(
+                NoticeKind::Warning,
+                t!("git-push-no-remote"),
+                crate::app::NoticeAction::GitNoRemoteGuide,
+            );
             return;
         };
         let (name, publish) = (branch.name, branch.upstream.is_none());

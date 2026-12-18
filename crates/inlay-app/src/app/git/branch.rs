@@ -192,6 +192,15 @@ pub(super) enum Then {
     Refresh,
     /// 新建了工作树或克隆了仓库：重新取列表，打开它；`true` 是在新窗口打开。
     Open(PathBuf, bool),
+    /// 从托管平台选仓克隆完成：绑定新仓库所用账号并打开它。
+    OpenBound {
+        path: PathBuf,
+        new_window: bool,
+        host: String,
+        username: String,
+    },
+    /// 添加远程成功但随后的自动获取失败：关闭添加对话框、刷新远程列表并报告获取失败原因。
+    RemoteFetchFailed(String),
     /// 当前目录成为了仓库：重新查找仓库。
     Rescan,
     /// 读取好了交互式变基的范围：打开对话框，不说做完了。
@@ -261,20 +270,21 @@ pub(crate) fn branch_menu(
     operation: Option<Operation>,
     busy: bool,
     transfer: bool,
+    has_repo: bool,
 ) -> Vec<MenuEntry> {
     use MenuCommand::*;
     let mut entries = Vec::new();
     // 合并、变基停下来等着处理冲突：最上面是继续和中止。
     if let Some(operation) = operation {
-        entries.push(MenuEntry::Item(GitContinue, !busy));
+        entries.push(MenuEntry::Item(GitContinue, has_repo && !busy));
         // 合并只有一个提交，没有可以跳过的。
         if operation != Operation::Merge {
-            entries.push(MenuEntry::Item(GitSkip, !busy));
+            entries.push(MenuEntry::Item(GitSkip, has_repo && !busy));
         }
-        entries.push(MenuEntry::Item(GitAbort, !busy));
+        entries.push(MenuEntry::Item(GitAbort, has_repo && !busy));
         entries.push(MenuEntry::Separator);
     }
-    entries.push(MenuEntry::Item(GitStash, !busy));
+    entries.push(MenuEntry::Item(GitStash, has_repo && !busy));
     entries.push(MenuEntry::Separator);
     // 远程仓库：有远程时先是拉取自…、推送到…，然后每个远程一个子菜单（修改地址、移除），最后
     // 是添加。
@@ -290,14 +300,29 @@ pub(crate) fn branch_menu(
     items.extend((remotes.iter().enumerate()).map(|(i, remote)| {
         let ops = [RemoteOp::Edit, RemoteOp::Remove]
             .into_iter()
-            .map(|op| MenuEntry::Item(GitRemote(op, i), !busy))
+            .map(|op| MenuEntry::Item(GitRemote(op, i), has_repo && !busy))
             .collect();
         MenuEntry::Submenu(remote.name.clone(), ops)
     }));
     if !remotes.is_empty() {
         items.push(MenuEntry::Separator);
     }
-    items.push(MenuEntry::Item(GitAddRemote, !busy));
+    items.push(MenuEntry::Item(GitAddRemote, has_repo && !busy));
+    items.push(MenuEntry::Item(
+        GitAction(crate::keymap::Action::GitManageRemotes),
+        has_repo && !busy,
+    ));
+    if !remotes.iter().any(|r| r.name == "origin") {
+        items.push(MenuEntry::Item(
+            GitAction(crate::keymap::Action::GitPublishGitHub),
+            !busy,
+        ));
+    }
+    items.push(MenuEntry::Separator);
+    items.push(MenuEntry::Item(
+        GitAction(crate::keymap::Action::GitManageAccounts),
+        true,
+    ));
     entries.push(MenuEntry::Submenu(t!("git-remotes-menu").to_owned(), items));
     entries
 }
@@ -479,7 +504,11 @@ impl App {
             .or(self.git.remotes.first());
         let remote = self.git.publish_remote.clone().or(fallback.cloned());
         if remote.is_none() {
-            self.notify(NoticeKind::Warning, t!("git-push-no-remote"));
+            self.notify_with(
+                NoticeKind::Warning,
+                t!("git-push-no-remote"),
+                crate::app::NoticeAction::GitNoRemoteGuide,
+            );
         }
         remote.map(PushIntent::Publish)
     }
@@ -874,6 +903,18 @@ impl App {
         what: String,
         work: impl FnOnce(&Git, &Path) -> Result<(String, Then), String> + Send + 'static,
     ) {
+        self.git_operate_in_with_accounts(dir, what, None, work);
+    }
+
+    /// 和 [`App::git_operate_in`] 一样，允许调用方显式指定本次操作的优先托管账号覆盖列表
+    /// （如从 GitHub 选仓克隆时绑定所选账号）。
+    pub(super) fn git_operate_in_with_accounts(
+        &mut self,
+        dir: PathBuf,
+        what: String,
+        preferred_override: Option<Vec<(String, String)>>,
+        work: impl FnOnce(&Git, &Path) -> Result<(String, Then), String> + Send + 'static,
+    ) {
         if self.git.branch.running.is_some() {
             self.flash(t!("git-op-busy"));
             return;
@@ -890,15 +931,25 @@ impl App {
         self.git.branch.notice_due = Some(Instant::now() + OP_NOTICE_DELAY);
         let wake = self.link.proxy.clone();
         let questions = self.git.branch.questions.sender();
-        // 凭据只为本机运行的 `git` 保存：远端主机和发行版中的 `git` 访问不到本机的凭据存储。
-        let remember =
-            self.config.git_remember_credentials != Some(false) && inlay_git::runs_here(&dir);
+        // 凭据供本机与 WSL 中的 `git` 复用；远端 SSH 主机不自动下发本机凭据。
+        // 仅当 `dir` 就是当前打开的仓库时才应用其按仓库账号覆盖，避免克隆/初始化误继承无关仓库的覆盖。
+        let local_creds = inlay_git::shares_local_credentials(&dir);
+        let remember = self.config.git_remember_credentials != Some(false) && local_creds;
+        let preferred = if local_creds {
+            preferred_override.unwrap_or_else(|| {
+                let target_repo = root.as_deref().filter(|r| *r == dir.as_path());
+                self.preferred_git_accounts(target_repo)
+            })
+        } else {
+            Vec::new()
+        };
         self.spawn_git(UserEvent::GitOperated, move |tool| {
             let result = match tool {
                 Ok(git) => {
                     // 端点只在操作期间存在，`listener` 在本分支结束时被丢弃。
-                    let listener =
-                        wake.and_then(|proxy| question::listen(proxy, questions, id, remember));
+                    let listener = wake.and_then(|proxy| {
+                        question::listen(proxy, questions, id, remember, preferred)
+                    });
                     let askpass = listener.as_ref().and_then(Listener::askpass);
                     work(&git.with_askpass(askpass).with_cancel(cancel), &dir)
                 }
@@ -1002,11 +1053,27 @@ impl App {
                         | Then::History(_),
                     )) => {}
                     Ok((_, Then::Warn(warning))) => self.notify(NoticeKind::Warning, warning),
+                    Ok((_, Then::RemoteFetchFailed(message))) => {
+                        self.report_git_failure(Some(&root), t!("git-op-fetch"), message);
+                    }
                     Ok((_, then)) => {
                         self.flash(t!("git-op-done-in", name = name, what = done.what));
                         // 已经换了目录：当前窗口不再换过去，在新窗口打开。
-                        if let Then::Open(path, _) = then {
-                            self.open_in_new_window(&path);
+                        match then {
+                            Then::Open(path, _) => self.open_in_new_window(&path),
+                            Then::OpenBound {
+                                path,
+                                host,
+                                username,
+                                ..
+                            } => {
+                                let repo = path.clone();
+                                self.update_state(move |state| {
+                                    state.set_repo_git_account(&repo, &host, Some(&username));
+                                });
+                                self.open_in_new_window(&path);
+                            }
+                            _ => {}
                         }
                     }
                     Err(e) => {
@@ -1030,6 +1097,10 @@ impl App {
                 Ok((_, Then::ConfirmRemove(check))) => self.confirm_remove_worktree(check),
                 Ok((_, Then::ConfirmForcePush(count))) => self.confirm_force_push(count),
                 Ok((_, Then::Warn(warning))) => self.notify(NoticeKind::Warning, warning),
+                Ok((_, Then::RemoteFetchFailed(message))) => {
+                    self.git_refresh();
+                    self.report_git_failure(done.root.as_deref(), t!("git-op-fetch"), message);
+                }
                 Ok((_, Then::RebasePlan(plan))) => self.open_rebase_dialog(*plan),
                 Ok((_, Then::History(loaded))) => self.history_loaded(*loaded),
                 Ok((_, Then::ConfirmForceDelete(name))) => self.confirm_force_delete_branch(name),

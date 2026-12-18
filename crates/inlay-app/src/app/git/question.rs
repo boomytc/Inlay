@@ -168,6 +168,82 @@ impl QuestionView {
         }
     }
 
+    /// 返回重命名远程仓库 `from` 的对话框内容。
+    pub(crate) fn remote_rename(from: &str) -> QuestionView {
+        QuestionView {
+            title: t!("git-remote-rename-title").to_owned(),
+            message: None,
+            message_lines: 0,
+            values: vec![QuestionValue {
+                label: t!("git-remote-name"),
+                text: from.to_owned(),
+                mono: false,
+            }],
+            inputs: vec![QuestionInput {
+                label: t!("git-remote-rename-new"),
+                placeholder: "",
+            }],
+            confirm: t!("git-remote-rename-button"),
+        }
+    }
+
+    /// 返回 GitHub 浏览器设备授权流（Device Flow）对话框内容。
+    pub(crate) fn device_auth(host: &str, code: Option<&str>, uri: Option<&str>) -> QuestionView {
+        let mut values = Vec::new();
+        if let Some(code) = code {
+            values.push(QuestionValue {
+                label: t!("git-device-code"),
+                text: code.to_owned(),
+                mono: true,
+            });
+        }
+        if let Some(uri) = uri {
+            values.push(QuestionValue {
+                label: t!("git-device-url"),
+                text: uri.to_owned(),
+                mono: false,
+            });
+        }
+        let message = if code.is_some() {
+            t!("git-device-message").to_owned()
+        } else {
+            t!("git-device-waiting").to_owned()
+        };
+        QuestionView {
+            title: t!("git-device-title", host = host),
+            message: Some(message),
+            message_lines: if code.is_some() { 2 } else { 1 },
+            values,
+            inputs: Vec::new(),
+            confirm: t!("git-device-open-button"),
+        }
+    }
+
+    /// 返回使用个人访问令牌（PAT）登录托管平台的对话框内容。
+    pub(crate) fn pat_auth() -> QuestionView {
+        QuestionView {
+            title: t!("git-pat-title").to_owned(),
+            message: Some(t!("git-pat-message").to_owned()),
+            message_lines: 2,
+            values: Vec::new(),
+            inputs: vec![
+                QuestionInput {
+                    label: t!("git-pat-host"),
+                    placeholder: t!("git-pat-host-placeholder"),
+                },
+                QuestionInput {
+                    label: t!("git-pat-token"),
+                    placeholder: t!("git-pat-token-placeholder"),
+                },
+                QuestionInput {
+                    label: t!("git-pat-username"),
+                    placeholder: t!("git-pat-username-placeholder"),
+                },
+            ],
+            confirm: t!("git-pat-button"),
+        }
+    }
+
     /// 返回连接远端主机的对话框内容：主机、端口和密钥文件。
     pub(crate) fn connect() -> QuestionView {
         let input = |label, placeholder| QuestionInput { label, placeholder };
@@ -192,11 +268,16 @@ impl QuestionView {
     }
 
     /// 返回 `prompt` 对应的对话框内容；`origin` 是提出请求的远端主机，排在只读信息的第一行。
+    /// `forges` 为配置中的自建域名到托管平台映射。
     ///
     /// 远端主机上的命令提出的请求，答复会发到那台主机；提示的文字也由它给出，可以写成任何
     /// 样子。标明主机，用户才知道输入的内容交给了谁。
-    pub(crate) fn of(prompt: &Prompt, origin: Option<&str>) -> QuestionView {
-        let mut view = Self::of_prompt(prompt);
+    pub(crate) fn of(
+        prompt: &Prompt,
+        origin: Option<&str>,
+        forges: &std::collections::BTreeMap<String, String>,
+    ) -> QuestionView {
+        let mut view = Self::of_prompt(prompt, forges);
         if let Some(host) = origin {
             let from = QuestionValue {
                 label: t!("git-question-origin"),
@@ -209,7 +290,10 @@ impl QuestionView {
     }
 
     /// 返回 `prompt` 本身对应的对话框内容。
-    fn of_prompt(prompt: &Prompt) -> QuestionView {
+    fn of_prompt(
+        prompt: &Prompt,
+        forges: &std::collections::BTreeMap<String, String>,
+    ) -> QuestionView {
         let value = |label, text: &str| QuestionValue {
             label,
             text: text.to_owned(),
@@ -231,22 +315,43 @@ impl QuestionView {
             inputs: Vec::new(),
             confirm: t!("git-question-sign-in-button"),
         };
+        let resolve_forge = |host: &str| {
+            inlay_git::Forge::of_host(host, |h| {
+                forges.get(h).and_then(|f| inlay_git::Forge::parse(f))
+            })
+        };
         match prompt {
-            Prompt::Username { server } => QuestionView {
-                title: t!("git-question-sign-in", host = host_of(server)),
-                values: vec![value(t!("git-question-server"), server)],
-                inputs: vec![input(t!("git-question-username")), password],
-                ..base
-            },
-            Prompt::Password { server, account } => QuestionView {
-                title: t!("git-question-sign-in", host = host_of(server)),
-                values: (account.iter())
-                    .map(|account| value(t!("git-question-account"), account))
-                    .chain([value(t!("git-question-server"), server)])
-                    .collect(),
-                inputs: vec![password],
-                ..base
-            },
+            Prompt::Username { server } => {
+                let host = host_of(server);
+                let token_hint = resolve_forge(host)
+                    .map(|forge| t!("git-question-token-hint", forge = forge.display_name()));
+                let lines = usize::from(token_hint.is_some()) * 2;
+                QuestionView {
+                    title: t!("git-question-sign-in", host = host),
+                    message: token_hint,
+                    message_lines: lines,
+                    values: vec![value(t!("git-question-server"), server)],
+                    inputs: vec![input(t!("git-question-username")), password],
+                    ..base
+                }
+            }
+            Prompt::Password { server, account } => {
+                let host = host_of(server);
+                let token_hint = resolve_forge(host)
+                    .map(|forge| t!("git-question-token-hint", forge = forge.display_name()));
+                let lines = usize::from(token_hint.is_some()) * 2;
+                QuestionView {
+                    title: t!("git-question-sign-in", host = host),
+                    message: token_hint,
+                    message_lines: lines,
+                    values: (account.iter())
+                        .map(|account| value(t!("git-question-account"), account))
+                        .chain([value(t!("git-question-server"), server)])
+                        .collect(),
+                    inputs: vec![password],
+                    ..base
+                }
+            }
             Prompt::SshPassword { account, host } => QuestionView {
                 title: t!("git-question-sign-in", host = host.as_str()),
                 values: vec![value(t!("git-question-account"), account)],
@@ -321,29 +426,35 @@ pub(in crate::app) enum Asker {
 
 /// 开始接收第 `id` 个操作的输入请求：写入 `questions` 并唤醒界面线程。
 ///
-/// `remember` 表示设置允许记住密码；系统没有可用的凭据存储时不提供。在后台线程中调用。
+/// `remember` 表示设置允许记住密码；`preferred` 为当前仓库优先匹配的托管平台账号列表；
+/// 系统没有可用的凭据存储时不启用凭据助手。在后台线程中调用。
 pub(super) fn listen(
     proxy: WindowProxy,
     questions: Sender<(u64, Question)>,
     id: u64,
     remember: bool,
+    preferred: Vec<(String, String)>,
 ) -> Option<Listener> {
-    Listener::bind(
-        remember && crate::credentials::available(),
-        move |question| {
-            let _ = questions.send((id, question));
-            let _ = proxy.send_event(UserEvent::GitQuestion);
-        },
-    )
+    let available = crate::credentials::available();
+    let preferred = if available { preferred } else { Vec::new() };
+    Listener::bind_with_accounts(remember && available, preferred, move |question| {
+        let _ = questions.send((id, question));
+        let _ = proxy.send_event(UserEvent::GitQuestion);
+    })
 }
 
 /// 开始只提供已保存凭据的端点，用于无人值守的操作：输入请求一律按取消答复。
 ///
 /// 在后台线程中调用。
-pub(super) fn listen_unattended(remember: bool) -> Option<Listener> {
-    (remember && crate::credentials::available())
-        .then(|| Listener::bind(true, drop))
-        .flatten()
+pub(super) fn listen_unattended(
+    remember: bool,
+    preferred: Vec<(String, String)>,
+) -> Option<Listener> {
+    let available = crate::credentials::available();
+    if !available || (!remember && preferred.is_empty()) {
+        return None;
+    }
+    Listener::bind_with_accounts(remember, preferred, drop)
 }
 
 /// 在后台线程中删除全部已保存的凭据。
@@ -543,6 +654,13 @@ impl App {
         } else {
             let action = self
                 .git_trust_action(root)
+                .or_else(|| match super::forge::classify_auth_failure(&message) {
+                    Some(super::forge::AuthFailure::HttpsAuth(host)) => {
+                        Some(NoticeAction::GitAuthSignIn(host))
+                    }
+                    Some(super::forge::AuthFailure::SshKey) => Some(NoticeAction::OpenSshConfig),
+                    None => None,
+                })
                 .unwrap_or(NoticeAction::GitOutput);
             self.notify_with(NoticeKind::Error, message, action);
         }

@@ -255,6 +255,19 @@ fn sample() -> State {
         markdown_toc_pinned: true,
         recent_languages: vec!["markdown".to_owned(), "json".to_owned()],
         vim_marks: vec![('A', PathBuf::from("/a/项目/x.rs"), 12, 3)],
+        git_accounts: vec![GitAccount {
+            forge: "github".into(),
+            host: "github.com".into(),
+            username: "octocat".into(),
+            display_name: Some("Octocat".into()),
+            source: "oauth".into(),
+            default: true,
+        }],
+        git_repo_accounts: vec![(
+            PathBuf::from("/a/项目"),
+            "github.com".into(),
+            "octocat".into(),
+        )],
         vim_commands: vec!["%s/a/b/g".into(), "w".into()],
         vim_searches: vec!["\\<词\\>".into()],
         vim_keys_noticed: true,
@@ -977,4 +990,80 @@ fn output_restore_defaults_to_off_except_for_existing_output() {
     assert!(!config.saves_terminal_output(&sample()));
     config.terminal_restore_output = Some(true);
     assert!(config.saves_terminal_output(&State::default()));
+}
+
+#[test]
+fn git_accounts_state_machine_and_json_round_trip() {
+    let mut state = State::default();
+    // 空主机或空用户名不写入。
+    state.upsert_git_account(GitAccount {
+        forge: "github".into(),
+        host: " ".into(),
+        username: "nobody".into(),
+        display_name: None,
+        source: "pat".into(),
+        default: false,
+    });
+    assert!(state.git_accounts.is_empty());
+
+    // 第一个账号自动成为默认；同一主机第二个账号不抢占默认；显式 default=true 切换默认。
+    state.upsert_git_account(GitAccount {
+        forge: "GitHub".into(),
+        host: " GitHub.COM ".into(),
+        username: "alice".into(),
+        display_name: Some("Alice".into()),
+        source: "oauth".into(),
+        default: false,
+    });
+    state.upsert_git_account(GitAccount {
+        forge: "github".into(),
+        host: "github.com".into(),
+        username: "bob".into(),
+        display_name: None,
+        source: "pat".into(),
+        default: false,
+    });
+    assert_eq!(state.git_accounts.len(), 2);
+    assert_eq!(state.git_accounts[0].host, "github.com");
+    assert!(state.git_accounts[0].default);
+    assert!(!state.git_accounts[1].default);
+
+    // 仓库覆盖优先于主机默认。
+    let repo = Path::new("/tmp/work-repo");
+    state.set_repo_git_account(repo, "GITHUB.COM", Some("bob"));
+    assert_eq!(state.repo_git_account(repo, "github.com"), Some("bob"));
+    assert_eq!(
+        state
+            .git_account_for(Some(repo), "github.com")
+            .unwrap()
+            .username,
+        "bob"
+    );
+    assert_eq!(
+        state.git_account_for(None, "github.com").unwrap().username,
+        "alice"
+    );
+
+    // 切换默认与序列化往返。
+    assert!(state.set_default_git_account("github.com", "bob"));
+    assert!(!state.set_default_git_account("github.com", "ghost"));
+    assert_eq!(
+        state.git_account_for(None, "github.com").unwrap().username,
+        "bob"
+    );
+    let parsed = State::parse(&state.to_json());
+    assert_eq!(parsed.git_accounts, state.git_accounts);
+    assert_eq!(parsed.git_repo_accounts, state.git_repo_accounts);
+
+    // 移除默认账号自动提升剩余账号为默认，并清理其仓库覆盖绑定。
+    assert!(state.remove_git_account("github.com", "bob"));
+    assert_eq!(state.git_accounts.len(), 1);
+    assert!(state.git_accounts[0].default);
+    assert_eq!(state.git_accounts[0].username, "alice");
+    assert_eq!(state.repo_git_account(repo, "github.com"), None);
+
+    // 清除覆盖绑定。
+    state.set_repo_git_account(repo, "github.com", Some("alice"));
+    state.set_repo_git_account(repo, "github.com", None);
+    assert_eq!(state.repo_git_account(repo, "github.com"), None);
 }

@@ -55,6 +55,9 @@ mod imp {
 
 /// Git 的 HTTP(S) 凭据在系统凭据存储中所属的服务名，用户在系统的钥匙串工具中按此名称查找。
 const GIT: &str = "Inlay Git";
+/// 已在 Inlay 中显式登录的托管平台账号令牌所属的服务名，与普通记住密码（[`GIT`]）隔离：
+/// 关闭 `git.rememberCredentials` 时只清除 [`GIT`]，绝不误删托管账号令牌。
+const GIT_ACCOUNT: &str = "Inlay Git Account";
 /// 远程连接的 SSH 登录密码所属的服务名，与 [`GIT`] 分开：关闭其中一类时只清除这一类。
 const SSH: &str = "Inlay SSH";
 
@@ -72,12 +75,40 @@ pub(crate) fn available() -> bool {
     imp::available()
 }
 
+/// 校验用户名或密码不含回车/换行符，防止破坏存储格式或向 `git-credential` 协议注入额外行。
+fn valid_secret_part(text: &str) -> bool {
+    !text.contains(['\r', '\n'])
+}
+
+/// 规范化 `scheme://host` 为小写并去掉末尾斜杠；含非法字符时返回 `None`。
+fn normalize_origin(origin: &str) -> Option<String> {
+    let origin = origin.trim().trim_end_matches('/');
+    let (scheme, host) = origin.split_once("://")?;
+    let scheme = scheme.trim().to_ascii_lowercase();
+    let host = host.trim().to_ascii_lowercase();
+    if scheme.is_empty()
+        || host.is_empty()
+        || !valid_secret_part(&scheme)
+        || !valid_secret_part(&host)
+        || host.contains('/')
+    {
+        return None;
+    }
+    Some(format!("{scheme}://{host}"))
+}
+
 /// 返回 `scheme://host` 的条目名；`username` 不为空时是该用户名专用的条目。
 fn entry(origin: &str, username: Option<&str>) -> Option<String> {
+    let origin = normalize_origin(origin)?;
     let (scheme, host) = origin.split_once("://")?;
     Some(match username {
-        Some(user) => format!("{scheme}://{user}@{host}"),
-        None => origin.to_owned(),
+        Some(user) => {
+            if !valid_secret_part(user) {
+                return None;
+            }
+            format!("{scheme}://{user}@{host}")
+        }
+        None => origin,
     })
 }
 
@@ -85,13 +116,16 @@ fn entry(origin: &str, username: Option<&str>) -> Option<String> {
 fn read(service: &str, name: &str) -> Option<Credential> {
     let secret = imp::get(service, name)?;
     let (username, password) = secret.split_once('\n')?;
+    if !valid_secret_part(username) || !valid_secret_part(password) {
+        return None;
+    }
     Some(Credential {
         username: username.to_owned(),
         password: password.to_owned(),
     })
 }
 
-/// 返回为 `origin`（`scheme://host`）保存的凭据；`username` 不为空时只返回该用户名的凭据。
+/// 返回为 `origin`（`scheme://host`）保存的普通凭据；`username` 不为空时只返回该用户名的凭据。
 pub(crate) fn find(origin: &str, username: Option<&str>) -> Option<Credential> {
     let found = read(GIT, &entry(origin, username)?)?;
     username
@@ -99,12 +133,11 @@ pub(crate) fn find(origin: &str, username: Option<&str>) -> Option<Credential> {
         .then_some(found)
 }
 
-/// 保存 `origin` 的凭据，返回是否成功。
+/// 保存 `origin` 的普通凭据，返回是否成功。
 ///
 /// 写入两个条目：该用户名专用的条目，以及地址不含用户名时使用的条目。
 pub(crate) fn save(origin: &str, credential: &Credential) -> bool {
-    // 用户名含换行符时无法按「用户名、换行符、密码」存取。
-    if credential.username.contains('\n') {
+    if !valid_secret_part(&credential.username) || !valid_secret_part(&credential.password) {
         return false;
     }
     let (Some(own), Some(shared)) = (
@@ -118,7 +151,7 @@ pub(crate) fn save(origin: &str, credential: &Credential) -> bool {
     imp::set(GIT, &shared, &secret) && own
 }
 
-/// 删除 `origin` 的凭据；`username` 不为空时只删除该用户名的凭据。
+/// 删除 `origin` 的普通凭据；`username` 不为空时只删除该用户名的凭据。
 pub(crate) fn forget(origin: &str, username: Option<&str>) {
     let Some(shared) = entry(origin, None) else {
         return;
@@ -134,7 +167,102 @@ pub(crate) fn forget(origin: &str, username: Option<&str>) {
     imp::delete(GIT, &shared);
 }
 
-/// 删除全部已保存的 Git 凭据，返回涉及的地址数（个）。
+/// 删除普通凭据存储中属于 `origin`（`scheme://host`，不区分大小写）的全部条目
+/// （包括共享条目 `scheme://host` 与各 `scheme://user@host` 专用条目）。
+pub(crate) fn forget_origin(origin: &str) {
+    let Some(target) = normalize_origin(origin) else {
+        return;
+    };
+    for name in imp::names(GIT) {
+        if entry_origin(&name).as_deref() == Some(target.as_str()) {
+            imp::delete(GIT, &name);
+        }
+    }
+}
+
+/// 从条目名（`scheme://host` 或 `scheme://user@host`）提取规范化的小写来源 `scheme://host`。
+fn entry_origin(name: &str) -> Option<String> {
+    let (scheme, rest) = name.split_once("://")?;
+    let host = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
+    let scheme = scheme.trim().to_ascii_lowercase();
+    let host = host.trim().trim_end_matches('/').to_ascii_lowercase();
+    (!scheme.is_empty() && !host.is_empty()).then(|| format!("{scheme}://{host}"))
+}
+
+/// 保存托管账号在 `origin` 下指定用户 `username` 的专用凭据（不覆盖同一主机的共享默认条目）。
+pub(crate) fn save_account(origin: &str, username: &str, password: &str) -> bool {
+    if username.is_empty() || !valid_secret_part(username) || !valid_secret_part(password) {
+        return false;
+    }
+    let Some(own) = entry(origin, Some(username)) else {
+        return false;
+    };
+    let secret = format!("{username}\n{password}");
+    imp::set(GIT_ACCOUNT, &own, &secret)
+}
+
+/// 保存托管账号在 `origin` 下的专用凭据并同步为该主机的共享默认条目。
+pub(crate) fn save_account_default(origin: &str, username: &str, password: &str) -> bool {
+    if username.is_empty() || !valid_secret_part(username) || !valid_secret_part(password) {
+        return false;
+    }
+    let (Some(own), Some(shared)) = (entry(origin, Some(username)), entry(origin, None)) else {
+        return false;
+    };
+    let secret = format!("{username}\n{password}");
+    let own_ok = imp::set(GIT_ACCOUNT, &own, &secret);
+    imp::set(GIT_ACCOUNT, &shared, &secret) && own_ok
+}
+
+/// 读取托管账号在 `origin` 下指定用户 `username` 的专用凭据。
+pub(crate) fn find_account(origin: &str, username: &str) -> Option<Credential> {
+    if username.is_empty() || !valid_secret_part(username) {
+        return None;
+    }
+    let found = read(GIT_ACCOUNT, &entry(origin, Some(username))?)?;
+    (found.username == username).then_some(found)
+}
+
+/// 删除托管账号在 `origin` 下指定用户 `username` 的凭据；如果共享条目也是该用户则一并删除。
+pub(crate) fn forget_account(origin: &str, username: &str) {
+    let Some(shared) = entry(origin, None) else {
+        return;
+    };
+    if let Some(name) = entry(origin, Some(username)) {
+        imp::delete(GIT_ACCOUNT, &name);
+    }
+    if read(GIT_ACCOUNT, &shared).is_some_and(|found| found.username == username) {
+        imp::delete(GIT_ACCOUNT, &shared);
+    }
+}
+
+/// 将 `origin` 下托管账号的共享默认条目同步为 `next_default`；为 `None` 或找不到对应令牌时清除共享条目。
+pub(crate) fn sync_default_account(origin: &str, next_default: Option<&str>) {
+    let Some(shared) = entry(origin, None) else {
+        return;
+    };
+    if let Some(user) = next_default
+        && let Some(cred) = find_account(origin, user)
+    {
+        let secret = format!("{}\n{}", cred.username, cred.password);
+        let _ = imp::set(GIT_ACCOUNT, &shared, &secret);
+    } else {
+        imp::delete(GIT_ACCOUNT, &shared);
+    }
+}
+
+/// 返回系统凭据存储中已保存普通 Git 凭据涉及的规范化来源（`scheme://host`），按字典序去重。
+pub(crate) fn list_git_origins() -> Vec<String> {
+    let mut origins: Vec<String> = imp::names(GIT)
+        .into_iter()
+        .filter_map(|name| entry_origin(&name))
+        .collect();
+    origins.sort();
+    origins.dedup();
+    origins
+}
+
+/// 删除全部已保存的普通 Git 凭据（不影响已显式登录的托管账号令牌），返回涉及的地址数（个）。
 pub(crate) fn forget_all() -> usize {
     let names = imp::names(GIT);
     for name in &names {

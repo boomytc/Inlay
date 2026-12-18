@@ -13,6 +13,7 @@ pub(crate) mod combined;
 pub(super) mod commit;
 mod diffs;
 pub(super) mod fetch;
+pub(crate) mod forge;
 pub(crate) mod form;
 mod lifetime;
 mod line_counts;
@@ -410,6 +411,8 @@ pub(crate) struct GitState {
     pub(super) old_git_warned: bool,
     /// 定时获取的状态（见 [`fetch`]）。
     pub(super) auto_fetch: fetch::AutoFetch,
+    /// 托管平台账号、登录流与发布状态（见 [`forge`]）。
+    pub(crate) forge: forge::ForgeState,
     /// 当前仓库最近提交的作者（`名字 <邮箱>`），提交按钮的菜单里用来添加共同作者。
     pub(crate) authors: Vec<String>,
     /// 当前仓库里自己最近写的提交信息，最近的在前：在别处（终端、其他工具）提交的也在其中，
@@ -507,6 +510,7 @@ impl Default for GitState {
             my_email: String::new(),
             authors_for: None,
             auto_fetch: fetch::AutoFetch::default(),
+            forge: forge::ForgeState::default(),
             branch_folders: HashSet::new(),
             prepared: Mailbox::default(),
         }
@@ -1160,6 +1164,7 @@ impl App {
         self.take_transfer_commits();
         self.take_clone_check();
         self.take_auto_fetch();
+        self.take_forge_events();
         // 列出其他仓库时，状态更新后重绘。
         if self.commit_shows_others() && self.commit_shown() {
             self.request_redraw();

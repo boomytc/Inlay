@@ -40,6 +40,7 @@ impl App {
             self.git.status.as_ref().and_then(|s| s.operation),
             busy,
             transfer,
+            self.git.root.is_some(),
         );
         // 与远程交换提交的三项排在最前（进行中的操作之后）：不用先展开分支选择面板。
         let sync = [

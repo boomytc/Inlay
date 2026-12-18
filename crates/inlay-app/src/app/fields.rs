@@ -13,6 +13,33 @@ impl App {
         self.bars.goto_input.as_mut()
     }
 
+    /// 表单对话框当前的键盘焦点是否落在有效的文本输入框槽位上。
+    ///
+    /// 焦点落在按钮、勾选框、或不含输入框的对话框（如 `DeviceAuth`、确认型 `Question`）时返回
+    /// `false`，避免输入法或键盘输入静默写入隐藏的 `d.name`。
+    pub(in crate::app) fn dialog_focus_is_field(&self) -> bool {
+        use crate::app::git::form::FormKind;
+        let Some(dialog) = &self.overlays.form_dialog else {
+            return false;
+        };
+        let inputs = match &dialog.kind {
+            FormKind::DeviceAuth { .. } => 0,
+            FormKind::Rebase(form) => usize::from(form.rewording()),
+            FormKind::Clone(_) | FormKind::PublishGitHub(_) => 2,
+            FormKind::PatAuth | FormKind::Connect => 3,
+            kind => match kind.view(&self.config.git_forges) {
+                Some(view) => view.inputs.len(),
+                None => 1,
+            },
+        };
+        match dialog.focus {
+            crate::layout::DialogPart::Branch => inputs >= 1,
+            crate::layout::DialogPart::Second => inputs >= 2,
+            crate::layout::DialogPart::Third => inputs >= 3,
+            _ => false,
+        }
+    }
+
     /// 返回当前持有焦点的输入框；焦点不在输入框上时返回 `None`。
     pub(super) fn focused_field(&mut self) -> Option<&mut TextField> {
         match self.focus {
@@ -33,11 +60,16 @@ impl App {
             Focus::LogFilter => Some(&mut self.git.log.filter),
             Focus::TreeFilter => self.panels.tree.filter.as_mut(),
             Focus::LogBranchSearch => Some(&mut self.git.log.branch_filter),
-            Focus::Dialog => self.overlays.form_dialog.as_mut().map(|d| match d.focus {
-                crate::layout::DialogPart::Second => &mut d.second,
-                crate::layout::DialogPart::Third => &mut d.third,
-                _ => &mut d.name,
-            }),
+            Focus::Dialog => {
+                if !self.dialog_focus_is_field() {
+                    return None;
+                }
+                self.overlays.form_dialog.as_mut().map(|d| match d.focus {
+                    crate::layout::DialogPart::Second => &mut d.second,
+                    crate::layout::DialogPart::Third => &mut d.third,
+                    _ => &mut d.name,
+                })
+            }
             Focus::TerminalFind => self.terminal.find.as_mut().map(|f| &mut f.field),
             Focus::TerminalRename => self.terminal.rename.as_mut().map(|(_, field)| field),
             Focus::Editor

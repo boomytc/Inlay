@@ -106,23 +106,45 @@ pub fn runs_here(root: &Path) -> bool {
     !inlay_backend::is_remote(root) && crate::wsl::locate_here(root).is_none()
 }
 
-/// 把 `program` 追加为 `command` 的凭据助手，排在用户配置的助手之后。
+/// 仓库 `root` 是否可以复用本机凭据存储：本机与 WSL 发行版均在本机运行，可以安全复用；
+/// 远端 SSH 主机不自动下发本机凭据。
+pub fn shares_local_credentials(root: &Path) -> bool {
+    !inlay_backend::is_remote(root)
+}
+
+/// WSL 场景下用于向发行版内的 shell 传递凭据助手程序路径的环境变量。
+pub(super) const WSL_HELPER_ENV: &str = "INLAY_CREDENTIAL_HELPER";
+
+/// 把 `program` 配置为 `command` 的凭据助手：
+/// - 通用项排在用户配置的助手之后，不影响未纳管主机；
+/// - `priority_origins` 中的主机（已在 Inlay 中显式登录或绑定账号）先清空该主机继承的助手再挂上
+///   `program`，实现按主机精准接管。
 ///
-/// 经环境变量 `GIT_CONFIG_COUNT`、`GIT_CONFIG_KEY_<n>`、`GIT_CONFIG_VALUE_<n>` 追加配置（Git
-/// 2.31 起支持，更早的版本忽略这些变量），保留环境中已有的条目。只用于本机的仓库：远端主机
-/// 和发行版中的 `git` 无法访问本机的凭据存储。
-pub(super) fn add_credential_helper(command: &mut Command, program: &Path) {
-    let count = std::env::var("GIT_CONFIG_COUNT")
-        .ok()
-        .and_then(|count| count.parse::<usize>().ok())
-        .unwrap_or(0);
-    command
-        .env("GIT_CONFIG_COUNT", (count + 1).to_string())
-        .env(format!("GIT_CONFIG_KEY_{count}"), "credential.helper")
-        .env(
-            format!("GIT_CONFIG_VALUE_{count}"),
-            credential_helper_value(&program.to_string_lossy()),
-        );
+/// 通过 `git -c` 参数注入而非 `GIT_CONFIG_*` 环境变量：Windows `wsl.exe` 不会向 Linux 传播空值
+/// 环境变量（会导致 `missing config value`），且 `-c` 会由 `git` 经 `GIT_CONFIG_PARAMETERS`
+/// 自动传递给子进程。
+pub(super) fn add_credential_helper(
+    command: &mut Command,
+    program: &Path,
+    priority_origins: &[String],
+    wsl: bool,
+) {
+    let helper = if wsl {
+        command.env(WSL_HELPER_ENV, program);
+        format!(r#"!"${WSL_HELPER_ENV}" {CREDENTIAL_HELPER_ARG}"#)
+    } else {
+        credential_helper_value(&program.to_string_lossy())
+    };
+    command.arg("-c").arg(format!("credential.helper={helper}"));
+    for origin in priority_origins {
+        let origin = origin.trim().trim_end_matches('/');
+        if origin.is_empty() || origin.contains(['\r', '\n', '=']) {
+            continue;
+        }
+        let key = format!("credential.{origin}.helper");
+        command.arg("-c").arg(format!("{key}="));
+        command.arg("-c").arg(format!("{key}={helper}"));
+    }
 }
 
 /// 返回 `credential.helper` 的取值：以 `!` 开头，`git` 交给 shell 执行并在末尾追加动作。

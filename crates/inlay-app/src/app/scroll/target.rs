@@ -84,6 +84,7 @@ impl ScrollTarget {
                 | Self::LogFiles
                 | Self::GitPanelTabs
                 | Self::GitPanel
+                | Self::Dialog
         )
     }
 }
@@ -251,7 +252,10 @@ impl App {
                 self.popup_wheel(dy);
                 self.pointer.mouse = mouse;
             }
-            ScrollTarget::Dialog => self.rebase_wheel(dy),
+            ScrollTarget::Dialog => {
+                self.rebase_wheel(dy);
+                self.publish_github_wheel(origin, dy);
+            }
             ScrollTarget::Settings => self.settings_scroll_by(dy),
             ScrollTarget::SettingsNav => self.settings_nav_scroll_by(dy),
             ScrollTarget::TerminalFind(on_field) => {

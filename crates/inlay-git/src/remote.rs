@@ -232,6 +232,133 @@ impl Git {
         Ok(parse_remotes(&String::from_utf8_lossy(&stdout)))
     }
 
+    /// 添加名为 `name`、地址为 `url` 的远程仓库，返回 `git` 的结论。
+    ///
+    /// # Errors
+    ///
+    /// 远程名重复、地址无效或 `git` 运行失败时返回原因。
+    pub fn remote_add(&self, root: &Path, name: &str, url: &str) -> Result<String, String> {
+        self.operate(root, &["remote", "add", "--", name, url])
+    }
+
+    /// 修改远程仓库 `name` 的地址为 `url`，返回 `git` 的结论。
+    ///
+    /// # Errors
+    ///
+    /// 远程不存在、地址无效或 `git` 运行失败时返回原因。
+    pub fn remote_set_url(&self, root: &Path, name: &str, url: &str) -> Result<String, String> {
+        self.operate(root, &["remote", "set-url", "--", name, url])
+    }
+
+    /// 将远程仓库 `old` 重命名为 `new`，返回 `git` 的结论。
+    ///
+    /// # Errors
+    ///
+    /// 远程不存在、新名字已存在或 `git` 运行失败时返回原因。
+    pub fn remote_rename(&self, root: &Path, old: &str, new: &str) -> Result<String, String> {
+        self.operate(root, &["remote", "rename", "--", old, new])
+    }
+
+    /// 移除远程仓库 `name`，返回 `git` 的结论。
+    ///
+    /// # Errors
+    ///
+    /// 远程不存在或 `git` 运行失败时返回原因。
+    pub fn remote_remove(&self, root: &Path, name: &str) -> Result<String, String> {
+        self.operate(root, &["remote", "remove", "--", name])
+    }
+
+    /// 从远程仓库 `name` 获取最新引用并修剪已删除的远程分支，返回 `git` 的结论。
+    ///
+    /// # Errors
+    ///
+    /// 远程不可达、认证失败或 `git` 运行失败时返回原因。
+    pub fn fetch_remote(&self, root: &Path, name: &str) -> Result<String, String> {
+        self.operate(root, &["fetch", "--prune", "--end-of-options", name])
+    }
+
+    /// 仓库 `root` 是否已经有至少一条提交记录（`HEAD` 可解析）。
+    pub fn has_commits(&self, root: &Path, cancel: &Cancel) -> bool {
+        let mut command = self.command(root);
+        command.args(["rev-parse", "--verify", "--quiet", "HEAD"]);
+        self.run(&mut command, STATUS_TIMEOUT, cancel).is_ok()
+    }
+
+    /// 返回仓库 `root` 中可用于初始提交的未忽略文件相对路径（按字典序，最多 `limit` 个）及是否发生截断。
+    ///
+    /// # Errors
+    ///
+    /// `git` 运行失败或超时时返回原因。
+    pub fn publish_candidates(
+        &self,
+        root: &Path,
+        limit: usize,
+        cancel: &Cancel,
+    ) -> Result<(Vec<String>, bool), String> {
+        let mut command = self.command(root);
+        command.args([
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ]);
+        let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
+        let mut paths: Vec<String> = stdout
+            .split(|&b| b == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect();
+        paths.sort();
+        paths.dedup();
+        let truncated = paths.len() > limit;
+        paths.truncate(limit);
+        Ok((paths, truncated))
+    }
+
+    /// 过滤 `paths`（绝对路径或相对 `root` 的路径），剔除命中 `.gitignore` 规则的条目。
+    ///
+    /// 用于初始化并写入 `.gitignore` 后清理已选文件列表，避免 `git add` 因显式传入被忽略文件而失败。
+    pub fn filter_unignored(
+        &self,
+        root: &Path,
+        paths: &[PathBuf],
+        cancel: &Cancel,
+    ) -> Vec<PathBuf> {
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        let mut rels = Vec::with_capacity(paths.len());
+        let mut stdin_bytes = Vec::new();
+        for path in paths {
+            let rel = path.strip_prefix(root).unwrap_or(path);
+            let text = rel.to_string_lossy().replace('\\', "/");
+            stdin_bytes.extend_from_slice(text.as_bytes());
+            stdin_bytes.push(0);
+            rels.push(text);
+        }
+        let mut command = self.command(root);
+        command.args(["check-ignore", "--stdin", "-z"]);
+        let Ok(output) = process::run(&mut command, stdin_bytes, STATUS_TIMEOUT, cancel) else {
+            return paths.to_vec();
+        };
+        if output.status.code() != Some(0) {
+            return paths.to_vec();
+        }
+        let ignored: std::collections::HashSet<String> = output
+            .stdout
+            .split(|&b| b == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect();
+        paths
+            .iter()
+            .zip(rels)
+            .filter(|(_, rel)| !ignored.contains(rel))
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
     /// 把标签 `name` 推送到默认的远程仓库，返回 `git` 的结论。
     ///
     /// 远程名来自仓库配置，可能以 `-` 开头，因此放在 `--end-of-options` 之后，不能被解析成选项。

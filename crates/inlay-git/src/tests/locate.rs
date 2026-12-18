@@ -32,22 +32,56 @@ fn the_credential_helper_value_quotes_the_program_for_the_shell() {
     );
 }
 
-/// 凭据助手排在环境中已有的配置条目之后，不覆盖它们。
+/// 凭据助手经 `-c` 参数注入，不影响已有配置；已纳管主机先清空再挂上，本机与 WSL 均不依赖 `GIT_CONFIG_VALUE_*`。
 #[test]
-fn the_credential_helper_is_appended_to_the_command_environment() {
-    use crate::locate::add_credential_helper;
-    let mut command = std::process::Command::new("git");
-    add_credential_helper(&mut command, Path::new("/opt/inlay"));
-    let envs: Vec<(String, String)> = command
+fn the_credential_helper_is_injected_via_config_args_for_local_and_wsl() {
+    use crate::locate::{WSL_HELPER_ENV, add_credential_helper};
+
+    // 本机路径：直接使用带单引号的绝对路径，先追加通用助手，再按主机清零并接管。
+    let mut local = std::process::Command::new("git");
+    let origins = vec!["https://github.com/".to_owned(), "bad\norigin".to_owned()];
+    add_credential_helper(&mut local, Path::new("/opt/inlay"), &origins, false);
+    let args: Vec<&str> = local.get_args().filter_map(|a| a.to_str()).collect();
+    assert_eq!(
+        args,
+        [
+            "-c",
+            "credential.helper=!'/opt/inlay' git-credential",
+            "-c",
+            "credential.https://github.com.helper=",
+            "-c",
+            "credential.https://github.com.helper=!'/opt/inlay' git-credential",
+        ]
+    );
+    assert!(local.get_envs().all(|(k, _)| k != "GIT_CONFIG_COUNT"));
+
+    // WSL 路径：经 `INLAY_CREDENTIAL_HELPER` 环境变量传递路径，`-c` 参数避免空值环境变量被 `wsl.exe` 丢弃。
+    let mut wsl = std::process::Command::new("wsl.exe");
+    add_credential_helper(
+        &mut wsl,
+        Path::new(r"C:\Program Files\Inlay\inlay.exe"),
+        &origins,
+        true,
+    );
+    let wsl_args: Vec<&str> = wsl.get_args().filter_map(|a| a.to_str()).collect();
+    assert_eq!(
+        wsl_args,
+        [
+            "-c",
+            r#"credential.helper=!"$INLAY_CREDENTIAL_HELPER" git-credential"#,
+            "-c",
+            "credential.https://github.com.helper=",
+            "-c",
+            r#"credential.https://github.com.helper=!"$INLAY_CREDENTIAL_HELPER" git-credential"#,
+        ]
+    );
+    let envs: Vec<(String, String)> = wsl
         .get_envs()
-        .filter_map(|(key, value)| Some((key.to_str()?.to_owned(), value?.to_str()?.to_owned())))
+        .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), v?.to_str()?.to_owned())))
         .collect();
-    let count: usize = (envs.iter())
-        .find(|(key, _)| key == "GIT_CONFIG_COUNT")
-        .and_then(|(_, value)| value.parse().ok())
-        .unwrap();
-    let key = format!("GIT_CONFIG_KEY_{}", count - 1);
-    let value = format!("GIT_CONFIG_VALUE_{}", count - 1);
-    assert!(envs.contains(&(key, "credential.helper".to_owned())));
-    assert!(envs.contains(&(value, "!'/opt/inlay' git-credential".to_owned())));
+    assert!(envs.contains(&(
+        WSL_HELPER_ENV.to_owned(),
+        r"C:\Program Files\Inlay\inlay.exe".to_owned()
+    )));
+    assert!(envs.iter().all(|(k, _)| !k.starts_with("GIT_CONFIG_")));
 }

@@ -20,6 +20,7 @@ impl App {
         picker.location_rows = None;
         picker.folders = false;
         picker.vim_list = None;
+        picker.git_forge = None;
         picker.remote = None;
         picker.languages = false;
         picker.python = None;

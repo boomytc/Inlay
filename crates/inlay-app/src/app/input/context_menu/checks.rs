@@ -210,6 +210,9 @@ impl App {
                 inlay_config::PullMode::ALL.get(i)
                     == Some(&self.config.git_pull.unwrap_or_default())
             }
+            MenuCommand::GitProtocol(i) => {
+                inlay_config::GitProtocol::ALL.get(i) == Some(&self.git_default_protocol())
+            }
             MenuCommand::LogPlacement(i) => {
                 let current = self.config.git_log_placement.unwrap_or_default();
                 inlay_config::LogPlacement::ALL.get(i) == Some(&current)

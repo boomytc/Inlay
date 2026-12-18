@@ -441,6 +441,9 @@ impl App {
             MenuTarget::PullMode => (0..inlay_config::PullMode::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::PullMode(i), true))
                 .collect(),
+            MenuTarget::GitProtocol => (0..inlay_config::GitProtocol::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::GitProtocol(i), true))
+                .collect(),
             MenuTarget::LogPlacement => (0..inlay_config::LogPlacement::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::LogPlacement(i), true))
                 .collect(),
@@ -1158,6 +1161,7 @@ impl App {
                 | MenuTarget::VimKey(_)
                 | MenuTarget::OpenWorktree
                 | MenuTarget::PullMode
+                | MenuTarget::GitProtocol
                 | MenuTarget::Proxy
                 | MenuTarget::LogPlacement
                 | MenuTarget::CommitHistory
@@ -1189,6 +1193,7 @@ impl App {
             MenuTarget::VimKey(c) => Some(Setting::VimKey(c)),
             MenuTarget::OpenWorktree => Some(Setting::GitOpenWorktree),
             MenuTarget::PullMode => Some(Setting::GitPullMode),
+            MenuTarget::GitProtocol => Some(Setting::GitProtocol),
             MenuTarget::Proxy => Some(Setting::Proxy),
             MenuTarget::LogPlacement => Some(Setting::GitLogPlacement),
             MenuTarget::CommitHistory => Some(Setting::GitCommitHistory),

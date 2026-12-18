@@ -97,7 +97,7 @@ impl Prompt {
         })
     }
 
-    /// 返回可以记住密码的登录请求的 `协议://主机`；其他请求返回 `None`。
+    /// 返回可以记住密码的登录请求的规范化 `协议://主机`（小写）；其他请求返回 `None`。
     ///
     /// 只有 HTTP(S) 的凭据经凭据助手协议验证和保存。
     pub fn origin(&self) -> Option<String> {
@@ -105,7 +105,14 @@ impl Prompt {
             return None;
         };
         let (scheme, _) = server.split_once("://")?;
-        matches!(scheme, "http" | "https").then(|| format!("{scheme}://{}", host_of(server)))
+        let scheme = scheme.to_ascii_lowercase();
+        let host = host_of(server)
+            .rsplit('@')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        (matches!(scheme.as_str(), "http" | "https") && !host.is_empty())
+            .then(|| format!("{scheme}://{host}"))
     }
 
     /// 是否无需输入，只需确认。
@@ -266,12 +273,21 @@ fn credential_helper(endpoint: &OsStr, action: &str) -> i32 {
     0
 }
 
+/// 凭据助手的运行上下文：是否允许保存普通密码、本次勾选记住密码的来源，以及当前操作优先匹配的
+/// 托管账号（`协议://主机` → 用户名）。
+struct CredentialContext {
+    allow_store: bool,
+    kept: Mutex<Vec<String>>,
+    preferred: Vec<(String, String)>,
+}
+
 /// 处理凭据助手的请求 `request`（动作一行，其后是 `git-credential` 的属性），返回写给 `git` 的
 /// 属性；没有结果时返回 `None`。
 ///
-/// `kept` 是本次操作中用户选择记住的 `协议://主机`：`git` 把验证通过的凭据交给每一个助手保存，
-/// 包括其他助手提供的凭据，这里只保存用户选择记住的。
-fn credential(request: &str, kept: &Mutex<Vec<String>>) -> Option<String> {
+/// `ctx.allow_store` 为假时（`git.rememberCredentials = false`）绝不保存新密码，也不读取普通
+/// 记住密码，仅允许为 `ctx.preferred` 中已显式登录的托管账号提供 `get`。命中 `preferred` 时若
+/// 找不到该账号令牌直接返回 `None`，不静默回退到其他账号。
+fn credential(request: &str, ctx: &CredentialContext) -> Option<String> {
     let mut lines = request.lines();
     let action = lines.next()?;
     let attribute = |name: &str| {
@@ -279,38 +295,68 @@ fn credential(request: &str, kept: &Mutex<Vec<String>>) -> Option<String> {
             .filter_map(|line| line.split_once('='))
             .find_map(|(key, value)| (key == name).then_some(value))
     };
-    let protocol = attribute("protocol")?;
-    if !matches!(protocol, "http" | "https") {
+    let protocol = attribute("protocol")?.to_ascii_lowercase();
+    if !matches!(protocol.as_str(), "http" | "https") {
         return None;
     }
-    let origin = format!("{protocol}://{}", attribute("host")?);
+    let origin = format!("{protocol}://{}", attribute("host")?.to_ascii_lowercase());
     let username = attribute("username");
     match action {
         "get" => {
-            let found = credentials::find(&origin, username)?;
+            let found = if username.is_none()
+                && let Some((_, preferred_user)) = ctx
+                    .preferred
+                    .iter()
+                    .find(|(preferred_origin, _)| *preferred_origin == origin)
+            {
+                credentials::find_account(&origin, preferred_user)
+            } else if let Some(user) = username {
+                credentials::find_account(&origin, user).or_else(|| {
+                    ctx.allow_store
+                        .then(|| credentials::find(&origin, Some(user)))?
+                })
+            } else if ctx.allow_store {
+                credentials::find(&origin, None)
+            } else {
+                None
+            }?;
+            if found.username.contains(['\r', '\n']) || found.password.contains(['\r', '\n']) {
+                return None;
+            }
             Some(format!(
                 "username={}\npassword={}\n",
                 found.username, found.password
             ))
         }
         "store" => {
-            let chosen = kept
+            if !ctx.allow_store {
+                return None;
+            }
+            let chosen = ctx
+                .kept
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .contains(&origin);
             if chosen {
-                credentials::save(
-                    &origin,
-                    &Credential {
-                        username: username?.to_owned(),
-                        password: attribute("password")?.to_owned(),
-                    },
-                );
+                let user = username?;
+                let pass = attribute("password")?;
+                if !user.contains(['\r', '\n']) && !pass.contains(['\r', '\n']) {
+                    credentials::save(
+                        &origin,
+                        &Credential {
+                            username: user.to_owned(),
+                            password: pass.to_owned(),
+                        },
+                    );
+                }
             }
             None
         }
         "erase" => {
-            credentials::forget(&origin, username);
+            // 只清除普通记住密码，不静默删除已显式登录的托管账号（避免与 `state.json` 脱节）。
+            if ctx.allow_store {
+                credentials::forget(&origin, username);
+            }
             None
         }
         _ => None,
@@ -354,17 +400,17 @@ fn read_answer(stream: &mut impl Read) -> io::Result<Option<String>> {
 
 /// 处理一个连接：读取请求并交给 `ask`，收到答复或 [`Question::reply`] 被丢弃后写回结果。
 ///
-/// `kept` 不为 `None` 时处理凭据助手的请求，并为 HTTP(S) 的登录请求提供记住密码的选项。
+/// `ctx` 不为 `None` 时处理凭据助手的请求，并为 HTTP(S) 的登录请求提供记住密码的选项。
 fn serve(
     stream: &mut (impl Read + Write),
     ask: &impl Fn(Question),
-    kept: Option<&Mutex<Vec<String>>>,
+    ctx: Option<&CredentialContext>,
 ) -> io::Result<()> {
     let mut kind = [0];
     stream.read_exact(&mut kind)?;
     if kind[0] == CREDENTIAL {
         let request = read_text(stream, ANSWER_LIMIT)?;
-        match kept.and_then(|kept| credential(&request, kept)) {
+        match ctx.and_then(|ctx| credential(&request, ctx)) {
             Some(answer) => {
                 stream.write_all(&[1])?;
                 write_text(stream, &answer)?;
@@ -374,7 +420,7 @@ fn serve(
         return stream.flush();
     }
     let prompt = Prompt::parse(&read_text(stream, MESSAGE_LIMIT)?, kind[0] != 0);
-    let origin = kept.and(prompt.origin());
+    let origin = ctx.filter(|c| c.allow_store).and_then(|_| prompt.origin());
     let remember = origin.as_ref().map(|_| Arc::new(AtomicBool::new(false)));
     let (reply, answered) = channel();
     ask(Question {
@@ -384,10 +430,11 @@ fn serve(
     });
     match answered.recv() {
         Ok(answer) => {
-            if let (Some(kept), Some(origin)) = (kept, origin)
+            if let (Some(ctx), Some(origin)) = (ctx, origin)
                 && remember.is_some_and(|flag| flag.load(Ordering::Relaxed))
             {
-                kept.lock()
+                ctx.kept
+                    .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(origin);
             }
@@ -405,6 +452,8 @@ pub struct Listener {
     stop: Arc<AtomicBool>,
     /// 是否作为凭据助手保存和提供凭据。
     remember: bool,
+    /// 已在 Inlay 中登录或绑定的托管主机来源（`协议://主机`），对这些主机精准优先提供凭据。
+    priority_origins: Vec<String>,
 }
 
 impl Listener {
@@ -413,13 +462,31 @@ impl Listener {
     /// `remember` 表示是否作为凭据助手保存和提供凭据。无法创建端点时返回 `None`；操作仍然执行，
     /// 需要输入时由 `git` 报错。
     pub fn bind(remember: bool, ask: impl Fn(Question) + Send + 'static) -> Option<Listener> {
+        Self::bind_with_accounts(remember, Vec::new(), ask)
+    }
+
+    /// 创建带优先托管账号表 `preferred`（`协议://主机` → 用户名）的端点。
+    ///
+    /// 当 `remember` 为真或 `preferred` 非空时启用凭据助手，并对 `preferred` 中的主机启用优先接管。
+    pub fn bind_with_accounts(
+        remember: bool,
+        preferred: Vec<(String, String)>,
+        ask: impl Fn(Question) + Send + 'static,
+    ) -> Option<Listener> {
         let stop = Arc::new(AtomicBool::new(false));
-        let kept = remember.then(Mutex::default);
-        let endpoint = imp::listen(stop.clone(), ask, kept)?;
+        let priority_origins: Vec<String> = preferred.iter().map(|(o, _)| o.clone()).collect();
+        let enable_helper = remember || !preferred.is_empty();
+        let ctx = enable_helper.then(|| CredentialContext {
+            allow_store: remember,
+            kept: Mutex::default(),
+            preferred,
+        });
+        let endpoint = imp::listen(stop.clone(), ask, ctx)?;
         Some(Listener {
             endpoint,
             stop,
-            remember,
+            remember: enable_helper,
+            priority_origins,
         })
     }
 
@@ -429,6 +496,7 @@ impl Listener {
             program: std::env::current_exe().ok()?,
             endpoint: self.endpoint.clone(),
             credential_helper: self.remember,
+            priority_origins: self.priority_origins.clone(),
         })
     }
 }
@@ -454,7 +522,7 @@ mod imp {
     pub(super) fn listen(
         stop: Arc<AtomicBool>,
         ask: impl Fn(Question) + Send + 'static,
-        kept: Option<Mutex<Vec<String>>>,
+        ctx: Option<CredentialContext>,
     ) -> Option<OsString> {
         let name = format!(
             "askpass-{}-{}",
@@ -473,7 +541,7 @@ mod imp {
                         break;
                     }
                     if let Ok(mut stream) = stream {
-                        let _ = serve(&mut stream, &ask, kept.as_ref());
+                        let _ = serve(&mut stream, &ask, ctx.as_ref());
                     }
                 }
             })
@@ -503,7 +571,7 @@ mod imp {
     pub(super) fn listen(
         stop: Arc<AtomicBool>,
         ask: impl Fn(Question) + Send + 'static,
-        kept: Option<Mutex<Vec<String>>>,
+        ctx: Option<CredentialContext>,
     ) -> Option<OsString> {
         let user = std::env::var("USERNAME").unwrap_or_default();
         let endpoint = OsString::from(format!(
@@ -526,7 +594,7 @@ mod imp {
                     };
                     let mut stream = std::mem::replace(&mut next, waiting);
                     if connected {
-                        let _ = serve(&mut stream, &ask, kept.as_ref());
+                        let _ = serve(&mut stream, &ask, ctx.as_ref());
                     }
                 }
             })
@@ -551,7 +619,7 @@ mod imp {
     pub(super) fn listen(
         _stop: Arc<AtomicBool>,
         _ask: impl Fn(Question) + Send + 'static,
-        _kept: Option<Mutex<Vec<String>>>,
+        _ctx: Option<CredentialContext>,
     ) -> Option<OsString> {
         None
     }

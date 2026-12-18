@@ -398,6 +398,10 @@ pub struct Config {
     /// 自建平台的域名（小写）→ 平台（`github`、`gitlab`、`bitbucket`、`gitea`），决定提交、分支的
     /// 网页链接怎么写；没写的域名按名字判断。
     pub git_forges: BTreeMap<String, String>,
+    /// 克隆与发布到远程仓库时优先使用的连接协议，默认为 `https`。
+    pub git_protocol: Option<GitProtocol>,
+    /// GitHub（或自建 GitHub Enterprise）设备授权流使用的 OAuth App Client ID；未设置时使用内置默认值。
+    pub git_github_client_id: Option<String>,
     /// 点击提交视图中的文件时，是否在「未提交的更改」标签中连续显示所有更改并定位到该文件，默认
     /// 为否，打开这个文件的差异。
     pub git_combined_diff: Option<bool>,
@@ -621,6 +625,29 @@ pub enum TreeSortOrder {
 impl TreeSortOrder {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 2] = [Self::Name, Self::Modified];
+}
+
+/// 克隆与发布到托管平台时优先使用的 Git 连接协议。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GitProtocol {
+    /// HTTPS 地址（`https://host/owner/repo.git`）。
+    #[default]
+    Https,
+    /// SSH 地址（`git@host:owner/repo.git`）。
+    Ssh,
+}
+
+impl GitProtocol {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 2] = [Self::Https, Self::Ssh];
+
+    /// 配置中的写法。
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Https => "https",
+            Self::Ssh => "ssh",
+        }
+    }
 }
 
 /// 拉取当前分支时怎样并入上游的提交。

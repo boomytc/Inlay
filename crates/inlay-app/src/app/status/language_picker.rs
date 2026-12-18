@@ -107,6 +107,7 @@ impl App {
         picker.folders = false;
         picker.recent_files = false;
         picker.vim_list = None;
+        picker.git_forge = None;
         picker.remote = None;
         picker.languages = true;
         picker.python = None;

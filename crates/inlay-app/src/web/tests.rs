@@ -112,3 +112,58 @@ fn fetch_commands_restrict_protocols_and_redirects() {
             .any(|w| w == ["--", "https://inlay.si/appcast.xml"])
     );
 }
+
+#[test]
+fn request_helpers_guard_headers_redirects_and_response_limits() {
+    assert_eq!(
+        Failure::from_curl(Some(63), "curl: (63) Maximum file size exceeded", false),
+        Failure::Invalid
+    );
+    assert_eq!(
+        format_curl_header("X-Test\r\n\0", "a\"b\\c\n\0"),
+        r#"header = "X-Test: a\"b\\c""#
+    );
+
+    let parsed = parse_http_response(b"{\"ok\":true}\n201", 1024).unwrap();
+    assert_eq!(parsed.status, 201);
+    assert_eq!(parsed.body, b"{\"ok\":true}");
+    assert_eq!(
+        parse_http_response(b"123456\n200", 5).unwrap_err(),
+        Failure::Invalid
+    );
+    assert_eq!(
+        parse_http_response(b"no-newline", 1024).unwrap_err(),
+        Failure::Invalid
+    );
+
+    let cfg = std::path::Path::new("/tmp/cfg");
+    let https_get = HttpRequest {
+        method: "GET",
+        url: "https://api.github.com/user",
+        headers: &[],
+        body: None,
+        timeout_secs: 10,
+        limit_bytes: 1024,
+    };
+    let get_cmd = request_curl_command(&https_get, cfg);
+    let get_args: Vec<&str> = get_cmd.get_args().filter_map(|a| a.to_str()).collect();
+    assert!(get_args.contains(&"--location"));
+    assert!(
+        get_args
+            .windows(2)
+            .any(|w| w == ["--proto-redir", "=https"])
+    );
+
+    let https_post = HttpRequest {
+        method: "POST",
+        url: "https://api.github.com/user/repos",
+        headers: &[],
+        body: Some(b"{}"),
+        timeout_secs: 10,
+        limit_bytes: 1024,
+    };
+    let post_cmd = request_curl_command(&https_post, cfg);
+    let post_args: Vec<&str> = post_cmd.get_args().filter_map(|a| a.to_str()).collect();
+    assert!(!post_args.contains(&"--location"));
+    assert!(post_args.windows(2).any(|w| w == ["--data-binary", "@-"]));
+}

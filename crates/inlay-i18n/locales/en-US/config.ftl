@@ -38,6 +38,7 @@ config-right-click-invalid = { $name } must be menu or copyOrPaste; ignored
 config-smooth-caret-invalid = { $name } must be off, snappy, or gliding; ignored
 config-open-worktree-invalid = { $name } must be ask, newWindow, or currentWindow; ignored
 config-pull-invalid = { $name } must be config, merge, or rebase; ignored
+config-git-protocol-invalid = { $name } must be https or ssh; ignored
 config-forge-invalid = { $name } can only be github, gitlab, bitbucket, gitea or forgejo; ignored
 config-proxy-invalid = { $name } is not a valid proxy address; not used
 config-log-placement-invalid = { $name } must be panel or editor; ignored

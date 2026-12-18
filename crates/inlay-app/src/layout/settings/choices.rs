@@ -139,6 +139,15 @@ pub fn pull_mode_label(choice: inlay_config::PullMode) -> &'static str {
     }
 }
 
+/// 返回默认连接协议 `choice` 在设置中显示的名称。
+pub fn git_protocol_label(choice: inlay_config::GitProtocol) -> &'static str {
+    use inlay_config::GitProtocol::{Https, Ssh};
+    match choice {
+        Https => t!("settings-git-protocol-https"),
+        Ssh => t!("settings-git-protocol-ssh"),
+    }
+}
+
 /// 返回「Vim 剪贴板」设置中选项 `choice` 的名字。
 pub fn vim_clipboard_label(choice: inlay_config::VimClipboard) -> &'static str {
     use inlay_config::VimClipboard::{Always, Register, Yank};

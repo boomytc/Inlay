@@ -211,6 +211,39 @@ fn draw_empty(
 ) {
     let p = &*app.palette;
     let list = parts.list;
+    if app.git_sync_state() == SyncState::NoRemote {
+        let mut top = draw_empty_state(
+            app,
+            frame,
+            (list, sidebar_span(app)),
+            t!("git-commit-view-empty"),
+            Some(t!("git-commit-empty-no-remote")),
+        );
+        let enabled = app.git.branch.running.is_none();
+        for (target, label, role) in [
+            (
+                CommitTarget::PublishGitHub,
+                t!("git-commit-next-publish-github"),
+                ButtonRole::Primary,
+            ),
+            (
+                CommitTarget::AddRemote,
+                t!("git-commit-next-add-remote"),
+                ButtonRole::Normal,
+            ),
+        ] {
+            let Some(rect) = empty_action_rect(app, frame, list, top, label) else {
+                return;
+            };
+            let hovered = app.pointer.hover == Hover::Commit(target);
+            draw_action_button(app, frame, rect, label, role, enabled, hovered);
+            if enabled {
+                hits.push((rect, target));
+            }
+            top = rect.bottom();
+        }
+        return;
+    }
     let (label, detail, upstream) = next_step(app);
     let bottom = draw_empty_state(
         app,
@@ -269,6 +302,11 @@ fn draw_no_repository(
             CommitTarget::InitRepository,
             t!("git-op-init"),
             ButtonRole::Primary,
+        ),
+        (
+            CommitTarget::PublishGitHub,
+            t!("git-publish-github"),
+            ButtonRole::Normal,
         ),
         (
             CommitTarget::CloneRepository,

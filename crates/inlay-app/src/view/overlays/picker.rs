@@ -7,6 +7,61 @@ use crate::app::animation::{LayoutKey, SpringPreset};
 use crate::app::{PICKER_ROW, PICKER_TEXT_X};
 use crate::layout::PickerParts;
 
+/// 绘制托管账号、远程仓库、GitHub 仓库选择与无远程引导列表：标题与右侧淡色说明。
+pub(super) fn draw_forge_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let p = &*app.palette;
+    let list = parts.list;
+    let Some(shown) = app.overlays.picker.git_forge.as_ref() else {
+        return;
+    };
+    let rows = &shown.rows;
+    if app.overlays.picker.hits.is_empty() {
+        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
+        let message = shown.empty_message();
+        ui_text(
+            frame,
+            app,
+            list.x + PICKER_TEXT_X,
+            row,
+            message,
+            p.text_dim,
+            list,
+        );
+        return;
+    }
+    let scroll = crate::layout::drawn_scroll(app.overlays.picker.scroll);
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let Some(item) = rows.get(app.overlays.picker.hits[i]) else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        super::draw_pick_row(app, frame, row, i, clip);
+        let title_color = if matches!(
+            item.action,
+            crate::app::git::forge::picker::ForgeRowAction::None
+        ) {
+            p.text_dim
+        } else {
+            p.text
+        };
+        let x = ui_text(
+            frame,
+            app,
+            row.x + PICKER_TEXT_X,
+            row,
+            &item.title,
+            title_color,
+            clip,
+        );
+        let room = (row.right() - 14.0 - x - 12.0).max(0.0);
+        if room > 20.0 && !item.detail.is_empty() {
+            let text = ellipsize(frame, &item.detail, app.fonts.ui_small, room);
+            ui_text_small(frame, app, x + 12.0, row, &text, p.text_dim, clip);
+        }
+    }
+}
+
 /// 绘制快速打开与命令面板当前选中行的共享弹簧胶囊底色。
 ///
 /// 在列表内容坐标系中追踪位置，绘制时减去滚动量，从而在鼠标滚轮滚动时保持零延迟紧贴文字，
@@ -116,6 +171,8 @@ pub(crate) fn picker_accept_label(app: &App) -> &'static str {
         } else {
             t!("workspace-picker-hint-copy")
         }
+    } else if picker.git_forge.is_some() {
+        t!("workspace-picker-hint-run")
     } else if let Some(list) = &picker.vim_list {
         match list.kind {
             inlay_vim::Listing::Registers => t!("workspace-picker-hint-paste"),

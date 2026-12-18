@@ -43,6 +43,18 @@ pub(crate) enum FormKind {
     Clone(super::clone::CloneForm),
     /// 添加远程仓库，或修改 `editing` 的地址。
     Remote { editing: Option<String> },
+    /// 重命名远程仓库 `from`。
+    RemoteRename { from: String },
+    /// GitHub 浏览器设备授权流（Device Flow）。
+    DeviceAuth {
+        host: String,
+        code: Option<String>,
+        uri: Option<String>,
+    },
+    /// 使用个人访问令牌（PAT）登录托管平台。
+    PatAuth,
+    /// 「发布到 GitHub…」表单（含初始提交文件勾选列表）。
+    PublishGitHub(Box<super::forge::publish::PublishGitHubForm>),
     /// 在 Git 日志中转到一个提交：输入提交号、分支名或标签名。
     GoToRevision,
     /// 把 Git 日志中的提交 `commit` 与输入的提交号、分支名或标签名比较。
@@ -106,10 +118,22 @@ pub(crate) type TransferCommits = ((String, String), Vec<String>, usize);
 
 impl FormKind {
     /// 返回使用询问对话框版式的表单的内容；其他表单返回 `None`。
-    pub(crate) fn view(&self) -> Option<QuestionView> {
+    pub(crate) fn view(
+        &self,
+        forges: &std::collections::BTreeMap<String, String>,
+    ) -> Option<QuestionView> {
         match self {
-            FormKind::Question(prompt, origin) => Some(QuestionView::of(prompt, origin.as_deref())),
+            FormKind::Question(prompt, origin) => {
+                Some(QuestionView::of(prompt, origin.as_deref(), forges))
+            }
             FormKind::Remote { editing } => Some(QuestionView::remote(editing.as_deref())),
+            FormKind::RemoteRename { from } => Some(QuestionView::remote_rename(from)),
+            FormKind::DeviceAuth { host, code, uri } => Some(QuestionView::device_auth(
+                host,
+                code.as_deref(),
+                uri.as_deref(),
+            )),
+            FormKind::PatAuth => Some(QuestionView::pat_auth()),
             FormKind::Connect => Some(QuestionView::connect()),
             FormKind::GoToRevision => Some(QuestionView::go_to_revision()),
             FormKind::CompareRevision { commit } => Some(QuestionView::compare_revision(commit)),
@@ -119,6 +143,7 @@ impl FormKind {
             FormKind::Worktree
             | FormKind::Branch { .. }
             | FormKind::Clone(_)
+            | FormKind::PublishGitHub(_)
             | FormKind::Transfer(_)
             | FormKind::Rebase(_) => None,
         }
@@ -390,6 +415,9 @@ impl App {
         if matches!(dialog.kind, FormKind::Connect) {
             self.connect_dialog_closed();
         }
+        if matches!(dialog.kind, FormKind::DeviceAuth { .. }) {
+            self.cancel_device_login();
+        }
         self.ime.field_preedit.clear();
         if self.focus == Focus::Dialog {
             self.focus = dialog.back;
@@ -425,6 +453,17 @@ impl App {
             Some(FormKind::Clone(_)) => {
                 DialogLayout::clone_form(window, dialog.map_or(0.0, confirm_shown))
             }
+            Some(FormKind::PublishGitHub(form)) => {
+                let rows = if form.has_commits {
+                    0
+                } else {
+                    form.files.len().max(1)
+                };
+                DialogLayout::publish_github(window, rows, dialog.map_or(0.0, confirm_shown))
+            }
+            Some(FormKind::PatAuth) => {
+                DialogLayout::pat_auth(window, dialog.map_or(0.0, confirm_shown))
+            }
             Some(FormKind::Connect) => {
                 DialogLayout::connect_form(window, dialog.map_or(0.0, confirm_shown))
             }
@@ -432,13 +471,18 @@ impl App {
             Some(FormKind::Rebase(form)) => {
                 DialogLayout::rebase(window, form.rows.len(), form.pushed > 0)
             }
-            Some(kind) if let Some(view) = kind.view() => DialogLayout::question(
-                window,
-                view.message_lines,
-                view.values.len(),
-                view.inputs.len(),
-                self.question_remembers(),
-            ),
+            Some(kind) if let Some(view) = kind.view(&self.config.git_forges) => {
+                let has_check =
+                    self.question_remembers() || matches!(kind, FormKind::Remote { editing: None });
+                DialogLayout::question(
+                    window,
+                    view.message_lines,
+                    view.values.len(),
+                    view.inputs.len(),
+                    has_check,
+                )
+                .with_confirm_width(dialog.map_or(0.0, confirm_shown))
+            }
             Some(FormKind::Branch { .. }) => {
                 DialogLayout::compute(window, false, &[DialogPart::Checkout])
             }
@@ -480,6 +524,65 @@ impl App {
             FormKind::Remote { editing } => {
                 self.remote_plan(editing.as_deref(), dialog.name.text(), dialog.second.text())
             }
+            FormKind::RemoteRename { from } => self.remote_rename_plan(from, dialog.name.text()),
+            FormKind::DeviceAuth { uri, .. } => FormPlan {
+                problem: None,
+                problem_in: None,
+                confirm: t!("git-device-open-button"),
+                enabled: uri.is_some(),
+                base: String::new(),
+                base_enabled: false,
+                dir: None,
+            },
+            FormKind::PatAuth => {
+                let host = super::forge::github::normalize_host(dialog.name.text());
+                let token = dialog.second.text().trim();
+                let typed_user = dialog.third.text().trim();
+                let invalid = !dialog.name.text().trim().is_empty() && host.is_empty();
+                let forges = &self.config.git_forges;
+                let forge = (!host.is_empty())
+                    .then(|| {
+                        inlay_git::Forge::of_host(&host, |h| {
+                            forges.get(h).and_then(|f| inlay_git::Forge::parse(f))
+                        })
+                    })
+                    .flatten();
+                let needs_user =
+                    !host.is_empty() && matches!(forge, Some(inlay_git::Forge::Bitbucket) | None);
+                let missing_user = needs_user && typed_user.is_empty() && !token.is_empty();
+                let (problem, problem_in) = if invalid {
+                    (Some(t!("git-pat-host-invalid").to_owned()), None)
+                } else if missing_user {
+                    (
+                        Some(t!("git-pat-username-required").to_owned()),
+                        Some(DialogPart::Third),
+                    )
+                } else {
+                    (None, None)
+                };
+                FormPlan {
+                    problem,
+                    problem_in,
+                    confirm: if dialog.running.is_some() {
+                        t!("git-pat-verifying")
+                    } else {
+                        t!("git-pat-button")
+                    },
+                    enabled: !host.is_empty()
+                        && !token.is_empty()
+                        && !invalid
+                        && (!needs_user || !typed_user.is_empty())
+                        && dialog.running.is_none(),
+                    base: t!("git-pat-open-page").to_owned(),
+                    base_enabled: !host.is_empty()
+                        && !invalid
+                        && forge.is_some()
+                        && dialog.error.is_none()
+                        && dialog.running.is_none(),
+                    dir: None,
+                }
+            }
+            FormKind::PublishGitHub(form) => self.publish_github_plan(dialog, form),
             FormKind::Connect => self.connect_plan(dialog),
             FormKind::Transfer(form) => self.transfer_plan(dialog, form),
             FormKind::GoToRevision | FormKind::CompareRevision { .. } => {
@@ -533,7 +636,7 @@ impl App {
             FormKind::Question(prompt, _) => FormPlan {
                 problem: None,
                 problem_in: None,
-                confirm: QuestionView::of(prompt, None).confirm,
+                confirm: QuestionView::of(prompt, None, &self.config.git_forges).confirm,
                 // 用户名为空的登录请求必然失败；密码和口令允许为空。
                 enabled: !matches!(prompt, Prompt::Username { .. })
                     || !dialog.name.text().is_empty(),
@@ -707,6 +810,24 @@ impl App {
             self.submit_connect();
             return;
         }
+        if let FormKind::DeviceAuth { code, uri, .. } = &dialog.kind {
+            let (code, uri) = (code.clone(), uri.clone());
+            if let Some(code) = code {
+                self.set_clipboard(code, false);
+            }
+            if let Some(uri) = uri {
+                self.open_web_link(uri, false);
+            }
+            return;
+        }
+        if matches!(dialog.kind, FormKind::PatAuth) {
+            self.submit_pat_auth();
+            return;
+        }
+        if matches!(dialog.kind, FormKind::PublishGitHub(_)) {
+            self.submit_publish_github();
+            return;
+        }
         if matches!(dialog.kind, FormKind::GoToRevision) {
             let revision = dialog.name.text().trim().to_owned();
             self.close_form_dialog();
@@ -764,6 +885,9 @@ impl App {
             }
             FormKind::Question(..)
             | FormKind::Connect
+            | FormKind::DeviceAuth { .. }
+            | FormKind::PatAuth
+            | FormKind::PublishGitHub(_)
             | FormKind::GoToRevision
             | FormKind::CompareRevision { .. }
             | FormKind::RenameGroup(_)
@@ -785,6 +909,7 @@ impl App {
             }
             FormKind::Rebase(_) => self.submit_rebase(),
             FormKind::Remote { editing } => self.submit_remote(editing),
+            FormKind::RemoteRename { from } => self.submit_remote_rename(from),
         }
         // 已发起 git 操作时，待其完成后再关闭（[`App::form_operation_done`]），期间按钮显示
         // 「正在创建…」；未发起操作（上一个操作未完成、直接打开已有的工作树）时不等待。
@@ -845,9 +970,14 @@ impl App {
         }
         let layout = self.dialog_layout();
         let mut order = Vec::new();
-        // 推送、拉取对话框的远程菜单在分支输入框上面，按从上到下的顺序先到它。
-        let pushing = matches!(dialog.kind, FormKind::Transfer(_));
-        if pushing && plan.base_enabled {
+        // 推送、拉取对话框的远程菜单以及「发布到 GitHub…」的归属字段在最上方，按视觉顺序排在最前。
+        let base_top = matches!(
+            dialog.kind,
+            FormKind::Transfer(_) | FormKind::PublishGitHub(_)
+        );
+        // 克隆与 PAT 登录对话框的次要按钮位于底部左侧，按视觉顺序排在「取消」之前。
+        let base_bottom = matches!(dialog.kind, FormKind::Clone(_) | FormKind::PatAuth);
+        if base_top && plan.base_enabled {
             order.push(DialogPart::Base);
         }
         // 无需输入的请求没有输入框；第二个输入框只用于登录和添加远程仓库。
@@ -860,13 +990,16 @@ impl App {
         if layout.third.w > 0.0 {
             order.push(DialogPart::Third);
         }
-        if plan.base_enabled && !pushing {
+        if plan.base_enabled && !base_top && !base_bottom {
             order.push(DialogPart::Base);
         }
         if layout.change().is_some() {
             order.push(DialogPart::Change);
         }
         order.extend(layout.options.iter().map(|&(part, _)| part));
+        if plan.base_enabled && base_bottom {
+            order.push(DialogPart::Base);
+        }
         order.push(DialogPart::Cancel);
         if plan.enabled && dialog.running.is_none() {
             order.push(DialogPart::Confirm);
@@ -965,6 +1098,15 @@ impl App {
         {
             return Some(part);
         }
+        if let FormKind::PublishGitHub(form) = &dialog.kind
+            && !form.has_commits
+            && layout.list.contains(x, y)
+        {
+            let row = ((y - layout.list.y + form.scroll as f32) / 24.0).floor() as isize;
+            if row >= 0 && (row as usize) < form.files.len() {
+                return Some(DialogPart::PublishFile(row as usize));
+            }
+        }
         let part = layout.part_at(x, y)?;
         let plan = self.form_plan(dialog);
         match part {
@@ -1022,10 +1164,29 @@ impl App {
                 if matches!(shown, Some(FormKind::Transfer(_))) {
                     let base = self.dialog_layout().base;
                     self.open_context_menu(MenuTarget::FormRemote, menu_below(base));
+                } else if matches!(shown, Some(FormKind::Clone(_))) {
+                    self.open_github_repo_picker();
+                } else if matches!(shown, Some(FormKind::PatAuth)) {
+                    let host = self
+                        .overlays
+                        .form_dialog
+                        .as_ref()
+                        .map(|d| super::forge::github::normalize_host(d.name.text()))
+                        .filter(|h| !h.is_empty())
+                        .unwrap_or_else(|| "github.com".to_owned());
+                    let forges = &self.config.git_forges;
+                    if let Some(forge) = inlay_git::Forge::of_host(&host, |h| {
+                        forges.get(h).and_then(|f| inlay_git::Forge::parse(f))
+                    }) {
+                        self.open_web_link(forge.token_settings_url(&host), false);
+                    }
+                } else if matches!(shown, Some(FormKind::PublishGitHub(_))) {
+                    self.cycle_publish_owner();
                 } else {
                     self.open_branch_picker(crate::app::GitAnchor::FormBase);
                 }
             }
+            DialogPart::PublishFile(i) => self.toggle_publish_file(i),
             DialogPart::Change if connecting => self.pick(crate::app::Pick::KeyFile),
             DialogPart::Change => self.pick(crate::app::Pick::WorktreeFolder),
             DialogPart::RebaseList => self.submit_form_dialog(),

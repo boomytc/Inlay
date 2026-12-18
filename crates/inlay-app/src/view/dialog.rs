@@ -19,7 +19,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     // 连接、克隆对话框的主按钮随进度换字，按字定宽：宽度变了在这里开始过渡。克隆中按进度最长
     // 的字定宽，百分比变化时按钮不跟着伸缩。
     let confirm = (app.overlays.form_dialog.as_ref()).and_then(|dialog| match dialog.kind {
-        FormKind::Connect => Some(app.form_plan(dialog).confirm.to_owned()),
+        FormKind::Connect | FormKind::PatAuth | FormKind::DeviceAuth { .. } => {
+            Some(app.form_plan(dialog).confirm.to_owned())
+        }
+        FormKind::PublishGitHub(_) if dialog.running.is_some() => {
+            Some(t!("git-publish-running").to_owned())
+        }
+        FormKind::PublishGitHub(_) => Some(t!("git-publish-button").to_owned()),
         FormKind::Clone(_) if dialog.running.is_some() => {
             Some(t!("git-clone-progress", percent = 100))
         }
@@ -122,6 +128,9 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         ),
         FormKind::Question(..)
         | FormKind::Remote { .. }
+        | FormKind::RemoteRename { .. }
+        | FormKind::DeviceAuth { .. }
+        | FormKind::PatAuth
         | FormKind::Connect
         | FormKind::GoToRevision
         | FormKind::CompareRevision { .. }
@@ -131,6 +140,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             return draw_question(app, frame, layout);
         }
         FormKind::Clone(_) => return draw_clone(app, frame, layout),
+        FormKind::PublishGitHub(_) => return draw_publish_github(app, frame, layout),
         FormKind::Rebase(ref form) if form.message_only() => {
             return draw_reword(app, frame, layout);
         }
@@ -300,12 +310,18 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let Some(dialog) = &app.overlays.form_dialog else {
         return;
     };
-    let Some(view) = dialog.kind.view() else {
+    let Some(view) = dialog.kind.view(&app.config.git_forges) else {
         return;
     };
     let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
     let (running, error) = (dialog.running.is_some(), dialog.error.clone());
     let remember = dialog.checkout;
+    let check_label = if matches!(dialog.kind, FormKind::Remote { editing: None }) {
+        t!("git-remote-add-fetch")
+    } else {
+        t!("git-question-remember")
+    };
+    let pat_auth = matches!(dialog.kind, FormKind::PatAuth);
     let card = layout.card;
     frame.rounded(card, RADIUS_CARD, p.editor_bg);
 
@@ -369,7 +385,17 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         draw_field(app, frame, rect, part, &plan, input.placeholder);
     }
     for &(_, row) in &layout.options {
-        draw_check_option(app, frame, row, t!("git-question-remember"), remember);
+        draw_check_option(app, frame, row, check_label, remember);
+    }
+    if pat_auth && layout.base.w > 0.0 && error.is_none() {
+        draw_secondary_button(
+            app,
+            frame,
+            layout.base,
+            &plan.base,
+            plan.base_enabled && !running,
+            hover == Some(DialogPart::Base),
+        );
     }
     // 密钥文件右端选文件的按钮，样子同「位置」右端的目录按钮。
     if let Some(choose) = layout.choose {
@@ -399,10 +425,11 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         enabled,
         hover,
     );
-    if let Some(error) = error {
-        draw_error(app, frame, layout, &error);
+    if let Some(error) = &error {
+        draw_error(app, frame, layout, error);
     }
     let ring = match focus {
+        DialogPart::Base if pat_auth && plan.base_enabled && !running => Some(layout.base),
         DialogPart::Change => layout.choose,
         DialogPart::Cancel => Some(layout.cancel),
         DialogPart::Confirm => Some(layout.confirm),
@@ -840,6 +867,16 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     if let Some((rect, change)) = layout.location {
         draw_location(app, frame, layout, rect, change, &plan, false);
     }
+    if layout.base.w > 0.0 && error.is_none() {
+        draw_secondary_button(
+            app,
+            frame,
+            layout.base,
+            &plan.base,
+            plan.base_enabled && !running,
+            hover == Some(DialogPart::Base),
+        );
+    }
     draw_action(
         app,
         frame,
@@ -870,10 +907,261 @@ fn draw_clone(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         draw_error(app, frame, layout, &error);
     }
     let ring = match focus {
+        DialogPart::Base if plan.base_enabled && !running => Some(layout.base),
         DialogPart::Change => layout.location.map(|(_, change)| change),
         DialogPart::Cancel => Some(layout.cancel),
         DialogPart::Confirm => Some(layout.confirm),
         _ => None,
+    };
+    if let Some(rect) = ring {
+        focus_outline(
+            frame,
+            rect.inset(-2.0, -2.0),
+            RADIUS_ROW + 2.0,
+            p.accent,
+            card,
+        );
+    }
+}
+
+/// 绘制底部左侧的次要辅助按钮（如「从 GitHub 选择…」「获取令牌…」）。
+fn draw_secondary_button(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    text: &str,
+    enabled: bool,
+    hovered: bool,
+) {
+    let p = &*app.palette;
+    let bg = if hovered && enabled {
+        p.hover
+    } else {
+        p.sidebar_bg
+    };
+    frame.rounded(rect, RADIUS_ROW, bg);
+    let color = if enabled { p.text } else { p.text_dim };
+    let shown = ellipsize(frame, text, app.fonts.ui, (rect.w - 16.0).max(0.0));
+    let w = frame.measure(Font::ui(app.fonts.ui), &shown);
+    let x = rect.x + ((rect.w - w) / 2.0).max(8.0);
+    ui_text(frame, app, x, rect, &shown, color, rect);
+}
+
+/// 绘制「发布到 GitHub…」对话框：归属、仓库名、简介、私有/SSH 勾选及初始提交文件列表。
+fn draw_publish_github(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let Some(dialog) = &app.overlays.form_dialog else {
+        return;
+    };
+    let FormKind::PublishGitHub(form) = &dialog.kind else {
+        return;
+    };
+    let form = form.clone();
+    let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
+    let (private, use_ssh) = (dialog.copy, dialog.new_window);
+    let (running, error) = (dialog.running.is_some(), dialog.error.clone());
+    let card = layout.card;
+    frame.rounded(card, RADIUS_CARD, p.editor_bg);
+
+    let header = layout.header;
+    ui_text(
+        frame,
+        app,
+        header.x + SETTINGS_PAD,
+        header,
+        t!("git-publish-title"),
+        p.text,
+        card,
+    );
+    let close = layout.close;
+    draw_button(
+        frame,
+        p,
+        close,
+        card,
+        hover == Some(DialogPart::Close),
+        false,
+    );
+    icons::close(frame, center(close), 7.0, p.text_muted, close);
+
+    let labels = [
+        t!("git-publish-owner"),
+        t!("git-publish-name"),
+        t!("git-publish-desc"),
+        t!("git-publish-files"),
+    ];
+    for (rect, text) in layout.labels.iter().zip(labels) {
+        let w = frame.measure(Font::ui(app.fonts.ui), text);
+        ui_text(
+            frame,
+            app,
+            rect.right() - w,
+            *rect,
+            text,
+            p.text_muted,
+            card,
+        );
+    }
+
+    // 归属（个人或组织）：有组织时可点击循环切换。
+    let base = layout.base;
+    field_box(app, frame, base, p.editor_bg, false, false);
+    let area = base.inset(DIALOG_FIELD_INSET, 0.0);
+    let base_color = if plan.base_enabled {
+        if hover == Some(DialogPart::Base) {
+            frame.rounded(base, RADIUS_ROW, p.hover);
+        }
+        let arrows = (area.right() - 3.0, base.y + base.h / 2.0);
+        icons::up_down(frame, arrows, p.text_dim, card);
+        p.text
+    } else {
+        p.text_muted
+    };
+    let owner_text = truncate_end(frame, &plan.base, app.fonts.ui, (area.w - 20.0).max(0.0));
+    ui_text(frame, app, area.x, base, &owner_text, base_color, card);
+
+    draw_field(
+        app,
+        frame,
+        layout.branch,
+        DialogPart::Branch,
+        &plan,
+        t!("git-publish-name-placeholder"),
+    );
+    draw_field(
+        app,
+        frame,
+        layout.second,
+        DialogPart::Second,
+        &plan,
+        t!("git-publish-desc-placeholder"),
+    );
+
+    for &(part, row) in &layout.options {
+        match part {
+            DialogPart::Copy => {
+                let end = draw_check_option(app, frame, row, t!("git-publish-private"), private);
+                let hint_x = end + 8.0;
+                let room = (row.right() - hint_x).max(0.0);
+                if room > 16.0 {
+                    let hint = ellipsize(
+                        frame,
+                        t!("git-publish-private-hint"),
+                        app.fonts.ui_small,
+                        room,
+                    );
+                    ui_text_small(frame, app, hint_x, row, &hint, p.text_dim, row);
+                }
+            }
+            DialogPart::NewWindow => {
+                let _ = draw_check_option(app, frame, row, t!("git-remote-use-ssh"), use_ssh);
+            }
+            _ => {}
+        }
+    }
+
+    if !form.has_commits && layout.list.h > 0.0 {
+        let selected = form.selected_count();
+        let summary = if form.loading_files {
+            t!("git-log-loading").to_owned()
+        } else if selected == 0 {
+            t!("git-publish-files-summary-none", total = form.files.len())
+        } else if form.truncated {
+            t!(
+                "git-publish-files-summary-truncated",
+                selected = selected,
+                total = form.files.len()
+            )
+        } else {
+            t!(
+                "git-publish-files-summary",
+                selected = selected,
+                total = form.files.len()
+            )
+        };
+        let summary = ellipsize(frame, &summary, app.fonts.ui_small, layout.message.w);
+        ui_text_small(
+            frame,
+            app,
+            layout.message.x,
+            layout.message,
+            &summary,
+            p.text_dim,
+            card,
+        );
+        let list = layout.list;
+        field_box(app, frame, list, p.editor_bg, false, false);
+        let content_h = form.files.len() as f32 * 24.0;
+        let has_bar = content_h > list.h;
+        let row_pad_right = if has_bar { 14.0 } else { 6.0 };
+        frame.within(list, |frame| {
+            for (i, (rel, checked)) in form.files.iter().enumerate() {
+                let y = list.y + i as f32 * 24.0 - form.scroll as f32;
+                let row = Rect::new(
+                    list.x + 6.0,
+                    y,
+                    (list.w - 6.0 - row_pad_right).max(0.0),
+                    24.0,
+                );
+                if row.bottom() < list.y || row.y > list.bottom() {
+                    continue;
+                }
+                if hover == Some(DialogPart::PublishFile(i)) {
+                    frame.rect_clipped(row, RADIUS_ROW, p.hover, list);
+                }
+                let shown = ellipsize(frame, rel, app.fonts.ui, (row.w - 24.0).max(0.0));
+                let _ = draw_check_option(app, frame, row, &shown, *checked);
+            }
+            if has_bar {
+                let thumb_h = (list.h * (list.h / content_h)).clamp(20.0, list.h);
+                let max_scroll = (content_h - list.h).max(1.0);
+                let ratio = (form.scroll as f32 / max_scroll).clamp(0.0, 1.0);
+                let thumb_y = list.y + ratio * (list.h - thumb_h);
+                let thumb = Rect::new(
+                    list.right() - 6.0,
+                    thumb_y + 2.0,
+                    4.0,
+                    (thumb_h - 4.0).max(8.0),
+                );
+                frame.rounded(thumb, 2.0, p.scrollbar);
+            }
+        });
+    }
+
+    draw_action(
+        app,
+        frame,
+        layout.cancel,
+        t!("common-cancel"),
+        false,
+        true,
+        hover,
+    );
+    let confirm = if running {
+        t!("git-publish-running")
+    } else {
+        plan.confirm
+    };
+    draw_action(
+        app,
+        frame,
+        layout.confirm,
+        confirm,
+        true,
+        plan.enabled && !running,
+        hover,
+    );
+    if let Some(error) = error {
+        draw_error(app, frame, layout, &error);
+    }
+    let ring = match focus {
+        DialogPart::Base if plan.base_enabled && !running => Some(layout.base),
+        DialogPart::Cancel => Some(layout.cancel),
+        DialogPart::Confirm => Some(layout.confirm),
+        part => (layout.options.iter())
+            .find(|(p, _)| *p == part)
+            .map(|&(_, row)| Rect::new(row.x - 1.0, row.y + row.h / 2.0 - 7.0, 14.0, 14.0)),
     };
     if let Some(rect) = ring {
         focus_outline(

@@ -36,7 +36,7 @@ pub use pending::{FilePatch, PatchLimits, PendingPatch};
 pub use rebase::{RebaseAction, RebaseCommit, RebasePlan, RebaseStep, rebase_todo};
 pub use remote::{CloneProgress, Remote, TagTarget, repository_dir_name, valid_dir_name};
 pub use sync::{Carried, MINIMUM_VERSION, Outgoing, Synced};
-pub use web::{Forge, WebRepo};
+pub use web::{Forge, WebRepo, remote_host};
 mod discover;
 pub use discover::{
     are_repositories, find_repositories, find_root, is_repository, nested_repositories,
@@ -49,7 +49,7 @@ mod media;
 pub use media::{BlobMeta, LFS_POINTER_MAX, LfsPointer, lfs_object_path, parse_lfs_pointer};
 mod locate;
 mod msys;
-pub use locate::runs_here;
+pub use locate::{runs_here, shares_local_credentials};
 mod trust;
 mod worktree;
 
@@ -716,8 +716,11 @@ pub struct Askpass {
     pub program: PathBuf,
     /// 程序连接的本地端点，由环境变量 [`ASKPASS_ENDPOINT`] 传递。
     pub endpoint: OsString,
-    /// 是否同时把该程序配置为排在最后的凭据助手（[`CREDENTIAL_HELPER_ARG`]）。
+    /// 是否同时把该程序配置为凭据助手（[`CREDENTIAL_HELPER_ARG`]）。
     pub credential_helper: bool,
+    /// 已在 Inlay 中登录或绑定账号的 `协议://主机` 列表：对这些主机优先使用 Inlay 凭据，
+    /// 避免与系统旧凭据冲突。
+    pub priority_origins: Vec<String>,
 }
 
 impl Git {
@@ -1131,10 +1134,26 @@ impl Git {
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env(ASKPASS_ENDPOINT, &askpass.endpoint);
         if crate::wsl::locate_here(root).is_some() {
-            let list = format!("{}:{}", crate::wsl::GIT_ENV, crate::wsl::ASKPASS_ENV);
+            let mut list = format!("{}:{}", crate::wsl::GIT_ENV, crate::wsl::ASKPASS_ENV);
+            if askpass.credential_helper {
+                locate::add_credential_helper(
+                    command,
+                    &askpass.program,
+                    &askpass.priority_origins,
+                    true,
+                );
+                list.push(':');
+                list.push_str(locate::WSL_HELPER_ENV);
+                list.push_str("/pu");
+            }
             command.env("WSLENV", list);
         } else if askpass.credential_helper && locate::runs_here(root) {
-            locate::add_credential_helper(command, &askpass.program);
+            locate::add_credential_helper(
+                command,
+                &askpass.program,
+                &askpass.priority_origins,
+                false,
+            );
         }
     }
 

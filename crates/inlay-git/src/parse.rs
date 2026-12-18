@@ -34,6 +34,17 @@ pub(super) fn failure(output: &[u8]) -> String {
         .trim()
         .trim_start_matches("fatal: ")
         .trim_start_matches("error: ");
+    // SSH 认证或主机密钥失败时，具体原因往往出现在 `fatal: Could not read from remote repository.`
+    // 之前的一行（无 `fatal:` 前缀），保留该诊断行以免丢失真正的失败原因。
+    if is_generic_remote_read_failure(line)
+        && let Some(diag) = lines[..at]
+            .iter()
+            .rev()
+            .map(|l| l.trim())
+            .find(|l| is_ssh_auth_diagnostic(l))
+    {
+        return format!("{diag} ({line})");
+    }
     if !line.ends_with([':', '：']) {
         return line.to_owned();
     }
@@ -63,6 +74,23 @@ pub(super) fn failure(output: &[u8]) -> String {
 ///
 /// 取 3：提示条只有一两行，列出几个文件足以认出是哪些文件，完整的列表在 Git 输出中。
 const LISTED_FILES: usize = 3;
+
+/// 判断 `fatal:` 行是否为 Git 在 SSH 传输失败后输出的泛化包装语（英文或常见本地化）。
+fn is_generic_remote_read_failure(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.contains("could not read from remote repository")
+        || line.contains("无法读取远程仓库")
+        || line.contains("未能从远程仓库读取")
+}
+
+/// 判断输出行是否为 SSH 认证或主机密钥诊断信息。
+fn is_ssh_auth_diagnostic(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.contains("permission denied (publickey)")
+        || lower.contains("host key verification failed")
+        || lower.contains("permission denied, please try again")
+        || line.contains("主机密钥验证失败")
+}
 
 /// 返回 `git cat-file <rev>:<路径>` 以 128 退出时是否说明该版本里没有该文件。
 ///

@@ -78,6 +78,68 @@ fn progress_lines_count_only_their_last_part() {
     assert_eq!(summary(done), "Receiving objects: 100% (2/2), done.");
     let failed = b"Receiving objects:  10%\rReceiving objects:  20%\r\nfatal: early EOF\n";
     assert_eq!(failure(failed), "early EOF");
+    let ssh_denied = b"git@github.com: Permission denied (publickey).\n\
+        fatal: Could not read from remote repository.\n\n\
+        Please make sure you have the correct access rights\n";
+    assert_eq!(
+        failure(ssh_denied),
+        "git@github.com: Permission denied (publickey). (Could not read from remote repository.)"
+    );
+    let host_key =
+        b"Host key verification failed.\nfatal: Could not read from remote repository.\n";
+    assert_eq!(
+        failure(host_key),
+        "Host key verification failed. (Could not read from remote repository.)"
+    );
+}
+
+#[test]
+fn remote_crud_and_publish_helpers_work_on_real_repo() {
+    let Some(git) = real_git() else { return };
+    let dir = crate::test_util::scratch("remote-crud");
+    let root = inlay_config::files::canonicalize(&dir).unwrap();
+    let cancel = Cancel::default();
+    git.init(&root).unwrap();
+    assert!(!git.has_commits(&root, &cancel));
+
+    // 添加、改地址、重命名、移除远程。
+    git.remote_add(&root, "origin", "https://example.com/a/b.git")
+        .unwrap();
+    git.remote_set_url(&root, "origin", "https://example.com/a/c.git")
+        .unwrap();
+    git.remote_rename(&root, "origin", "upstream").unwrap();
+    let remotes = git.remote_list(&root, &cancel).unwrap();
+    assert_eq!(
+        remotes,
+        vec![Remote {
+            name: "upstream".into(),
+            url: "https://example.com/a/c.git".into(),
+        }]
+    );
+    git.remote_remove(&root, "upstream").unwrap();
+    assert!(git.remote_list(&root, &cancel).unwrap().is_empty());
+
+    // 候选文件截断与 `.gitignore` 过滤。
+    std::fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+    std::fs::write(root.join("a.txt"), "1").unwrap();
+    std::fs::write(root.join("b.txt"), "2").unwrap();
+    std::fs::write(root.join("c.txt"), "3").unwrap();
+    std::fs::write(root.join("debug.log"), "ignored").unwrap();
+
+    let (files, truncated) = git.publish_candidates(&root, 2, &cancel).unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(truncated);
+
+    let filtered = git.filter_unignored(
+        &root,
+        &[root.join("a.txt"), root.join("debug.log")],
+        &cancel,
+    );
+    assert_eq!(filtered, vec![root.join("a.txt")]);
+
+    commit_first(&git, &root);
+    assert!(git.has_commits(&root, &cancel));
+    let _ = remove_repo(&dir);
 }
 
 #[test]

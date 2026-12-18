@@ -580,6 +580,12 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                     let text = ellipsize(frame, &text, app.fonts.ui_small, room);
                     ui_text_small(frame, app, x, bottom, &text, color, clip);
                 }
+                // 托管平台账号：说明行展示当前已登录账号摘要。
+                Setting::GitAccounts => {
+                    let summary = app.git_accounts_summary();
+                    let text = ellipsize(frame, &summary, app.fonts.ui_small, room);
+                    ui_text_small(frame, app, x, bottom, &text, p.text_muted, clip);
+                }
                 // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
                 setting => {
                     let text = setting.description().unwrap_or_default();
@@ -681,12 +687,14 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                     | Setting::ImportSettings
                     | Setting::InstallExtension
                     | Setting::QuickSetup
+                    | Setting::GitAccounts
             ) =>
         {
             let label = match row.setting {
                 Setting::ExportSettings => t!("settings-export-button"),
                 Setting::ImportSettings => t!("settings-import-button"),
                 Setting::InstallExtension => t!("settings-extension-pick"),
+                Setting::GitAccounts => t!("settings-git-accounts-manage"),
                 _ => t!("settings-quick-setup-button"),
             };
             draw_action_button(
@@ -1060,6 +1068,10 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
         Setting::Proxy => (None, t!("settings-proxy-placeholder")),
         Setting::GitPath => (app.config.git_path.clone(), t!("settings-git-path-auto")),
+        Setting::GitGithubClientId => (
+            app.config.git_github_client_id.clone(),
+            t!("settings-git-github-client-id-default"),
+        ),
         Setting::LatexPath => (app.config.latex_path.clone(), latex_auto.as_str()),
         Setting::MarkdownImageFolder => (
             app.config.markdown_image_folder.clone(),

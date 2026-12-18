@@ -397,6 +397,13 @@ impl App {
                     self.set_pull_mode(choice);
                 }
             }
+            MenuTarget::GitProtocol => {
+                if let MenuCommand::GitProtocol(i) = command
+                    && let Some(&choice) = inlay_config::GitProtocol::ALL.get(i)
+                {
+                    self.set_git_protocol(choice);
+                }
+            }
             MenuTarget::VimKey(c) => {
                 if let MenuCommand::VimKeyOwner(vim) = command {
                     self.set_vim_key_owner(c, vim);

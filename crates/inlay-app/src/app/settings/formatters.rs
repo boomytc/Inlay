@@ -554,6 +554,7 @@ impl App {
             | Setting::GitLogPlacement
             | Setting::GitCommitHistory
             | Setting::GitPullMode
+            | Setting::GitProtocol
             | Setting::DropFolder
             | Setting::TreeSortOrder
             | Setting::FindInFiles
@@ -584,6 +585,7 @@ impl App {
                     Setting::VimKey(c) => MenuTarget::VimKey(c),
                     Setting::GitOpenWorktree => MenuTarget::OpenWorktree,
                     Setting::GitPullMode => MenuTarget::PullMode,
+                    Setting::GitProtocol => MenuTarget::GitProtocol,
                     Setting::GitLogPlacement => MenuTarget::LogPlacement,
                     Setting::GitCommitHistory => MenuTarget::CommitHistory,
                     Setting::DropFolder => MenuTarget::DropFolder,
@@ -633,6 +635,7 @@ impl App {
             Setting::ExportSettings => return self.pick(Pick::ExportSettings),
             Setting::ImportSettings => return self.pick(Pick::ImportSettings),
             Setting::QuickSetup => return self.rerun_quick_setup(),
+            Setting::GitAccounts => return self.open_git_account_picker(),
             Setting::Keymap => return self.open_keymap_menu_at(row.control),
             Setting::KeyMatches => return self.show_key_matches(),
             _ => return,

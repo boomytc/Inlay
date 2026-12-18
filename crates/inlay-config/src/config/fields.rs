@@ -904,6 +904,25 @@ const GIT: &[Field] = &[
     bool_field!("lineCounts", git_line_counts),
     bool_field!("autoFetch", git_auto_fetch),
     Field {
+        key: "protocol",
+        read: |config, value, name, problems| {
+            config.git_protocol = match value.as_str() {
+                Some("https") => Some(GitProtocol::Https),
+                Some("ssh") => Some(GitProtocol::Ssh),
+                _ => {
+                    problems.push(t!("config-git-protocol-invalid", name = name));
+                    None
+                }
+            };
+        },
+        write: |config| {
+            config
+                .git_protocol
+                .map(|protocol| Json::String(protocol.key().into()))
+        },
+    },
+    string_field!("githubClientId", git_github_client_id),
+    Field {
         key: "forges",
         read: |config, value, name, problems| {
             read_forges(value, name, &mut config.git_forges, problems)

@@ -95,6 +95,7 @@ impl Failure {
             Some(6 | 7 | 52 | 55 | 56) => Failure::Network,
             Some(22) => Failure::Server,
             Some(28) => Failure::Timeout,
+            Some(63) => Failure::Invalid,
             Some(35 | 51 | 58 | 60 | 77 | 83 | 90 | 91) => Failure::Certificate,
             _ => Failure::other(stderr, code),
         }
@@ -221,6 +222,194 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
     }
     let fits = limit.is_none_or(|limit| output.stdout.len() as u64 <= limit);
     fits.then_some(output.stdout).ok_or(Failure::Invalid)
+}
+
+/// 一次 HTTP JSON / API 请求的参数，见 [`request`]。
+pub(crate) struct HttpRequest<'a> {
+    /// 请求方法（如 `GET`、`POST`）。
+    pub method: &'a str,
+    /// 请求地址（仅允许 `http://` 或 `https://`）。
+    pub url: &'a str,
+    /// 请求头列表（通过临时配置文件传给 `curl`，不出现在进程命令行中）。
+    pub headers: &'a [(&'a str, &'a str)],
+    /// 可选请求体（经标准输入传给 `curl`）。
+    pub body: Option<&'a [u8]>,
+    /// 超时秒数。
+    pub timeout_secs: u64,
+    /// 响应体大小上限（字节）。
+    pub limit_bytes: u64,
+}
+
+/// [`request`] 的响应。
+#[derive(Debug, Clone)]
+pub(crate) struct HttpResponse {
+    /// HTTP 状态码（如 `200`、`201`、`401`、`422`）。
+    pub status: u16,
+    /// 响应正文。
+    pub body: Vec<u8>,
+}
+
+/// 将一条 HTTP 请求头格式化为 `curl --config` 行，过滤回车、换行与 NUL 并转义反斜杠和双引号。
+fn format_curl_header(name: &str, value: &str) -> String {
+    let safe_name = name.replace(['\r', '\n', '\0'], "");
+    let safe_val = value.replace(['\r', '\n', '\0'], "");
+    let escaped = format!("{safe_name}: {safe_val}")
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    format!(r#"header = "{escaped}""#)
+}
+
+/// 解析 `curl --write-out "\n%{http_code}"` 的标准输出并校验正文长度上限。
+fn parse_http_response(stdout: &[u8], limit_bytes: u64) -> Result<HttpResponse, Failure> {
+    let split = stdout
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .ok_or(Failure::Invalid)?;
+    let status: u16 = std::str::from_utf8(&stdout[split + 1..])
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .ok_or(Failure::Invalid)?;
+    let body = stdout[..split].to_vec();
+    if body.len() as u64 > limit_bytes {
+        return Err(Failure::Invalid);
+    }
+    Ok(HttpResponse { status, body })
+}
+
+/// 构造 [`request`] 使用的 `curl` 命令：HTTPS 源地址禁止重定向降级为 HTTP；带请求体的请求
+/// （如 POST）不启用 `--location`，避免重定向丢弃标准输入正文或改变方法语义。
+fn request_curl_command(req: &HttpRequest<'_>, cfg_path: &std::path::Path) -> Command {
+    let timeout = req.timeout_secs.to_string();
+    let limit = req.limit_bytes.to_string();
+    let mut cmd = curl();
+    cmd.args(["--silent", "--show-error", "--proto", "=http,https"]);
+    if req.body.is_none() {
+        let proto_redir = if req.url.starts_with("https://") {
+            "=https"
+        } else {
+            "=http,https"
+        };
+        cmd.args([
+            "--location",
+            "--proto-redir",
+            proto_redir,
+            "--max-redirs",
+            "5",
+        ]);
+    }
+    cmd.args([
+        "--request",
+        req.method,
+        "--max-time",
+        &timeout,
+        "--max-filesize",
+        &limit,
+        "--write-out",
+        "\n%{http_code}",
+        "--config",
+    ])
+    .arg(cfg_path);
+    if req.body.is_some() {
+        cmd.args(["--data-binary", "@-"]).stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+    cmd.arg("--")
+        .arg(req.url)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    cmd
+}
+
+/// 向 `req.url` 发送 HTTP(S) 请求并返回状态码与响应正文。
+///
+/// 请求头（包含可能的 `Authorization` 令牌）写入仅当前用户可读的临时文件后经 `--config` 传给
+/// `curl`，不会出现在进程参数列表；请求体经标准输入并发写入，同时对响应实施流式大小上限控制。
+/// 不设 `--fail`，由调用方按 [`HttpResponse::status`] 解析平台返回的 JSON 错误。
+///
+/// # Errors
+///
+/// `curl` 未安装、网络/代理/证书故障、超时或响应超限/解析失败时返回 [`Failure`]。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：向本机 curl 传递临时配置与读写管道"
+)]
+pub(crate) fn request(req: &HttpRequest<'_>) -> Result<HttpResponse, Failure> {
+    use std::io::{Read, Write};
+
+    if !req.url.starts_with("https://") && !req.url.starts_with("http://") {
+        return Err(Failure::Invalid);
+    }
+    let mut cfg = tempfile::NamedTempFile::new().map_err(|e| Failure::Other(e.to_string()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(cfg.path(), std::fs::Permissions::from_mode(0o600));
+    }
+    for &(name, value) in req.headers {
+        writeln!(cfg, "{}", format_curl_header(name, value))
+            .map_err(|e| Failure::Other(e.to_string()))?;
+    }
+    cfg.flush().map_err(|e| Failure::Other(e.to_string()))?;
+
+    let mut cmd = request_curl_command(req, cfg.path());
+    let proxied = inlay_tools::proxy::configured(&cmd);
+    let mut child = cmd.spawn().map_err(|e| Failure::Other(e.to_string()))?;
+
+    let stdin = child.stdin.take();
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    // 预留 32 字节容纳末尾 `\n%{http_code}`，流式读满上限即终止子进程。
+    let max_stdout = req.limit_bytes.saturating_add(32);
+    let max_stderr: u64 = 64 << 10;
+
+    let (stdout_res, stderr_res) = std::thread::scope(|scope| {
+        let writer = req.body.zip(stdin).map(|(body, mut pipe)| {
+            scope.spawn(move || {
+                let _ = pipe.write_all(body);
+            })
+        });
+        let err_reader = stderr_pipe.map(|pipe| {
+            scope.spawn(move || {
+                let mut buf = Vec::new();
+                let _ = pipe.take(max_stderr).read_to_end(&mut buf);
+                buf
+            })
+        });
+        let mut stdout = Vec::new();
+        let mut overflow = false;
+        if let Some(pipe) = stdout_pipe {
+            let _ = pipe
+                .take(max_stdout.saturating_add(1))
+                .read_to_end(&mut stdout);
+            if stdout.len() as u64 > max_stdout {
+                overflow = true;
+            }
+        }
+        if overflow {
+            let _ = child.kill();
+        }
+        if let Some(handle) = writer {
+            let _ = handle.join();
+        }
+        let stderr = err_reader.and_then(|h| h.join().ok()).unwrap_or_default();
+        ((stdout, overflow), stderr)
+    });
+
+    let status = child.wait().map_err(|e| Failure::Other(e.to_string()))?;
+    let (stdout, overflow) = stdout_res;
+    if overflow {
+        return Err(Failure::Invalid);
+    }
+    let output = Output {
+        status,
+        stdout,
+        stderr: stderr_res,
+    };
+    if !output.status.success() {
+        return Err(failure(&output, false, proxied));
+    }
+    parse_http_response(&output.stdout, req.limit_bytes)
 }
 
 /// 下载命令（`wget` 为真时是 `wget`，否则是 `curl`）失败的原因；`proxied` 见

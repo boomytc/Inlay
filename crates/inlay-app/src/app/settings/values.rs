@@ -67,6 +67,9 @@ impl App {
         } else if setting == Setting::GitPullMode {
             let choice = self.config.git_pull.unwrap_or_default();
             (crate::layout::pull_mode_label(choice).to_owned(), false)
+        } else if setting == Setting::GitProtocol {
+            let choice = self.git_default_protocol();
+            (crate::layout::git_protocol_label(choice).to_owned(), false)
         } else if setting == Setting::VimClipboard {
             let choice = self.config.vim_clipboard.unwrap_or_default();
             (crate::layout::vim_clipboard_label(choice).to_owned(), false)
