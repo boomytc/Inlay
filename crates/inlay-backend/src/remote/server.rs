@@ -751,7 +751,7 @@ fn root_metadata() -> crate::fs::Metadata {
     crate::fs::Metadata {
         kind: crate::fs::Kind::Dir,
         #[cfg(windows)]
-        created: None,
+        windows_id: None,
         len: 0,
         modified: None,
         readonly: true,

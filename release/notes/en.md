@@ -9,7 +9,7 @@
 ### Fixes
 
 - **Multi-repository commits**. **Commit and Push** and **Commit and Sync** only act on repositories included in the current commit. Check branches, file counts, and existing outgoing commits before confirming. An empty commit message now triggers a warning before formatting starts.
-- **Save conflicts**. Inlay detects when another tool replaces a file with a different file of the same size and modification time. Auto-save pauses during close confirmation so it cannot write changes you intend to discard.
+- **Save conflicts**. Inlay detects when another tool replaces a file with a different file of the same size and modification time. On Windows, file IDs distinguish replacements even when creation times also match. Auto-save pauses during close confirmation so it cannot write changes you intend to discard.
 - **Large-file search**. Regular expressions that can span lines still find single-line matches in files larger than 16 MiB. Search reports the limitation even with zero matches and lets you inspect and exclude affected files. Replacement is blocked while results are incomplete.
 - **Markdown editing**. Pasting a URL into a link or image destination no longer nests links. Local image paths are still checked after resizing. Saving a new document as Markdown preserves two trailing spaces for hard breaks by default. Save As also respects **Save Without Formatting**.
 - **Excel durations**. Previewing and copying elapsed times preserves hours beyond 24. For example, 36 hours can now appear as `36:00`.

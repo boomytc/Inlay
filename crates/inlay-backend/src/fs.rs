@@ -142,9 +142,9 @@ pub struct Metadata {
     pub len: u64,
     /// 修改时间；文件系统不提供时为 `None`。
     pub modified: Option<Stamp>,
-    /// Windows 本地文件的创建时间，作为没有 Unix 设备号与 inode 时的替换线索。
+    /// Windows 本机的卷序列号和文件索引。创建时间在替换前后可能完全相同。
     #[cfg(windows)]
-    pub created: Option<Stamp>,
+    pub windows_id: Option<(u64, u64)>,
     /// 是否只读：Unix 上所有写权限位均未设置，Windows 上设置了只读属性。
     pub readonly: bool,
     /// Unix 系统上的属性；文件位于 Windows 时为 `None`。
@@ -152,6 +152,25 @@ pub struct Metadata {
 }
 
 impl Metadata {
+    /// 同一文件系统内的文件身份。Windows 客户端读取 Unix 远端时沿用远端的设备号与 inode。
+    pub fn identity(&self) -> Option<(u64, u64)> {
+        #[cfg(windows)]
+        if self.windows_id.is_some() {
+            return self.windows_id;
+        }
+        self.unix.map(|u| (u.dev, u.ino))
+    }
+
+    fn from_file(file: &std::fs::File) -> io::Result<Self> {
+        let info = Self::from(&file.metadata()?);
+        #[cfg(windows)]
+        let info = Self {
+            windows_id: windows_identity(file),
+            ..info
+        };
+        Ok(info)
+    }
+
     /// 是否为普通文件。
     pub fn is_file(&self) -> bool {
         self.kind.is_file()
@@ -189,11 +208,61 @@ impl From<&std::fs::Metadata> for Metadata {
             len: metadata.len(),
             modified: metadata.modified().ok().map(Stamp::from),
             #[cfg(windows)]
-            created: metadata.created().ok().map(Stamp::from),
+            windows_id: None,
             readonly: metadata.permissions().readonly(),
             unix,
         }
     }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn windows_identity(file: &std::fs::File) -> Option<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+    // SAFETY: 借用期间句柄有效，输出指针指向完整结构的存储，只在调用成功后读取。
+    let info = unsafe {
+        if GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) == 0 {
+            return None;
+        }
+        info.assume_init()
+    };
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Some((u64::from(info.dwVolumeSerialNumber), index))
+}
+
+fn local_metadata(path: &Path, follow: bool) -> io::Result<Metadata> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        };
+        // 只申请读属性权限。时间、大小与文件索引来自同一次打开，避免拼接替换前后的信息。
+        let flags = FILE_FLAG_BACKUP_SEMANTICS
+            | if follow {
+                0
+            } else {
+                FILE_FLAG_OPEN_REPARSE_POINT
+            };
+        if let Ok(file) = std::fs::File::options()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(flags)
+            .open(path)
+        {
+            return Metadata::from_file(&file);
+        }
+    }
+    let info = if follow {
+        std::fs::metadata(path)?
+    } else {
+        std::fs::symlink_metadata(path)?
+    };
+    Ok(Metadata::from(&info))
 }
 
 /// 返回 `path` 的文件信息，跟随符号链接。
@@ -204,7 +273,7 @@ impl From<&std::fs::Metadata> for Metadata {
 pub fn metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
     let path = path.as_ref();
     match locate(path) {
-        None => std::fs::metadata(path).map(|m| Metadata::from(&m)),
+        None => local_metadata(path, true),
         Some(at) => remote::connection(&at.target)?.metadata(&at.path, true),
     }
 }
@@ -217,7 +286,7 @@ pub fn metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
 pub fn symlink_metadata(path: impl AsRef<Path>) -> io::Result<Metadata> {
     let path = path.as_ref();
     match locate(path) {
-        None => std::fs::symlink_metadata(path).map(|m| Metadata::from(&m)),
+        None => local_metadata(path, false),
         Some(at) => remote::connection(&at.target)?.metadata(&at.path, false),
     }
 }
@@ -236,7 +305,7 @@ pub fn metadata_many<P: AsRef<Path>>(paths: &[P]) -> Vec<io::Result<Metadata>> {
         let path = path.as_ref();
         match locate(path) {
             None => {
-                let found = std::fs::metadata(path).map(|m| Metadata::from(&m));
+                let found = local_metadata(path, true);
                 results.push(Some(found));
             }
             Some(at) => {

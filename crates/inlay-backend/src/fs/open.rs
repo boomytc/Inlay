@@ -121,7 +121,7 @@ impl Handle {
     /// 与 `std::fs::File::metadata` 相同；远端的句柄还有连接的错误。
     pub fn metadata(&self) -> io::Result<Metadata> {
         match &self.0 {
-            Source::Local(file) => file.metadata().map(|m| Metadata::from(&m)),
+            Source::Local(file) => Metadata::from_file(file),
             Source::Remote(target, path) => remote::connection(target)?.metadata(path, true),
         }
     }
@@ -211,7 +211,7 @@ pub fn open(path: impl AsRef<Path>, sniff: usize) -> io::Result<Opened> {
         });
     }
     let mut file = std::fs::File::open(path)?;
-    let metadata = Metadata::from(&file.metadata()?);
+    let metadata = Metadata::from_file(&file)?;
     let mut head = Vec::with_capacity(sniff);
     (&mut file).take(sniff as u64).read_to_end(&mut head)?;
     Ok(Opened {

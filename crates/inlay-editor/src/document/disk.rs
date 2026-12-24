@@ -15,16 +15,10 @@ pub struct DiskVersion {
     pub(super) modified: Option<Stamp>,
     pub(super) len: u64,
     identity: Option<(u64, u64)>,
-    #[cfg(windows)]
-    created: Option<Stamp>,
 }
 
 impl DiskVersion {
     fn same_file(self, other: Self) -> bool {
-        #[cfg(windows)]
-        if self.created != other.created {
-            return false;
-        }
         self.identity == other.identity
     }
 }
@@ -34,9 +28,7 @@ impl From<Metadata> for DiskVersion {
         Self {
             modified: meta.modified,
             len: meta.len,
-            identity: meta.unix.map(|u| (u.dev, u.ino)),
-            #[cfg(windows)]
-            created: meta.created,
+            identity: meta.identity(),
         }
     }
 }

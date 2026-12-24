@@ -83,3 +83,43 @@ fn virtual_paths_need_a_connection() {
         io::ErrorKind::NotConnected
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn equal_timestamps_cannot_hide_a_replacement_from_any_lookup() {
+    use std::os::windows::fs::FileTimesExt;
+    let dir = scratch("equal-times");
+    let path = dir.join("file");
+    let temp = dir.join("next");
+    let stamp = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    for (target, bytes) in [(&path, b"old"), (&temp, b"new")] {
+        std::fs::write(target, bytes).unwrap();
+        let file = std::fs::File::options().write(true).open(target).unwrap();
+        file.set_times(
+            std::fs::FileTimes::new()
+                .set_created(stamp)
+                .set_modified(stamp),
+        )
+        .unwrap();
+    }
+    let opened = open(&path, 0).unwrap();
+    let old = opened.metadata;
+    let handle = opened.into_handle();
+    assert!(old.identity().is_some());
+    assert_eq!(old, crate::fs::metadata(&path).unwrap());
+    crate::local::replace_file(&temp, &path).unwrap();
+    let new = crate::fs::metadata(&path).unwrap();
+    assert_eq!((old.len, old.modified), (new.len, new.modified));
+    assert_eq!(old, handle.metadata().unwrap());
+    assert_ne!(old.identity(), new.identity());
+    assert_eq!(new, open(&path, 0).unwrap().metadata);
+    assert_eq!(
+        new,
+        crate::fs::metadata_many(&[&path])[0]
+            .as_ref()
+            .copied()
+            .unwrap()
+    );
+    drop(handle);
+    std::fs::remove_dir_all(dir).unwrap();
+}
