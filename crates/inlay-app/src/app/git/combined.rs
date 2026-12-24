@@ -25,6 +25,7 @@ use winit::event::MouseButton;
 mod blame;
 mod commit;
 mod find;
+mod review;
 mod section;
 mod selection;
 
@@ -58,14 +59,15 @@ pub(crate) struct Section {
     pub(crate) id: u32,
     /// 文件的路径。
     pub(crate) path: PathBuf,
-    /// 改名前的路径：只在显示提交、且该文件改过名时才有。
-    from: Option<PathBuf>,
+    /// 本段比较跨越改名时的旧路径。
+    pub(crate) from: Option<PathBuf>,
     /// 比较的两份内容。
     pub(crate) kind: DiffKind,
     /// 段头上显示的状态，与提交视图中这一行的字母相同。
     pub(crate) change: Change,
     /// 这一段的内容。
     pub(crate) body: Body,
+    version: Option<String>,
     /// 是否折叠：只显示段头。
     pub(crate) folded: bool,
     /// 需要（重新）比较。
@@ -157,6 +159,7 @@ struct Compared {
     /// 比较时磁盘上文件的大小和修改时间（见 [`Section::stamp`]）。
     stamp: Option<FileStamp>,
     /// 比较结果；不能比较时为原因。
+    version: Option<String>,
     view: Result<DiffView, String>,
 }
 
@@ -193,6 +196,10 @@ pub(crate) struct CombinedTab {
     pub(crate) section_hits: Vec<(usize, Vec<(Rect, DiffTarget)>)>,
     /// 各段内容的代数：有段换了内容、增减了段时加一，查找据此重新开始。
     generation: u64,
+    pub(crate) scope: find::FindScope,
+    review: inlay_config::GitReview,
+    resume: bool,
+    counts: std::cell::OnceCell<(usize, usize, usize)>,
     /// 查找用的快照（见 [`App::update_combined_find`]）。
     find: Option<FindText>,
     /// 查找选中的匹配在快照中的位置。
@@ -235,6 +242,9 @@ impl CombinedTab {
 pub(crate) enum CombinedHit {
     /// 第几段的段头：折叠或展开这一段；按住 ⌥ 时全部折叠或展开。
     Header(usize),
+    Scope,
+    Review(usize),
+    NextUnread,
     /// 段头上的「打开文件」。
     OpenFile(usize),
     /// 段头上的「在差异标签中打开」。
@@ -487,7 +497,12 @@ impl App {
                 self.start_combined_in(index);
             }
         }
+        if let Some(tab) = self.git.combined.as_mut() {
+            tab.resume =
+                reveal.is_none() && tab.sections.is_empty() && !tab.review.anchor.is_empty();
+        }
         self.refresh_combined();
+        self.resume_review_position();
         if let Some((path, kind)) = reveal {
             self.combined_reveal_file(&path, kind);
         }
@@ -498,6 +513,7 @@ impl App {
 
     /// 让第 `index` 个文档成为「未提交的更改」：原来是差异时差异不要了，标签留着。
     fn start_combined_in(&mut self, index: usize) {
+        let review = self.saved_review();
         let doc = &mut self.editor.documents[index];
         let id = doc.id;
         doc.set_diff(None);
@@ -520,24 +536,24 @@ impl App {
             hovered: None,
             section_hits: Vec::new(),
             generation: 0,
+            scope: find::FindScope::default(),
+            review,
+            resume: false,
+            counts: Default::default(),
             find: None,
             found: None,
             fold: None,
         });
     }
 
-    /// 标签的标题跟着视口顶边的那一段：同这个文件单独打开时的差异标题。
+    /// 标签标明整组更改，避免与当前文件的独立差异混淆。
     fn sync_combined_title(&mut self) {
         let Some(index) = self.combined_index() else {
             return;
         };
         let title = self.commit_title().unwrap_or_else(|| {
-            (self.combined_anchor())
-                .and_then(|(i, _)| self.combined_tab()?.sections.get(i))
-                .map_or_else(
-                    || t!("git-combined-title").to_owned(),
-                    |s| super::diffs::diff_title(&s.path, s.kind),
-                )
+            let count = self.combined_tab().map_or(0, CombinedTab::file_count);
+            t!("git-combined-group-title", count = count)
         });
         let doc = &mut self.editor.documents[index];
         if doc.title.as_deref() != Some(title.as_str()) {
@@ -551,8 +567,8 @@ impl App {
         self.settings_toggle(crate::layout::Setting::GitCombinedDiff);
     }
 
-    /// 提交视图列出的各个文件：（路径，比较的内容，状态），顺序同列表，收起的组和目录也算。
-    fn combined_entries(&self) -> Vec<(PathBuf, DiffKind, Change)> {
+    /// 提交视图列出的各个文件：（路径和旧路径，比较的内容，状态），顺序同列表，收起的组和目录也算。
+    fn combined_entries(&self) -> Vec<(Entry, DiffKind, Change)> {
         let Some(status) = self.git.status.as_ref() else {
             return Vec::new();
         };
@@ -561,7 +577,7 @@ impl App {
             .filter_map(|(group, index)| {
                 let entry = status.entries.get(index)?;
                 let kind = group_kind(entry, group);
-                Some((entry.path.clone(), kind, group_change(entry, group)))
+                Some((entry.clone(), kind, group_change(entry, group)))
             })
             .collect()
     }
@@ -585,19 +601,32 @@ impl App {
         let entries = self.combined_entries();
         let oid = self.git.status.as_ref().and_then(|s| s.oid.clone());
         let revisions: Vec<Option<u64>> = (entries.iter())
-            .map(|(path, _, _)| self.editor_revision(path))
+            .map(|(entry, _, _)| self.editor_revision(&entry.path))
             .collect();
         // 没在编辑器里打开的文件看磁盘上的大小和修改时间：没变时不重新比较。
         let stamps: Vec<Option<FileStamp>> = (entries.iter().zip(&revisions))
-            .map(|((path, kind, _), revision)| {
+            .map(|((entry, kind, _), revision)| {
                 (*kind == DiffKind::Whole && revision.is_none())
-                    .then(|| file_stamp(path))
+                    .then(|| file_stamp(&entry.path))
                     .flatten()
             })
             .collect();
         let Some(tab) = self.git.combined.as_mut() else {
             return;
         };
+        tab.counts.take();
+        if let Some(root) = self
+            .git
+            .root
+            .as_ref()
+            .filter(|root| **root != tab.review.root)
+        {
+            tab.review = inlay_config::GitReview {
+                root: root.clone(),
+                ..Default::default()
+            };
+            tab.resume = false;
+        }
         let moved = tab.oid != oid;
         tab.oid = oid;
         // 按下标记的状态先换成编号：段增减、换了顺序以后仍然指向原来的文件。
@@ -611,8 +640,12 @@ impl App {
         let before: Vec<u32> = tab.sections.iter().map(|s| s.id).collect();
         let mut old = std::mem::take(&mut tab.sections);
         let entries = entries.into_iter().zip(revisions).zip(stamps);
-        for (((path, kind, change), revision), stamp) in entries {
-            let found = old.iter().position(|s| s.path == path && s.kind == kind);
+        for (((entry, kind, change), revision), stamp) in entries {
+            let from = kind.renamed_from(&entry);
+            let path = entry.path;
+            let found = old
+                .iter()
+                .position(|s| s.path == path && s.kind == kind && s.from == from);
             let section = match found.map(|i| old.swap_remove(i)) {
                 // 提交号和状态都没变，比较的是编辑器里的同一个版本、或者磁盘上没改过的文件：
                 // 内容不会变，不必重新比较。有一侧是暂存区的总是重新比较：暂存区可能在别处改变，
@@ -650,10 +683,11 @@ impl App {
                         tab.next_id
                     },
                     path,
-                    from: None,
+                    from,
                     kind,
                     change,
                     body: Body::Waiting,
+                    version: None,
                     folded: false,
                     stale: true,
                     running: false,
@@ -683,6 +717,7 @@ impl App {
             self.combined_restore((i, offset));
         }
         self.pump_combined();
+        self.resume_review_position();
         self.request_redraw();
     }
 
@@ -694,18 +729,25 @@ impl App {
             .map(|d| d.revision)
     }
 
-    /// 排版时（绘制之前）整理「未提交的更改」：各段跟上编辑器中的修改、按设置断行，标题跟着
-    /// 视口顶边的文件；各段高度变了时视口顶边的内容不动。
+    /// 绘制之前同步各段、断行和文件总数。各段高度变了时视口顶边的内容不动。
     ///
     /// 在算各段的位置、绘制之前做完：绘制中途改变高度，已经排好的段头和正文会错开。
     pub(crate) fn prepare_combined(&mut self) {
-        let Some(index) = self.combined_index().filter(|_| self.combined_active()) else {
+        if !self.combined_active() {
             return;
-        };
+        }
         let anchor = self.combined_anchor();
         let before = self.combined_starts();
-        for i in self.combined_out_of_sync() {
-            self.draw_combined_section(i, |app| app.sync_diff_source(index));
+        // 用同一条比较路径刷新正文、搜索快照和审阅摘要。换入绘制时右侧路径已隐藏，
+        // 不能依赖独立差异的编辑回调发现缓冲区的变化。
+        let changed = self.combined_out_of_sync();
+        if !changed.is_empty()
+            && let Some(tab) = self.git.combined.as_mut()
+        {
+            for i in changed {
+                tab.sections[i].stale = true;
+            }
+            self.pump_combined();
         }
         self.sync_combined_wrap();
         // 折叠的过渡中标签逐帧变短：滚到底时跟着往回收，不在结束时跳一下。
@@ -736,6 +778,9 @@ impl App {
                 let Body::Ready(view) = &section.body else {
                     return None;
                 };
+                if section.running || section.stale || view.media.is_some() {
+                    return None;
+                }
                 let now = revision(view.new.path.as_deref()?)?;
                 (view.source != Some(now)).then_some(i)
             })
@@ -789,6 +834,10 @@ impl App {
     /// 下一段要比较的：看得见的在前；已经有 [`RUNNING`] 段在比较时为 `None`。
     fn next_stale_section(&self) -> Option<usize> {
         let tab = self.combined_tab()?;
+        // 仓库关闭或切换期间没有工作树可供比较，不能反复调度同一个无法开始的任务。
+        if tab.source == Source::Changes && self.git.root.is_none() {
+            return None;
+        }
         // 提交的段按批比较，限制同时比较的批数；未提交的更改逐段比较。
         let running = tab.sections.iter().filter(|s| s.running).count();
         if self.commit_batches_full() || tab.source.commit().is_none() && running >= RUNNING {
@@ -818,6 +867,7 @@ impl App {
             return;
         };
         let (path, kind) = (section.path.clone(), section.kind);
+        let from = section.from.clone();
         let sender = tab.results.0.clone();
         let snapshot = self.editor_snapshot(&path);
         let Some(tab) = self.git.combined.as_mut() else {
@@ -829,6 +879,9 @@ impl App {
         let Ok(snapshot) = snapshot else {
             let name = inlay_editor::display_name(&path).into_owned();
             section.body = Body::Skipped(t!("git-diff-too-large", name = name));
+            section.version = None;
+            tab.counts.take();
+            tab.generation += 1;
             section.revision = None;
             section.stamp = None;
             return;
@@ -854,6 +907,7 @@ impl App {
                     git,
                     &root,
                     &path,
+                    from.as_deref(),
                     snapshot,
                     oid.as_deref(),
                     kind,
@@ -868,6 +922,7 @@ impl App {
                 kind,
                 revision,
                 stamp,
+                version: view.as_ref().ok().and_then(review::version),
                 view,
             }));
         });
@@ -908,6 +963,8 @@ impl App {
                 continue;
             };
             section.running = false;
+            section.version = compared.version;
+            tab.counts.take();
             section.revision = compared.revision;
             section.stamp = compared.stamp;
             let kept = matches!((&section.body, &compared.view),
@@ -942,6 +999,7 @@ impl App {
                     );
                     if let Body::Ready(old) = &section.body {
                         view.inherit(old);
+                        view.set_unified(self.editor.diff_unified);
                     }
                     Body::Ready(Box::new(view))
                 }
@@ -952,6 +1010,7 @@ impl App {
             self.combined_restore(anchor);
         }
         self.pump_combined();
+        self.resume_review_position();
         self.request_redraw();
     }
 
@@ -1191,7 +1250,7 @@ impl App {
         doc.set_diff(Some(view));
         doc.title = Some(title);
         set_scroll_line(doc, (offset - header).max(0.0));
-        let tab = super::diffs::DiffTab::new(section.path, tab.oid, section.kind);
+        let tab = super::diffs::DiffTab::new(section.path, section.from, tab.oid, section.kind);
         self.git.diff_tabs.insert(id, tab);
         self.git.commit.preview = Some(id);
         self.clamp_scroll();

@@ -180,6 +180,8 @@ pub(crate) struct MarkdownPreview {
     pub parsed: Option<Arc<Markdown>>,
     /// 仅查看笔记本时保留原文索引和内嵌图片引用。
     notebook: Option<Box<notebook::Reader>>,
+    /// 在切回 JSON 释放阅读器后仍能检测到输出未随代码更新，各窗格共用。
+    notebook_outputs: HashMap<DocumentId, Arc<inlay_preview::notebook::OutputHistory>>,
     /// `parsed` 的序号：每次换上新的解析结果或就地重新解析其中的块都加 1，排版据此判断结果
     /// 是否变了（见 [`laid::Laid::source`]）。
     pub(crate) parse_serial: usize,
@@ -420,6 +422,7 @@ impl Default for MarkdownPreview {
             doc: None,
             parsed: None,
             notebook: None,
+            notebook_outputs: HashMap::new(),
             audit_ticket: 0,
             parse_serial: 0,
             lines: None,
@@ -497,11 +500,13 @@ impl MarkdownPreview {
     pub(crate) fn forget(&mut self, id: DocumentId) {
         self.scrolls.remove(&id);
         self.folds.remove(&id);
+        self.notebook_outputs.remove(&id);
     }
 
     /// 和 `other` 交换各本书的阅读位置。
     pub(super) fn trade_places(&mut self, other: &mut MarkdownPreview) {
         std::mem::swap(&mut self.book, &mut other.book);
+        std::mem::swap(&mut self.notebook_outputs, &mut other.notebook_outputs);
     }
 
     /// 返回当前文档预览的滚动位置（逻辑像素）。
@@ -1080,9 +1085,7 @@ impl App {
     pub(crate) fn markdown_live(&self) -> bool {
         shown_area(self).is_some_and(|a| a == self.layout.editor)
             && self.active_edits_text()
-            && self.editor.active().is_some_and(|d| {
-                d.preview_kind() == Some(PreviewKind::Markdown) && d.readonly_reason().is_none()
-            })
+            && self.preview_editable()
     }
 
     /// 重排后开始过渡动画（见 [`BlockMotion`]）。

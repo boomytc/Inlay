@@ -496,9 +496,6 @@ impl App {
         // 切换到不能替换的标签时收起替换。
         if self.bars.find.replace_open && !self.can_replace() {
             self.set_replace_open(false, false);
-            if self.focus == Focus::Replace {
-                self.focus = Focus::Search;
-            }
         }
         let Some(renderer) = &self.frame.renderer else {
             return;

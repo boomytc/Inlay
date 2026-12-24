@@ -42,6 +42,26 @@ pub enum Kind {
     Unsupported,
 }
 
+/// 文件中的静态输出与输入代码的关系。阅读器不执行单元格。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputState {
+    /// 来自文件，执行时的实际输入未知。
+    Saved,
+    /// 预览过相同的输出，但本次预览时输入已经改变。
+    PossiblyStale,
+}
+
+/// 每个有输出的单元格只保留两枚指纹，不持有 JSON、图片或上一次的渲染结果。
+#[derive(Default, Debug)]
+pub struct OutputHistory(HashMap<u64, u64>);
+
+fn fingerprint(value: impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut h);
+    h.finish()
+}
+
 /// 本批阅读块与单元格的对应关系。控件独立于可选取的正文和代码。
 #[derive(Debug)]
 pub struct Cell {
@@ -53,6 +73,8 @@ pub struct Cell {
     pub kind: Kind,
     /// 文件中已保存的执行编号。
     pub count: Option<u64>,
+    /// 仅有输出的代码输入块携带此标识，供宿主在代码下方绘制。
+    pub outputs: Option<OutputState>,
     /// 仅展开状态影响排版，无须从显示内容中反推状态。
     pub folded: bool,
 }
@@ -60,6 +82,7 @@ pub struct Cell {
 #[derive(Debug)]
 struct Part {
     kind: Kind,
+    outputs: Option<OutputState>,
     count: Option<u64>,
     range: Range<usize>,
     value: Range<usize>,
@@ -72,6 +95,7 @@ pub struct Notebook {
     text: Arc<String>,
     language: String,
     parts: Vec<Part>,
+    history: Arc<OutputHistory>,
 }
 
 /// 只应用到当前预览的变更。
@@ -195,6 +219,7 @@ fn output(text: &str, raw: Value<'_>) -> Part {
     let (kind, value) = content.unwrap_or((Kind::Unsupported, raw));
     Part {
         kind,
+        outputs: None,
         count,
         range: span(text, raw),
         value: span(text, value),
@@ -217,6 +242,23 @@ impl Notebook {
     /// # Errors
     /// 输入无效、达到资源上限或宿主已取消。取消时调用方丢弃结果。
     pub fn parse_until(text: String, cancelled: &impl Fn() -> bool) -> Result<Self, String> {
+        Self::parse_with_history(text, None, cancelled)
+    }
+
+    /// 用于同一文档再次预览时对照输出和代码。
+    pub fn output_history(&self) -> Arc<OutputHistory> {
+        Arc::clone(&self.history)
+    }
+
+    /// 维持输出首次出现时的代码基线，直到输出或执行编号变化。撤销代码修改后提示自然消失。
+    ///
+    /// # Errors
+    /// 解析错误同 [`Self::parse_until`]。
+    pub fn parse_with_history(
+        text: String,
+        previous: Option<&OutputHistory>,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Self, String> {
         let invalid = || t!("preview-notebook-invalid").to_owned();
         let full = || t!("preview-notebook-limit").to_owned();
         let (mut version, mut metadata, mut cells) = (None, None, None);
@@ -252,8 +294,13 @@ impl Notebook {
             .filter(|s| s != "mermaid")
             .unwrap_or_default();
         let mut parts = Vec::new();
+        let mut history = OutputHistory::default();
         let mut entries = 0usize;
-        for cell in cells.and_then(Value::array).ok_or_else(invalid)? {
+        for (ordinal, cell) in cells
+            .and_then(Value::array)
+            .ok_or_else(invalid)?
+            .enumerate()
+        {
             if cancelled() {
                 return Err(String::new());
             }
@@ -288,15 +335,18 @@ impl Notebook {
                 }
             }
             let count = cell.field("execution_count").and_then(Value::number);
+            let input = parts.len();
             parts.push(Part {
                 kind,
+                outputs: None,
                 count,
                 range: span(&text, cell),
                 value: span(&text, source),
                 attachments,
             });
             if kind == Kind::Code
-                && let Some(outputs) = cell.field("outputs").and_then(Value::array)
+                && let Some(raw) = cell.field("outputs")
+                && let Some(outputs) = raw.array()
             {
                 for out in outputs {
                     if cancelled() {
@@ -307,12 +357,28 @@ impl Notebook {
                     }
                     parts.push(output(&text, out));
                 }
+                if parts.len() > input + 1 {
+                    let id = cell.field("id").and_then(Value::string);
+                    let key = fingerprint((&id, id.is_none().then_some(ordinal), count, raw.0));
+                    let code = fingerprint(source.0);
+                    let baseline = previous
+                        .and_then(|p| p.0.get(&key))
+                        .copied()
+                        .unwrap_or(code);
+                    history.0.insert(key, baseline);
+                    parts[input].outputs = Some(if code == baseline {
+                        OutputState::Saved
+                    } else {
+                        OutputState::PossiblyStale
+                    });
+                }
             }
         }
         Ok(Self {
             text: Arc::new(text),
             language,
             parts,
+            history: Arc::new(history),
         })
     }
 
@@ -461,6 +527,7 @@ impl Notebook {
                 blocks,
                 toggle,
                 kind: part.kind,
+                outputs: part.outputs,
                 count: part.count,
                 folded,
             });

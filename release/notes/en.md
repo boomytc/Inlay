@@ -1,3 +1,22 @@
+## 0.0.098 · 2026-12-24
+
+### New features
+
+- **Resume a code review**. In **Git: Show Uncommitted Changes**, mark files as reviewed and choose **Next unread** to continue. If you quit during a review, Inlay tries to restore your position when you reopen the workspace. Reviewed content that changes again is marked **Recheck**. Review marks leave the Git index untouched.
+
+### Improvements
+
+- **Find changes**. Combined diffs search added and removed lines by default. Switch to Before, After, or Both sides to widen the search. Tabs show the file count, and added or deleted text files use a single column. When you first open a local repository, you can enable Git and view changes from the empty editor.
+- **Batch replacement**. Replacing from a folder or file row now shows the number of matches, affected files, and files a direct replacement would write to disk. Review is the default action. An empty replacement explicitly prompts for deletion.
+- **Document views**. The interface distinguishes formatted editing from read-only previews. Notebook cells warn when saved output may be stale after a code edit.
+
+### Fixes
+
+- **File conflicts**. If Inlay cannot compare a large file in full, it preserves unsaved edits and the conflict warning. Resolving identical versions keeps undo history intact.
+- **Publish to GitHub**. An initial commit includes only selected files and preserves other staged content. Publishing waits for a successful scan and reports whether it created an empty repository or pushed a commit.
+- **Renamed files**. Diffs use the original path for the earlier version. Staging or unstaging a rename handles both paths together to avoid committing just the deletion.
+- **Markdown search**. Clicking Next keeps the search in the preview pane. Replace no longer directs keyboard input to a hidden field.
+
 ## 0.0.097 · 2026-12-19
 
 ### New features

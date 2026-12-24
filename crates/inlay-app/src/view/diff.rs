@@ -363,6 +363,7 @@ struct EditState {
     modal: Option<(usize, (usize, usize), CaretShape)>,
     /// 查找的一侧及该侧文字在查找文本中的起点。
     searched: Option<(usize, usize)>,
+    combined_search: Option<usize>,
 }
 
 /// 读取右侧对应文档的光标和选区；多光标只取右侧文档第 `lines` 行（左闭右开）内的部分。
@@ -438,6 +439,7 @@ fn edit_state(app: &App, view: &DiffView, lines: Range<usize>) -> EditState {
         read,
         read_caret,
         modal,
+        combined_search: None,
         searched: (app.layout.search.h > 0.0 && app.bars.search.document() == Some(source.id))
             .then_some((RIGHT, 0)),
     }
@@ -559,7 +561,23 @@ fn draw_pane_rules(
 ) {
     let p = &*app.palette;
     let body = parts.body;
-    let rule = p.separator.alpha(p.separator.a * 0.7);
+    let rule = p.separator;
+    // 连续的浅色操作栏把行号、暂存和回滚命中区与两侧正文区分开。
+    if view.repo_path.is_some() {
+        let left = if view.is_unified() {
+            body.x
+        } else {
+            parts.panes[LEFT].text.right()
+        };
+        let right = parts.panes[RIGHT].text.x;
+        let end = ends[LEFT].max(ends[RIGHT]).clamp(body.y, body.bottom());
+        frame.rect_clipped(
+            Rect::new(left, body.y, (right - left).max(0.0), end - body.y),
+            0.0,
+            p.text.alpha(0.035),
+            body,
+        );
+    }
     for (side, x) in [
         (LEFT, parts.panes[LEFT].text.right()),
         (RIGHT, parts.panes[RIGHT].text.x - 1.0),
@@ -877,10 +895,15 @@ fn draw_body(
         }
 
         // 单栏布局中未改动的行只按右侧绘制一次；查找左侧时按左侧行号换算字符偏移。
-        let search_start = match edit.searched {
-            Some((searched, base)) if searched == side => Some(base + line_start),
-            Some((LEFT, base)) => old_line.map(|line| base + view.old.text.line_to_char(line)),
-            _ => None,
+        let search_start = if let Some(i) = edit.combined_search {
+            app.combined_search_pos(i, side, line_start)
+                .or_else(|| app.combined_search_pos(i, LEFT, view.old.text.line_to_char(old_line?)))
+        } else {
+            match edit.searched {
+                Some((searched, base)) if searched == side => Some(base + line_start),
+                Some((LEFT, base)) => old_line.map(|line| base + view.old.text.line_to_char(line)),
+                _ => None,
+            }
         };
         if let Some(start) = search_start {
             let end = start + chars.len();

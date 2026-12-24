@@ -17,6 +17,10 @@ pub enum StartAction {
     OpenFolder,
     /// 打开克隆仓库的对话框；只在 Git 模块开着时显示。
     CloneRepository,
+    /// 在本地仓库的空白页开启 Git 并查看更改。
+    EnableGit,
+    /// 不再显示启用 Git 的引导。
+    DismissGit,
     /// 连接到 SSH 主机；只在远程模块开着时显示。
     Remote,
     /// 打开最近列表中的目录，参数为列表下标（从 0 起）。
@@ -357,6 +361,7 @@ impl App {
             .map(|s| (s.run.clone(), s.run_folder.clone()));
         let (run, folder) = run.unwrap_or_default();
         self.switch_run_configs(run, folder);
+        self.restore_review();
 
         self.relayout();
         self.clamp_scroll();
@@ -628,6 +633,7 @@ impl App {
 
         let terminal = self.terminal_session_with_tabs(&slots);
         let aux = self.aux_session();
+        let review = self.review_session();
         let (run, run_folder) = self.session_run();
         let mut folders = self.extra_folders();
         let workspace = self.editor.workspace.as_ref();
@@ -690,6 +696,7 @@ impl App {
                 window,
                 panes,
                 repositories,
+                review,
                 aux,
             });
         });
@@ -863,6 +870,13 @@ impl App {
         }
     }
 
+    /// Git 开关只有未配置时才提供引导。已显式关闭的用户继续保持安静。
+    pub(crate) fn offer_git(&self) -> bool {
+        self.config.git_enabled.is_none()
+            && self.editor.root().is_some()
+            && self.panels.tree.repository_detected
+    }
+
     /// 执行开始页上被点击的项 `action`。
     pub(in crate::app) fn run_start_action(&mut self, action: StartAction) {
         match action {
@@ -872,6 +886,20 @@ impl App {
             StartAction::Open => self.pick(Pick::Open),
             StartAction::OpenFolder => self.pick(Pick::OpenFolder),
             StartAction::CloneRepository => self.open_clone_dialog(),
+            StartAction::EnableGit | StartAction::DismissGit => {
+                if !self.offer_git() {
+                    return;
+                }
+                if action == StartAction::EnableGit {
+                    self.settings_set_switch(Setting::GitModule, true);
+                    self.show_commit();
+                } else {
+                    // 「不再提示」等同于明确选择停用 Git；保留在设置中重新开启的入口。
+                    self.config.git_enabled = Some(false);
+                    self.save_config();
+                }
+                self.request_redraw();
+            }
             StartAction::Remote => self.open_remote_picker(),
             StartAction::Language | StartAction::Theme => {
                 use crate::app::input::context_menu::{MenuTarget, menu_below};

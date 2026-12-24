@@ -112,6 +112,7 @@ impl App {
         let Some(tab) = self.git.combined.as_mut() else {
             return;
         };
+        tab.review = inlay_config::GitReview::default();
         tab.source = Source::Commit(source);
         let sender = tab.results.0.clone();
         let (oid, parent) = (oid.to_owned(), parent.map(str::to_owned));
@@ -152,6 +153,7 @@ impl App {
             return;
         }
         source.loading = false;
+        tab.counts.take();
         let files = match files {
             Ok(files) => files,
             Err(e) => {
@@ -171,6 +173,7 @@ impl App {
                 kind: DiffKind::Whole,
                 change: file.change,
                 body: Body::Waiting,
+                version: None,
                 folded: false,
                 stale: true,
                 running: false,
@@ -222,13 +225,14 @@ impl App {
         let sender = tab.results.0.clone();
         self.spawn_git(UserEvent::GitCombined, move |tool| {
             let root = source.root.clone();
-            let send = |path: &Path, view| {
+            let send = |path: &Path, view: Result<DiffView, String>| {
                 let _ = sender.send(Arrival::Compared(Compared {
                     root: root.clone(),
                     path: path.to_path_buf(),
                     kind: DiffKind::Whole,
                     revision: None,
                     stamp: None,
+                    version: view.as_ref().ok().and_then(review::version),
                     view,
                 }));
             };

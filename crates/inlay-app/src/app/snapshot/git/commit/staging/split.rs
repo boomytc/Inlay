@@ -78,3 +78,88 @@ fn each_group_shows_its_own_diff_and_moves_hunks_between_them() {
     assert_eq!(picks(&app), [Pick::Skip, Pick::Skip]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn rename_compares_old_path_and_unstages_both_names_together() {
+    use crate::app::git::{DiffKind, combined::Body};
+    let dir = search_folder("git-staged-rename-diff");
+    if !make_repo(&dir) {
+        return;
+    }
+    git_in(&dir, &["mv", "src/config.rs", "src/settings.rs"]);
+    let Some((mut app, root)) = open_git_app(&dir, false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    let old = root.join("src/config.rs");
+    let path = root.join("src/settings.rs");
+    let index = app
+        .git
+        .status
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .position(|e| e.path == path)
+        .unwrap();
+    click_file_row(&mut app, index, 0);
+    let view = app.editor.active().unwrap().diff_view().unwrap();
+    assert_eq!(app.active_diff_kind(), DiffKind::Staged);
+    assert!(view.is_identical() && !view.old.missing);
+    assert!(view.old.title.contains("src/config.rs") && view.new.title.contains("src/settings.rs"));
+    assert!(picks(&app).is_empty());
+    shoot_if_asked(&mut app, "rename-staged");
+    assert!(app.run_action(Action::GitShowAllChanges));
+    shoot_if_asked(&mut app, "rename-combined");
+    let section = app
+        .combined_tab()
+        .unwrap()
+        .sections
+        .iter()
+        .find(|s| s.path == path)
+        .unwrap();
+    assert_eq!(section.from.as_ref(), Some(&old));
+    assert!(matches!(&section.body, Body::Skipped(_)));
+
+    // 改名和内容一起进入暂存区，工作区再改一次。左右两份快照分别按旧名和新名读取。
+    let original = std::fs::read_to_string(&path).unwrap();
+    let staged = format!("{original}// staged\n");
+    let work = format!("{staged}// work\n");
+    std::fs::write(&path, &staged).unwrap();
+    git_in(&dir, &["add", "src/settings.rs"]);
+    std::fs::write(&path, &work).unwrap();
+    app.git_refresh();
+    paint(&mut app);
+    let sections = &app.combined_tab().unwrap().sections;
+    for (kind, before, after) in [
+        (DiffKind::Staged, &original, &staged),
+        (DiffKind::Unstaged, &staged, &work),
+    ] {
+        let section = sections
+            .iter()
+            .find(|s| s.path == path && s.kind == kind)
+            .unwrap();
+        let Body::Ready(view) = &section.body else {
+            panic!("没显示改名后的编辑内容")
+        };
+        assert_eq!(view.old.text.to_string(), *before);
+        assert_eq!(view.new.text.to_string(), *after);
+        assert_eq!(section.from.is_some(), kind == DiffKind::Staged);
+    }
+    app.fetch_diff(&path, Target::Open, DiffKind::Staged);
+    paint(&mut app);
+    assert!(picks(&app).is_empty());
+    assert!(
+        !app.hits.diff.iter().any(|(_, target)| matches!(
+            target,
+            DiffTarget::Include(_) | DiffTarget::IncludeLine(..)
+        ))
+    );
+    let before = staged_diff(&root);
+    app.press_diff(DiffTarget::Include(0));
+    assert_eq!(staged_diff(&root), before);
+    app.stage_paths(std::slice::from_ref(&path), false);
+    assert_eq!(staged_diff(&root), "");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), work);
+    let _ = std::fs::remove_dir_all(dir);
+}

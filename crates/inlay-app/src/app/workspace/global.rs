@@ -12,8 +12,7 @@ use std::time::{Duration, Instant};
 use cpui_render::Rect;
 use inlay_core::text::line_slice;
 use inlay_editor::{
-    LineMatch, ProjectSearch, Query, ReplacePreview, replace_in_document, replace_in_file,
-    untitled_id,
+    ProjectSearch, Query, ReplacePreview, replace_in_document, replace_in_file, untitled_id,
 };
 use inlay_i18n::t;
 
@@ -1254,7 +1253,9 @@ impl App {
                 self.reveal_path(&path);
             }
             MenuCommand::Copy => self.copy_result_line(index),
-            MenuCommand::ReplaceResult(_) => self.replace_row(index),
+            MenuCommand::ReplaceResult
+            | MenuCommand::ReplaceFileResults
+            | MenuCommand::ReplaceDirResults => self.replace_row(index),
             MenuCommand::DismissResult => self.dismiss_row(index),
             _ => {}
         }

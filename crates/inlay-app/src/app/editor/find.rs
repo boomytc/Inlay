@@ -34,13 +34,16 @@ impl App {
             self.in_diff_search(|app| app.open_find(replace, seed));
             return;
         }
-        // 只读的差异快照不能替换，按只查找打开。
+        // 只读快照和渲染文本按只查找打开，不能把输入焦点送到隐藏的替换框。
         let snapshot = self.readonly_diff().is_some() || self.combined_active();
-        let replace = replace && !snapshot;
         let preview = self.markdown_focused();
         if !snapshot && !preview && !self.active_edits_text() {
             return;
         }
+        if preview && replace {
+            self.explain_preview_replace();
+        }
+        let replace = replace && self.can_replace();
         self.finish_name_input();
 
         if !seed {
@@ -69,7 +72,7 @@ impl App {
         self.bars.find.open = true;
         self.bars.search.set_include_empty_matches(true);
         // 预览只读，不能替换；查找条已开着时平滑展开或收起替换行。
-        self.set_replace_open(replace && !preview, was_open);
+        self.set_replace_open(replace, was_open);
         self.focus = if replace && !self.bars.search.query.is_empty() {
             Focus::Replace
         } else {
@@ -308,8 +311,24 @@ impl App {
         self.ensure_caret_visible();
     }
 
+    fn explain_preview_replace(&mut self) {
+        let can_edit_source = !self.editor.all_locked()
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.can_preview() && doc.text_editable() && !doc.is_locked());
+        self.flash(if can_edit_source {
+            t!("editor-readonly-previewing")
+        } else {
+            t!("preview-mode-readonly")
+        });
+    }
+
     /// 设置替换行是否展开；`animate` 为真时启动平滑高度过渡，否则直接到位。
     pub(in crate::app) fn set_replace_open(&mut self, open: bool, animate: bool) {
+        if !open && self.focus == Focus::Replace {
+            self.focus = Focus::Search;
+        }
         if open == self.bars.find.replace_open {
             if !animate {
                 self.bars.find.replace_motion = None;
@@ -334,15 +353,13 @@ impl App {
         match button {
             SearchButton::Expand => {
                 if !self.can_replace() {
+                    if self.markdown_focused() {
+                        self.explain_preview_replace();
+                    }
                     return;
                 }
                 let next = !self.bars.find.replace_open;
                 self.set_replace_open(next, true);
-
-                if !self.bars.find.replace_open && self.focus == Focus::Replace {
-                    self.focus = Focus::Search;
-                }
-
                 self.relayout();
             }
             SearchButton::Case => {

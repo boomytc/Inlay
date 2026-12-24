@@ -27,7 +27,19 @@ fn open_sample(name: &str, text: &str) -> (App, PathBuf) {
 
 #[test]
 fn notebook_reading_uses_one_edit_history_and_the_current_buffer() {
+    use inlay_preview::notebook::OutputState;
+    let state = |app: &App| {
+        app.preview
+            .markdown
+            .cells()
+            .unwrap()
+            .iter()
+            .find_map(|c| c.outputs)
+    };
     let (mut app, dir) = open_sample("nb-source", SAMPLE);
+    assert_eq!(app.preview_label(), "只读预览");
+    assert!(!app.can_replace());
+    assert_eq!(state(&app), Some(OutputState::Saved));
     let doc = app.editor.active().unwrap();
     let id = doc.id;
     assert_eq!(doc.highlighter.language().id, "json");
@@ -63,6 +75,9 @@ fn notebook_reading_uses_one_edit_history_and_the_current_buffer() {
     app.choose_preview_mode(PreviewMode::Preview);
     settle(&mut app);
     assert!(laid::full_text(&app).unwrap().contains("print(100)"));
+    assert!(laid::full_text(&app).unwrap().contains("saved: 9"));
+    assert_eq!(state(&app), Some(OutputState::PossiblyStale));
+    shoot_if_asked(&mut app, "notebook-output-stale");
     assert_eq!(app.editor.active().unwrap().id, id);
     assert!(app.editor.active().unwrap().is_dirty());
     app.reveal_notebook_json();
@@ -86,6 +101,9 @@ fn notebook_reading_uses_one_edit_history_and_the_current_buffer() {
         app.state.preview_modes.get("notebook").map(String::as_str),
         Some("preview")
     );
+    app.choose_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    assert_eq!(state(&app), Some(OutputState::Saved));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

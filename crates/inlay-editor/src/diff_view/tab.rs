@@ -98,6 +98,7 @@ impl Editor {
         let mut view = view;
         if let Some(old) = doc.diff_view() {
             view.inherit(old);
+            view.set_unified(self.diff_unified);
         }
         let fresh = Comparison.provide((id, title, view));
         replace_document(doc, fresh);

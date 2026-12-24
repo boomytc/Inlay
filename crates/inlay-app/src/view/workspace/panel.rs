@@ -6,7 +6,7 @@ use cpui_render::{Font, Frame, Rect};
 use inlay_i18n::t;
 
 use super::*;
-use crate::app::{Focus, ResultRow, SyncState};
+use crate::app::{Focus, MenuCommand, ResultRow, SyncState};
 use crate::layout::{
     PANEL_CHEVRON, PANEL_LEFT, PANEL_TEXT, PanelButton, PanelParts, PanelTool, RowAction,
     SearchButton, SidebarView, row_actions,
@@ -688,7 +688,11 @@ fn draw_result_row(
         if let Some(rect) = replace_rect {
             draw_button(frame, p, rect, area, hover_on(RowAction::Replace), false);
 
-            icons::replace_one(frame, center(rect), p.text_muted, area);
+            if matches!(kind, ResultRow::File(_) | ResultRow::Dir(_)) {
+                icons::replace_all(frame, center(rect), p.text_muted, area);
+            } else {
+                icons::replace_one(frame, center(rect), p.text_muted, area);
+            }
         }
 
         draw_button(
@@ -1473,18 +1477,15 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::RowAction(index, action) => {
             let (replace, dismiss) = app.result_actions(index);
-            let is_file = matches!(
-                app.panels.global.rows().get(index),
-                Some(ResultRow::File(_))
-            );
             match action {
                 RowAction::Replace => {
-                    let label = if is_file {
-                        t!("workspace-search-row-replace-all")
-                    } else {
-                        t!("workspace-search-row-replace")
+                    let command = match app.panels.global.rows().get(index)? {
+                        ResultRow::Dir(_) => MenuCommand::ReplaceDirResults,
+                        ResultRow::File(_) => MenuCommand::ReplaceFileResults,
+                        ResultRow::Match(..) => MenuCommand::ReplaceResult,
+                        ResultRow::More(_) => return None,
                     };
-                    Some((replace?, label.to_owned()))
+                    Some((replace?, command.label().to_owned()))
                 }
                 RowAction::Dismiss => {
                     Some((dismiss, t!("workspace-search-row-dismiss").to_owned()))

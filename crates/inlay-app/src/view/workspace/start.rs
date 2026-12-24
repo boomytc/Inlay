@@ -987,6 +987,8 @@ fn card_icon(
         StartAction::CloneRepository => icons::git(frame, (cx, cy), 1.0, color, clip),
         StartAction::Remote => icons::server(frame, (cx, cy), color, clip),
         StartAction::QuickSetup
+        | StartAction::EnableGit
+        | StartAction::DismissGit
         | StartAction::Settings
         | StartAction::Recent(_)
         | StartAction::Forget(_)

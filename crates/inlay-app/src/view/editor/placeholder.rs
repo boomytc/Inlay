@@ -218,9 +218,15 @@ pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     let left = (editor.x + (editor.w - width) / 2.0).round();
-    let top = (editor.y + (editor.h - items.len() as f32 * ROW) / 2.0).round();
-
-    let mut hits = Vec::with_capacity(items.len());
+    let offer = app.offer_git() && width >= 135.0 && editor.h >= (items.len() + 1) as f32 * ROW;
+    let count = items.len() + usize::from(offer);
+    let mut top = (editor.y + (editor.h - count as f32 * ROW) / 2.0).round();
+    let mut hits = Vec::with_capacity(count + usize::from(offer));
+    if offer {
+        let row = Rect::new(left, top, width, ROW);
+        draw_git_offer(app, frame, row, &mut hits);
+        top += ROW;
+    }
     for (i, (icon, action, key)) in items.into_iter().enumerate() {
         let row = Rect::new(left, top + i as f32 * ROW, width, ROW);
         let (cx, cy) = (row.x + 10.0, icon_center_y(app, row, app.fonts.ui));
@@ -268,4 +274,44 @@ pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
     app.hits.start = hits;
+}
+
+/// 空编辑区保留一次性入口，左侧查看改动和右侧关闭分别命中。
+fn draw_git_offer(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    hits: &mut Vec<(Rect, StartAction)>,
+) {
+    let p = &*app.palette;
+    let dismiss = t!("editor-welcome-dismiss-git");
+    let full = frame.measure(Font::ui(app.fonts.ui_small), dismiss) + 16.0;
+    let compact = row.w < full + 188.0;
+    let w = if compact { 28.0 } else { full };
+    let button = row.inset(-8.0, 4.0);
+    let close = Rect::new(button.right() - w, button.y, w, button.h);
+    let enable = Rect::new(button.x, button.y, button.w - w - 4.0, button.h);
+    for (rect, action) in [
+        (enable, StartAction::EnableGit),
+        (close, StartAction::DismissGit),
+    ] {
+        if app.pointer.hover == Hover::Start(action) {
+            frame.rect_clipped(rect, RADIUS_ROW, p.hover, rect);
+        }
+        hits.push((rect, action));
+    }
+    let cy = icon_center_y(app, row, app.fonts.ui);
+    icons::git(frame, (row.x + 10.0, cy), 1.0, p.accent, enable);
+    let label = ellipsize(
+        frame,
+        t!("editor-welcome-enable-git"),
+        app.fonts.ui,
+        enable.w - 46.0,
+    );
+    ui_text(frame, app, row.x + 32.0, row, &label, p.accent, enable);
+    if compact {
+        icons::close(frame, (close.x + w / 2.0, cy), 6.0, p.text_muted, close);
+    } else {
+        ui_text_small(frame, app, close.x + 8.0, row, dismiss, p.text_muted, close);
+    }
 }

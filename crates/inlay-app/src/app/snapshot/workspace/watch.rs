@@ -357,6 +357,77 @@ fn conflicts_wait_for_the_user_to_pick_a_side() {
 }
 
 #[test]
+fn conflict_compare_never_replaces_an_unavailable_buffer_with_an_empty_file() {
+    use std::io::Write;
+
+    let dir = sample_folder("conflict-compare-large");
+    let path = dir.join("a.txt");
+    // 文件本身恰好达到复制上限，插入文字后超限。用换名保留大文件原始句柄。
+    let block = "0123456789abcde\n".repeat(4096);
+    let mut file = std::fs::File::create(&path).unwrap();
+    for _ in 0..inlay_editor::COPY_LIMIT / block.len() as u64 {
+        file.write_all(block.as_bytes()).unwrap();
+    }
+    drop(file);
+    let mut app = app_with(&path, false);
+    app.run(Command::Insert("mine ".into()));
+    let blank = dir.join("empty");
+    std::fs::write(&blank, "").unwrap();
+    std::fs::rename(blank, &path).unwrap();
+    app.apply_changes(changes(&dir, &["a.txt"]));
+    paint(&mut app);
+    let (_, buttons) = app.hits.conflict_card.as_ref().unwrap();
+    let rect = buttons
+        .iter()
+        .find(|(_, a)| *a == ConflictAction::Compare)
+        .unwrap()
+        .0;
+    click(&mut app, (rect.x + 4.0, rect.y + 4.0));
+    let doc = app.editor.active().unwrap();
+    assert!(doc.in_conflict() && doc.is_dirty());
+    assert_eq!(doc.text_range(0, 5).as_deref(), Some("mine "));
+    assert!(app.notices.text().unwrap().contains("另存"));
+    let copy = dir.join("recovered.txt");
+    doc.write_copy(&copy).unwrap();
+    assert_eq!(
+        std::fs::metadata(copy).unwrap().len(),
+        inlay_editor::COPY_LIMIT + 5
+    );
+    assert_eq!(std::fs::metadata(path).unwrap().len(), 0);
+    app.run(Command::Undo);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text_range(0, 5).as_deref(), Some("01234"));
+    drop(app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn conflict_compare_with_identical_contents_preserves_undo() {
+    let dir = sample_folder("conflict-compare-identical");
+    let path = dir.join("a.txt");
+    std::fs::write(&path, "old").unwrap();
+    let mut app = app_with(&path, false);
+    app.run(Command::Insert("mine ".into()));
+    std::fs::write(&path, "mine old").unwrap();
+    app.apply_changes(changes(&dir, &["a.txt"]));
+    assert!(app.active_conflict().is_some());
+    app.resolve_conflict(ConflictAction::Compare);
+    let doc = app.editor.active().unwrap();
+    assert!(!doc.in_conflict() && !doc.is_dirty());
+    assert_eq!(doc.text_range(0, usize::MAX).as_deref(), Some("mine old"));
+    app.run(Command::Undo);
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text_range(0, usize::MAX)
+            .as_deref(),
+        Some("old")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn no_save_path_overwrites_a_conflict() {
     let dir = sample_folder("watch-no-overwrite");
     let dir = inlay_config::files::canonicalize(&dir).unwrap();

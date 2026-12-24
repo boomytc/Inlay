@@ -94,6 +94,7 @@ fn directory_rows_dismiss_replace_and_offer_a_menu() {
     app.panels.global.replace.set_text("setting");
     let deep = row_named(&app, "app/deep/");
     app.press_row_action(deep, crate::layout::RowAction::Replace);
+    super::confirm_direct_replacement(&mut app);
     let text = std::fs::read_to_string(root.join("src/app/deep/settings.rs")).unwrap();
     assert!(
         !text.contains("config") && text.contains("setting::load_setting"),
@@ -226,4 +227,106 @@ fn tree_f4_and_shift_f4_follow_display_order_from_dirs_through_folds_and_truncat
     assert_eq!(app.panels.global.selected, Some((root_canon, Some(0))));
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn directory_review_is_scoped_and_cancel_never_writes_files() {
+    use crate::app::input::context_menu::MenuCommand::Choice;
+    use winit::keyboard::{Key, NamedKey};
+    let dir = tree_folder("search-tree-review");
+    let mut app = searched(&dir);
+    app.open_path(&dir.join("src/main.rs"));
+    app.toggle_search_tree();
+    app.panels.global.replace_open = true;
+    app.panels.global.replace.set_text("");
+    app.relayout();
+    paint(&mut app);
+    let src = row_named(&app, "src/");
+    let button = app.result_actions(src).0.unwrap();
+    let point = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+    let before = std::fs::read(dir.join("src/config.rs")).unwrap();
+    click(&mut app, point);
+    let alert = app.overlays.alert.as_ref().unwrap();
+    assert!(
+        alert.message.contains("删除")
+            && alert.message.contains("3 个文件")
+            && alert.message.contains("10 处"),
+        "{:?}",
+        alert.message
+    );
+    assert!(
+        alert.detail.contains("src/") && alert.detail.contains("2 个未打开"),
+        "{:?}",
+        alert.detail
+    );
+    assert!(alert.buttons[1].title.contains("删除"));
+    shoot_if_asked(&mut app, "search-dir-confirm");
+    assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
+    assert!(app.overlays.alert.is_none());
+    assert_eq!(std::fs::read(dir.join("src/config.rs")).unwrap(), before);
+    assert!(!app.editor.documents.iter().any(|d| d.is_dirty()));
+
+    let r = app.result_row_rect(src);
+    right_click(&mut app, (r.x + 40.0, r.y + r.h / 2.0));
+    assert!(
+        menu_commands(&app)
+            .iter()
+            .any(|(cmd, _)| *cmd == MenuCommand::ReplaceDirResults)
+    );
+    app.run_menu_command(MenuCommand::ReplaceDirResults);
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert!(app.overlays.context_menu.is_some());
+    app.run_menu_command(Choice(0));
+    let edited: Vec<_> = app
+        .editor
+        .documents
+        .iter()
+        .filter(|d| d.is_dirty())
+        .collect();
+    assert_eq!(edited.len(), 3);
+    for doc in edited {
+        assert!(doc.path.as_ref().unwrap().starts_with(dir.join("src")));
+        assert!(
+            !doc.text()
+                .substring(0, 1000)
+                .to_lowercase()
+                .contains("config")
+        );
+    }
+    assert_eq!(std::fs::read(dir.join("src/config.rs")).unwrap(), before);
+    app.undo_batch();
+    assert!(!app.editor.documents.iter().any(|d| d.is_dirty()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn file_confirmation_cannot_change_scope_or_write_after_document_closes() {
+    let dir = tree_folder("search-tree-closed");
+    let mut app = searched(&dir);
+    app.toggle_search_tree();
+    app.open_path(&dir.join("src/config.rs"));
+    app.panels.global.replace_open = true;
+    app.panels.global.replace.set_text("setting");
+    let file = row_named(&app, "config.rs");
+    let before = std::fs::read(dir.join("src/config.rs")).unwrap();
+    app.press_row_action(file, RowAction::Replace);
+    let alert = app.overlays.alert.as_ref().unwrap();
+    assert!(
+        alert.detail.contains("src/config.rs") && alert.detail.contains("不会直接写入磁盘"),
+        "{:?}",
+        alert.detail
+    );
+    assert!(alert.message.contains("1 个文件") && alert.message.contains("4 处"));
+    app.discard_tab(app.editor.active().unwrap().id);
+    super::confirm_direct_replacement(&mut app);
+    assert_eq!(std::fs::read(dir.join("src/config.rs")).unwrap(), before);
+    app.press_row_action(row_named(&app, "config.rs"), RowAction::Replace);
+    super::confirm_direct_replacement(&mut app);
+    assert_ne!(std::fs::read(dir.join("src/config.rs")).unwrap(), before);
+    assert!(
+        std::fs::read_to_string(dir.join("src/main.rs"))
+            .unwrap()
+            .contains("config")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }

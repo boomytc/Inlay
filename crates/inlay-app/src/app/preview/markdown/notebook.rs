@@ -144,6 +144,7 @@ impl App {
             return;
         };
         let pane = Arc::downgrade(&session.pane);
+        let history = md.notebook_outputs.get(&id).cloned();
         let scroll = md.scroll();
         let previous = md
             .notebook
@@ -176,7 +177,11 @@ impl App {
                             }
                             text.push_str(chunk);
                         }
-                        let index = Arc::new(Notebook::parse_until(text, &cancelled)?);
+                        let index = Arc::new(Notebook::parse_with_history(
+                            text,
+                            history.as_deref(),
+                            &cancelled,
+                        )?);
                         let view = View::default();
                         let geometry =
                             Geometry::new(&index, &view, &cancelled).ok_or_else(String::new)?;
@@ -286,6 +291,8 @@ impl App {
                     md.forget_images();
                     md.find_doc = None;
                 }
+                md.notebook_outputs
+                    .insert(id, reader.index.output_history());
                 md.notebook = Some(Box::new(reader));
                 md.register_notebook_images();
                 md.parsed = Some(Arc::new(parsed));

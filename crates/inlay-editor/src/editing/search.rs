@@ -450,13 +450,24 @@ impl Search {
             self.fresh = true;
             self.restart_from(kept, doc);
         }
-        self.scan(doc.text(), !doc.text().is_large());
+        self.scan(doc.text(), !doc.text().is_large(), &[]);
     }
 
     /// 在差异标签 `doc` 第 `side` 侧的快照文本 `text` 中推进查找，耗时上限同 [`Self::update`]。
     ///
     /// 快照不可修改，结果按（标签，版本，侧）区分，任一项变化时从头搜索。
     pub fn update_snapshot(&mut self, doc: &Document, side: usize, text: &ropey::Rope) {
+        self.update_snapshot_parts(doc, side, text, &[]);
+    }
+
+    /// 用于多文件、多版本拼接的差异。按升序传入各片段的字符结束位置，跨行命中不能越过边界。
+    pub fn update_snapshot_parts(
+        &mut self,
+        doc: &Document,
+        side: usize,
+        text: &ropey::Rope,
+        ends: &[usize],
+    ) {
         self.ensure_matcher();
         let key = Key {
             doc: doc.id,
@@ -468,11 +479,11 @@ impl Search {
             self.fresh = true;
             self.restart();
         }
-        self.scan(text, true);
+        self.scan(text, true, ends);
     }
 
     /// 从上次的断点起继续搜索，跨行计数需要一次取得整篇文本。
-    fn scan(&mut self, text: &impl Searchable, multiline: bool) {
+    fn scan(&mut self, text: &impl Searchable, multiline: bool, ends: &[usize]) {
         if self.holding && !self.fresh {
             return;
         }
@@ -487,7 +498,7 @@ impl Search {
         self.scanned = true;
         if matcher.is_multiline() {
             if multiline {
-                self.scan_joined(text, from, slice);
+                self.scan_joined(text, from, slice, ends);
             } else {
                 self.error = Some(t!("editor-find-large-multiline").to_owned());
             }
@@ -680,7 +691,7 @@ impl Search {
 
     /// 在连接文本中按时间片计数，重新填充窗口时从检查点继续。暂停期间保留连接文本，下一片
     /// 从断点继续，不重新连接。
-    fn scan_joined(&mut self, text: &impl Lines, from: Resume, slice: Duration) {
+    fn scan_joined(&mut self, text: &impl Lines, from: Resume, slice: Duration, ends: &[usize]) {
         let matcher = self.matcher.as_ref().unwrap();
         let joined = self.joined_text.take().unwrap_or_else(|| {
             let (text, starts) = joined(text);
@@ -690,6 +701,21 @@ impl Search {
         let mut cursor = from.cursor;
         let mut paused_at = None;
         let _ = matcher.find_all_from(&joined.text, &mut cursor, |s, e, before| {
+            if !ends.is_empty() {
+                let mut at = self.joined_cursor;
+                let (start, end) = at.match_at(&joined.text, &joined.starts, s, e).range;
+                if ends
+                    .get(ends.partition_point(|&limit| limit <= start))
+                    .is_none_or(|&limit| end > limit)
+                {
+                    self.joined_cursor = at;
+                    if budget.expired(e) {
+                        paused_at = Some(e);
+                        return ControlFlow::Break(());
+                    }
+                    return ControlFlow::Continue(());
+                }
+            }
             let save = self.refilling || self.total < MAX_MATCHES;
             if !self.refilling && self.total.is_multiple_of(CHECKPOINT_INTERVAL) {
                 let (line, line_byte, pos) =

@@ -66,6 +66,7 @@ struct HeaderMetrics {
     has_files: bool,
     /// 是否存在「合并差异视图」切换按钮。
     has_combined: bool,
+    single_sided: bool,
 }
 
 impl HeaderPlan {
@@ -78,7 +79,9 @@ impl HeaderPlan {
                     if m.has_combined {
                         view_ops.push(DiffTarget::Combined);
                     }
-                    view_ops.push(DiffTarget::Layout);
+                    if !m.single_sided {
+                        view_ops.push(DiffTarget::Layout);
+                    }
                     view_ops.push(DiffTarget::Collapse);
                     view_ops
                 },
@@ -289,6 +292,11 @@ pub(super) fn draw_header(
     // 预先度量统计项与 SVG 胶囊宽度，为右栏（或单栏双标题）保留保底显示空间。
     let small_font = Font::ui(app.fonts.ui_small);
     let identical = view.is_identical();
+    let identical_label = if identical && app.diff_entry(view).is_some_and(|e| e.from.is_some()) {
+        t!("git-combined-no-text-change")
+    } else {
+        t!("editor-diff-identical")
+    };
     let (counter_text, added_text, removed_text) = if identical {
         (String::new(), String::new(), String::new())
     } else {
@@ -301,7 +309,7 @@ pub(super) fn draw_header(
         )
     };
     let (full_stats_w, compact_stats_w) = if identical {
-        let w = frame.measure(small_font, t!("editor-diff-identical"));
+        let w = frame.measure(small_font, identical_label);
         (10.0 + w + 8.0, 0.0)
     } else {
         let cw = frame.measure(small_font, &counter_text);
@@ -339,6 +347,7 @@ pub(super) fn draw_header(
         has_open: open.is_some(),
         has_files: app.diff_steps_files(),
         has_combined: combined.is_some(),
+        single_sided: view.single_sided_text(),
     });
 
     // 右端自右向左按功能组绘制：`打开文件 | ↑↓ 块导航 | ←→ 文件导航 | 折叠/布局/合并`。
@@ -415,7 +424,7 @@ pub(super) fn draw_header(
     match plan.stats {
         StatsMode::Full if identical => {
             right -= 10.0;
-            let text = t!("editor-diff-identical");
+            let text = identical_label;
             let w = frame.measure(small_font, text);
             right -= w;
             ui_text_small(frame, app, right, header, text, p.text_muted, header);
@@ -551,6 +560,7 @@ mod tests {
             has_open: true,
             has_files: true,
             has_combined: true,
+            single_sided: false,
         };
         let wide = HeaderPlan::build(full_m);
         assert_eq!(wide.stats, StatsMode::Full);

@@ -8,6 +8,7 @@ impl App {
         let _ = self.git.prepared.sender().send(Prepared {
             root: root.into(),
             path: path.into(),
+            from: None,
             oid: None,
             kind: DiffKind::Whole,
             target: Target::Open,
@@ -25,6 +26,7 @@ impl App {
             &git,
             root,
             path,
+            None,
             self.editor_snapshot(path).unwrap(),
             None,
             DiffKind::Whole,
@@ -38,6 +40,7 @@ impl App {
             .send(Prepared {
                 root: root.to_path_buf(),
                 path: path.to_path_buf(),
+                from: None,
                 oid: None,
                 kind: DiffKind::Whole,
                 target: Target::Preview(seq),

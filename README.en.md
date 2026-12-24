@@ -115,6 +115,12 @@ Opening an `.ipynb` file shows a read-only preview by default. Choose JSON in th
 
 In Settings → Modules → Extensions, select the local folder containing `manifest.json`. Review contributions and conflicts before enabling the extension. Themes, file icons, syntax rules and keymaps work offline. See [the specification and four installable examples](extensions/README.md) and [the module development guide](docs/modules.md).
 
+### Reviewing Git changes
+
+When you first open a local repository, choose **Enable Git and View Changes** in the empty editor. Run **Git: Show Uncommitted Changes** from the command palette to review files together. Find searches added and removed lines by default. Click the scope in the toolbar to cycle through Before, After and Both sides.
+
+Use **Mark reviewed** in a file header and **Next unread** to continue. Review both sections of a partially staged file. Review marks leave the index untouched. If the combined view of uncommitted changes is active on exit, reopening the workspace attempts to restore your position. Changed sections show **Recheck**. Stage or unstage a rename as a whole.
+
 ### Working with external tools
 
 Select files or folders in the file tree and choose **Copy as Prompt** to put Markdown on the clipboard. Paste it into a tool of your choice or run external tools in the integrated terminal. Copying does not contact a model. Check for sensitive information before pasting.
@@ -138,6 +144,8 @@ Run **Check Workspace Markdown Links** in the command palette to check files, im
 **Markdown Go to Heading** lists headings by level. **Markdown Move Section Up** and **Markdown Move Section Down** move a section with its children in one undo step. The status bar shows reading time. **Markdown Writing Statistics and Reading Time** includes selection statistics. Estimates use 250 words per minute, counting CJK characters individually.
 
 ### Batch edits
+
+When replacing from a folder or file row in search results, check the scope, match count and number of files that a direct replacement would write to disk. An empty replacement deletes the matches.
 
 Choose **Review and Select** when replacing across files or review a multi-file rename. Toggle files, inspect diffs and reopen the menu with **Review Batch Edits**. Apply changes to editor buffers, then save or use **Undo Last Batch Edit**. Closing or changing an affected document blocks batch undo. Replacement review allows up to 64 MiB of text and changes. **Replace Directly** writes unopened files to disk without batch undo.
 

@@ -116,6 +116,53 @@ fn preview_and_source_point_at_each_other() {
 }
 
 #[test]
+fn preview_search_buttons_keep_the_rendered_selection_and_never_focus_hidden_replace() {
+    let (mut app, dir) = readme("md-find-target", false, PreviewMode::Split);
+    let area = app.preview.markdown.area;
+    super::click(&mut app, (area.x + 5.0, area.bottom() - 5.0));
+    app.open_search(false);
+    // [安装](#安装) 在源码中占两处，在预览中只有一处，另有同名标题。
+    app.edit_field(|field| field.insert("安装"));
+    paint(&mut app);
+    assert_eq!(app.bars.search.matches().len(), 2);
+    let first = app.preview.markdown.selection;
+    let buttons = crate::layout::SearchParts::new(app.layout.search);
+    let press = |app: &mut App, rect: Rect| {
+        super::click(app, (rect.x + rect.w / 2., rect.y + rect.h / 2.));
+        paint(app);
+    };
+    press(&mut app, buttons.next);
+    assert!(app.markdown_focused());
+    assert_eq!(app.bars.search.matches().len(), 2);
+    assert_ne!(app.preview.markdown.selection, first);
+    shoot_if_asked(&mut app, "markdown-search-target");
+    press(&mut app, buttons.prev);
+    assert_eq!(app.preview.markdown.selection, first);
+    press(&mut app, buttons.expand);
+    assert!(!app.bars.find.replace_open);
+    assert!(app.status.message.as_deref().unwrap().contains("源代码"));
+    assert!(app.markdown_focused());
+    app.close_search();
+    assert!(app.run_action(crate::keymap::Action::Replace));
+    assert_eq!(app.focus, Focus::Search);
+    assert!(!app.bars.find.replace_open);
+    app.edit_field(|field| field.insert("test"));
+    assert!(app.bars.find.replace_input.text().is_empty());
+    assert!(app.bars.find.input.text().contains("test"));
+    app.close_search();
+    let source = app.layout.text;
+    super::click(&mut app, (source.x + 10., source.y + 12.));
+    app.open_search(true);
+    assert!(app.bars.find.replace_open);
+    super::click(&mut app, (area.x + 5.0, area.bottom() - 5.0));
+    paint(&mut app);
+    assert!(app.markdown_focused());
+    assert!(!app.bars.find.replace_open);
+    assert_ne!(app.focus, Focus::Replace);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn command_f_searches_the_rendered_preview() {
     // 分栏时点击了预览：查找排版后的文字。
     let (mut app, dir) = readme("md-find", false, PreviewMode::Split);

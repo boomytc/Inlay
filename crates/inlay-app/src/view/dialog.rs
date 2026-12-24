@@ -11,6 +11,7 @@ use cpui_render::{Font, Frame, Rect, Stroke};
 use inlay_i18n::t;
 
 use super::*;
+use crate::app::git::forge::publish::PublishSource;
 use crate::app::git::form::{Direction, FormKind, FormPlan, PushSource};
 use crate::layout::{DialogLayout, DialogPart, QUESTION_LINE_H, REBASE_PILL_W, REBASE_ROW_H};
 
@@ -25,7 +26,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         FormKind::PublishGitHub(_) if dialog.running.is_some() => {
             Some(t!("git-publish-running").to_owned())
         }
-        FormKind::PublishGitHub(_) => Some(t!("git-publish-button").to_owned()),
+        FormKind::PublishGitHub(_) => Some(app.form_plan(dialog).confirm.to_owned()),
         FormKind::Clone(_) if dialog.running.is_some() => {
             Some(t!("git-clone-progress", percent = 100))
         }
@@ -1061,9 +1062,11 @@ fn draw_publish_github(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayo
         }
     }
 
-    if !form.has_commits && layout.list.h > 0.0 {
+    if !form.has_commits() && layout.list.h > 0.0 {
         let selected = form.selected_count();
-        let summary = if form.loading_files {
+        let summary = if let PublishSource::Failed(error) = &form.source {
+            t!("git-publish-scan-failed", error = error.as_str())
+        } else if matches!(form.source, PublishSource::Loading(_)) {
             t!("git-log-loading").to_owned()
         } else if selected == 0 {
             t!("git-publish-files-summary-none", total = form.files.len())

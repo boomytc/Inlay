@@ -299,3 +299,84 @@ fn commit_first(git: &Git, root: &Path) {
     ];
     git.operate(root, &commit).unwrap();
 }
+
+#[test]
+fn initial_selection_excludes_previously_staged_paths_and_keeps_their_index() {
+    let Some(git) = real_git() else { return };
+    let dir = crate::test_util::scratch("publish-selection");
+    let root = inlay_config::files::canonicalize(&dir).unwrap();
+    let cancel = Cancel::default();
+    git.init(&root).unwrap();
+    for (key, value) in [
+        ("user.name", "t"),
+        ("user.email", "t@t"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git.operate(&root, &["config", key, value]).unwrap();
+    }
+    let secret = root.join("private.txt");
+    let readme = root.join("README.md");
+    let literal = root.join("[ab].txt");
+    let other = root.join("a.txt");
+    for file in [&secret, &readme, &literal, &other] {
+        std::fs::write(file, "initial").unwrap();
+    }
+    git.stage(&root, &[secret.clone(), other.clone()]).unwrap();
+    std::fs::write(&secret, "new worktree").unwrap();
+    assert!(git.commit_initial_selection(&root, &[], &cancel).is_err());
+    let folder = root.join("now-a-folder");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("unselected"), "never publish").unwrap();
+    assert!(
+        git.commit_initial_selection(&root, &[folder], &cancel)
+            .is_err()
+    );
+    assert!(!git.has_commits(&root, &cancel));
+    let oid = git
+        .commit_initial_selection(&root, &[readme.clone(), literal.clone()], &cancel)
+        .unwrap();
+    assert_eq!(git.status(&root, &cancel).unwrap().oid, Some(oid.clone()));
+    let bare = root.join("peer.git");
+    git.operate(&root, &["init", "--bare", "peer.git"]).unwrap();
+    git.remote_add(&root, "origin", bare.to_str().unwrap())
+        .unwrap();
+    assert!(git.publish_checked_commit(&root, "1234").is_err());
+    git.publish_checked_commit(&root, &oid).unwrap();
+    assert_eq!(
+        git.operate(&root, &["rev-parse", "@{upstream}"]).unwrap(),
+        oid
+    );
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(&bare)
+        .args(["ls-tree", "--name-only", &oid])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["README.md", "[ab].txt"]
+    );
+    for path in [&secret, &other] {
+        assert_eq!(git.head_content(&root, path, &cancel).unwrap(), None);
+        assert_eq!(
+            git.index_content(&root, path, &cancel).unwrap(),
+            Some(b"initial".to_vec())
+        );
+    }
+    for path in [&readme, &literal] {
+        assert_eq!(
+            git.head_content(&root, path, &cancel).unwrap(),
+            Some(b"initial".to_vec())
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&secret).unwrap(), "new worktree");
+    assert!(
+        git.commit_initial_selection(&root, &[secret], &cancel)
+            .is_err()
+    );
+    let _ = remove_repo(&dir);
+}

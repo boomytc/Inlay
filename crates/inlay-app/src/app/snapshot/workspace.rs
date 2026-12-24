@@ -29,3 +29,14 @@ pub(super) mod tabs;
 pub(super) mod tree;
 mod tree_drag;
 pub(super) mod watch;
+
+/// 通过真实确认框选择第二项，验证直接写盘不再是默认操作。
+fn confirm_direct_replacement(app: &mut App) {
+    paint(app);
+    let alert = app.overlays.alert.as_ref().expect("批量替换必须先确认");
+    assert!(!alert.buttons[0].destructive);
+    assert!(alert.buttons[1].destructive);
+    let r = alert.parts.buttons[1];
+    click(app, (r.x + 4.0, r.y + 4.0));
+    finish_search(app);
+}

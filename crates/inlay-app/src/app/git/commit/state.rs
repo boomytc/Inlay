@@ -386,10 +386,11 @@ impl CommitScope {
     }
 }
 
-/// 文件 `entry` 是否可以按段、按行暂存：冲突中的文件、被删除的文件和目录只能整个暂存。
+/// 文件 `entry` 是否可以按段、按行暂存：改名涉及两个路径，与冲突、删除、目录一样只能整项操作。
 pub(crate) fn stages_by_hunk(entry: &Entry) -> bool {
     use inlay_git::Change::Deleted;
     !entry.conflicted()
+        && entry.from.is_none()
         && !entry.is_dir
         && entry.staged != Some(Deleted)
         && entry.unstaged != Some(Deleted)

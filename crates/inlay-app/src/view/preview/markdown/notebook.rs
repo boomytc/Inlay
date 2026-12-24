@@ -1,6 +1,6 @@
 //! 阅读模式下的单元格边缘、折叠和执行编号。它们不占正文行，也不进入选区和查找。
 use super::*;
-use inlay_preview::notebook::{CONTROL, Kind};
+use inlay_preview::notebook::{CONTROL, Kind, OutputState};
 
 pub(super) fn column(area: Rect) -> (f32, f32) {
     let (gutter, right) = if area.w < 440. {
@@ -121,12 +121,24 @@ pub(super) fn draw(
                 _ => t!("preview-notebook-output"),
             };
             frame.rect_clipped(row, 3., if over { p.hover } else { surface }, area);
-            let value = format!("{title}  …");
+            let value = match cell.outputs {
+                Some(OutputState::PossiblyStale) => {
+                    format!("{title}  …  {}", t!("preview-notebook-output-stale-short"))
+                }
+                Some(OutputState::Saved) => {
+                    format!("{title}  …  {}", t!("preview-notebook-output-saved"))
+                }
+                None => format!("{title}  …"),
+            };
             frame.text(
                 label,
                 (left + 14., cy + 4.),
                 &value,
-                ink,
+                if cell.outputs == Some(OutputState::PossiblyStale) {
+                    p.warning
+                } else {
+                    ink
+                },
                 row.intersect(area),
             );
             Rect::new(gutter.x, y, row.right() - gutter.x, height).intersect(area)
@@ -136,9 +148,30 @@ pub(super) fn draw(
                     frame.rect_clipped(row, 3., surface, area);
                     let edge = if over { p.text.alpha(0.25) } else { border };
                     outline(frame, row, edge, area);
+                    // 与语言名共用输入块底边的留白，不进入正文、查找或复制内容。
+                    let mut reserved = 0.;
+                    if let Some(state) = cell.outputs {
+                        let stale = state == OutputState::PossiblyStale;
+                        let mut text = if stale {
+                            t!("preview-notebook-output-stale")
+                        } else {
+                            t!("preview-notebook-output-saved")
+                        };
+                        if stale && frame.measure(label, text) + 24. > width {
+                            text = t!("preview-notebook-output-stale-short");
+                        }
+                        reserved = frame.measure(label, text) + 12.;
+                        frame.text(
+                            label,
+                            (left + 11., row.bottom() - 7.),
+                            text,
+                            if stale { p.warning } else { p.text_muted },
+                            row.intersect(area),
+                        );
+                    }
                     if !language.is_empty() {
                         let w = frame.measure(label, language);
-                        if w + 24. < width {
+                        if reserved + w + 24. < width {
                             frame.text(
                                 label,
                                 (row.right() - w - 11., row.bottom() - 7.),

@@ -14,9 +14,9 @@ impl App {
             .filter(|view| view.new.path.is_none())
     }
 
-    /// 是否可以在当前标签中替换：只读的差异快照不能替换。
+    /// 只读差异和排版后的阅读文本允许查找，但不能写入替换。
     pub(crate) fn can_replace(&self) -> bool {
-        self.readonly_diff().is_none() && !self.combined_active()
+        self.readonly_diff().is_none() && !self.combined_active() && !self.markdown_focused()
     }
 
     /// 当前标签是否为可编辑的差异：查找与替换在右侧对应的工作区文件中进行（见

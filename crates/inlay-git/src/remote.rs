@@ -307,13 +307,110 @@ impl Git {
         let mut paths: Vec<String> = stdout
             .split(|&b| b == 0)
             .filter(|part| !part.is_empty())
-            .map(|part| String::from_utf8_lossy(part).into_owned())
-            .collect();
+            .map(|part| {
+                String::from_utf8(part.to_vec())
+                    .map_err(|_| inlay_i18n::t!("git-publish-files-changed").to_owned())
+            })
+            .collect::<Result<_, _>>()?;
         paths.sort();
         paths.dedup();
         let truncated = paths.len() > limit;
         paths.truncate(limit);
         Ok((paths, truncated))
+    }
+
+    /// 只提交明确选中的相对或绝对路径，保留其他暂存项。返回经校验的初始提交号。
+    ///
+    /// # Errors
+    ///
+    /// 已有历史、清单不完整、提交树与选择不一致或 Git 操作失败时停止发布。
+    pub fn commit_initial_selection(
+        &self,
+        root: &Path,
+        paths: &[PathBuf],
+        cancel: &Cancel,
+    ) -> Result<String, String> {
+        let changed = || inlay_i18n::t!("git-publish-files-changed").to_owned();
+        let status = self.status(root, cancel)?;
+        if paths.is_empty() || status.oid.is_some() {
+            return Err(changed());
+        }
+        // 用户选的是文件。扫描后文件变成目录、被删除或被忽略时，不让 git add 展开目录或改写暂存区。
+        let available: std::collections::HashSet<_> = status
+            .entries
+            .iter()
+            .filter(|e| !e.is_dir && e.unstaged != Some(Change::Deleted))
+            .map(|e| e.path.as_path())
+            .collect();
+        let mut selected = Vec::with_capacity(paths.len());
+        for path in paths {
+            let relative = path.strip_prefix(root).unwrap_or(path);
+            if !available.contains(root.join(relative).as_path())
+                || relative.as_os_str().is_empty()
+                || !relative
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+            {
+                return Err(changed());
+            }
+            selected.push(slashed(relative).into_string().map_err(|_| changed())?);
+        }
+        selected.sort();
+        // 先让 Git 认识新文件，再限定本次提交的路径，不能直接提交整个暂存区。
+        self.stage(root, paths)?;
+        let specs = pathspec::relative_all(root, paths).collect::<Vec<_>>();
+        self.operate_fed(
+            root,
+            &[
+                "commit",
+                "--only",
+                "-m",
+                "Initial commit",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+            ],
+            nul_separated(&specs),
+        )?;
+
+        // 目录替换、钩子或并行提交可能改变最终路径，建远程之前核对实际提交树和父提交。
+        let mut command = self.command(root);
+        command.args(["rev-list", "--parents", "-1", "HEAD"]);
+        let line = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
+        let oid = std::str::from_utf8(&line).map_err(|_| changed())?.trim();
+        if oid.is_empty() || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(changed());
+        }
+        let mut command = self.command(root);
+        command.args(["ls-tree", "-r", "-z", "--name-only", oid]);
+        let tree = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
+        let mut actual: Vec<_> = std::str::from_utf8(&tree)
+            .map_err(|_| changed())?
+            .split_terminator('\0')
+            .collect();
+        actual.sort_unstable();
+        if selected != actual {
+            return Err(changed());
+        }
+        Ok(oid.to_owned())
+    }
+
+    /// 首次发布仅推送确认过的提交。指定提交号推送，避免建仓期间并发写入的新提交被带出。
+    ///
+    /// # Errors
+    ///
+    /// 当前分支已变化、没有检出分支、推送或设置上游失败时返回原因。
+    pub fn publish_checked_commit(&self, root: &Path, oid: &str) -> Result<(), String> {
+        let status = self.status(root, &self.cancel)?;
+        let Some(Head::Branch(branch)) = status.head else {
+            return Err(inlay_i18n::t!("git-push-detached").to_owned());
+        };
+        if status.oid.as_deref() != Some(oid) {
+            return Err(inlay_i18n::t!("git-publish-files-changed").to_owned());
+        }
+        self.push_to(root, (oid, "origin", &branch), false, false)?;
+        let upstream = format!("--set-upstream-to=origin/{branch}");
+        self.operate(root, &["branch", &upstream, "--", &branch])?;
+        Ok(())
     }
 
     /// 过滤 `paths`（绝对路径或相对 `root` 的路径），剔除命中 `.gitignore` 规则的条目。

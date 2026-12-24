@@ -621,7 +621,7 @@ impl DiffView {
             self.repo_path.clone_from(&old.repo_path);
         }
         self.collapse = old.collapse;
-        self.unified = old.unified;
+        self.unified = old.unified || self.single_sided_text();
         self.wrap = old.wrap;
         self.keep_blame(old);
         if old.hunks.len() == self.hunks.len() {
@@ -839,6 +839,11 @@ impl DiffView {
         high
     }
 
+    /// 纯新增或删除的文本只有一侧可读，不给缺失的一侧留半屏空白。
+    pub fn single_sided_text(&self) -> bool {
+        self.media.is_none() && (self.old.missing != self.new.missing)
+    }
+
     /// 是否单栏显示。
     pub fn is_unified(&self) -> bool {
         self.unified
@@ -848,6 +853,7 @@ impl DiffView {
     ///
     /// 滚动位置的换算方式随之改变，调用方负责换算滚动位置。
     pub fn set_unified(&mut self, on: bool) {
+        let on = on || self.single_sided_text();
         if self.unified != on {
             self.unified = on;
             self.layout();

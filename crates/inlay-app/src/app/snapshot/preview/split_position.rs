@@ -159,6 +159,7 @@ fn narrow_split_fallback_preview_toggles_back_to_source() {
     assert!(app.split_collapsed_for_space());
     assert_eq!(app.effective_preview_mode(), Some(PreviewMode::Preview));
 
+    assert_eq!(app.preview_label(), "排版编辑");
     assert!(app.run_action(crate::keymap::Action::TogglePreview));
     paint(&mut app);
     assert_eq!(

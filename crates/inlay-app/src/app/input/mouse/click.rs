@@ -275,7 +275,12 @@ impl App {
             target,
             Target::MarkdownLink(i) if self.markdown_link_preserves_preview(i)
         );
-        if !keeps_preview && self.preview.markdown.focused {
+        // 操作查找条本身不改变查找对象、预览选区或分栏最后操作的一侧。
+        let search_control = matches!(
+            target,
+            Target::Search | Target::SearchFieldClear(Focus::Search | Focus::Replace)
+        );
+        if !keeps_preview && !search_control && self.preview.markdown.focused {
             self.preview.markdown.focused = false;
             self.preview.markdown.selection = None;
         }
@@ -798,7 +803,11 @@ impl App {
                 self.press_search_button(button);
             }
             None => {
-                self.focus = if parts.replace_field.h > 0.0 && y >= parts.replace_field.y {
+                self.focus = if self.bars.find.replace_open
+                    && self.can_replace()
+                    && parts.replace_field.h > 0.0
+                    && y >= parts.replace_field.y
+                {
                     Focus::Replace
                 } else {
                     Focus::Search

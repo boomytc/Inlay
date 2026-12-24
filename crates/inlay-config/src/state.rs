@@ -200,6 +200,21 @@ pub struct WindowFrame {
     pub maximized: bool,
 }
 
+/// 工作区上次审阅未提交改动的位置和各文件的版本摘要，不保存文件内容。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GitReview {
+    /// 仓库工作树路径。
+    pub root: PathBuf,
+    /// 是否在退出前正在审阅。
+    pub active: bool,
+    /// 路径与比较范围共同标识当前段。
+    pub anchor: String,
+    /// 相对段头的显示行偏移。
+    pub offset: f64,
+    /// 按段标识保存已阅的内容摘要。
+    pub reviewed: BTreeMap<String, String>,
+}
+
 /// 一个目录的现场：按顺序排列的标签、活动标签的下标，以及各文件的书签。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Session {
@@ -247,6 +262,8 @@ pub struct Session {
     pub panes: Option<SessionPanes>,
     /// 用户对仓库列表的改动：手动添加、从列表中移除的仓库。
     pub repositories: SessionRepositories,
+    /// 最近一次 Git 审阅。
+    pub review: Option<GitReview>,
     /// 辅助栏；没有辅助标签时为 `None`。
     pub aux: Option<AuxSession>,
 }

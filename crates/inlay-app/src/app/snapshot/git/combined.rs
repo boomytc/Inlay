@@ -65,9 +65,9 @@ fn all_changes_line_up_file_by_file() {
     };
     assert!(app.run_action(Action::GitShowAllChanges));
     assert!(app.combined_active());
-    // 标题跟着视口顶边的那个文件。
+    // 标签标明整组更改。
     let doc = app.editor.active().unwrap();
-    assert_eq!(doc.title.as_deref(), Some("main.rs · 差异"));
+    assert_eq!(doc.title.as_deref(), Some("全部更改 · 2"));
     assert_eq!(
         sections(&app),
         [
@@ -917,4 +917,293 @@ fn combined_diff_escape_closes_find_and_edits_flash_readonly_hint() {
     assert_eq!(app.status.message.as_deref(), Some(expected));
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+fn press_review_button(app: &mut App, hit: CombinedHit) {
+    paint(app);
+    let (rect, _) = app
+        .hits
+        .combined
+        .iter()
+        .find(|(_, h)| *h == hit)
+        .unwrap_or_else(|| panic!("按钮不可见 {hit:?}"));
+    let point = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    app.pointer.last_click = None;
+    click(app, point);
+    paint(app);
+}
+
+#[test]
+fn combined_find_distinguishes_removed_inserted_and_context_lines() {
+    use inlay_editor::diff_view::LEFT;
+    let Some((mut app, root)) = git_app("combined-scope", true) else {
+        return;
+    };
+    assert!(app.run_action(Action::GitShowAllChanges));
+    app.focus = Focus::Editor;
+    assert!(app.run_action(Action::Find));
+    let query = |app: &mut App, q: &str| {
+        app.bars.find.input.set_text(q);
+        app.bars.search.query = q.to_owned();
+        app.search_changed();
+        paint(app);
+        app.bars.search.matches().len()
+    };
+    let i = section_of(&app, "src/main.rs");
+    assert_eq!(query(&mut app, "value_50"), 1);
+    let selected = view(&app, i).read_selection.unwrap();
+    assert_eq!(selected.side, LEFT);
+    let (a, b) = selected.range;
+    assert_eq!(view(&app, i).old.text.slice(a..b), "value_50");
+    assert_eq!(app.combined_match_side(), Some(LEFT));
+    shoot_if_asked(&mut app, "combined-deleted-found");
+    assert_eq!(query(&mut app, "value_25"), 0);
+    // 修改前后两行在屏幕上相邻，不能将其当成同一文件的连续两行。
+    assert_eq!(query(&mut app, "value_5 = 5;\nlet value_5 = 500;"), 0);
+    assert_eq!(query(&mut app, "value_5 = 500"), 1);
+    assert_eq!(app.combined_match_side(), Some(RIGHT));
+    press_review_button(&mut app, CombinedHit::Scope);
+    assert_eq!(app.bars.search.matches().len(), 0);
+    assert_eq!(query(&mut app, "value_50"), 1);
+    press_review_button(&mut app, CombinedHit::Scope);
+    assert_eq!(app.bars.search.matches().len(), 0);
+    press_review_button(&mut app, CombinedHit::Scope);
+    assert_eq!(app.bars.search.matches().len(), 1);
+    assert_eq!(query(&mut app, "value_25"), 1);
+    assert_eq!(query(&mut app, "value_5 ="), 2);
+    app.close_search();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn review_progress_survives_a_restart_without_touching_the_index() {
+    let Some((mut app, root)) = git_app("review-resume", true) else {
+        return;
+    };
+    add_big_files(&root);
+    app.git_refresh();
+    app.show_commit();
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+    let index = || {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["ls-files", "--stage"])
+            .output()
+            .unwrap()
+            .stdout
+    };
+    let original = index();
+    let i = section_of(&app, "src/big_0.rs");
+    assert!(view(&app, i).is_unified());
+    press_review_button(&mut app, CombinedHit::Review(i));
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (1, 5));
+    assert_eq!(index(), original);
+    press_review_button(&mut app, CombinedHit::NextUnread);
+    let next = section_of(&app, "src/big_1.rs");
+    assert_eq!(app.combined_tab().unwrap().current, Some(next));
+    let pos = app.combined_heads()[next] + 6.0;
+    app.set_combined_scroll(pos);
+    app.save_session();
+    let state = inlay_config::State::parse(&app.state.to_json());
+    assert!(
+        state
+            .session_for(&root)
+            .unwrap()
+            .review
+            .as_ref()
+            .unwrap()
+            .active
+    );
+    drop(app);
+    let mut app = blank_app(false);
+    app.config.git_enabled = Some(true);
+    app.state = state;
+    app.open_folder_now(&root);
+    paint(&mut app);
+    assert!(app.combined_active());
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (1, 5));
+    assert!(
+        (scroll(&app) - pos).abs() < 0.01,
+        "{} vs {pos}",
+        scroll(&app)
+    );
+    std::fs::write(root.join("src/big_0.rs"), "fn changed() {}\n").unwrap();
+    app.git_refresh();
+    app.set_combined_scroll(0.0);
+    paint(&mut app);
+    let tab = app.combined_tab().unwrap();
+    assert_eq!(tab.review_counts(), (0, 5));
+    assert!(tab.needs_review(&tab.sections[i]));
+    shoot_if_asked(&mut app, "review-recheck");
+    press_review_button(&mut app, CombinedHit::Review(i));
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (1, 5));
+    press_review_button(&mut app, CombinedHit::Review(i));
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (0, 5));
+    assert_eq!(index(), original);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn review_counts_partial_staging_once_and_skips_unavailable_files() {
+    let Some((mut app, root)) = git_app("review-partial", true) else {
+        return;
+    };
+    let path = root.join("src/main.rs");
+    git_in(&root, &["add", "src/main.rs"]);
+    std::fs::write(&path, "fn main() {}\n").unwrap();
+    std::fs::write(root.join("src/blob.bin"), [0u8, 1, 2]).unwrap();
+    app.git_refresh();
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+    let tab = app.combined_tab().unwrap();
+    let parts: Vec<_> = tab
+        .sections
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.path == path)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(parts.len(), 2);
+    let new = section_of(&app, "src/new.rs");
+    assert_eq!(tab.file_count(), 3);
+    assert_eq!(tab.review_counts(), (0, 2));
+    app.press_combined(CombinedHit::Review(parts[0]));
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (0, 2));
+    app.press_combined(CombinedHit::NextUnread);
+    assert_eq!(app.combined_tab().unwrap().current, Some(parts[1]));
+    app.press_combined(CombinedHit::Review(parts[1]));
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (1, 2));
+    app.press_combined(CombinedHit::NextUnread);
+    assert_eq!(app.combined_tab().unwrap().current, Some(new));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn review_rechecks_unsaved_edits_and_handles_whole_file_deletion() {
+    let Some((mut app, root)) = git_app("review-delete", true) else {
+        return;
+    };
+    std::fs::remove_file(root.join("src/config.rs")).unwrap();
+    app.git_refresh();
+    assert!(app.run_action(Action::GitShowAllChanges));
+    let tab = app.editor.active.unwrap();
+    let i = section_of(&app, "src/main.rs");
+    let deleted = section_of(&app, "src/config.rs");
+    assert!(view(&app, deleted).new.missing && view(&app, deleted).is_unified());
+    app.press_combined(CombinedHit::Review(i));
+    app.open_path(&root.join("src/main.rs"));
+    app.run(inlay_editor::Command::Insert("// unsaved\n".into()));
+    app.activate_tab(tab);
+    paint(&mut app);
+    let combined = app.combined_tab().unwrap();
+    assert!(combined.needs_review(&combined.sections[i]));
+    app.focus = Focus::Editor;
+    assert!(app.run_action(Action::Find));
+    app.bars.find.input.set_text("load_config");
+    app.bars.search.query = "load_config".into();
+    app.search_changed();
+    paint(&mut app);
+    assert_eq!(
+        app.combined_match_side(),
+        Some(inlay_editor::diff_view::LEFT)
+    );
+    assert!(view(&app, deleted).read_selection.is_some());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// 新用户打开项目，跨会话审阅一批修改；标记为已阅的文件不能自动进入提交。
+#[test]
+fn review_thirty_files_and_commit_only_the_selected_hunk() {
+    let dir = search_folder("review-project");
+    if !long_repo(&dir) {
+        return;
+    }
+    for n in 0..28 {
+        std::fs::write(
+            dir.join(format!("src/module_{n:02}.rs")),
+            format!("pub const ID: u8 = {n};\n"),
+        )
+        .unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    paint(&mut app);
+    let enable = app
+        .hits
+        .start
+        .iter()
+        .find(|(_, a)| *a == StartAction::EnableGit)
+        .unwrap()
+        .0;
+    click(&mut app, (enable.x + 5.0, enable.y + 5.0));
+    if git_unusable(&app) {
+        return;
+    }
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+    let main = section_of(&app, "src/main.rs");
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (0, 30));
+    for i in 0..17 {
+        app.set_combined_scroll(app.combined_heads()[i]);
+        press_review_button(&mut app, CombinedHit::Review(i));
+    }
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (17, 30));
+    app.save_session();
+    let state = inlay_config::State::parse(&app.state.to_json());
+    drop(app);
+
+    let mut app = blank_app(false);
+    app.config.git_enabled = Some(true);
+    app.state = state;
+    app.open_folder_now(&dir);
+    paint(&mut app);
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (17, 30));
+    shoot_if_asked(&mut app, "review-thirty");
+    press_review_button(&mut app, CombinedHit::NextUnread);
+    assert_eq!(app.combined_tab().unwrap().current, Some(17));
+    app.focus = Focus::Editor;
+    assert!(app.run_action(Action::Find));
+    app.bars.find.input.set_text("value_50");
+    app.bars.search.query = "value_50".into();
+    app.search_changed();
+    paint(&mut app);
+    assert_eq!(
+        app.combined_match_side(),
+        Some(inlay_editor::diff_view::LEFT)
+    );
+    app.close_search();
+    app.set_combined_scroll(app.combined_heads()[main]);
+    paint(&mut app);
+    let check = section_hits(&app, main)
+        .into_iter()
+        .find(|(_, h)| *h == DiffTarget::Include(0))
+        .unwrap()
+        .0;
+    click(&mut app, (check.x + check.w / 2.0, check.y + check.h / 2.0));
+    app.git.commit.message.set_text("Review one change");
+    app.git_commit();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(
+        git(&["diff", "--name-only", "HEAD^", "HEAD"]).trim(),
+        "src/main.rs"
+    );
+    let committed = git(&["show", "HEAD:src/main.rs"]);
+    assert!(committed.contains("let value_5 = 500;"));
+    assert!(committed.contains("let value_50 = 50;"));
+    assert!(
+        !std::fs::read_to_string(dir.join("src/main.rs"))
+            .unwrap()
+            .contains("value_50")
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }

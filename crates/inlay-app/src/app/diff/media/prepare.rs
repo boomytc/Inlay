@@ -161,7 +161,7 @@ impl ProbedSide {
 pub(crate) fn prepare_git_worktree_media(
     git: &Git,
     root: &Path,
-    path: &Path,
+    (base, path): (&Path, &Path),
     oid: Option<&str>,
     kind: DiffKind,
     reuse: Option<&ReuseMedia>,
@@ -173,7 +173,7 @@ pub(crate) fn prepare_git_worktree_media(
     };
     let left_reuse = reuse.map(|r| (r, inlay_editor::diff_view::LEFT));
     let right_reuse = reuse.map(|r| (r, inlay_editor::diff_view::RIGHT));
-    let left = probe_git_blob(git, root, left_rev, path, left_reuse, &cancel)?;
+    let left = probe_git_blob(git, root, left_rev, base, left_reuse, &cancel)?;
     let right = match kind {
         DiffKind::Staged => probe_git_blob(git, root, "", path, right_reuse, &cancel)?,
         DiffKind::Whole | DiffKind::Unstaged => {

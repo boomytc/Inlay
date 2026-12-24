@@ -17,6 +17,20 @@ pub(crate) enum DiffKind {
     Staged,
 }
 
+impl DiffKind {
+    /// 只有跨越改名的比较才需要旧路径。改名已经暂存时，工作区的后续编辑仍与新路径的索引比较。
+    pub(super) fn renamed_from(self, entry: &inlay_git::Entry) -> Option<PathBuf> {
+        match self {
+            Self::Whole => entry.from.clone(),
+            Self::Staged => entry
+                .from
+                .clone()
+                .filter(|_| entry.staged == Some(inlay_git::Change::Renamed)),
+            Self::Unstaged => entry.unstaged_from().cloned(),
+        }
+    }
+}
+
 /// 差异的打开方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum Target {
@@ -35,6 +49,7 @@ pub(super) struct Prepared {
     root: PathBuf,
     /// 比较的文件。
     path: PathBuf,
+    from: Option<PathBuf>,
     /// 比较时 `HEAD` 的提交号，左侧内容取自该提交。
     oid: Option<String>,
     /// 比较的两份内容。
@@ -62,6 +77,7 @@ pub(super) struct Snapshot {
 pub(super) struct DiffTab {
     /// 比较的文件。
     pub(super) path: PathBuf,
+    from: Option<PathBuf>,
     /// 左侧内容对应的 `HEAD` 提交号；`HEAD` 变化时才重新读取左侧内容。
     oid: Option<String>,
     /// 比较的两份内容。
@@ -70,8 +86,18 @@ pub(super) struct DiffTab {
 
 impl DiffTab {
     /// 文件 `path` 的差异标签：左侧取自提交 `oid`，比较 `kind`。
-    pub(super) fn new(path: PathBuf, oid: Option<String>, kind: DiffKind) -> DiffTab {
-        DiffTab { path, oid, kind }
+    pub(super) fn new(
+        path: PathBuf,
+        from: Option<PathBuf>,
+        oid: Option<String>,
+        kind: DiffKind,
+    ) -> DiffTab {
+        DiffTab {
+            path,
+            from,
+            oid,
+            kind,
+        }
     }
 }
 
@@ -84,6 +110,7 @@ pub(super) fn prepare(
     git: &Git,
     root: &Path,
     path: &Path,
+    from: Option<&Path>,
     snapshot: Option<Snapshot>,
     oid: Option<&str>,
     kind: DiffKind,
@@ -94,17 +121,27 @@ pub(super) fn prepare(
     if inlay_backend::fs::is_dir(path) {
         return Err(t!("git-diff-submodule", name = name));
     }
+    let base = from.unwrap_or(path);
+    let label_rename = |mut view: DiffView| {
+        if let Some(from) = from {
+            let relative = |p: &Path| p.strip_prefix(root).unwrap_or(p).display().to_string();
+            view.old.title = format!("{} · {}", view.old.title, relative(from));
+            view.new.title = format!("{} · {}", view.new.title, relative(path));
+        }
+        view
+    };
     if let Some(inlay_editor::diff_view::MediaDiffKind::Image) =
         crate::app::diff::media::prepare::classify_path(path)
     {
         return crate::app::diff::media::prepare::prepare_git_worktree_media(
             git,
             root,
-            path,
+            (base, path),
             oid,
             kind,
             reuse_media,
-        );
+        )
+        .map(label_rename);
     }
     let too_large = |len: usize| len as u64 > LARGE_FILE;
     let usable = |bytes: &Option<Vec<u8>>| match bytes {
@@ -112,17 +149,17 @@ pub(super) fn prepare(
         Some(b) if looks_binary(b) => Err(t!("git-diff-binary", name = name.as_str())),
         _ => Ok(()),
     };
-    let staged = || {
+    let staged = |path: &Path| {
         let bytes = git
             .index_content(root, path, &Cancel::default())
             .map_err(|e| t!("git-diff-index-unreadable", name = name.as_str(), error = e))?;
         usable(&bytes).map(|()| bytes)
     };
     let left = match kind {
-        DiffKind::Unstaged => staged()?,
+        DiffKind::Unstaged => staged(base)?,
         DiffKind::Whole | DiffKind::Staged => {
             let head = git
-                .head_content(root, path, &Cancel::default())
+                .head_content(root, base, &Cancel::default())
                 .map_err(|e| t!("git-diff-head-unreadable", name = name.as_str(), error = e))?;
             usable(&head)?;
             head
@@ -134,7 +171,7 @@ pub(super) fn prepare(
     let revision = snapshot.as_ref().map(|s| s.revision);
     let (new, encoding, title, language) = match (kind, snapshot) {
         (DiffKind::Staged, snapshot) => {
-            let bytes = staged()?;
+            let bytes = staged(path)?;
             let language = snapshot
                 .as_ref()
                 .map_or_else(|| inlay_syntax::detect(&name), |s| s.language);
@@ -193,7 +230,7 @@ pub(super) fn prepare(
     // 右侧是工作区且文件存在时才可编辑。路径换成文档路径的写法，以便与已打开的标签匹配。
     let worktree = kind != DiffKind::Staged;
     let editable = (worktree && new.is_some()).then(|| links.document_path(path));
-    let blame = |rev: Option<&str>| BlameSource {
+    let blame = |path: &Path, rev: Option<&str>| BlameSource {
         root: root.to_path_buf(),
         path: path.to_path_buf(),
         rev: rev.map(str::to_owned),
@@ -202,18 +239,18 @@ pub(super) fn prepare(
     let mut left = DiffSide::new(old_title, old.as_deref().unwrap_or(""), None, language)
         .with_missing(old.is_none());
     if kind != DiffKind::Unstaged {
-        left = left.with_blame(blame(Some(oid.unwrap_or("HEAD"))));
+        left = left.with_blame(blame(base, Some(oid.unwrap_or("HEAD"))));
     }
     let mut right = DiffSide::new(title, new.as_deref().unwrap_or(""), editable, language)
         .with_missing(new.is_none());
     if worktree {
-        right = right.with_blame(blame(None));
+        right = right.with_blame(blame(path, None));
     }
     let mut view = DiffView::new(left, right);
     view.source = revision.filter(|_| worktree);
     view.repo_path = Some(path.to_path_buf());
     crate::app::diff::media::prepare::attach_svg_media(&mut view, path);
-    Ok(view)
+    Ok(label_rename(view))
 }
 
 /// 返回差异标签的标题：分开显示的两种差异按所在的组注明，与侧栏的组名相同。
@@ -347,6 +384,14 @@ impl App {
         }
     }
 
+    fn diff_from(&self, root: &Path, path: &Path, kind: DiffKind) -> Option<PathBuf> {
+        self.status_in(root, |s| {
+            let entry = s.entries.iter().find(|e| e.path == path)?;
+            kind.renamed_from(entry)
+        })
+        .flatten()
+    }
+
     /// 重新比较已过时的差异标签：`others` 为真时只看其他仓库中的文件，否则只看当前仓库中的文件。
     fn refresh_diff_tabs(&mut self, others: bool) {
         let editor = &self.editor;
@@ -391,7 +436,13 @@ impl App {
                 if root.is_none() || (*root != current) != others {
                     return false;
                 }
-                tab.kind != DiffKind::Whole || tab.oid != *oid || !follows_editor(**id)
+                tab.kind != DiffKind::Whole
+                    || tab.oid != *oid
+                    || !follows_editor(**id)
+                    || root
+                        .as_ref()
+                        .and_then(|r| self.diff_from(r, &tab.path, tab.kind))
+                        != tab.from
             })
             .map(|(id, tab)| (*id, tab.path.clone(), tab.kind))
             .collect();
@@ -426,6 +477,7 @@ impl App {
         };
 
         let oid = self.status_in(&root, |s| s.oid.clone()).flatten();
+        let from = self.diff_from(&root, &path, kind);
         let reuse_media = match target {
             Target::Refresh(id) => self
                 .editor
@@ -443,6 +495,7 @@ impl App {
                     git,
                     &root,
                     &path,
+                    from.as_deref(),
                     snapshot,
                     oid.as_deref(),
                     kind,
@@ -454,6 +507,7 @@ impl App {
             let _ = sender.send(Prepared {
                 root,
                 path,
+                from,
                 oid,
                 kind,
                 target,
@@ -481,6 +535,7 @@ impl App {
             }
             let tab = DiffTab {
                 path: prepared.path,
+                from: prepared.from,
                 oid: prepared.oid,
                 kind: prepared.kind,
             };
@@ -510,7 +565,7 @@ impl App {
                     self.request_redraw();
                     continue;
                 }
-                _ if view.is_identical() => {
+                _ if view.is_identical() && tab.from.is_none() => {
                     self.diff.land = None;
                     // 逐行比较不计换行符的写法，没有改动时两侧的内容仍可能只差换行符。这类差别
                     // 是否算作修改由 `git` 按 `core.autocrlf` 和文件属性判定，提示只说明差别所在。

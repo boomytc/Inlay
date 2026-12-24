@@ -585,7 +585,14 @@ pub fn search_result_menu(row: (bool, bool, bool, bool), replace: bool) -> Vec<M
         (false, _) => menu.extend([Item(Copy, true), Separator]),
     }
     if replace {
-        menu.push(Item(ReplaceResult(file), true));
+        let action = if dir {
+            ReplaceDirResults
+        } else if file {
+            ReplaceFileResults
+        } else {
+            ReplaceResult
+        };
+        menu.push(Item(action, true));
     }
     menu.push(Item(DismissResult, true));
     menu

@@ -50,7 +50,14 @@ pub(super) fn draw_arrows(
             } else {
                 icons::line_replace_back
             };
-            draw(frame, (x, mid), hover, p.accent, body);
+            let ink = if pair {
+                p.accent
+            } else if hover.is_some() {
+                p.git_deleted
+            } else {
+                p.text_muted
+            };
+            draw(frame, (x, mid), hover, ink, body);
             hits.push((icons::line_button_rect((x, mid)).intersect(body), target));
         }
     }

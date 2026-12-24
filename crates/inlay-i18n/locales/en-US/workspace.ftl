@@ -181,7 +181,8 @@ workspace-search-tool-expand-all = Expand all
 workspace-search-tool-collapse-all = Collapse all
 workspace-search-hide-filters = Hide filters
 workspace-search-filter-files = Filter files
-workspace-search-row-replace-all = Replace all
+workspace-search-row-replace-all = Replace all in this file…
+workspace-search-row-replace-dir = Replace all in this folder…
 workspace-search-row-replace = Replace
 workspace-search-row-dismiss = Remove from results
 workspace-search-regex-error = Invalid regular expression: { $error }
@@ -210,7 +211,11 @@ workspace-replace-all-confirm = Replace { $total ->
         [one] { $files } file
        *[other] { $files } files
     } with “{ $replacement }”?
-workspace-replace-all-warning = Review edits in the editor and undo them as a batch. Replace Directly writes unopened files to disk and cannot be undone.
+workspace-replace-open-only = All files are open. Changes stay in the editor. Review first to undo them as a batch.
+workspace-replace-all-warning = Review first to keep changes in the editor with batch undo. Applying directly writes { $disk ->
+        [one] one unopened file
+       *[other] { $disk } unopened files
+    } to disk. Disk writes cannot be undone.
 workspace-replace-all-changed = The search results have changed; run Replace All again
 workspace-replace-all-done = Replaced { $count ->
         [one] { $count } occurrence
@@ -674,6 +679,7 @@ history-unavailable = Cannot read or write local history. Check permissions and 
 history-changed = Document changed. Choose a version again.
 
 batch-review = Review and Select…
+batch-direct-delete = Delete Matches Directly
 batch-direct = Replace Directly
 batch-apply = Apply Selected Edits in Editor ({ $count } files)
 batch-toggle = Select All or Clear Selection

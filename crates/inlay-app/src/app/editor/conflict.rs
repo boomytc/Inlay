@@ -83,22 +83,29 @@ impl App {
     ///
     /// 两边内容相同时（例如别的程序写入的正是这些内容）不打开标签，直接解除冲突。
     fn compare_with_disk(&mut self, id: DocumentId) {
-        let Some(doc) = self.editor.document(id) else {
+        let Some(doc) = self.editor.document_mut(id) else {
             return;
         };
         let name = doc.name().into_owned();
-        let disk = match doc.disk_text() {
-            Ok(text) => text,
+        let (disk, mine) = match doc.compare_with_disk() {
+            Ok(Some(sides)) => sides,
+            Ok(None) => {
+                self.flash(t!("git-disk-conflict-identical", name = name.as_str()));
+                return;
+            }
             Err(e) => {
                 let error = e.to_string();
                 self.notify(
                     NoticeKind::Error,
-                    t!("git-read-file-failed", name = &name, error = error),
+                    t!(
+                        "git-disk-conflict-compare-failed",
+                        name = &name,
+                        error = error
+                    ),
                 );
                 return;
             }
         };
-        let mine = doc.text_range(0, usize::MAX).unwrap_or_default();
         let language = doc.highlighter.language();
         let path = doc.path.clone();
         let view = DiffView::new(
@@ -110,12 +117,6 @@ impl App {
             ),
             DiffSide::new(t!("git-disk-conflict-side-unsaved"), &mine, None, language),
         );
-        if view.is_identical() {
-            self.take_disk_version(id);
-            self.flash(t!("git-disk-conflict-identical", name = name.as_str()));
-            return;
-        }
-
         self.editor
             .show_diff(&t!("git-disk-conflict-compare-title", name = name), view);
         self.focus = Focus::Editor;

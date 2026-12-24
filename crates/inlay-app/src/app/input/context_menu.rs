@@ -662,11 +662,12 @@ pub enum MenuCommand {
     CopyOutput,
     /// 终端：再运行一次右键点着的命令。
     Rerun,
-    /// 搜索结果：替换这一行，`true` 是文件行（替换这个文件里剩下的全部匹配），`false` 是匹配行
-    /// （只替换这一处）。
-    ///
-    /// 替换输入展开时才有。
-    ReplaceResult(bool),
+    /// 搜索结果：只替换当前匹配。
+    ReplaceResult,
+    /// 搜索结果：确认后替换文件内剩余匹配。
+    ReplaceFileResults,
+    /// 搜索结果：确认后替换目录内剩余匹配。
+    ReplaceDirResults,
     /// 搜索结果：把这一行从结果中移除，不改文件。
     DismissResult,
     /// 可编辑的预览中光标位于表格内时的表格操作：增删行和列、修改对齐、删除整张表。
@@ -927,8 +928,9 @@ impl MenuCommand {
             MenuCommand::CopyCommand => t!("menu-terminal-copy-command"),
             MenuCommand::CopyOutput => t!("menu-terminal-copy-output"),
             MenuCommand::Rerun => t!("menu-terminal-rerun"),
-            MenuCommand::ReplaceResult(true) => t!("cmd-replace-all"),
-            MenuCommand::ReplaceResult(false) => t!("cmd-replace"),
+            MenuCommand::ReplaceResult => t!("workspace-search-row-replace"),
+            MenuCommand::ReplaceFileResults => t!("workspace-search-row-replace-all"),
+            MenuCommand::ReplaceDirResults => t!("workspace-search-row-replace-dir"),
             MenuCommand::DismissResult => t!("menu-search-dismiss"),
             MenuCommand::Table(op) => match op {
                 "row-above" => t!("menu-table-insert-row-above"),

@@ -573,3 +573,63 @@ fn disabled_git_releases_workspace_and_external_directory() {
     drop(app);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn welcome_git_offer_only_for_unconfigured_local_repositories() {
+    let dir = search_folder("git-welcome-repository");
+    let plain = sample_folder("git-welcome-plain");
+    if !make_repo(&dir) {
+        return;
+    }
+    let offer = |app: &App, action| {
+        app.hits
+            .start
+            .iter()
+            .find_map(|&(r, a)| (a == action).then_some(r))
+    };
+    let mut app = app_with(&plain, false);
+    let config = plain.join("config.json");
+    app.store.config_path = Some(config.clone());
+    paint(&mut app);
+    assert!(offer(&app, StartAction::EnableGit).is_none());
+    app.switch_folder(&dir);
+    shoot_if_asked(&mut app, "welcome-git");
+    assert!(!app.git_enabled() && app.git.root.is_none());
+    let enable = offer(&app, StartAction::EnableGit).unwrap();
+    let dismiss = offer(&app, StartAction::DismissGit).unwrap();
+    assert!(enable.right() <= dismiss.x);
+    click(&mut app, (dismiss.x + 6.0, dismiss.y + 6.0));
+    assert_eq!(app.config.git_enabled, Some(false));
+    assert_eq!(
+        Config::reload_from(&config).unwrap().0.git_enabled,
+        Some(false)
+    );
+    app.switch_folder(&plain);
+    app.switch_folder(&dir);
+    paint(&mut app);
+    assert!(offer(&app, StartAction::EnableGit).is_none());
+    assert!(app.git.root.is_none());
+
+    let mut app = app_with(&dir, false);
+    app.frame.renderer = Some(offscreen(&app, (540.0, 500.0), SCALE));
+    app.relayout();
+    paint(&mut app);
+    let enable = offer(&app, StartAction::EnableGit).unwrap();
+    let dismiss = offer(&app, StartAction::DismissGit).unwrap();
+    assert!(enable.right() <= dismiss.x && dismiss.right() <= app.layout.editor.right());
+    click(&mut app, (enable.x + 6.0, enable.y + 6.0));
+    assert_eq!(app.config.git_enabled, Some(true));
+    assert_eq!(app.panels.sidebar.view, SidebarView::Commit);
+    assert!(
+        app.git
+            .status
+            .as_ref()
+            .is_some_and(|status| !status.entries.is_empty())
+    );
+    app.settings_toggle(Setting::GitModule);
+    paint(&mut app);
+    assert!(offer(&app, StartAction::EnableGit).is_none());
+    assert!(offer(&app, StartAction::DismissGit).is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_dir_all(plain).unwrap();
+}

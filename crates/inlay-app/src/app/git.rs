@@ -365,6 +365,7 @@ pub(crate) struct GitState {
     diff_tabs: HashMap<DocumentId, DiffTab>,
     /// 「未提交的更改」标签；没有打开时为 `None`。
     pub(crate) combined: Option<combined::CombinedTab>,
+    pub(crate) reopen_review: bool,
     /// 最近一次切换文件时的（差异标签，切换到的文件）。
     stepped: Option<(DocumentId, PathBuf)>,
     /// 最近一次预览请求的序号。
@@ -481,6 +482,7 @@ impl Default for GitState {
             logs_outdated: false,
             diff_tabs: HashMap::new(),
             combined: None,
+            reopen_review: false,
             stepped: None,
             preview_seq: 0,
             conflict_preview: None,
@@ -1289,6 +1291,7 @@ impl App {
             if refreshed {
                 self.refresh_git_diffs();
                 self.refresh_combined();
+                self.restore_review();
                 self.sync_index_texts();
                 self.prefill_merge_message();
             }

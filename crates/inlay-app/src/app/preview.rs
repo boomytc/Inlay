@@ -34,7 +34,8 @@ pub(in crate::app) fn preview_labeled_group_width(font_size: f32) -> f32 {
     let labels = [
         t!("preview-mode-source"),
         t!("preview-mode-split"),
-        t!("preview-mode-preview"),
+        t!("preview-mode-edit"),
+        t!("preview-mode-readonly"),
     ];
     let max_text: f32 = labels
         .into_iter()
@@ -55,6 +56,21 @@ pub(in crate::app) fn preview_labeled_group_width(font_size: f32) -> f32 {
 }
 
 impl App {
+    /// 标签栏展示切到预览后能进行的操作，与预览键盘输入共用可编辑性判断。
+    pub(crate) fn preview_editable(&self) -> bool {
+        self.editor.active().is_some_and(|doc| {
+            doc.preview_kind() == Some(PreviewKind::Markdown) && doc.readonly_reason().is_none()
+        })
+    }
+
+    pub(crate) fn preview_label(&self) -> &'static str {
+        if self.preview_editable() {
+            t!("preview-mode-edit")
+        } else {
+            t!("preview-mode-readonly")
+        }
+    }
+
     /// 分栏时预览所在的位置（`markdown.splitPreviewPosition`），没有设置时在右侧。
     pub(crate) fn split_position(&self) -> inlay_config::SplitPosition {
         self.config.split_preview_position.unwrap_or_default()

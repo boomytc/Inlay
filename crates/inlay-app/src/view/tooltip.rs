@@ -204,10 +204,7 @@ fn button_tip(app: &App) -> Option<(Rect, String)> {
                 }
                 Preview => (
                     preview,
-                    crate::layout::with_key(
-                        t!("preview-mode-preview"),
-                        Some(Action::ShowPreviewOnly),
-                    ),
+                    crate::layout::with_key(app.preview_label(), Some(Action::ShowPreviewOnly)),
                 ),
             }
         }

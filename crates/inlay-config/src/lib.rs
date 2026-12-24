@@ -33,9 +33,9 @@ pub use run::{
 };
 pub use state::writer as state_writer;
 pub use state::{
-    AuxKind, AuxPanel, AuxSearch, AuxSession, FilePlace, GitAccount, MAX_COMMIT_MESSAGES,
-    MAX_PLACES, MAX_RECENT, MAX_RECENT_FILES, MAX_SESSIONS, PaneNode, RECENT_IN_MENU, Session,
-    SessionPane, SessionPanes, SessionRepositories, State, Tab, TerminalEditor, TerminalGroup,
-    TerminalSession, WindowFrame, state_path, terminal_outputs_dir,
+    AuxKind, AuxPanel, AuxSearch, AuxSession, FilePlace, GitAccount, GitReview,
+    MAX_COMMIT_MESSAGES, MAX_PLACES, MAX_RECENT, MAX_RECENT_FILES, MAX_SESSIONS, PaneNode,
+    RECENT_IN_MENU, Session, SessionPane, SessionPanes, SessionRepositories, State, Tab,
+    TerminalEditor, TerminalGroup, TerminalSession, WindowFrame, state_path, terminal_outputs_dir,
 };
 pub use version::compare_versions;

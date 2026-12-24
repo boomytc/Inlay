@@ -401,10 +401,11 @@ pub(super) fn flip_staged(entry: &mut Entry, on: bool, touched: &mut Vec<PathBuf
         if entry.unstaged.is_none() {
             return;
         }
+        touched.extend(entry.unstaged_from().cloned());
         entry.staged = Some(match (entry.staged, entry.unstaged) {
             (Some(Change::Added), _) | (_, Some(Change::Untracked)) => Change::Added,
             (_, Some(Change::Deleted)) => Change::Deleted,
-            (Some(Change::Renamed), _) => Change::Renamed,
+            (Some(Change::Renamed), _) | (_, Some(Change::Renamed)) => Change::Renamed,
             _ => Change::Modified,
         });
         entry.unstaged = None;

@@ -1,11 +1,20 @@
 //! 将用户确认的搜索结果应用到文档或磁盘文件。
 use super::*;
+use std::{collections::HashMap, sync::Arc};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Confirmation {
     version: u64,
     replacement: String,
     root: Option<PathBuf>,
+    /// 确认时实际包含的文件和已打开文档。收起目录、切换布局不改变范围；文档关闭后不得静默转为写盘。
+    targets: Arc<HashMap<PathBuf, Option<inlay_editor::DocumentId>>>,
+}
+
+impl Confirmation {
+    pub(in crate::app::workspace) fn includes(&self, path: &Path) -> bool {
+        self.targets.contains_key(path)
+    }
 }
 
 impl App {
@@ -15,6 +24,10 @@ impl App {
     /// [`App::replace_all_confirmed`]。搜索未完成、结果被截断或不全、没有结果时不弹出确认框，
     /// 改为在状态栏提示原因。
     pub(in crate::app) fn ask_replace_all(&mut self) {
+        self.ask_replacements(None);
+    }
+
+    fn ask_replacements(&mut self, scope: Option<ResultRow>) {
         if !self.can_replace_results() {
             return;
         }
@@ -33,7 +46,7 @@ impl App {
         } else if g.engine.total() == 0 {
             self.flash(t!("workspace-replace-all-nothing"));
         } else {
-            self.confirm_replace_all();
+            self.confirm_replace_all(scope);
         }
 
         self.request_redraw();
@@ -43,58 +56,101 @@ impl App {
     ///
     /// 主文本写明文件数、匹配数和替换文字，说明文本提示操作无法撤销。
     /// 「审阅」为默认按钮（`↩`），「取消」对应 `Esc`。
-    fn confirm_replace_all(&mut self) {
-        let confirmation = self.replacement_confirmation();
-        let total = self.panels.global.engine.total();
-        if self.window.handle.is_some() {
-            use crate::app::AlertButton;
-            let files = self.panels.global.engine.results.len();
-            let replacement = self.panels.global.replace.text();
-            let message = if replacement.is_empty() {
-                t!(
-                    "workspace-replace-all-confirm-delete",
-                    files = files,
-                    total = total
-                )
-            } else {
-                // 替换文字完整显示、不截短，便于用户核对；过长时提示框自动折行。
-                t!(
-                    "workspace-replace-all-confirm",
-                    files = files,
-                    total = total,
-                    replacement = replacement
-                )
-            };
-            let buttons = vec![
-                AlertButton::new(t!("batch-review")),
-                AlertButton::destructive(t!("batch-direct")),
-                AlertButton::cancel(t!("common-cancel")),
-            ];
-            let warning = t!("workspace-replace-all-warning");
-            self.show_alert(
-                &message,
-                warning,
-                buttons,
-                None,
-                move |index, _| match index {
-                    0 => Some(UserEvent::ReviewReplacements(confirmation.clone())),
-                    1 => Some(UserEvent::ReplaceAllConfirmed(confirmation.clone())),
-                    _ => None,
-                },
-            );
+    fn confirm_replace_all(&mut self, scope: Option<ResultRow>) {
+        use crate::app::AlertButton;
+        let g = &self.panels.global;
+        let confirmation = match scope {
+            Some(row) => self.confirmation_for(g.row_files(row)),
+            None => self.replacement_confirmation(),
+        };
+        let files = confirmation.targets.len();
+        if files == 0 {
+            self.flash(t!("workspace-replace-all-nothing"));
             return;
         }
-
-        // 没有窗口（测试中）时直接替换。
-        self.replace_all_confirmed(confirmation);
+        let total: usize = g
+            .engine
+            .results
+            .iter()
+            .filter(|f| confirmation.includes(&f.path))
+            .map(|f| f.matches.len())
+            .sum();
+        let disk = confirmation
+            .targets
+            .values()
+            .filter(|id| id.is_none())
+            .count();
+        let replacement = confirmation.replacement.as_str();
+        let message = if replacement.is_empty() {
+            t!(
+                "workspace-replace-all-confirm-delete",
+                files = files,
+                total = total
+            )
+        } else {
+            t!(
+                "workspace-replace-all-confirm",
+                files = files,
+                total = total,
+                replacement = replacement
+            )
+        };
+        let mut detail = match scope {
+            Some(ResultRow::File(f)) => format!("{}\n", g.engine.results[f].relative),
+            Some(ResultRow::Dir(d)) => g.dir(d).map_or_else(String::new, |dir| {
+                let name = self
+                    .relative_path(&dir.path)
+                    .unwrap_or_else(|| inlay_editor::display_path(&dir.path, None));
+                format!("{name}/\n")
+            }),
+            _ => String::new(),
+        };
+        if disk == 0 {
+            detail.push_str(t!("workspace-replace-open-only"));
+        } else {
+            detail.push_str(&t!("workspace-replace-all-warning", disk = disk));
+        }
+        let direct = if replacement.is_empty() {
+            t!("batch-direct-delete")
+        } else {
+            t!("batch-direct")
+        };
+        let buttons = vec![
+            AlertButton::new(t!("batch-review")),
+            AlertButton::destructive(direct),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        self.show_alert(
+            &message,
+            &detail,
+            buttons,
+            None,
+            move |index, _| match index {
+                0 => Some(UserEvent::ReviewReplacements(confirmation.clone())),
+                1 => Some(UserEvent::ReplaceAllConfirmed(confirmation.clone())),
+                _ => None,
+            },
+        );
     }
 
     pub(in crate::app) fn replacement_confirmation(&self) -> Confirmation {
+        self.confirmation_for(0..self.panels.global.engine.results.len())
+    }
+
+    fn confirmation_for(&self, indices: impl IntoIterator<Item = usize>) -> Confirmation {
         let g = &self.panels.global;
+        let targets = indices
+            .into_iter()
+            .map(|i| {
+                let path = &g.engine.results[i].path;
+                (path.clone(), self.result_document(path).map(|d| d.id))
+            })
+            .collect();
         Confirmation {
             version: g.engine.version(),
             replacement: g.replace.text().to_owned(),
             root: self.editor.root().map(Path::to_owned),
+            targets: Arc::new(targets),
         }
     }
 
@@ -104,7 +160,7 @@ impl App {
             self.flash(t!("workspace-replace-all-changed"));
             return;
         }
-        self.replace_all_global();
+        self.replace_all_global(&confirmation);
     }
 
     pub(in crate::app) fn confirmation_current(&self, confirmation: &Confirmation) -> bool {
@@ -114,7 +170,13 @@ impl App {
             || g.engine.is_truncated()
             || g.engine.remote_failed()
             || g.engine.gave_up()
-            || self.replacement_confirmation() != *confirmation)
+            || confirmation.version != g.engine.version()
+            || confirmation.replacement != g.replace.text()
+            || confirmation.root.as_deref() != self.editor.root()
+            || confirmation.targets.iter().any(|(path, id)| {
+                self.result_document(path).map(|d| d.id) != *id
+                    || (id.is_none() && untitled_id(path).is_some())
+            }))
     }
 
     pub(in crate::app) fn can_replace_results(&mut self) -> bool {
@@ -153,11 +215,11 @@ impl App {
         None
     }
 
-    /// 替换结果列表中剩余的全部匹配，在状态栏提示结果，之后重新搜索。
+    /// 替换确认范围内的全部匹配，在状态栏提示结果，之后重新搜索。
     ///
     /// 已打开的文件在文档中替换，在界面线程完成；没有打开的文件需要逐个读取、写回磁盘，文件数可达
     /// 数千个，在后台完成，结束后由 [`App::poll_replace_all`] 提示结果。
-    fn replace_all_global(&mut self) {
+    fn replace_all_global(&mut self, confirmation: &Confirmation) {
         if !self.can_replace_results() {
             return;
         }
@@ -167,7 +229,7 @@ impl App {
         // 只替换结果列表中剩余的匹配；用户已从结果中移除的不替换。结果替换完就作废（最后重新
         // 搜索），直接取走，不复制；引擎随即清空，结果行跟着重排，即使之后没能重新搜索也不会
         // 指向已取走的结果。
-        let expected = self.panels.global.engine.total();
+        let mut expected = 0;
         let files_left = std::mem::take(&mut self.panels.global.engine.results);
         self.panels.global.engine.clear();
         self.panels.global.rebuild_rows();
@@ -176,7 +238,11 @@ impl App {
 
         let mut tally = ReplaceTally::default();
         let mut closed = Vec::new();
-        for file in files_left {
+        for file in files_left
+            .into_iter()
+            .filter(|f| confirmation.includes(&f.path))
+        {
+            expected += file.matches.len();
             if let Some(reason) = self.replacement_blocked(&file.path) {
                 tally.add(&file.path, Err(reason), false);
                 continue;
@@ -289,43 +355,28 @@ impl App {
         let Some(&row) = self.panels.global.rows().get(index) else {
             return;
         };
+        let (f, m) = match row {
+            ResultRow::Dir(_) | ResultRow::File(_) => return self.ask_replacements(Some(row)),
+            ResultRow::More(_) => return,
+            ResultRow::Match(f, m) => (f, m),
+        };
         if !self.can_replace_results() {
             return;
         }
-        let Some(query) = self.panels.global.engine.query().cloned() else {
-            return;
-        };
-        let g = &self.panels.global;
-        let targets: Vec<(PathBuf, Vec<LineMatch>, Option<usize>)> = match row {
-            ResultRow::Match(f, m) => {
-                let file = &g.engine.results[f];
-                vec![(file.path.clone(), vec![file.matches[m].clone()], Some(m))]
-            }
-            ResultRow::Dir(_) | ResultRow::File(_) => (g.row_files(row).into_iter())
-                .map(|f| &g.engine.results[f])
-                .map(|file| (file.path.clone(), file.matches.clone(), None))
-                .collect(),
-            ResultRow::More(_) => return,
-        };
-        let replacement = self.panels.global.replace.text().to_owned();
-        for (path, matches, m) in targets {
-            self.replace_matches((&query, &replacement), path, matches, m);
-        }
+        self.replace_one_match(f, m);
         self.after_results_changed(index);
     }
 
-    /// 替换文件 `path` 中的 `matches`：`m` 是只替换其中一处时它的序号。
-    ///
-    /// 已打开的文件在文档中替换。没有打开的文件需要读取、替换并写回磁盘（最大可达 4 GB），
-    /// 在后台进行：这些匹配先从结果中移除，完成后由 [`App::row_replaced`] 提示结果，
-    /// 并在后台重新搜索该文件。
-    fn replace_matches(
-        &mut self,
-        (query, replacement): (&Query, &str),
-        path: PathBuf,
-        matches: Vec<LineMatch>,
-        m: Option<usize>,
-    ) {
+    /// 只有单处匹配允许直接替换。目录和整份文件共用批量确认、审阅和写入流程。
+    fn replace_one_match(&mut self, f: usize, m: usize) {
+        let g = &self.panels.global;
+        let Some(query) = g.engine.query().cloned() else {
+            return;
+        };
+        let file = &g.engine.results[f];
+        let path = file.path.clone();
+        let matches = [file.matches[m].clone()];
+        let replacement = g.replace.text().to_owned();
         if let Some(reason) = self.replacement_blocked(&path) {
             self.notify(NoticeKind::Error, reason);
             return;
@@ -336,20 +387,16 @@ impl App {
                 self.panels.global.engine.remove_file(&path);
                 return;
             }
-            match m {
-                None => self.panels.global.engine.remove_file(&path),
-                Some(m) => self.panels.global.engine.remove_match(&path, m),
-            }
+            self.panels.global.engine.remove_match(&path, m);
             let (sender, receiver) = mpsc::channel();
             self.panels.global.row_replacing.push(receiver);
-            let (query, replacement) = (query.clone(), replacement.to_owned());
             self.spawn_then(UserEvent::Replaced, move || {
                 let result = replace_in_file(&path, &query, &replacement, &matches);
                 let _ = sender.send((path, result));
             });
             return;
         };
-        let result = replace_in_document(doc, query, replacement, &matches).map(|n| n > 0);
+        let result = replace_in_document(doc, &query, &replacement, &matches).map(|n| n > 0);
 
         match result {
             Ok(true) => {}

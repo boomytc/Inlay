@@ -172,6 +172,13 @@ fn sample() -> State {
                     expanded: true,
                 }),
                 repositories: SessionRepositories::default(),
+                review: Some(GitReview {
+                    root: PathBuf::from("/a/项目"),
+                    active: true,
+                    anchor: "work:main.rs".into(),
+                    offset: 8.5,
+                    reviewed: [("work:main.rs".into(), "a".repeat(64))].into(),
+                }),
                 aux: Some(AuxSession {
                     tabs: vec![
                         (AuxKind::Outline, true),
@@ -227,6 +234,7 @@ fn sample() -> State {
                     added: vec![PathBuf::from("/a/项目/vendor/lib")],
                     removed: vec![PathBuf::from("/a/项目/old")],
                 },
+                review: None,
                 aux: None,
             },
         ],
@@ -842,6 +850,7 @@ fn sessions_are_kept_per_folder() {
         window: None,
         panes: None,
         repositories: SessionRepositories::default(),
+        review: None,
         aux: None,
     });
     assert_eq!(state.sessions.len(), 2);

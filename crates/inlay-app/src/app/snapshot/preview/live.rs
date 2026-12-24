@@ -22,6 +22,12 @@ fn the_full_preview_edits_the_document() {
     use winit::keyboard::{Key, NamedKey};
 
     let (mut app, dir) = readme("md-live", false, PreviewMode::Preview);
+    assert_eq!(app.preview_label(), "排版编辑");
+    assert!(app.markdown_live());
+    app.editor.active_mut().unwrap().set_locked(true);
+    assert_eq!(app.preview_label(), "只读预览");
+    assert!(app.markdown_focused() && !app.can_replace());
+    app.editor.active_mut().unwrap().set_locked(false);
     // 刚打开时整篇按排版显示。
     let shown = crate::app::preview::markdown::laid::full_text(&app).unwrap();
     assert!(!shown.contains("**Rust**"));

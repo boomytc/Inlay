@@ -144,7 +144,16 @@ impl App {
         };
         let replacement = self.panels.global.replace.text().to_owned();
         let mut targets = vec![];
-        for file in self.panels.global.engine.results.clone() {
+        let files: Vec<_> = self
+            .panels
+            .global
+            .engine
+            .results
+            .iter()
+            .filter(|file| plan.includes(&file.path))
+            .cloned()
+            .collect();
+        for file in files {
             if let Some(reason) = self.replacement_blocked(&file.path) {
                 self.notify(NoticeKind::Error, reason);
                 return;

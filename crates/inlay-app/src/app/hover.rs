@@ -251,7 +251,10 @@ impl Hover {
                         | PickerPart::DockPlaces
                 )
                 | Hover::Combined(
-                    git::combined::CombinedHit::OpenFile(_)
+                    git::combined::CombinedHit::Scope
+                        | git::combined::CombinedHit::Review(_)
+                        | git::combined::CombinedHit::NextUnread
+                        | git::combined::CombinedHit::OpenFile(_)
                         | git::combined::CombinedHit::OpenDiff(_)
                         | git::combined::CombinedHit::ToggleVisual(_)
                         | git::combined::CombinedHit::Previous

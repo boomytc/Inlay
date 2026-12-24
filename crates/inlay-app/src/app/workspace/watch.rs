@@ -139,7 +139,30 @@ impl App {
         self.disk.changes_due = None;
         // 换了目录或关闭了目录：原来附加的目录不再监视。
         self.watch_extra_folders();
+        self.git.reopen_review = self.git_enabled()
+            && self
+                .current_session()
+                .and_then(|s| s.review.as_ref())
+                .is_some_and(|r| r.active);
         self.git_folder_changed();
+        // 尚未选择是否使用 Git 时，仅在后台检查本机根目录的仓库标记，不启动 Git 或扫描子目录。
+        self.panels.tree.repository_detected = false;
+        if self.config.git_enabled.is_none()
+            && let Some(dir) = root
+                .as_ref()
+                .filter(|p| !inlay_backend::is_remote(p))
+                .cloned()
+        {
+            self.prepare(
+                move || inlay_git::is_repository(&dir).then_some(dir),
+                |app, found| {
+                    if found.is_some() && found.as_deref() == app.editor.root() {
+                        app.panels.tree.repository_detected = true;
+                        app.request_redraw();
+                    }
+                },
+            );
+        }
         let Some(root) = root.filter(|_| self.link.proxy.is_some()) else {
             return;
         };

@@ -18,6 +18,7 @@ impl App {
                     kind: DiffKind::Whole,
                     change: Change::Modified,
                     body: Body::Ready(Box::new(view)),
+                    version: None,
                     folded: false,
                     stale: false,
                     running: false,

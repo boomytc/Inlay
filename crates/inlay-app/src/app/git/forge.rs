@@ -86,10 +86,8 @@ pub(crate) enum ForgeEvent {
     },
     /// 已读取初始提交可选文件列表。
     PublishCandidatesLoaded {
-        dir: PathBuf,
-        has_commits: bool,
-        files: Vec<String>,
-        truncated: bool,
+        id: u64,
+        result: Result<publish::Candidates, String>,
     },
     /// 「发布到 GitHub…」后台流水线结束。
     Published(Box<PublishedEvent>),
@@ -104,7 +102,7 @@ pub(crate) struct PublishedEvent {
     pub account: GitAccount,
     pub repo_changed: bool,
     pub created_repo: Option<RemoteRepo>,
-    pub result: Result<RemoteRepo, String>,
+    pub result: Result<(RemoteRepo, Option<String>), String>,
 }
 
 /// 当前正在进行的设备授权会话。
@@ -133,6 +131,8 @@ pub(crate) struct ForgeState {
     pub(crate) gh_importing: bool,
     /// 最近一次「发布到 GitHub…」会话序号，用于过滤旧回调。
     pub(crate) publish_id: u64,
+    /// 关闭后立即重开同一路径时，忽略上次扫描的回调。
+    scan_id: u64,
     /// 最近读取的 GitHub 仓库列表（用于克隆模糊搜索）。
     pub(crate) repos: Vec<RemoteRepo>,
     /// `repos` 对应的账号。
@@ -892,20 +892,11 @@ impl App {
                     }
                     self.request_redraw();
                 }
-                ForgeEvent::PublishCandidatesLoaded {
-                    dir,
-                    has_commits,
-                    files,
-                    truncated,
-                } => {
+                ForgeEvent::PublishCandidatesLoaded { id, result } => {
                     if let Some(dialog) = &mut self.overlays.form_dialog
                         && let FormKind::PublishGitHub(form) = &mut dialog.kind
-                        && form.dir == dir
                     {
-                        form.has_commits = has_commits;
-                        form.loading_files = false;
-                        form.truncated = truncated;
-                        form.files = files.into_iter().map(|p| (p, true)).collect();
+                        form.loaded(id, result);
                     }
                     self.request_redraw();
                 }
@@ -943,7 +934,7 @@ impl App {
                         continue;
                     }
                     match result {
-                        Ok(repo) => {
+                        Ok((repo, head)) => {
                             if self
                                 .overlays
                                 .form_dialog
@@ -954,7 +945,14 @@ impl App {
                             }
                             self.notify_with(
                                 NoticeKind::Done,
-                                t!("git-publish-done", repo = repo.full_name.as_str()),
+                                match head {
+                                    Some(oid) => t!(
+                                        "git-publish-done",
+                                        repo = repo.full_name.as_str(),
+                                        oid = oid.chars().take(7).collect::<String>()
+                                    ),
+                                    None => t!("git-publish-empty", repo = repo.full_name.as_str()),
+                                },
                                 NoticeAction::OpenUrl(repo.html_url),
                             );
                         }

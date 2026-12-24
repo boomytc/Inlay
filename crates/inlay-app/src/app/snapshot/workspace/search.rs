@@ -63,7 +63,7 @@ fn global_regex_replace_all_uses_the_same_groups_as_the_preview() {
     assert_eq!(preview.apply("Hello World", 0..11), "World Hello");
 
     app.ask_replace_all();
-    finish_search(&mut app);
+    super::confirm_direct_replacement(&mut app);
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.name(), "open.txt");
     assert_eq!(doc.text().substring(0, 100), "World Hello\n");
@@ -166,9 +166,9 @@ fn global_search_finds_opens_and_replaces() {
             .contains("config")
     );
 
-    // 没有窗口时不弹系统确认框，直接替换。
+    // 在确认框里选择直接替换。
     app.ask_replace_all();
-    finish_search(&mut app);
+    super::confirm_direct_replacement(&mut app);
 
     assert_eq!(
         std::fs::read_to_string(dir.join("src/main.rs")).unwrap(),
@@ -235,7 +235,7 @@ fn replace_all_warns_in_the_corner_when_files_cannot_be_written() {
     app.panels.global.replace_open = true;
     app.panels.global.replace.set_text("settings");
     app.ask_replace_all();
-    finish_search(&mut app);
+    super::confirm_direct_replacement(&mut app);
 
     assert_eq!(app.notices.kind(), Some(crate::app::NoticeKind::Warning));
     assert!(
@@ -714,6 +714,7 @@ fn large_file_matches_progressively_disclose_while_navigation_and_replace_use_fu
         .position(|&r| r == ResultRow::File(big_idx))
         .unwrap();
     app.press_row_action(big_file_row, RowAction::Replace);
+    super::confirm_direct_replacement(&mut app);
     let big_doc = app
         .editor
         .documents

@@ -733,6 +733,9 @@ fn large_file_refuses_to_save_after_external_change() {
     let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
     doc.execute(Command::Insert("a".into()), 10, 4);
     fs::write(&path, "changed").unwrap();
+    assert!(doc.check_overwrite());
+    assert!(doc.compare_with_disk().is_err());
+    assert!(doc.in_conflict());
     assert!(doc.save().is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "changed");
     fs::remove_dir_all(&dir).unwrap();

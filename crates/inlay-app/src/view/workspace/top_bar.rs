@@ -579,7 +579,7 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
         Source if modes.len() == 2 => "JSON",
         Source => t!("preview-mode-source"),
         Split => t!("preview-mode-split"),
-        Preview => t!("preview-mode-preview"),
+        Preview => app.preview_label(),
     };
     // 底槽与三段内容一同淡入淡出，避免出现/消失途中出现漂移底色。
     frame.with_opacity(opacity, |frame| {

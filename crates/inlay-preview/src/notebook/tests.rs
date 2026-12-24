@@ -5,6 +5,37 @@ fn index(source: &str) -> Notebook {
 }
 
 #[test]
+fn output_status_follows_the_cell_even_when_others_move_or_change() {
+    let preview = |source: &str, value: u8, prior: Option<&Notebook>| {
+        let text = format!(
+            r#"{{"nbformat":4,"cells":[
+            {{"cell_type":"markdown","source":"{source}"}},
+            {{"cell_type":"code","id":"x","source":"{source}","outputs":[{{"output_type":"stream","text":"{value}"}}]}},
+            {{"cell_type":"code","id":"y","source":"1","outputs":[{{"output_type":"stream","text":"1"}}]}},
+            {{"cell_type":"code","source":"pass","outputs":[]}}
+        ]}}"#
+        );
+        Notebook::parse_with_history(text, prior.map(|n| n.history.as_ref()), &|| false).unwrap()
+    };
+    let old = preview("1", 1, None);
+    let edited = preview("2", 1, Some(&old));
+    let again = preview("3", 1, Some(&edited));
+    let states = |doc: &Notebook| {
+        doc.render(&View::default())
+            .cells
+            .iter()
+            .filter_map(|cell| cell.outputs)
+            .collect::<Vec<_>>()
+    };
+    use OutputState::{PossiblyStale, Saved};
+    assert_eq!(states(&old), [Saved, Saved]);
+    assert_eq!(states(&edited), [PossiblyStale, Saved]);
+    assert_eq!(states(&again), [PossiblyStale, Saved]);
+    assert_eq!(states(&preview("1", 1, Some(&again))), [Saved, Saved]);
+    assert_eq!(states(&preview("3", 3, Some(&again))), [Saved, Saved]);
+}
+
+#[test]
 fn rejects_other_formats_and_malformed_json() {
     for input in [
         "{}",

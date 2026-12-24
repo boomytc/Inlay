@@ -26,6 +26,23 @@ pub(super) fn session_json(session: &Session) -> Json {
     if let Some(active) = session.active {
         items.push(("active", Json::Number(active as f64)));
     }
+    if let Some(review) = &session.review {
+        let marks = review
+            .reviewed
+            .iter()
+            .map(|(key, digest)| (key.clone(), Json::String(digest.clone())))
+            .collect();
+        items.push((
+            "gitReview",
+            Json::object(vec![
+                ("root", path(&review.root)),
+                ("active", Json::Bool(review.active)),
+                ("anchor", Json::String(review.anchor.clone())),
+                ("offset", Json::Number(review.offset)),
+                ("reviewed", Json::Object(marks)),
+            ]),
+        ));
+    }
     if !session.bookmarks.is_empty() {
         let files = session.bookmarks.iter().map(|(file, lines)| {
             let lines = lines.iter().map(|&l| Json::Number(l as f64)).collect();
@@ -320,6 +337,33 @@ pub(super) fn read_session(
         window: (s.get("window").and_then(Json::as_object)).and_then(window_frame),
         panes: s.get("panes").and_then(read_panes),
         repositories: read_repositories(s),
+        review: s.get("gitReview").and_then(|v| {
+            let r = v.as_object()?;
+            let root = PathBuf::from(r.get("root")?.as_str()?);
+            if root.as_os_str().is_empty() {
+                return None;
+            }
+            Some(super::GitReview {
+                root,
+                active: r.get("active").and_then(Json::as_bool).unwrap_or(false),
+                anchor: r.get("anchor")?.as_str()?.to_owned(),
+                offset: r
+                    .get("offset")
+                    .and_then(Json::as_number)
+                    .filter(|n| n.is_finite() && *n >= 0.0)
+                    .unwrap_or_default(),
+                reviewed: r
+                    .get("reviewed")?
+                    .as_object()?
+                    .iter()
+                    .filter_map(|(k, v)| {
+                        let digest = v.as_str()?;
+                        (digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()))
+                            .then(|| (k.clone(), digest.to_owned()))
+                    })
+                    .collect(),
+            })
+        }),
         aux: read_aux(s),
     })
 }

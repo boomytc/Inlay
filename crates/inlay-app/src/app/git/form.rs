@@ -454,7 +454,7 @@ impl App {
                 DialogLayout::clone_form(window, dialog.map_or(0.0, confirm_shown))
             }
             Some(FormKind::PublishGitHub(form)) => {
-                let rows = if form.has_commits {
+                let rows = if form.has_commits() {
                     0
                 } else {
                     form.files.len().max(1)
@@ -1099,7 +1099,7 @@ impl App {
             return Some(part);
         }
         if let FormKind::PublishGitHub(form) = &dialog.kind
-            && !form.has_commits
+            && !form.has_commits()
             && layout.list.contains(x, y)
         {
             let row = ((y - layout.list.y + form.scroll as f32) / 24.0).floor() as isize;

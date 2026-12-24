@@ -153,18 +153,16 @@ fn draw_section_body(
     };
     let rows = visible_rows(scroll.rows[RIGHT], parts.body.h, app.fonts.line_height);
     let mut edit = edit_state(app, &view, new_lines(&view, rows));
+    edit.searched = None;
     if app.layout.search.h > 0.0 {
-        edit.searched = app.combined_search_start(section);
-        if let Some((side, base)) = edit.searched
-            && let Some(selection) = view.read_selection
-            && selection.side == side
+        edit.combined_search = Some(section);
+        if let Some(selection) = view.read_selection
+            && let Some(base) = app.combined_search_pos(section, selection.side, selection.range.0)
             && app.bars.search.current_match()
-                == Some((base + selection.range.0, base + selection.range.1))
+                == Some((base, base + selection.range.1.abs_diff(selection.range.0)))
         {
             edit.read = None;
         }
-    } else {
-        edit.searched = None;
     }
     let id = app.editor.documents[index].id;
     let key = app
@@ -248,12 +246,21 @@ fn draw_section_header(
     }
     let hovered = |hit| app.pointer.hover == Hover::Combined(hit);
     let active = hovered(CombinedHit::Header(i))
+        || hovered(CombinedHit::Review(i))
         || hovered(CombinedHit::OpenFile(i))
         || hovered(CombinedHit::OpenDiff(i))
         || hovered(CombinedHit::ToggleVisual(i));
     frame.surface(clip, p.editor_bg);
     if active {
         frame.rect(clip, p.hover);
+    }
+    if app.combined_tab().is_some_and(|tab| tab.current == Some(i)) {
+        frame.rect_clipped(
+            Rect::new(rect.x, rect.y + 6.0, 2.0, rect.h - 12.0),
+            1.0,
+            p.accent,
+            clip,
+        );
     }
     // 吸顶时下面一条分隔线，与下面滚动的内容分开。
     if pinned {
@@ -341,6 +348,32 @@ fn draw_section_header(
     // 媒体段始终显示「在差异标签中打开」（便于精细缩放/同步对比），SVG 段提供「视觉对比 / 源码差异」切换；
     // 其余文本段悬停时出现按钮。
     let y = rect.y + (rect.h - BUTTON) / 2.0;
+    if let Some(tab) = app.combined_tab().filter(|_| section.reviewable()) {
+        let hit = CombinedHit::Review(i);
+        let done = tab.reviewed(section);
+        let label = if done {
+            t!("git-review-done")
+        } else if tab.needs_review(section) {
+            t!("git-review-again")
+        } else {
+            t!("git-review-mark")
+        };
+        let width = (frame.measure(Font::ui(small), label) + 16.0).ceil();
+        let button = Rect::new(right - width, y, width, BUTTON);
+        if button.x > x + 18.0 {
+            right = button.x - 5.0;
+            draw_button(frame, p, button, clip, hovered(hit), done);
+            let ink = if done {
+                p.accent
+            } else if tab.needs_review(section) {
+                p.git_modified
+            } else {
+                p.text_muted
+            };
+            ui_text_small(frame, app, button.x + 8.0, button, label, ink, clip);
+            hits.push((button.intersect(clip), hit));
+        }
+    }
     if is_svg {
         let hit = CombinedHit::ToggleVisual(i);
         let label = if svg_visual {
@@ -389,10 +422,25 @@ fn draw_section_header(
     // 文件名，后面是仓库内的目录（淡色、小一号，过长时从中间截短）。
     let name_clip = Rect::new(x, rect.y, (right - 8.0 - x).max(0.0), rect.h).intersect(clip);
     let end = ui_text(frame, app, x, rect, &name, p.text, name_clip);
-    let dir = (app.git.root.as_deref())
-        .and_then(|root| section.path.parent()?.strip_prefix(root).ok())
-        .filter(|d| !d.as_os_str().is_empty())
-        .map(|d| d.display().to_string());
+    let dir = if let Some(from) = &section.from {
+        let relative = |path: &std::path::Path| {
+            app.git
+                .root
+                .as_deref()
+                .and_then(|root| path.strip_prefix(root).ok())
+                .unwrap_or(path)
+                .display()
+                .to_string()
+        };
+        Some(format!("{} → {}", relative(from), relative(&section.path)))
+    } else {
+        app.git
+            .root
+            .as_deref()
+            .and_then(|root| section.path.parent()?.strip_prefix(root).ok())
+            .filter(|d| !d.as_os_str().is_empty())
+            .map(|d| d.display().to_string())
+    };
     if let Some(dir) = dir {
         let x = end + 6.0;
         let dir = ellipsize(frame, &dir, small, (name_clip.right() - x).max(0.0));
@@ -406,6 +454,17 @@ pub(in crate::view) fn tooltip(app: &App, hit: CombinedHit) -> Option<(Rect, Str
     use crate::layout::with_key;
     let rect = app.hits.combined.iter().find(|(_, h)| *h == hit)?.0;
     let tip = match hit {
+        CombinedHit::Scope => t!("git-find-switch").to_owned(),
+        CombinedHit::NextUnread => t!("git-review-next").to_owned(),
+        CombinedHit::Review(i) => {
+            let tab = app.combined_tab()?;
+            if tab.reviewed(tab.sections.get(i)?) {
+                t!("git-review-unmark")
+            } else {
+                t!("git-review-mark")
+            }
+            .to_owned()
+        }
         CombinedHit::OpenFile(_) => t!("git-combined-open-file").to_owned(),
         CombinedHit::OpenDiff(_) => t!("git-combined-open-diff").to_owned(),
         CombinedHit::ToggleVisual(i) => {
@@ -473,8 +532,16 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rec
         CombinedHit::FoldFiles => !sections.is_empty(),
         _ => true,
     }) {
+        // 查找时给范围选择留位置，优先保留操作而非统计数字。
         let rect = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
-        if rect.x < bar.x {
+        if rect.x
+            < bar.x
+                + if app.layout.search.h > 0.0 {
+                    115.0
+                } else {
+                    65.0
+                }
+        {
             break;
         }
         right = rect.x - 2.0;
@@ -509,9 +576,53 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rec
     };
     // 标签上已经写着「未提交的更改」或提交，这里只写文件数和增删行数（为 0 的不写），与段头的
     // 箭头左对齐。
+    let Some(tab) = app.combined_tab() else {
+        return;
+    };
+    let (done, count) = tab.review_counts();
+    let mut action = |hit, label: &str, selected| {
+        let width = (frame.measure(Font::ui(app.fonts.ui_small), label) + 18.0).ceil();
+        if right - width < bar.x + 4.0 {
+            return;
+        }
+        let button = Rect::new(right - width, y, width, BUTTON);
+        let hover = app.pointer.hover == Hover::Combined(hit);
+        draw_button(frame, p, button, bar, hover, selected);
+        ui_text_small(
+            frame,
+            app,
+            button.x + 9.0,
+            button,
+            label,
+            if selected { p.accent } else { p.text },
+            bar,
+        );
+        hits.push((button, hit));
+        right = button.x - 5.0;
+    };
+    if app.layout.search.h > 0.0 {
+        let mut label = format!("{} · {}", t!("git-find-label"), tab.scope.label());
+        if let Some(side) = app.combined_match_side() {
+            label.push_str(" · ");
+            label.push_str(if side == LEFT {
+                t!("git-find-old")
+            } else {
+                t!("git-find-new")
+            });
+        }
+        action(CombinedHit::Scope, &label, true);
+    }
+    if done < count {
+        action(CombinedHit::NextUnread, t!("git-review-next"), false);
+    }
     let files = match commit {
         Some(commit) if commit.loading => t!("git-log-details-loading-files").to_owned(),
-        _ => t!("git-combined-files", count = sections.len()),
+        _ if count > 0 => format!(
+            "{}   {} {done}/{count}",
+            t!("git-combined-files", count = tab.file_count()),
+            t!("git-review-done")
+        ),
+        _ => t!("git-combined-files", count = tab.file_count()),
     };
     let text_clip = Rect::new(bar.x, bar.y, (right - bar.x).max(0.0), bar.h);
     let mut x = ui_text(frame, app, bar.x + 10.0, bar, &files, p.text, text_clip) + 10.0;

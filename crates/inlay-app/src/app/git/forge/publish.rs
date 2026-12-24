@@ -20,6 +20,20 @@ use crate::layout::DialogPart;
 /// 初始提交文件勾选列表展示的上限（防止超大目录卡顿界面）。
 const MAX_CANDIDATE_FILES: usize = 500;
 
+/// 扫描完成后才能区分主动选择空仓库和文件列表尚不可用。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PublishSource {
+    Loading(u64),
+    Failed(String),
+    Initial,
+    Existing(String),
+}
+
+pub(crate) enum Candidates {
+    Initial(Vec<String>, bool),
+    Existing(String),
+}
+
 /// 「发布到 GitHub…」对话框的状态。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PublishGitHubForm {
@@ -27,10 +41,7 @@ pub(crate) struct PublishGitHubForm {
     pub dir: PathBuf,
     /// `dir` 当前是否已经是 Git 仓库。
     pub is_repo: bool,
-    /// 当前是否已有至少一条提交；为假时展示初始提交文件勾选列表。
-    pub has_commits: bool,
-    /// 正在后台扫描未忽略文件列表。
-    pub loading_files: bool,
+    pub source: PublishSource,
     /// 初始提交可选文件（相对路径，是否勾选）。
     pub files: Vec<(String, bool)>,
     /// 候选文件数是否超过上限而发生了截断。
@@ -46,6 +57,32 @@ pub(crate) struct PublishGitHubForm {
 }
 
 impl PublishGitHubForm {
+    pub(crate) fn has_commits(&self) -> bool {
+        matches!(self.source, PublishSource::Existing(_))
+    }
+
+    fn ready(&self) -> bool {
+        matches!(
+            self.source,
+            PublishSource::Initial | PublishSource::Existing(_)
+        )
+    }
+
+    pub(crate) fn loaded(&mut self, id: u64, result: Result<Candidates, String>) {
+        if self.source != PublishSource::Loading(id) {
+            return;
+        }
+        self.source = match result {
+            Err(error) => PublishSource::Failed(error),
+            Ok(Candidates::Existing(oid)) => PublishSource::Existing(oid),
+            Ok(Candidates::Initial(files, truncated)) => {
+                self.files = files.into_iter().map(|path| (path, true)).collect();
+                self.truncated = truncated;
+                PublishSource::Initial
+            }
+        };
+    }
+
     /// 返回当前选中的归属。
     pub(crate) fn selected_owner(&self) -> RepoOwner {
         self.owners
@@ -77,18 +114,22 @@ pub(crate) fn valid_repo_name(name: &str) -> bool {
 
 /// 扫描尚未初始化的目录 `dir` 中的首批相对文件路径（支持本机与远端目录，自动跳过 `.git`、
 /// `target`、`node_modules`、`.venv` 等），返回文件列表及是否因超过 `limit` 而截断。
-fn scan_uninitialized_files(dir: &Path, limit: usize) -> (Vec<String>, bool) {
+fn scan_uninitialized_files(dir: &Path, limit: usize) -> Result<Candidates, String> {
     let mut found = Vec::new();
     let mut truncated = false;
     let mut stack = vec![(dir.to_path_buf(), String::new())];
     while let Some((current, prefix)) = stack.pop() {
-        let Ok(entries) = inlay_backend::fs::read_dir(&current) else {
-            continue;
-        };
-        let mut children: Vec<_> = entries.flatten().collect();
+        let entries = inlay_backend::fs::read_dir(&current).map_err(|err| err.to_string())?;
+        let mut children = entries
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| err.to_string())?;
         children.sort_by(|a, b| a.name.cmp(&b.name));
         for entry in children {
-            let name = entry.name.to_string_lossy().into_owned();
+            let name = entry
+                .name
+                .to_str()
+                .ok_or_else(|| t!("git-publish-files-changed").to_owned())?
+                .to_owned();
             if matches!(
                 name.as_str(),
                 ".git"
@@ -114,7 +155,7 @@ fn scan_uninitialized_files(dir: &Path, limit: usize) -> (Vec<String>, bool) {
                     if found.len() >= limit {
                         truncated = true;
                         found.sort();
-                        return (found, truncated);
+                        return Ok(Candidates::Initial(found, truncated));
                     }
                     found.push(rel);
                 }
@@ -123,7 +164,7 @@ fn scan_uninitialized_files(dir: &Path, limit: usize) -> (Vec<String>, bool) {
         }
     }
     found.sort();
-    (found, truncated)
+    Ok(Candidates::Initial(found, truncated))
 }
 
 impl App {
@@ -150,11 +191,14 @@ impl App {
             self.close_form_dialog();
         }
         let is_repo = self.git.root.is_some();
-        let has_commits = self
+        self.git.forge.scan_id += 1;
+        let id = self.git.forge.scan_id;
+        let head = self
             .git
             .status
             .as_ref()
-            .is_some_and(|status| status.oid.is_some());
+            .and_then(|status| status.oid.clone());
+        let has_commits = head.is_some();
         let default_name = inlay_editor::display_name(&dir).into_owned();
         let mut name_field = TextField::default();
         name_field.set_text(&default_name);
@@ -167,8 +211,7 @@ impl App {
         let form = PublishGitHubForm {
             dir: dir.clone(),
             is_repo,
-            has_commits,
-            loading_files: !has_commits,
+            source: head.map_or(PublishSource::Loading(id), PublishSource::Existing),
             files: Vec::new(),
             truncated: false,
             scroll: 0,
@@ -216,39 +259,21 @@ impl App {
             if is_repo {
                 self.spawn_git(UserEvent::GitStatus, move |tool| {
                     let cancel = Cancel::default();
-                    let (has_commits, files, truncated) = match tool {
-                        Ok(git) => {
-                            let committed = git.has_commits(&dir, &cancel);
-                            let (files, truncated) = if committed {
-                                (Vec::new(), false)
-                            } else {
-                                git.publish_candidates(&dir, MAX_CANDIDATE_FILES, &cancel)
-                                    .unwrap_or_default()
-                            };
-                            (committed, files, truncated)
-                        }
-                        Err(_) => {
-                            let (files, truncated) =
-                                scan_uninitialized_files(&dir, MAX_CANDIDATE_FILES);
-                            (false, files, truncated)
-                        }
-                    };
-                    let _ = tx.send(ForgeEvent::PublishCandidatesLoaded {
-                        dir,
-                        has_commits,
-                        files,
-                        truncated,
-                    });
+                    let result = tool
+                        .map_err(|e| crate::app::git::unusable(&e))
+                        .and_then(|git| {
+                            if let Some(oid) = git.status(&dir, &cancel)?.oid {
+                                return Ok(Candidates::Existing(oid));
+                            }
+                            git.publish_candidates(&dir, MAX_CANDIDATE_FILES, &cancel)
+                                .map(|(files, truncated)| Candidates::Initial(files, truncated))
+                        });
+                    let _ = tx.send(ForgeEvent::PublishCandidatesLoaded { id, result });
                 });
             } else {
                 self.spawn_blocking_then(UserEvent::GitStatus, move || {
-                    let (files, truncated) = scan_uninitialized_files(&dir, MAX_CANDIDATE_FILES);
-                    let _ = tx.send(ForgeEvent::PublishCandidatesLoaded {
-                        dir,
-                        has_commits: false,
-                        files,
-                        truncated,
-                    });
+                    let result = scan_uninitialized_files(&dir, MAX_CANDIDATE_FILES);
+                    let _ = tx.send(ForgeEvent::PublishCandidatesLoaded { id, result });
                 });
             }
         }
@@ -273,7 +298,7 @@ impl App {
         }
         if let Some(dialog) = &mut self.overlays.form_dialog
             && let FormKind::PublishGitHub(form) = &mut dialog.kind
-            && !form.has_commits
+            && !form.has_commits()
         {
             let content = form.files.len() as f32 * 24.0;
             let max_scroll = (content - list.h).max(0.0);
@@ -289,6 +314,7 @@ impl App {
     pub(in crate::app) fn toggle_publish_file(&mut self, index: usize) {
         if let Some(dialog) = &mut self.overlays.form_dialog
             && let FormKind::PublishGitHub(form) = &mut dialog.kind
+            && dialog.running.is_none()
             && let Some((_, checked)) = form.files.get_mut(index)
         {
             *checked = !*checked;
@@ -317,8 +343,12 @@ impl App {
         FormPlan {
             problem,
             problem_in: None,
-            confirm: t!("git-publish-button"),
-            enabled: !name.is_empty() && valid_repo_name(name) && dialog.running.is_none(),
+            confirm: if form.source == PublishSource::Initial && form.selected_count() == 0 {
+                t!("git-publish-create-empty")
+            } else {
+                t!("git-publish-button")
+            },
+            enabled: form.ready() && valid_repo_name(name) && dialog.running.is_none(),
             base,
             base_enabled: form.owners.len() > 1 && dialog.running.is_none(),
             dir: None,
@@ -340,7 +370,7 @@ impl App {
             return;
         };
         let name = dialog.name.text().trim().to_owned();
-        if !valid_repo_name(&name) {
+        if dialog.running.is_some() || !valid_repo_name(&name) {
             return;
         }
         let description = dialog.second.text().trim().to_owned();
@@ -348,7 +378,11 @@ impl App {
         let use_ssh = dialog.new_window;
         let dir = form.dir.clone();
         let is_repo = form.is_repo;
-        let has_commits = form.has_commits;
+        let expected_head = match &form.source {
+            PublishSource::Existing(oid) => Some(oid.clone()),
+            PublishSource::Initial => None,
+            _ => return,
+        };
         let selected_files: Vec<PathBuf> = form
             .files
             .iter()
@@ -399,7 +433,7 @@ impl App {
                             &git,
                             &dir,
                             is_repo,
-                            has_commits,
+                            expected_head.as_deref(),
                             &selected_files,
                             &account.host,
                             &cred.password,
@@ -445,7 +479,7 @@ impl App {
 struct PublishOutcome {
     repo_changed: bool,
     created_repo: Option<github::RemoteRepo>,
-    result: Result<github::RemoteRepo, String>,
+    result: Result<(github::RemoteRepo, Option<String>), String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -453,7 +487,7 @@ fn run_publish_pipeline(
     git: &Git,
     dir: &Path,
     is_repo: bool,
-    has_commits: bool,
+    expected_head: Option<&str>,
     selected_files: &[PathBuf],
     host: &str,
     token: &str,
@@ -471,7 +505,7 @@ fn run_publish_pipeline(
 ) -> PublishOutcome {
     let mut repo_changed = false;
     let mut created_repo = None;
-    let mut wrote_ignore = false;
+
     if !is_repo {
         if let Err(err) = git.init(dir) {
             return PublishOutcome {
@@ -481,36 +515,35 @@ fn run_publish_pipeline(
             };
         }
         repo_changed = true;
-        wrote_ignore = git.write_starter_ignore(dir);
+        // 新生成的规则用于本地过滤；未在清单中勾选的文件不加入提交。
+        git.write_starter_ignore(dir);
     }
-    let mut ready_to_push = has_commits || git.has_commits(dir, &cancel);
-    if !ready_to_push && !selected_files.is_empty() {
-        let mut to_stage = git.filter_unignored(dir, selected_files, &cancel);
-        if wrote_ignore {
-            let ignore_file = dir.join(".gitignore");
-            if !to_stage.contains(&ignore_file) {
-                to_stage.push(ignore_file);
+    let initial = expected_head.is_none() && !selected_files.is_empty();
+    let prepared = if initial {
+        repo_changed = true;
+        git.commit_initial_selection(dir, selected_files, &cancel)
+            .map(Some)
+    } else {
+        git.status(dir, &cancel).and_then(|status| {
+            if matches!(status.head, Some(inlay_git::Head::Detached(_))) {
+                Err(t!("git-push-detached").to_owned())
+            } else if status.oid.as_deref() == expected_head {
+                Ok(status.oid)
+            } else {
+                Err(t!("git-publish-files-changed").to_owned())
             }
+        })
+    };
+    let head = match prepared {
+        Ok(head) => head,
+        Err(err) => {
+            return PublishOutcome {
+                repo_changed,
+                created_repo,
+                result: Err(err),
+            };
         }
-        if !to_stage.is_empty() {
-            if let Err(err) = git.stage(dir, &to_stage) {
-                return PublishOutcome {
-                    repo_changed,
-                    created_repo,
-                    result: Err(err),
-                };
-            }
-            if let Err(err) = git.operate(dir, &["commit", "-m", "Initial commit"]) {
-                return PublishOutcome {
-                    repo_changed,
-                    created_repo,
-                    result: Err(err),
-                };
-            }
-            repo_changed = true;
-            ready_to_push = true;
-        }
-    }
+    };
     let repo = match github::create_repo(host, token, owner, name, description, private) {
         Ok(repo) => repo,
         Err(err) => {
@@ -535,7 +568,7 @@ fn run_publish_pipeline(
     }
     repo_changed = true;
     created_repo = Some(repo.clone());
-    if ready_to_push {
+    if let Some(oid) = &head {
         let listener =
             wake.and_then(|proxy| question::listen(proxy, questions, op_id, remember, preferred));
         let askpass = listener.as_ref().and_then(Listener::askpass);
@@ -543,7 +576,7 @@ fn run_publish_pipeline(
             .clone()
             .with_askpass(askpass)
             .with_cancel(cancel)
-            .publish(dir, "origin")
+            .publish_checked_commit(dir, oid)
         {
             return PublishOutcome {
                 repo_changed,
@@ -555,6 +588,6 @@ fn run_publish_pipeline(
     PublishOutcome {
         repo_changed,
         created_repo,
-        result: Ok(repo),
+        result: Ok((repo, head)),
     }
 }

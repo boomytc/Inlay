@@ -3,15 +3,42 @@
 use super::*;
 use inlay_core::Lines;
 
-/// 查找用的快照：各段可查的一侧（右侧；右侧已删除时为左侧）依次接成的文字，段与段之间隔一个
-/// 换行，以及每段在其中的起点。
+/// 合并差异的查找范围，全文只收录一次未变的上下文。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum FindScope {
+    #[default]
+    Changes,
+    Before,
+    After,
+    Both,
+}
+
+impl FindScope {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Changes => t!("git-find-changes"),
+            Self::Before => t!("git-find-before"),
+            Self::After => t!("git-find-after"),
+            Self::Both => t!("git-find-both"),
+        }
+    }
+}
+
+/// 一个可搜索片段在快照和原文中的起点，均按字符计。
+struct Part {
+    section: usize,
+    side: usize,
+    base: usize,
+    source: std::ops::Range<usize>,
+}
+
 pub(super) struct FindText {
-    /// 按它接成时各段内容的代数（见 [`CombinedTab::generation`]）。
     generation: u64,
-    /// 接成的文字。
     text: Rope,
-    /// 每段：（第几段，查的哪一侧，在文字中的起点）。
-    parts: Vec<(usize, usize, usize)>,
+    parts: Vec<Part>,
+    ends: Vec<usize>,
+    // 每段每侧的片段索引，按原文位置递增。绘制一行时无需扫描所有改动。
+    by_side: Vec<[Vec<usize>; 2]>,
 }
 
 /// 查找快照交给查找时用的「一侧」编号的起点：与差异两侧的编号（0、1）分开，后面加上内容的
@@ -33,7 +60,7 @@ impl App {
             .as_ref()
             .is_none_or(|f| f.generation != tab.generation)
         {
-            tab.find = Some(find_text(&tab.sections, tab.generation));
+            tab.find = Some(find_text(&tab.sections, tab.generation, tab.scope));
             tab.found = None;
         }
         let token = FIND_SIDE + tab.generation as usize;
@@ -45,13 +72,34 @@ impl App {
         if self.bars.search.snapshot_side(doc) != Some(token) {
             self.bars.find.pending_jump = None;
         }
-        let text = &tab.find.as_ref()?.text;
-        self.bars.search.update_snapshot(doc, token, text);
+        let find = tab.find.as_ref()?;
+        self.bars
+            .search
+            .update_snapshot_parts(doc, token, &find.text, &find.ends);
         Some((doc.id, selection))
     }
 
-    /// 返回该段查找的一侧及文字在快照中的起点。
-    pub(crate) fn combined_search_start(&self, section: usize) -> Option<(usize, usize)> {
+    pub(super) fn cycle_combined_scope(&mut self) {
+        let Some(tab) = self.git.combined.as_mut() else {
+            return;
+        };
+        tab.scope = match tab.scope {
+            FindScope::Changes => FindScope::Before,
+            FindScope::Before => FindScope::After,
+            FindScope::After => FindScope::Both,
+            FindScope::Both => FindScope::Changes,
+        };
+        tab.generation += 1;
+        if let Some(i) = tab.current
+            && let Body::Ready(view) = &mut tab.sections[i].body
+        {
+            view.read_selection = None;
+        }
+        self.search_changed();
+    }
+
+    /// 将一侧原文的字符位置换算成用于绘制查找结果的快照位置。
+    pub(crate) fn combined_search_pos(&self, i: usize, side: usize, pos: usize) -> Option<usize> {
         let tab = self.combined_tab()?;
         let find = tab
             .find
@@ -61,12 +109,23 @@ impl App {
         if self.bars.search.snapshot_side(doc) != Some(FIND_SIDE + tab.generation as usize) {
             return None;
         }
-        let i = find
-            .parts
-            .binary_search_by_key(&section, |part| part.0)
-            .ok()?;
-        let (_, side, start) = find.parts[i];
-        Some((side, start))
+        let indices = &find.by_side.get(i)?[side];
+        let at = indices.partition_point(|&j| find.parts[j].source.start <= pos);
+        let part = &find.parts[*indices.get(at.checked_sub(1)?)?];
+        part.source
+            .contains(&pos)
+            .then(|| part.base + pos - part.source.start)
+    }
+
+    pub(crate) fn combined_match_side(&self) -> Option<usize> {
+        let tab = self.combined_tab()?;
+        let find = tab
+            .find
+            .as_ref()
+            .filter(|f| f.generation == tab.generation)?;
+        let (start, _) = self.bars.search.current_match()?;
+        let n = find.parts.partition_point(|p| p.base <= start);
+        Some(find.parts.get(n.checked_sub(1)?)?.side)
     }
 
     /// 选中查找快照中 `start..end` 处的匹配：展开它所在的段和折叠的未更改内容，标为选区，看不见
@@ -80,10 +139,13 @@ impl App {
         let Some(find) = tab.find.as_ref() else {
             return;
         };
-        let at = find.parts.partition_point(|&(_, _, base)| base <= start);
-        let Some(&(i, side, base)) = at.checked_sub(1).and_then(|at| find.parts.get(at)) else {
+        let at = find.parts.partition_point(|p| p.base <= start);
+        let Some(part) = at.checked_sub(1).and_then(|at| find.parts.get(at)) else {
             return;
         };
+        let (i, side) = (part.section, part.side);
+        let offset = (part.source.start + (start - part.base)).min(part.source.end);
+        let range = (offset, (offset + (end - start)).min(part.source.end));
         tab.found = Some((start, end));
         tab.select_section(i);
         let section = &mut tab.sections[i];
@@ -91,11 +153,16 @@ impl App {
         let Body::Ready(view) = &mut section.body else {
             return;
         };
-        let range = (start - base, end - base);
         view.read_selection = Some(inlay_editor::diff_view::ReadSelection { side, range });
         let text = &view.side(side).text;
         let (line, col) = text.pos_to_line_col(range.0);
         view.reveal_line(side, line);
+        view.reveal_line(
+            side,
+            view.side(side)
+                .text
+                .char_to_line(range.1.saturating_sub(1).max(range.0)),
+        );
         let row = view.row_of_col(side, line, col) as f64;
         let map = view.unified_map();
         let local = if view.is_unified() {
@@ -120,34 +187,65 @@ impl App {
     }
 }
 
-/// 接成查找用的快照（见 [`FindText`]）：比较完的段按顺序接起来。
-fn find_text(sections: &[Section], generation: u64) -> FindText {
+/// 在同一个文件内按阅读顺序拼接，旧侧改动排在对应新侧改动之前。
+fn find_text(sections: &[Section], generation: u64, scope: FindScope) -> FindText {
     let mut text = Rope::new();
     let mut parts = Vec::new();
-    for (i, section) in sections.iter().enumerate() {
-        let Body::Ready(view) = &section.body else {
+    let mut by_side = vec![[Vec::new(), Vec::new()]; sections.len()];
+    for (section, item) in sections.iter().enumerate() {
+        let Body::Ready(view) = &item.body else {
             continue;
         };
         if view.shows_visual_media() {
             continue;
         }
-        let side = if view.new.missing { LEFT } else { RIGHT };
-        if !parts.is_empty() {
+        let mut push = |side: usize, lines: std::ops::Range<usize>| {
+            let src = view.side(side);
+            if src.missing || lines.is_empty() {
+                return;
+            }
+            let source = src.text.line_to_char(lines.start)..src.text.line_to_char(lines.end);
+            if source.is_empty() {
+                return;
+            }
             let end = text.len_chars();
-            let separator = if text.get_char(end.saturating_sub(1)) == Some('\r') {
-                "\r\n"
-            } else {
-                "\n"
-            };
-            text.insert(end, separator);
+            if end > 0 && !matches!(text.get_char(end - 1), Some('\n' | '\r')) {
+                text.insert(end, "\n");
+            }
+            by_side[section][side].push(parts.len());
+            parts.push(Part {
+                section,
+                side,
+                base: text.len_chars(),
+                source: source.clone(),
+            });
+            text.append(src.text.slice(source).into());
+        };
+        match scope {
+            FindScope::Before => push(LEFT, 0..view.old.text.len_lines()),
+            FindScope::After => push(RIGHT, 0..view.new.text.len_lines()),
+            FindScope::Changes | FindScope::Both => {
+                let mut line = 0;
+                for hunk in &view.hunks {
+                    if scope == FindScope::Both {
+                        push(RIGHT, line..hunk.new.start);
+                    }
+                    push(LEFT, hunk.old.clone());
+                    push(RIGHT, hunk.new.clone());
+                    line = hunk.new.end;
+                }
+                if scope == FindScope::Both {
+                    push(RIGHT, line..view.new.text.len_lines());
+                }
+            }
         }
-        parts.push((i, side, text.len_chars()));
-        let end = text.len_chars();
-        text.insert(end, &view.side(side).text.to_string());
     }
+    let ends = parts.iter().map(|p| p.base + p.source.len()).collect();
     FindText {
         generation,
         text,
         parts,
+        by_side,
+        ends,
     }
 }

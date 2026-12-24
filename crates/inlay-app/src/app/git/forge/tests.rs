@@ -213,3 +213,134 @@ fn remote_manager_picker_lists_remote_urls_and_actions() {
             .any(|r| { r.title == "origin" && r.detail == "https://github.com/acme/demo.git" })
     );
 }
+
+#[test]
+fn publish_requires_a_successful_current_scan_and_distinguishes_empty_selection() {
+    use super::publish::{Candidates, PublishGitHubForm, PublishSource};
+    use super::{ForgeEvent, TextField};
+    use crate::layout::DialogPart;
+    let mut app = App::for_test(Default::default(), Default::default());
+    let form = PublishGitHubForm {
+        dir: "/tmp/test".into(),
+        is_repo: true,
+        source: PublishSource::Loading(1),
+        files: Vec::new(),
+        truncated: false,
+        scroll: 0,
+        account: GitAccount {
+            forge: "github".into(),
+            host: "github.com".into(),
+            username: "test".into(),
+            display_name: None,
+            source: "pat".into(),
+            default: true,
+        },
+        owners: Vec::new(),
+        owner_index: 0,
+    };
+    let mut name = TextField::default();
+    name.set_text("test");
+    app.show_form_dialog(
+        FormKind::PublishGitHub(Box::new(form)),
+        name,
+        DialogPart::Branch,
+    );
+    let plan = |app: &App| app.form_plan(app.overlays.form_dialog.as_ref().unwrap());
+    let loaded = |app: &mut App, id, result| {
+        assert!(
+            app.git
+                .forge
+                .events
+                .sender()
+                .send(ForgeEvent::PublishCandidatesLoaded { id, result })
+                .is_ok()
+        );
+        app.take_forge_events();
+    };
+    assert!(!plan(&app).enabled);
+    app.submit_publish_github();
+    assert!(app.git.branch.running.is_none());
+    loaded(&mut app, 0, Ok(Candidates::Initial(vec![], false)));
+    assert!(!plan(&app).enabled);
+    loaded(&mut app, 1, Err("scan failed".into()));
+    assert!(!plan(&app).enabled);
+    app.submit_publish_github();
+    assert!(app.git.branch.running.is_none());
+    let FormKind::PublishGitHub(form) = &mut app.overlays.form_dialog.as_mut().unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(form.source, PublishSource::Failed("scan failed".into()));
+    form.source = PublishSource::Loading(2);
+    loaded(
+        &mut app,
+        2,
+        Ok(Candidates::Initial(vec!["README.md".into()], false)),
+    );
+    assert!(plan(&app).enabled);
+    assert_eq!(plan(&app).confirm, inlay_i18n::t!("git-publish-button"));
+    app.toggle_publish_file(0);
+    assert!(plan(&app).enabled);
+    assert_eq!(
+        plan(&app).confirm,
+        inlay_i18n::t!("git-publish-create-empty")
+    );
+    loaded(
+        &mut app,
+        2,
+        Ok(Candidates::Initial(vec!["late".into()], false)),
+    );
+    assert_eq!(
+        plan(&app).confirm,
+        inlay_i18n::t!("git-publish-create-empty")
+    );
+}
+
+#[test]
+fn publishing_reports_the_pushed_commit_or_an_empty_repository() {
+    use super::{ForgeEvent, PublishedEvent, RemoteRepo};
+    let account = GitAccount {
+        forge: "github".into(),
+        host: "github.com".into(),
+        username: "test".into(),
+        display_name: None,
+        source: "pat".into(),
+        default: true,
+    };
+    for oid in [None, Some("abc123456789".to_owned())] {
+        let mut app = App::for_test(Default::default(), Default::default());
+        app.git.forge.publish_id = 1;
+        let repo = RemoteRepo {
+            full_name: "test/demo".into(),
+            owner: "test".into(),
+            name: "demo".into(),
+            description: String::new(),
+            private: true,
+            https_url: String::new(),
+            ssh_url: String::new(),
+            html_url: "https://example.invalid/test/demo".into(),
+        };
+        let expected = if oid.is_some() {
+            inlay_i18n::t!("git-publish-done", repo = "test/demo", oid = "abc1234")
+        } else {
+            inlay_i18n::t!("git-publish-empty", repo = "test/demo")
+        };
+        let event = PublishedEvent {
+            id: 1,
+            dir: "/tmp/test".into(),
+            account: account.clone(),
+            repo_changed: false,
+            created_repo: None,
+            result: Ok((repo, oid)),
+        };
+        assert!(
+            app.git
+                .forge
+                .events
+                .sender()
+                .send(ForgeEvent::Published(Box::new(event)))
+                .is_ok()
+        );
+        app.take_forge_events();
+        assert_eq!(app.notices.text(), Some(expected.as_str()));
+    }
+}

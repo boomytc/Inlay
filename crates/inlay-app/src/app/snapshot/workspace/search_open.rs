@@ -84,6 +84,7 @@ fn open_files_only_searches_open_and_untitled_documents() {
     app.panels.global.replace.insert("settings");
     let file = row_of(&app, ResultRow::File(f)).unwrap();
     app.press_row_action(file, RowAction::Replace);
+    super::confirm_direct_replacement(&mut app);
     let text = app
         .editor
         .active()
