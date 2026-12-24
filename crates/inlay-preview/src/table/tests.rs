@@ -574,3 +574,42 @@ fn merge_lookup_cost() {
     eprintln!("1000 行 × 200 列：{:?}，命中 {found}", start.elapsed());
     assert_eq!(found, 1000 * 8);
 }
+
+#[test]
+fn elapsed_hours_do_not_wrap_at_midnight_or_use_the_calendar_epoch() {
+    use super::xlsx::format_number;
+    for epoch in [false, true] {
+        for (hours, short, long) in [
+            (0., "0:00", "0:00:00"),
+            (3.5, "3:30", "3:30:00"),
+            (24., "24:00", "24:00:00"),
+            (36., "36:00", "36:00:00"),
+            (100., "100:00", "100:00:00"),
+        ] {
+            assert_eq!(format_number(hours / 24., classify("[h]:mm"), epoch), short);
+            assert_eq!(
+                format_number(
+                    hours / 24.,
+                    classify("[Blue][H]:mm:ss;[Red]-[h]:mm:ss"),
+                    epoch
+                ),
+                long
+            );
+        }
+        assert_eq!(format_number(1.5, classify("hh:mm:ss"), epoch), "12:00:00");
+        assert_eq!(format_number(1.5, classify("[m]:ss"), epoch), "2160:00");
+        assert_eq!(format_number(1.5, classify("[s]"), epoch), "129600");
+        assert_eq!(
+            format_number(-0.25, classify("[hh]:mm:ss.000"), epoch),
+            "-06:00:00.000"
+        );
+        assert_eq!(
+            format_number(86399.9999 / 86400., classify("[h]:mm:ss.000"), epoch),
+            "24:00:00.000"
+        );
+        assert_eq!(
+            format_number(1.5, classify("\"[h]\" hh:mm"), epoch),
+            "12:00"
+        );
+    }
+}

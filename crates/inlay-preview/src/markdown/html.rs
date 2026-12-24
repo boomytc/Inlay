@@ -66,14 +66,9 @@ impl Builder<'_> {
         let n = self.html_images;
         self.html_images += 1;
         let block = self.source.get(self.start..self.end).unwrap_or_default();
-        let lower = block.to_ascii_lowercase();
-        let found = lower.match_indices("<img").filter(|(i, _)| {
-            lower[i + 4..].starts_with(|c: char| c.is_whitespace() || c == '/' || c == '>')
-        });
-        found
-            .map(|(i, _)| i)
+        image_tags(block)
             .nth(n)
-            .map_or(self.start, |i| self.start + i)
+            .map_or(self.start, |range| self.start + range.start)
     }
 
     /// 处理一个 HTML 标签，`tag` 是尖括号里的内容。
@@ -94,7 +89,10 @@ impl Builder<'_> {
                 // `style` 中写明的宽高优先于属性。
                 let style = attr("style").map(|s| css_size(&s)).unwrap_or_default();
                 let image = Image {
-                    url: light.take().or_else(|| attr("src")).unwrap_or_default(),
+                    url: light
+                        .take()
+                        .or_else(|| super::resize::image_src(tag))
+                        .unwrap_or_default(),
                     alt: attr("alt").unwrap_or_default(),
                     width: style.0.or_else(|| attr("width").and_then(|v| length(&v))),
                     height: style.1.or_else(|| attr("height").and_then(|v| pixels(&v))),
@@ -466,6 +464,42 @@ fn is_heading(name: &str) -> bool {
 /// 或 `?` 时才是标签，否则 `<` 是文字中的字符（如代码中的 `a < b`）。
 fn opens_tag(after: &str) -> bool {
     after.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'))
+}
+
+/// 供预览定位、缩放和断链检查共用。跳过注释、原样显示的代码以及标签属性里的示例。
+pub(super) fn image_tags(text: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        loop {
+            let at = from + text[from..].find('<')?;
+            let after = &text[at + 1..];
+            from = at + 1;
+            if after.starts_with("!--") {
+                from += after.find("-->")? + 3;
+                continue;
+            }
+            if !opens_tag(after) {
+                continue;
+            }
+            from = tag_end(text, from)?;
+            let name = after
+                .split(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'))
+                .next()?;
+            if name.eq_ignore_ascii_case("img") {
+                return Some(at..from);
+            }
+            if ["pre", "script", "style", "textarea"]
+                .iter()
+                .any(|s| name.eq_ignore_ascii_case(s))
+            {
+                let end = format!("</{name}>");
+                let offset = text.as_bytes()[from..]
+                    .windows(end.len())
+                    .position(|part| part.eq_ignore_ascii_case(end.as_bytes()))?;
+                from += offset + end.len();
+            }
+        }
+    })
 }
 
 /// 返回从 `from` 起结束标签的 `>` 之后的位置；属性值的引号之内的 `>` 不结束标签。

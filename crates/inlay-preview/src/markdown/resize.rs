@@ -28,7 +28,9 @@ pub fn resize(
     if text.starts_with("![") {
         return markdown(text, width);
     }
-    let at = img_tags(text).next().filter(|at| at.start == 0)?;
+    let at = super::html::image_tags(text)
+        .next()
+        .filter(|at| at.start == 0)?;
     html(text, at, width, standalone)
 }
 
@@ -90,22 +92,13 @@ fn alt_source(image: &str) -> Option<Range<usize>> {
     None
 }
 
-/// 依次返回 `text` 中各个 `<img>` 标签的字节范围（含尖括号）。
-fn img_tags(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
-    let lower = text.to_ascii_lowercase();
-    let mut from = 0;
-    std::iter::from_fn(move || {
-        loop {
-            let at = from + lower[from..].find("<img")?;
-            from = at + 4;
-            if !lower[from..].starts_with(|c: char| c.is_whitespace() || c == '/' || c == '>') {
-                continue;
-            }
-            let end = super::html::tag_end(text, from)?;
-            from = end;
-            return Some(at..end);
-        }
-    })
+/// 读取图片标签（不含尖括号）的 src。按属性切分，以免误取 alt 中的 src= 或截断子目录。
+pub(super) fn image_src(tag: &str) -> Option<String> {
+    let src = attributes(tag.get(3..)?.trim_end().trim_end_matches('/'))
+        .into_iter()
+        .find(|attr| attr.name.eq_ignore_ascii_case("src"))?
+        .value?;
+    Some(super::html::decode_entities(&src))
 }
 
 /// 改写 `<img>` 标签 `text[tag]`：去掉 `width`、`height` 属性和 `style` 中的大小，写宽度时

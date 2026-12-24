@@ -19,6 +19,13 @@ impl App {
     /// 差异由储藏、提交历史或日志打开时为同一条储藏、同一提交中的文件，否则为提交视图列出的
     /// 文件，均在当前标签中切换。`last` 为 `true` 时打开后停在最后一处改动，否则停在第一处。
     pub(super) fn enter_diff_file(&mut self, forward: bool, last: bool) -> bool {
+        if let Some(review) = self.batch_review() {
+            let Some(index) = review.adjacent(forward) else {
+                return false;
+            };
+            self.review_diff(index, last);
+            return true;
+        }
         self.diff.land = Some(last);
         let entered = self.step_peek_file(forward)
             || self.step_log_file(forward)
@@ -46,6 +53,9 @@ impl App {
 
     /// 返回下一个（`forward`）或上一个文件的文件名；没有更多文件时为 `None`。
     pub(super) fn next_diff_file_name(&self, forward: bool) -> Option<String> {
+        if let Some(review) = self.batch_review() {
+            return Some(review.rows[review.adjacent(forward)?].name.clone());
+        }
         if let Some((_, name, _)) = self.next_peek_file(forward) {
             return Some(name);
         }
@@ -99,7 +109,10 @@ impl App {
             return false;
         };
         let peek = self.git.commit.peek.is_some() && self.git.commit.peek_preview == Some(id);
-        peek || self.steps_log_files(id) || self.steps_changed_files(id)
+        self.batch_review().is_some()
+            || peek
+            || self.steps_log_files(id)
+            || self.steps_changed_files(id)
     }
 
     /// 滚动到下一处（`forward`）或上一处改动。

@@ -133,11 +133,11 @@ pub enum Record {
     },
     /// 遍历到了 [`Request::skip`] 中的第几个文件。
     Skipped(usize),
-    /// 搜索结束；`truncated` 表示达到了上限，`gave_up` 表示有行因正则回溯过多而放弃。
+    /// 搜索结束。跨行查询还有一个可选的范围帧，见 [`finish_search`]。
     End {
         /// 是否因达到上限而停止。
         truncated: bool,
-        /// 是否有行因正则回溯过多而放弃查找。
+        /// 是否放弃了部分匹配；旧客户端也要阻止基于不完整结果的替换。
         gave_up: bool,
     },
 }
@@ -310,6 +310,49 @@ pub fn read_record(input: &mut impl Read) -> io::Result<Option<Record>> {
     };
     input.finish()?;
     Ok(Some(record))
+}
+
+/// 读取跨行查询在 [`Record::End`] 后的范围帧。旧服务端只写 End，不能据此断言已搜全。
+///
+/// # Errors
+///
+/// 范围帧不完整或与结束标志不一致时返回错误。
+pub fn finish_search(
+    input: &mut impl Read,
+    matcher: &crate::Matcher,
+    gave_up: bool,
+    path: impl Fn(&[u8]) -> std::path::PathBuf,
+) -> io::Result<()> {
+    let mut backtracked = gave_up;
+    if matcher.is_multiline() {
+        match unframe(input)? {
+            None => matcher.mark_remote_unverified(),
+            Some(frame) => {
+                let mut flags = Decoder(&frame);
+                backtracked = flags.flag()?;
+                let line_only = flags.flag()?;
+                if gave_up != (backtracked || line_only) {
+                    return Err(invalid());
+                }
+                if line_only {
+                    let count = flags.usize()?;
+                    if count == 0 {
+                        return Err(invalid());
+                    }
+                    let mut examples = Vec::new();
+                    for _ in 0..count.min(crate::LARGE_EXAMPLES) {
+                        examples.push(path(flags.bytes()?));
+                    }
+                    matcher.add_large_files(count, examples.iter().map(|p| p.as_path()));
+                }
+                flags.finish()?;
+            }
+        }
+    }
+    if backtracked {
+        matcher.mark_gave_up();
+    }
+    Ok(())
 }
 
 /// 服务进程的 [`SEARCH`]：按标准输入 `input` 中的条件搜索，结果写到 `output`。
@@ -516,11 +559,29 @@ pub fn serve(request: &Request, output: impl Write + Send) -> io::Result<()> {
     if let Some(error) = (failed.lock().unwrap_or_else(PoisonError::into_inner)).take() {
         return Err(error);
     }
+    // 旧客户端读到 End 就停止，因此把范围受限也计入旧的放弃标志。
+    // 两帧一起刷新，普通查询的协议不变。
     let end = Record::End {
         truncated: budget.truncated(),
-        gave_up: matcher.gave_up(),
+        gave_up: matcher.gave_up() || matcher.large_line_only(),
     };
-    send(&end).map_err(|()| io::Error::from(io::ErrorKind::BrokenPipe))
+    let mut output = output.into_inner().unwrap_or_else(PoisonError::into_inner);
+    write_record(&mut output, &end)?;
+    if matcher.is_multiline() {
+        let mut flags = Encoder::default();
+        flags
+            .flag(matcher.gave_up())
+            .flag(matcher.large_line_only());
+        if matcher.large_line_only() {
+            let (count, examples) = matcher.large_files();
+            flags.u64(count as u64);
+            for path in examples {
+                flags.bytes(&inlay_backend::host_path::wire(&path));
+            }
+        }
+        frame(&mut output, &flags.0)?;
+    }
+    output.flush()
 }
 
 /// 递归展开一个目录的条件，见 [`crate::descend`]。

@@ -47,11 +47,10 @@ fn closing_unsaved_tabs_asks_save_discard_or_cancel() {
     // 未命名的文档：先弹出「另存为」，在面板上取消则不关闭任何标签。
     app.new_file();
     app.run(Command::Insert("draft".into()));
-    let id = app.editor.active().unwrap().id;
     app.close_tab(0);
     app.answer_save_prompt(SaveChoice::Save);
     assert!(app.closing.continuation.is_some());
-    app.on_picked(Pick::SaveAs(id), None);
+    app.answer_pick(None);
     assert!(app.closing.continuation.is_none());
     assert_eq!(app.editor.documents.len(), 1);
 
@@ -59,11 +58,11 @@ fn closing_unsaved_tabs_asks_save_discard_or_cancel() {
     app.close_tab(0);
     app.answer_save_prompt(SaveChoice::Save);
     let draft = root.join("draft.txt");
-    app.on_picked(Pick::SaveAs(id), Some(draft.clone()));
+    app.answer_pick(Some(draft.clone()));
     assert_eq!(std::fs::read_to_string(&draft).unwrap(), "draft");
     assert!(app.editor.documents.is_empty());
 
-    // 一次关闭多个标签：没有修改的直接关闭，有修改的合并成一次询问。
+    // 一次关闭多个标签：确认前保留所有标签，只询问有修改的文档。
     app.open_path(&root.join("Cargo.toml"));
     app.open_path(&root.join("a.txt"));
     app.run(Command::Insert("1".into()));
@@ -71,7 +70,7 @@ fn closing_unsaved_tabs_asks_save_discard_or_cancel() {
     app.run(Command::Insert("2".into()));
     let ids: Vec<_> = app.editor.documents.iter().map(|d| d.id).collect();
     app.close_tabs(ids);
-    assert_eq!(app.editor.documents.len(), 2);
+    assert_eq!(app.editor.documents.len(), 3);
     assert_eq!(app.closing.prompt.as_ref().unwrap().dirty.len(), 2);
     // 提示框已显示时再请求关闭，不会再次询问。
     app.request_quit();
@@ -88,6 +87,46 @@ fn closing_unsaved_tabs_asks_save_discard_or_cancel() {
     assert!(clean.closing.quit_requested && clean.closing.prompt.is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cancel_close_all_preserves_reference_tabs_and_disambiguates_names() {
+    let dir = search_folder("close-all-same-name");
+    let mut app = app_with(&dir, false);
+    for name in ["a", "b"] {
+        let path = dir.join(name).join("src/index.ts");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "").unwrap();
+        app.open_path(&path);
+        app.run(Command::Insert("draft".into()));
+    }
+    app.open_path(&dir.join("Cargo.toml"));
+    let state = |a: &App| {
+        (
+            a.editor.tabs().iter().map(|d| d.id).collect::<Vec<_>>(),
+            a.editor.active().unwrap().id,
+            a.focus,
+        )
+    };
+    let before = state(&app);
+    assert!(app.run_action(Action::CloseAllTabs));
+    let prompt = app.closing.prompt.as_ref().unwrap();
+    assert_eq!(
+        app.save_prompt_names(&prompt.dirty),
+        ["a/src/index.ts", "b/src/index.ts"]
+    );
+    app.answer_save_prompt(SaveChoice::Cancel);
+    assert_eq!(state(&app), before);
+    app.run_action(Action::CloseAllTabs);
+    app.answer_save_prompt(SaveChoice::Save);
+    assert!(app.editor.tabs().is_empty());
+    for name in ["a", "b"] {
+        assert_eq!(
+            std::fs::read_to_string(dir.join(name).join("src/index.ts")).unwrap(),
+            "draft"
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// 「全部保存」先保存有路径的文档，再为未命名的弹出「另存为」；在面板上取消时停下。
@@ -111,12 +150,12 @@ fn save_all_saves_named_files_before_asking_where_to_save_untitled_ones() {
         assert!(text.starts_with("// x"), "{}", path.display());
     }
     assert!(app.closing.continuation.is_some());
-    app.on_picked(Pick::SaveAs(draft), None);
+    app.answer_pick(None);
     assert!(app.editor.document(draft).unwrap().is_dirty());
 
     app.run_action(Action::SaveAll);
     let path = root.join("draft.txt");
-    app.on_picked(Pick::SaveAs(draft), Some(path.clone()));
+    app.answer_pick(Some(path.clone()));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "draft");
     assert!(app.editor.documents.iter().all(|doc| !doc.is_dirty()));
     let _ = std::fs::remove_dir_all(&dir);

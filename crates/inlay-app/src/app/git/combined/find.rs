@@ -174,12 +174,8 @@ impl App {
         let scroll = self.combined_scroll();
         let (body, lh) = (self.combined_parts().body, self.fonts.line_height);
         let visible = f64::from(body.h / lh);
-        let search = self.layout.search;
-        let covered = if search.h > 0.0 {
-            f64::from((search.bottom() - body.y).max(0.0) / lh)
-        } else {
-            0.0
-        };
+        // 查找条已独占一行，正文顶部只需留出吸顶的文件段头。
+        let covered = f64::from(self.combined_section_height() / lh);
         if pos < scroll + covered || pos + 1.0 > scroll + visible {
             self.set_combined_scroll((pos - (visible / 3.0).max(covered)).max(0.0));
         }

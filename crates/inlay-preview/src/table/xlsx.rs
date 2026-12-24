@@ -137,8 +137,23 @@ pub(super) enum NumberFormat {
         time: bool,
         seconds: bool,
     },
+    /// 累计时长的首个单位不回绕，例如 [h]:mm 的小时没有 24 小时上限。
+    Elapsed {
+        unit: TimeUnit,
+        padded: bool,
+        minutes: bool,
+        seconds: bool,
+        decimals: u32,
+    },
     /// 百分比，括号中是小数位数。
     Percent(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TimeUnit {
+    Hours,
+    Minutes,
+    Seconds,
 }
 
 /// 共享字符串表：每项是一段文字，由 `<si>` 中各段 `<t>` 连成，不含注音 `<rPh>`。
@@ -221,7 +236,8 @@ fn builtin(id: u32) -> NumberFormat {
         // 14–17 是日期；27–36、50–58 是东亚语言版本中的日期。
         14..=17 | 27..=36 | 50..=58 => date(true, false, false),
         18 | 20 => date(false, true, false),
-        19 | 21 | 45..=47 => date(false, true, true),
+        19 | 21 | 45 | 47 => date(false, true, true),
+        46 => classify("[h]:mm:ss"),
         22 => date(true, true, false),
         _ => NumberFormat::General,
     }
@@ -256,6 +272,7 @@ const MAX_DECIMALS: usize = 30;
 pub(super) fn classify(code: &str) -> NumberFormat {
     // 正数、负数、零各一段时只看第一段。
     let mut plain = String::new();
+    let mut elapsed = None;
     let mut chars = code.chars();
     while let Some(c) = chars.next() {
         match c {
@@ -267,11 +284,18 @@ pub(super) fn classify(code: &str) -> NumberFormat {
                 }
             }
             '[' => {
-                for c in chars.by_ref() {
-                    if c == ']' {
-                        break;
-                    }
-                }
+                let rest = chars.as_str();
+                let Some((tag, after)) = rest.split_once(']') else {
+                    break;
+                };
+                chars = after.chars();
+                let unit = match tag.to_ascii_lowercase().as_str() {
+                    "h" | "hh" => TimeUnit::Hours,
+                    "m" | "mm" => TimeUnit::Minutes,
+                    "s" | "ss" => TimeUnit::Seconds,
+                    _ => continue,
+                };
+                elapsed = Some((unit, tag.len() == 2));
             }
             '\\' | '_' | '*' => {
                 chars.next();
@@ -281,6 +305,20 @@ pub(super) fn classify(code: &str) -> NumberFormat {
         }
     }
     let has = |c: char| plain.contains(c);
+    if let Some((unit, padded)) = elapsed {
+        let minutes = unit == TimeUnit::Hours && has('m');
+        let seconds = unit != TimeUnit::Seconds && has('s');
+        let decimals = plain.split_once('.').map_or(0, |(_, f)| {
+            f.bytes().take_while(|&c| c == b'0').take(3).count() as u32
+        });
+        return NumberFormat::Elapsed {
+            unit,
+            padded,
+            minutes,
+            seconds,
+            decimals,
+        };
+    }
     let time = has('h') || has('s');
     let date = has('y') || has('d') || (has('m') && !time);
     if date || time {
@@ -544,6 +582,44 @@ fn write_cell(out: &mut String, cell: &Cell, context: &Context) {
 pub(super) fn format_number(number: f64, format: NumberFormat, date1904: bool) -> String {
     match format {
         NumberFormat::General => general(number),
+        NumberFormat::Elapsed {
+            unit,
+            padded,
+            minutes,
+            seconds,
+            decimals,
+        } => {
+            // 先对完整时长舍入，再拆分字段。只对余分、余秒取模，不套用日期起点。
+            let scale = 10_u64.pow(decimals);
+            let ticks = (number.abs() * 86_400.0 * scale as f64).round();
+            if !ticks.is_finite() || ticks >= u64::MAX as f64 {
+                return general(number);
+            }
+            let ticks = ticks as u64;
+            let total = ticks / scale;
+            let leading = match unit {
+                TimeUnit::Hours => total / 3600,
+                TimeUnit::Minutes => total / 60,
+                TimeUnit::Seconds => total,
+            };
+            let sign = if number < 0. && ticks != 0 { "-" } else { "" };
+            let width = if padded { 2 } else { 1 };
+            let mut text = format!("{sign}{leading:0width$}");
+            if minutes {
+                text.push_str(&format!(":{:02}", total / 60 % 60));
+            }
+            if seconds {
+                text.push_str(&format!(":{:02}", total % 60));
+            }
+            if decimals > 0 {
+                text.push_str(&format!(
+                    ".{:0width$}",
+                    ticks % scale,
+                    width = decimals as usize
+                ));
+            }
+            text
+        }
         NumberFormat::Percent(decimals) => format!("{:.*}%", decimals, number * 100.0),
         NumberFormat::Date {
             date,

@@ -750,6 +750,8 @@ fn drives() -> Vec<(std::ffi::OsString, crate::fs::Kind)> {
 fn root_metadata() -> crate::fs::Metadata {
     crate::fs::Metadata {
         kind: crate::fs::Kind::Dir,
+        #[cfg(windows)]
+        created: None,
         len: 0,
         modified: None,
         readonly: true,

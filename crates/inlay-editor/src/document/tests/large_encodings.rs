@@ -205,3 +205,32 @@ fn large_gb18030_opens_edits_and_saves_in_its_original_encoding() {
     assert_eq!(fs::read(&path).unwrap(), b"external");
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn replacing_a_large_file_after_scheduling_save_keeps_both_versions() {
+    let dir = scratch("replaced-large");
+    let path = dir.join("big.log");
+    let temp = dir.join("other");
+    let repeat = LARGE_FILE as usize / 8 + 1;
+    fs::write(&path, "aaaaaaa\n".repeat(repeat)).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    doc.execute(Command::Insert("local ".into()), 10, 4);
+    let job = doc.begin_save().unwrap().unwrap();
+    let outside = "bbbbbbb\n".repeat(repeat);
+    fs::write(&temp, &outside).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&temp)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    fs::rename(&temp, &path).unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+    assert!(!doc.can_save_quietly());
+    assert!(doc.finish_save(job.run()).is_err());
+    assert!(doc.in_conflict() && doc.is_dirty());
+    assert_eq!(doc.text().line_content(0).slice(), "local aaaaaaa");
+    assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+    fs::remove_dir_all(dir).unwrap();
+}

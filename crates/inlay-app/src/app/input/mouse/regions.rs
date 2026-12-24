@@ -57,6 +57,13 @@ impl App {
         if let Some(button) = parts.button_at(x, y, g.replace_open) {
             return Some(Hover::Panel(button));
         }
+        if parts.summary.contains(x, y)
+            && g.due.is_none()
+            && !g.engine.is_running()
+            && g.engine.scope_warning().is_some()
+        {
+            return Some(Hover::Panel(PanelButton::ScopeWarning));
+        }
 
         if parts.results.contains(x, y) || (over_overflow && self.in_result_overflow(x, y)) {
             let index = self.result_row_at(y)?;

@@ -24,14 +24,14 @@ impl App {
         let id = doc.id;
 
         if self.reading_stdin(id) {
-            self.pick(Pick::SaveAs(id));
+            self.pick(Pick::SaveAs { id, as_is });
         } else if doc.title.is_some() {
             // 格式化工具的输出标签只用于查看，不可保存。
             if let Some(reason) = doc.unwritable_reason() {
                 self.flash(reason);
             }
         } else if doc.path.is_none() {
-            self.pick(Pick::SaveAs(id));
+            self.pick(Pick::SaveAs { id, as_is });
         } else if !self.confirm_overwrite(id, as_is) {
             self.save_with(id, as_is);
         }

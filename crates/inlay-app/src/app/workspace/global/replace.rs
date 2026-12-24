@@ -34,6 +34,8 @@ impl App {
         let g = &self.panels.global;
         if g.due.is_some() || g.engine.is_running() {
             self.flash(t!("workspace-replace-all-searching"));
+        } else if let Some(reason) = g.engine.scope_warning() {
+            self.flash(t!("workspace-replace-limited", reason = reason));
         } else if g.engine.is_truncated() {
             self.flash(t!(
                 "workspace-replace-all-too-many",
@@ -167,6 +169,7 @@ impl App {
         let g = &self.panels.global;
         !(self.global_stale()
             || g.engine.is_running()
+            || g.engine.scope_warning().is_some()
             || g.engine.is_truncated()
             || g.engine.remote_failed()
             || g.engine.gave_up()
@@ -361,6 +364,15 @@ impl App {
             ResultRow::Match(f, m) => (f, m),
         };
         if !self.can_replace_results() {
+            return;
+        }
+        let engine = &self.panels.global.engine;
+        if engine.scope_pending() {
+            self.flash(t!("workspace-replace-all-searching"));
+            return;
+        }
+        if let Some(reason) = engine.scope_warning() {
+            self.flash(t!("workspace-replace-limited", reason = reason));
             return;
         }
         self.replace_one_match(f, m);

@@ -8,6 +8,39 @@ use inlay_i18n::t;
 
 use super::progress::{Counted, ReadProgress};
 
+/// 除时间和长度外，还要识别保留时间戳的整文件替换。身份取自读取内容的同一份元数据，
+/// 不重新按路径查询，避免把读取期间发生的替换当成已经读到的版本。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiskVersion {
+    pub(super) modified: Option<Stamp>,
+    pub(super) len: u64,
+    identity: Option<(u64, u64)>,
+    #[cfg(windows)]
+    created: Option<Stamp>,
+}
+
+impl DiskVersion {
+    fn same_file(self, other: Self) -> bool {
+        #[cfg(windows)]
+        if self.created != other.created {
+            return false;
+        }
+        self.identity == other.identity
+    }
+}
+
+impl From<Metadata> for DiskVersion {
+    fn from(meta: Metadata) -> Self {
+        Self {
+            modified: meta.modified,
+            len: meta.len,
+            identity: meta.unix.map(|u| (u.dev, u.ino)),
+            #[cfg(windows)]
+            created: meta.created,
+        }
+    }
+}
+
 mod append;
 mod conflict;
 pub use conflict::{DiskTake, DiskTaken};
@@ -184,9 +217,16 @@ impl Document {
     ///
     /// # Errors
     ///
-    /// 文档没有路径或只读、文本含当前编码无法表示的字符、大文件的原文件在打开后被其他程序
+    /// 文档没有路径或只读、文本含当前编码无法表示的字符、磁盘文件在打开后被其他程序
     /// 修改，或写入失败时返回 `std::io::Error`。
     pub fn save(&mut self) -> io::Result<()> {
+        if !self.readonly && self.check_overwrite() {
+            return Err(io::Error::other(t!("editor-original-changed")));
+        }
+        self.write_current()
+    }
+
+    fn write_current(&mut self) -> io::Result<()> {
         let Some(path) = &self.path else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -202,7 +242,7 @@ impl Document {
         let target = inlay_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
         let written = self.write_content(&target)?;
         self.history.mark_saved();
-        (self.disk_mtime, self.disk_len) = (written.modified, written.len);
+        self.disk = written.into();
         self.conflict = false;
         Ok(())
     }
@@ -259,7 +299,7 @@ impl Document {
             self.editorconfig.clone(),
         );
         self.set_path(path);
-        let result = self.save();
+        let result = self.write_current();
         if result.is_err() {
             (
                 self.path,
@@ -302,18 +342,18 @@ impl Document {
         let Some(path) = &self.path else {
             return false;
         };
-        self.disk_mtime.is_some()
+        self.disk.modified.is_some()
             && inlay_backend::fs::metadata(path).is_err_and(|e| inlay_backend::fs::is_absent(&e))
             && crate::wsl::reachable(path)
     }
 
-    /// 磁盘文件是否与最近一次读写时不同：修改时间或大小变了。
+    /// 磁盘文件是否与最近一次读写时不同：身份、修改时间或大小变了。
     ///
     /// 仅比较修改时间不足：有的文件系统时间只精确到 1～2 秒（FAT、exFAT、HFS+、一些网络文件
     /// 系统），保存后同一秒内别的程序再写一次，修改时间可能不变，大小通常会变。最近一次读写时
     /// 文件还不存在（`disk_mtime` 为 `None`）而现在有了，也算不同。
-    fn disk_differs(&self, metadata: &Metadata) -> bool {
-        metadata.modified != self.disk_mtime || metadata.len != self.disk_len
+    pub(crate) fn disk_differs(&self, metadata: &Metadata) -> bool {
+        self.disk != DiskVersion::from(*metadata)
     }
 
     /// 检查磁盘文件是否被其他程序修改；文档没有未保存的修改时直接重新加载。
@@ -366,10 +406,10 @@ impl Document {
             Some(FileView::Preview(_) | FileView::Media(_))
         ) {
             let mtime = metadata.and_then(|m| m.modified);
-            if mtime.is_none() || mtime == self.disk_mtime {
+            if mtime.is_none() || mtime == self.disk.modified {
                 return DiskSync::Done(DiskChange::Unchanged);
             }
-            self.disk_mtime = mtime;
+            self.disk.modified = mtime;
             self.revision += 1;
             if let (Some(FileView::Media(size)), Some(meta)) = (&mut self.file_view, metadata) {
                 *size = meta.len;
@@ -393,7 +433,7 @@ impl Document {
 
         if self.is_dirty() {
             // 记录新的修改时间和大小，使同一次外部修改只提示一次。
-            (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
+            self.disk = (*metadata).into();
             self.conflict = true;
             return DiskSync::Done(DiskChange::Conflict);
         }
@@ -404,7 +444,11 @@ impl Document {
             encoding: self.encoding,
             chosen: self.chosen,
             revision: self.revision,
-            append: self.append_source(),
+            append: if self.disk.same_file((*metadata).into()) {
+                self.append_source()
+            } else {
+                None
+            },
         })
     }
 
@@ -600,7 +644,7 @@ impl Document {
 
     /// 是否是还没写入过磁盘的新文件：有路径、显示的是文本，但从未读写过磁盘上的文件。
     pub fn is_new_file(&self) -> bool {
-        self.path.is_some() && self.disk_mtime.is_none() && self.holds_file_text()
+        self.path.is_some() && self.disk.modified.is_none() && self.holds_file_text()
     }
 
     /// 文本是否就是文件的内容：已经读取，不是十六进制视图，也不是打不开的文件的占位标签。
@@ -726,13 +770,13 @@ impl Document {
             OpenedContent::Preview(kind, mtime) => {
                 document.readonly = true;
                 document.file_view = Some(FileView::Preview(kind));
-                document.disk_mtime = mtime;
+                document.disk.modified = mtime;
                 document.presentation = Presentation::file(kind, document.revision);
             }
             OpenedContent::Media(mtime, size) => {
                 document.readonly = true;
                 document.file_view = Some(FileView::Media(size));
-                document.disk_mtime = mtime;
+                document.disk.modified = mtime;
             }
             OpenedContent::Hex(view) => {
                 document.readonly = true;
@@ -776,8 +820,7 @@ impl Document {
         self.encoding = loaded.encoding;
         self.escape_origin = loaded.origin;
         self.line_ending = loaded.line_ending;
-        self.disk_mtime = loaded.mtime;
-        self.disk_len = loaded.len;
+        self.disk = loaded.disk;
         self.conflict = false;
         self.detected_indent = indent::detect(&self.text);
         // 尚不含换行符的文件（例如新建的空文件）使用 `.editorconfig` 指定的换行风格。
@@ -800,7 +843,7 @@ fn load_as(
     progress: Option<&ReadProgress>,
 ) -> Result<Loaded, OpenError> {
     let mut opened = inlay_backend::fs::open(path, 0)?;
-    let mtime = opened.metadata.modified;
+    let disk = DiskVersion::from(opened.metadata);
     if opened.metadata.len > OPEN_LIMIT {
         return Err(OpenError::TooLarge(opened.metadata.len));
     }
@@ -839,8 +882,10 @@ fn load_as(
         line_ending: LineEnding::detect(&rope),
         text: Content::Rope(rope),
         encoding: if damaged { Encoding::Lossy } else { base },
-        mtime,
-        len: bytes.len() as u64,
+        disk: DiskVersion {
+            len: bytes.len() as u64,
+            ..disk
+        },
         origin: None,
     };
     Ok(if escapes && !damaged {
@@ -970,8 +1015,7 @@ impl Document {
             text: Content::Rope(Rope::from_str(&converted.0)),
             encoding: converted.1,
             line_ending: self.line_ending,
-            mtime: self.disk_mtime,
-            len: self.disk_len,
+            disk: self.disk,
             origin: converted.2,
         });
     }
@@ -1077,7 +1121,7 @@ fn load_with(
 ) -> Result<Loaded, OpenError> {
     let mut opened = inlay_backend::fs::open(path, BINARY_SNIFF)?;
     let size = opened.metadata.len;
-    let mtime = opened.metadata.modified;
+    let disk = DiskVersion::from(opened.metadata);
     if let Some(progress) = progress {
         progress.begin(size);
     }
@@ -1160,8 +1204,7 @@ fn load_with(
         text: Content::Rope(rope),
         encoding,
         line_ending,
-        mtime,
-        len: size,
+        disk,
         origin: None,
     })
 }
@@ -1173,7 +1216,7 @@ fn load_large(
     chosen: Option<Encoding>,
     progress: Option<&ReadProgress>,
 ) -> Result<Loaded, OpenError> {
-    let (len, mtime) = (opened.metadata.len, opened.metadata.modified);
+    let disk = opened.metadata.into();
     let (large, encoding) = read_large(path, opened, chosen, progress)?;
     Ok(Loaded {
         line_ending: if large.is_crlf() {
@@ -1183,8 +1226,7 @@ fn load_large(
         },
         text: Content::Large(Box::new(large)),
         encoding,
-        mtime,
-        len,
+        disk,
         origin: None,
     })
 }

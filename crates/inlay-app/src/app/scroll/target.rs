@@ -46,6 +46,8 @@ pub(crate) enum ScrollTarget {
     GitPanel,
     /// 从日志打开的差异左侧的文件栏。
     LogFiles,
+    /// 批量修改的文件列表。
+    BatchFiles,
     /// 终端面板的标签条。
     TerminalStrip,
     /// 终端的回滚缓冲，或终端中接收滚轮的程序。
@@ -82,6 +84,7 @@ impl ScrollTarget {
                 | Self::Tree
                 | Self::TerminalStrip
                 | Self::LogFiles
+                | Self::BatchFiles
                 | Self::GitPanelTabs
                 | Self::GitPanel
                 | Self::Dialog
@@ -202,6 +205,8 @@ impl App {
             ScrollTarget::DiffImage
         } else if self.table_at(x, y) {
             ScrollTarget::Table
+        } else if self.batch_panel().is_some_and(|p| p.area.contains(x, y)) {
+            ScrollTarget::BatchFiles
         } else if self.in_log_files(x, y) {
             ScrollTarget::LogFiles
         } else if l.editor.contains(x, y)
@@ -313,7 +318,8 @@ impl App {
             | ScrollTarget::Results
             | ScrollTarget::LogDetails
             | ScrollTarget::LogBranches
-            | ScrollTarget::LogFiles => self.scroll_pane_by(target, dy),
+            | ScrollTarget::LogFiles
+            | ScrollTarget::BatchFiles => self.scroll_pane_by(target, dy),
         }
         if target.moves_rows() {
             self.set_hover(self.hover_at(self.pointer.mouse.0, self.pointer.mouse.1));
@@ -356,6 +362,7 @@ impl App {
                 view.map(|view| view.details_scroll)
             }
             ScrollTarget::LogBranches => Some(self.git.log.branches_scroll),
+            ScrollTarget::BatchFiles => Some(self.panels.batch.scroll),
             ScrollTarget::LogFiles => Some(self.git.log.files.scroll),
             ScrollTarget::Markdown => self
                 .preview
@@ -385,6 +392,7 @@ impl App {
             }
             ScrollTarget::LogDetails => self.git.log.details_max,
             ScrollTarget::LogBranches => self.git.log.branches_max,
+            ScrollTarget::BatchFiles => self.batch_panel().map_or(0., |p| p.max),
             ScrollTarget::LogFiles => self.git.log.files.max,
             ScrollTarget::Markdown => self.preview.markdown.max_scroll(),
             ScrollTarget::Pdf => self.preview.pdf.max_scroll(),
@@ -424,6 +432,7 @@ impl App {
                 }
             }
             ScrollTarget::LogBranches => self.git.log.branches_scroll = scroll,
+            ScrollTarget::BatchFiles => self.panels.batch.scroll = scroll,
             ScrollTarget::LogFiles => self.git.log.files.scroll = scroll,
             ScrollTarget::Markdown => self.preview.markdown.set_scroll(scroll),
             ScrollTarget::Pdf => self.preview.pdf.scroll = scroll,

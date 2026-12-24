@@ -100,7 +100,7 @@ impl App {
     }
 
     /// 返回光标处的粘贴处；不是 Markdown 文档、有多个选区，或光标在代码块、公式、HTML 块、
-    /// 行内代码中时为 `None`。
+    /// 行内代码、链接地址和 HTML 标签中时为 `None`，纯文本和网页粘贴共用这一判断。
     pub(super) fn prose_spot(&self) -> Option<Spot> {
         let doc = self.editor.active()?;
         if doc.preview_kind() != Some(PreviewKind::Markdown) || !doc.extra_selections().is_empty() {
@@ -112,7 +112,9 @@ impl App {
         let start = rope.line_to_byte(line);
         let before = rope.byte_slice(start..from).to_string();
         // 该行光标之前的反引号数量为奇数时位于行内代码中。
-        if before.matches('`').count() % 2 == 1 {
+        if before.matches('`').count() % 2 == 1
+            || inlay_preview::markdown::paragraph::inside_link_target(&before)
+        {
             return None;
         }
         // 有当前版本的解析结果时按其判断所在的块，否则只按之前的围栏行判断代码块。

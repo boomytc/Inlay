@@ -168,7 +168,7 @@ impl App {
                     .filter(|doc| !doc.displays::<TerminalTab>())
                     .map(|doc| doc.id)
                 {
-                    self.pick(Pick::SaveAs(id));
+                    self.pick(Pick::SaveAs { id, as_is: false });
                 }
             }
             // Git 面板（日志或筛选输入框）获得焦点时关闭面板中显示的日志，不关闭编辑区的标签。

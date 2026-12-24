@@ -684,6 +684,82 @@ fn large_files_are_searched_and_replaced_too() {
 }
 
 #[test]
+fn multiline_large_files_report_partial_even_without_hits() {
+    let dir = scratch("multiline-large");
+    let path = dir.join("large.txt");
+    let mut bytes = "中foo-bar\r\nfoo\nbar\n".as_bytes().to_vec();
+    bytes.resize((256 << 10) - 4, b'x');
+    bytes.extend_from_slice(b"foo bar\n");
+    let filler = [&[b'a'; 1023][..], b"\n"].concat();
+    while bytes.len() as u64 <= LARGE_FILE {
+        bytes.extend_from_slice(&filler);
+    }
+    write(&dir, "large.txt", &bytes);
+    let q = Query {
+        regex: true,
+        ..query(r"foo\Wbar")
+    };
+    let check = |root: &Path| {
+        let mut found = search(root, &q);
+        assert!(!found.remote_failed() && !found.gave_up());
+        assert_eq!(
+            found.scope_warning(),
+            Some(inlay_i18n::t!("workspace-search-large-line-only"))
+        );
+        assert_eq!(found.total(), 2);
+        let hits = &found.results[0].matches;
+        assert_eq!((hits[0].line, hits[0].cols.clone()), (0, 1..8));
+        assert_eq!(&hits[1].preview[hits[1].highlight.clone()], "foo bar");
+        let across = Query {
+            regex: true,
+            ..query(r"foo\nbar")
+        };
+        found.start(root, &across, Vec::new(), || {});
+        found.wait();
+        assert_eq!(found.total(), 0);
+        assert!(found.scope_warning().is_some());
+        let detail = found.scope_details().unwrap();
+        assert!(
+            detail.contains("large.txt") && detail.contains("16 MiB"),
+            "{detail}"
+        );
+        assert!(!detail.contains(dir.to_str().unwrap()), "{detail}");
+        found.start(root, &query("foo-bar"), Vec::new(), || {});
+        found.wait();
+        assert_eq!(found.total(), 1);
+        assert!(found.scope_warning().is_none());
+        assert!(found.scope_details().is_none());
+    };
+    check(&dir);
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let target = crate::test_util::loopback("multiline-large");
+        check(&inlay_backend::virtual_path(
+            &target,
+            dir.as_os_str().as_bytes(),
+        ));
+        inlay_backend::remote::disconnect(&target);
+    }
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    let mut find = in_file_search(&q, "replaced");
+    find.update(&doc);
+    while !find.is_counted() {
+        find.update(&doc);
+    }
+    assert_eq!(find.total_matches(), 2);
+    assert!(find.line_only() && find.error().is_none());
+    doc.selection = inlay_core::Selection::new(1, 8);
+    assert!(find.replace_current(&mut doc).is_err());
+    assert!(find.replace_all(&mut doc).is_err());
+    assert!(!doc.is_dirty());
+    drop(doc);
+    assert!(replace_in_file(&path, &q, "replaced", &[at(0, 1..8)]).is_err());
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn regexes_with_newlines_match_across_lines_in_every_file() {
     let dir = scratch("multiline");
     write(&dir, "crlf.txt", b"x\r\nfn a()\r\n{\r\n}");

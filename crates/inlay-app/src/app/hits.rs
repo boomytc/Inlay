@@ -102,6 +102,8 @@ pub struct Hits {
     pub(crate) commit: Vec<(Rect, CommitTarget)>,
     /// 侧栏搜索空状态中「打开目录」按钮的位置。
     pub(crate) search_open_folder: Option<Rect>,
+    /// 对话框或停靠搜索条中提示逐行搜索限制的文字，按实际绘制的宽度命中。
+    pub(crate) search_scope: Option<Rect>,
     /// 冲突卡片及其按钮的位置，绘制时记录；当前文档没有冲突时为 `None`。
     pub(crate) conflict_card: Option<(Rect, Vec<(Rect, ConflictAction)>)>,
     /// 侧栏标题行项目名的可点击区域，绘制时填入。
@@ -248,6 +250,7 @@ impl Hits {
             inline_blame,
             commit,
             search_open_folder,
+            search_scope,
             conflict_card,
             project,
             diff,
@@ -327,6 +330,7 @@ impl Hits {
         *inline_blame = None;
         commit.clear();
         *search_open_folder = None;
+        *search_scope = None;
         *conflict_card = None;
         *project = Rect::default();
         diff.clear();

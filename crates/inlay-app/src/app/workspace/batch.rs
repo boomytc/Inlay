@@ -1,6 +1,6 @@
 //! 全局替换与语言服务共用的批量修改。先校验全部目标，再逐文档提交一个撤销单元。
 use super::*;
-use crate::app::input::context_menu::MenuLabel;
+use cpui_render::Rect;
 use inlay_core::{EditKind, Selection, Transaction};
 use inlay_editor::diff_view::{DiffSide, DiffView};
 use inlay_editor::{Document, DocumentId};
@@ -100,6 +100,7 @@ pub(in crate::app) struct Batches {
     ticket: u64,
     applying: bool,
     undo: Vec<Checkpoint>,
+    pub(in crate::app) scroll: f32,
 }
 
 impl Batches {
@@ -108,18 +109,22 @@ impl Batches {
     }
 }
 
-struct Review {
+pub(crate) struct Review {
+    tab: Option<DocumentId>,
+    origin: Option<DocumentId>,
+    pub(crate) selected: usize,
+    pending: Option<usize>,
     edit: Prepared,
     search: Option<Confirmation>,
     root: Option<PathBuf>,
-    rows: Vec<Row>,
+    pub(crate) rows: Vec<Row>,
 }
 
-struct Row {
+pub(crate) struct Row {
     id: DocumentId,
-    name: String,
+    pub(crate) name: String,
     before: Rope,
-    checked: bool,
+    pub(crate) checked: bool,
 }
 struct Checkpoint {
     id: DocumentId,
@@ -177,7 +182,7 @@ impl App {
             targets.push((file, id, open));
         }
         self.panels.batch.ticket += 1;
-        self.panels.batch.review = None;
+        self.dismiss_batch();
         let ticket = self.panels.batch.ticket;
         self.prepare(
             move || {
@@ -306,7 +311,13 @@ impl App {
             return;
         }
         self.panels.batch.ticket += 1;
+        self.dismiss_batch();
+        self.panels.batch.scroll = 0.0;
         self.panels.batch.review = Some(Review {
+            tab: None,
+            origin: self.editor.active().map(|doc| doc.id),
+            selected: 0,
+            pending: None,
             edit,
             search,
             rows,
@@ -329,69 +340,77 @@ impl App {
             }
             return;
         };
-        let count = review.rows.iter().filter(|r| r.checked).count();
-        let ticket = self.panels.batch.ticket;
-        let mut menu = vec![
-            (MenuLabel::plain(&t!("batch-apply", count = count)), None),
-            (MenuLabel::plain(t!("batch-diff")), None),
-            (MenuLabel::plain(t!("batch-toggle")), None),
-            (MenuLabel::plain(t!("batch-skip")), None),
-        ];
-        menu.extend(
-            review
-                .rows
-                .iter()
-                .map(|row| (MenuLabel::plain(&row.name), Some(row.checked))),
-        );
-        self.flash(t!("batch-hint"));
-        self.show_choices(menu, move |app, i| {
-            if ticket != app.panels.batch.ticket {
-                return;
-            }
-            let Some(review) = &mut app.panels.batch.review else {
-                return;
-            };
-            match i {
-                0 if count > 0 => {
-                    app.apply_review();
-                    return;
-                }
-                1 => {
-                    let names = review.rows.iter().map(|r| r.name.clone()).collect();
-                    app.choose_titles(names, move |app, j| app.review_diff(ticket, j));
-                    return;
-                }
-                2 => {
-                    let all = count == review.rows.len();
-                    for row in &mut review.rows {
-                        row.checked = !all;
-                    }
-                }
-                3 => {
-                    app.panels.batch.review = None;
-                    app.panels.batch.ticket += 1;
-                    return;
-                }
-                n if n >= 4 => {
-                    let row = &mut review.rows[n - 4];
-                    row.checked = !row.checked;
-                }
-                _ => {}
-            }
-            app.review_batch();
-        });
-    }
-
-    fn review_diff(&mut self, ticket: u64, index: usize) {
-        if ticket != self.panels.batch.ticket {
+        if review.root.as_deref() != self.editor.root() {
+            self.panels.batch.review = None;
+            self.flash(t!("batch-changed"));
             return;
         }
-        let Some(review) = self.panels.batch.review.as_ref() else {
+        if let Some(index) = review.tab.and_then(|id| self.editor.index_of(id)) {
+            self.activate_tab(index);
+            return;
+        }
+        self.review_diff(review.selected, false);
+    }
+
+    pub(crate) fn batch_review(&self) -> Option<&Review> {
+        let review = self.panels.batch.review.as_ref()?;
+        (review.tab == Some(self.editor.active()?.id)).then_some(review)
+    }
+
+    fn dismiss_batch(&mut self) {
+        let Some(review) = self.panels.batch.review.take() else {
+            return;
+        };
+        self.close_review_tab(&review);
+    }
+
+    fn close_review_tab(&mut self, review: &Review) {
+        if let Some(tab) = review.tab {
+            let active = self.editor.active().is_some_and(|d| d.id == tab);
+            self.close_documents(&[tab]);
+            if active && let Some(index) = review.origin.and_then(|id| self.editor.index_of(id)) {
+                self.activate_tab(index);
+            }
+        }
+    }
+
+    pub(in crate::app) fn press_batch(&mut self, action: BatchAction) {
+        if self.batch_review().is_none() {
+            return;
+        }
+        let Some(review) = self.panels.batch.review.as_mut() else {
+            return;
+        };
+        match action {
+            BatchAction::Select(i) => self.review_diff(i, false),
+            BatchAction::Toggle(i) => {
+                if let Some(row) = review.rows.get_mut(i) {
+                    row.checked = !row.checked;
+                }
+            }
+            BatchAction::All => {
+                let check = review.rows.iter().any(|r| !r.checked);
+                for row in &mut review.rows {
+                    row.checked = check;
+                }
+            }
+            BatchAction::Apply if review.rows.iter().any(|r| r.checked) => self.apply_review(),
+            BatchAction::Cancel => self.dismiss_batch(),
+            BatchAction::Apply => {}
+        }
+        self.request_redraw();
+    }
+
+    pub(in crate::app) fn review_diff(&mut self, index: usize, last: bool) {
+        let ticket = self.panels.batch.ticket;
+        let Some(review) = self.panels.batch.review.as_mut() else {
             return;
         };
         let Some(row) = review.rows.get(index) else {
             return;
         };
+        review.pending = Some(index);
+        let from = self.editor.active().map(|d| d.id);
         let before = row.before.clone();
         let changes = if index < review.edit.open.len() {
             review.edit.open[index].changes.clone()
@@ -408,17 +427,52 @@ impl App {
                     change.apply(&mut after);
                 }
                 let language = inlay_syntax::detect(&name);
-                let view = DiffView::new(
+                DiffView::new(
                     DiffSide::new(t!("batch-before"), &before.to_string(), None, language),
                     DiffSide::new(t!("batch-after"), &after.to_string(), None, language),
-                );
-                (t!("batch-compare", name = name), view)
+                )
             },
-            move |app, (title, view)| {
-                if app.panels.batch.ticket == ticket && app.panels.batch.review.is_some() {
-                    app.show_compare(&title, view);
-                    app.flash(t!("batch-hint"));
+            move |app, view| {
+                let batch = &mut app.panels.batch;
+                let Some(review) = batch.review.as_mut() else {
+                    return;
+                };
+                if batch.ticket != ticket || review.pending != Some(index) {
+                    return;
                 }
+                review.pending = None;
+                if app.editor.active().map(|d| d.id) != from
+                    || app.editor.root() != review.root.as_deref()
+                {
+                    return;
+                }
+                review.selected = index;
+                let tab = app.show_compare(t!("cmd-review-batch"), view);
+                let id = app.editor.documents[tab].id;
+                if let Some(review) = app.panels.batch.review.as_mut() {
+                    review.tab = Some(id);
+                }
+                app.relayout();
+                if let Some(panel) = app.batch_panel() {
+                    let top = index as f32 * ROW_HEIGHT;
+                    let bottom = top + ROW_HEIGHT;
+                    app.panels.batch.scroll = panel
+                        .scroll
+                        .min(top)
+                        .max(bottom - panel.list.h)
+                        .min(panel.max);
+                }
+                if last {
+                    app.go_to_hunk(
+                        app.editor.documents[tab]
+                            .diff_view()
+                            .unwrap()
+                            .hunks
+                            .len()
+                            .saturating_sub(1),
+                    );
+                }
+                app.request_redraw();
             },
         );
     }
@@ -427,15 +481,17 @@ impl App {
         if !self.can_replace_results() {
             return;
         }
-        let Some(Review {
+        let Some(review) = self.panels.batch.review.take() else {
+            return;
+        };
+        self.close_review_tab(&review);
+        let Review {
             mut edit,
             rows,
             search,
             root,
-        }) = self.panels.batch.review.take()
-        else {
-            return;
-        };
+            ..
+        } = review;
         let ids: std::collections::HashSet<_> =
             rows.iter().filter(|r| r.checked).map(|r| r.id).collect();
         edit.open.retain(|e| ids.contains(&e.id));
@@ -527,5 +583,87 @@ impl App {
         self.relayout();
         self.request_redraw();
         self.flash(t!("batch-undone"));
+    }
+}
+
+/// 文件名导航与勾选分开，点击文件绝不改变应用范围。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BatchAction {
+    Select(usize),
+    Toggle(usize),
+    All,
+    Apply,
+    Cancel,
+}
+
+impl Review {
+    pub(in crate::app) fn adjacent(&self, forward: bool) -> Option<usize> {
+        let i = self.pending.unwrap_or(self.selected);
+        if forward {
+            (i + 1 < self.rows.len()).then_some(i + 1)
+        } else {
+            i.checked_sub(1)
+        }
+    }
+
+    pub(crate) fn tip(&self, action: BatchAction) -> Option<String> {
+        Some(match action {
+            BatchAction::Select(i) | BatchAction::Toggle(i) => {
+                let name = &self.rows.get(i)?.name;
+                if name.chars().count() <= 16 {
+                    return None;
+                }
+                name.clone()
+            }
+            BatchAction::Cancel => t!("batch-skip").into(),
+            BatchAction::All => t!("batch-toggle").into(),
+            BatchAction::Apply => t!(
+                "batch-apply",
+                count = self.rows.iter().filter(|r| r.checked).count()
+            ),
+        })
+    }
+}
+
+pub(crate) const ROW_HEIGHT: f32 = 28.0;
+
+pub(crate) struct BatchPanel {
+    pub(crate) area: Rect,
+    pub(crate) list: Rect,
+    pub(crate) diff: Rect,
+    pub(crate) scroll: f32,
+    pub(crate) max: f32,
+}
+
+impl App {
+    /// 窄窗时把文件列表放到正文上面，保留完整的比较宽度。
+    pub(crate) fn batch_panel(&self) -> Option<BatchPanel> {
+        let review = self.batch_review()?;
+        let r = self.layout.editor;
+        let height = review.rows.len() as f32 * ROW_HEIGHT;
+        let (area, diff) = if r.w >= 720.0 {
+            let w = (r.w * 0.26).clamp(218., 320.).round();
+            (
+                Rect::new(r.x, r.y, w, r.h),
+                Rect::new(r.x + w, r.y, r.w - w, r.h),
+            )
+        } else {
+            let h = (38. + height.min(3. * ROW_HEIGHT))
+                .min((r.h * 0.42).max(66.))
+                .min(r.h);
+            (
+                Rect::new(r.x, r.y, r.w, h),
+                Rect::new(r.x, r.y + h, r.w, r.h - h),
+            )
+        };
+        let list = Rect::new(area.x, area.y + 37., area.w, (area.h - 38.).max(0.));
+        let max = (height - list.h).max(0.);
+        Some(BatchPanel {
+            area,
+            list,
+            diff,
+            scroll: self.panels.batch.scroll.min(max),
+            max,
+        })
     }
 }

@@ -420,8 +420,9 @@ impl App {
     pub(crate) fn panel_parts(&self) -> PanelParts {
         let g = &self.panels.global;
         // 搜完了没有结果时不写统计行，结果列表里居中写「没有找到结果」（`draw_empty_state`）。
-        let summary =
-            (!g.query.text().is_empty() && !self.no_search_results()) || g.engine.error().is_some();
+        let summary = (!g.query.text().is_empty()
+            && (!self.no_search_results() || g.engine.scope_warning().is_some()))
+            || g.engine.error().is_some();
         let (replace, details) = (g.replace_share(), g.details_share());
         PanelParts::new(
             self.panel_rect(),
@@ -781,6 +782,10 @@ impl App {
                 }
             }
             PanelButton::ReplaceAll => self.ask_replace_all(),
+            PanelButton::ScopeWarning => {
+                g.details_open = true;
+                self.focus = Focus::GlobalExclude;
+            }
         }
 
         self.clamp_results_scroll();

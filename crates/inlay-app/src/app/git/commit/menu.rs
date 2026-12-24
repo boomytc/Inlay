@@ -148,7 +148,7 @@ impl App {
         let idle = !self.git.commit.busy && status.is_none_or(|s| s.operation.is_none());
         let clean = status.is_some_and(|s| s.entries.is_empty());
         let mut entries = Vec::new();
-        let enabled = idle && (!clean || self.git.commit.amend);
+        let enabled = idle && (!clean || self.git.commit.amend || self.other_staged_count() > 0);
         // 并入历史提交时提交以后要变基，不再推送、同步。
         let pushes = enabled && self.git.commit.into.is_none();
         entries.extend([
@@ -203,25 +203,6 @@ impl App {
             _ => {}
         }
         self.request_redraw();
-    }
-
-    /// 提交勾上的文件，成功以后继续推送。
-    pub(in crate::app) fn git_commit_and_push(&mut self) {
-        self.git_commit_then(false);
-    }
-
-    /// 提交勾上的文件，成功以后与上游同步（先拉取再推送）。
-    pub(in crate::app) fn git_commit_and_sync(&mut self) {
-        self.git_commit_then(true);
-    }
-
-    /// 提交，成功以后推送（`sync` 时同步）。
-    pub(super) fn git_commit_then(&mut self, sync: bool) {
-        // 并入历史提交时提交以后要变基，不推送。
-        let push = self.git.commit.into.is_none();
-        self.git.commit.push_after = push;
-        self.git.commit.sync_after = sync && push;
-        self.git_commit_resumed();
     }
 
     /// 在按目录排成树和平铺之间切换更改列表。

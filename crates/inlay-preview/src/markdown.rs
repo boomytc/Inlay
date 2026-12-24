@@ -452,21 +452,31 @@ impl Inline {
 /// 读取源文档中的链接与图片，返回每个引用的字节范围及解析后地址。沿用预览的引用定义和维基语法。
 pub fn source_links(text: &str) -> Vec<(Range<usize>, String)> {
     let input = emphasis::Input::new(text);
-    input
-        .events()
-        .filter_map(|(event, range)| {
-            let url = match event {
-                Event::Start(Tag::Link {
-                    link_type,
-                    dest_url,
-                    ..
-                }) => link_url(link_type, &dest_url),
-                Event::Start(Tag::Image { dest_url, .. }) => dest_url.to_string(),
-                _ => return None,
-            };
-            Some((range, url))
-        })
-        .collect()
+    let mut links = Vec::new();
+    for (event, range) in input.events() {
+        match event {
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }) => {
+                links.push((range, link_url(link_type, &dest_url)));
+            }
+            Event::Start(Tag::Image { dest_url, .. }) => links.push((range, dest_url.to_string())),
+            // 调整图片宽度会写出 HTML。只看解析器认出的 HTML，避开代码示例；
+            // 整个块一起处理，保留跨行标签和每张图片各自的原文位置。
+            Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
+                let raw = &text[range.clone()];
+                for tag in html::image_tags(raw) {
+                    if let Some(url) = resize::image_src(&raw[tag.start + 1..tag.end - 1]) {
+                        links.push((range.start + tag.start..range.start + tag.end, url));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    links
 }
 
 /// 解析 `text`，软换行显示为换行。

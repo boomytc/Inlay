@@ -201,13 +201,61 @@ pub enum Target {
     Anchor,
 }
 
+/// 当前行在光标前最后一处链接的地址起点和是否为图片，地址可能已经写完。
+fn destination(before: &str) -> Option<(usize, bool)> {
+    let open = before.rfind("](")?;
+    let bracket = before[..open].rfind('[')?;
+    let prefix = &before[..bracket];
+    if prefix.ends_with('\\') || before[..open].matches('`').count() % 2 == 1 {
+        return None;
+    }
+    Some((open + 2, prefix.ends_with('!')))
+}
+
+/// 输入位置是否已在链接、图片地址或 HTML 标签内部。此处粘贴地址时保留原文，
+/// 包括已经输入协议、尖括号或者部分带括号文件名的位置，这些位置不一定提供路径补全。
+pub fn inside_link_target(before: &str) -> bool {
+    if let Some((_, tag)) = before.rsplit_once('<')
+        && let Some(name) = tag.split_ascii_whitespace().next()
+        && ["img", "a", "source"]
+            .iter()
+            .any(|s| name.eq_ignore_ascii_case(s))
+        && super::html::tag_end(tag, 0).is_none()
+    {
+        return true;
+    }
+    let Some((start, _)) = destination(before) else {
+        return false;
+    };
+    let mut target = before[start..].trim_start();
+    if let Some(inner) = target.strip_prefix('<') {
+        let Some((_, after)) = inner.split_once('>') else {
+            return true;
+        };
+        target = after;
+    }
+    let mut depth = 0;
+    let mut chars = target.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '(' => depth += 1,
+            ')' if depth == 0 => return false,
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    true
+}
+
 /// 返回光标之前的一行文字 `before` 所在链接或图片地址的开头（字节偏移）和补全对象；地址是
 /// 网址或位于行内代码中时为 `None`。
 ///
 /// 地址里还没有空白、`)` 和 `<`：写成 `<…>` 的地址和带标题的地址不补全。
 pub fn link_target(before: &str) -> Option<(usize, Target)> {
-    let open = before.rfind("](")?;
-    let start = open + 2;
+    let (start, image) = destination(before)?;
     let target = &before[start..];
     if target.contains(|c: char| c.is_whitespace() || matches!(c, ')' | '<' | '>')) {
         return None;
@@ -216,11 +264,6 @@ pub fn link_target(before: &str) -> Option<(usize, Target)> {
     if url.iter().any(|p| target.starts_with(p)) {
         return None;
     }
-    if before[..open].matches('`').count() % 2 == 1 {
-        return None;
-    }
-    let bracket = before[..open].rfind('[')?;
-    let image = before[..bracket].ends_with('!');
     let kind = match (target.starts_with('#'), image) {
         (true, false) => Target::Anchor,
         (true, true) => return None,

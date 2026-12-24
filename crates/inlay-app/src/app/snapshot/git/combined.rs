@@ -1046,7 +1046,7 @@ fn review_progress_survives_a_restart_without_touching_the_index() {
 }
 
 #[test]
-fn review_counts_partial_staging_once_and_skips_unavailable_files() {
+fn review_counts_each_staged_and_unstaged_section_and_reports_skips() {
     let Some((mut app, root)) = git_app("review-partial", true) else {
         return;
     };
@@ -1068,13 +1068,14 @@ fn review_counts_partial_staging_once_and_skips_unavailable_files() {
     assert_eq!(parts.len(), 2);
     let new = section_of(&app, "src/new.rs");
     assert_eq!(tab.file_count(), 3);
-    assert_eq!(tab.review_counts(), (0, 2));
+    assert_eq!(tab.review_counts(), (0, 3));
+    assert_eq!(tab.unavailable_count(), 1);
     app.press_combined(CombinedHit::Review(parts[0]));
-    assert_eq!(app.combined_tab().unwrap().review_counts(), (0, 2));
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (1, 3));
     app.press_combined(CombinedHit::NextUnread);
     assert_eq!(app.combined_tab().unwrap().current, Some(parts[1]));
     app.press_combined(CombinedHit::Review(parts[1]));
-    assert_eq!(app.combined_tab().unwrap().review_counts(), (1, 2));
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (2, 3));
     app.press_combined(CombinedHit::NextUnread);
     assert_eq!(app.combined_tab().unwrap().current, Some(new));
     let _ = std::fs::remove_dir_all(&root);
@@ -1206,4 +1207,108 @@ fn review_thirty_files_and_commit_only_the_selected_hunk() {
             .contains("value_50")
     );
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 真实的部分暂存与二进制文件。逐尺寸用命中区域点击，确保查找不会吞掉审阅操作。
+fn check_review_widths() {
+    let locale = inlay_i18n::locale().tag();
+    let Some((mut app, root)) = git_app(&format!("review-widths-{locale}"), false) else {
+        return;
+    };
+    git_in(&root, &["add", "src/main.rs"]);
+    std::fs::write(root.join("src/main.rs"), "fn main() { run(); }\n").unwrap();
+    std::fs::write(root.join("src/blob.bin"), [0u8, 1, 2]).unwrap();
+    app.git_refresh();
+    app.show_commit();
+    assert!(app.run_action(Action::GitShowAllChanges));
+    app.focus = Focus::Editor;
+    assert!(app.run_action(Action::Find));
+    app.bars.find.input.set_text("main");
+    app.bars.search.query = "main".into();
+    app.search_changed();
+    let first = section_of(&app, "src/main.rs");
+    let second = app
+        .combined_tab()
+        .unwrap()
+        .sections
+        .iter()
+        .position(|s| s.path.ends_with("src/main.rs") && s.kind == DiffKind::Unstaged)
+        .unwrap();
+    for width in [650, 740, 900, 1280] {
+        app.frame.renderer = Some(offscreen(&app, (width as f32, 740.0), 1.0));
+        app.relayout();
+        app.set_combined_scroll(0.0);
+        paint(&mut app);
+        let parts = app.combined_parts();
+        assert!(parts.toolbar.bottom() <= app.layout.search.y);
+        assert!(app.layout.search.bottom() <= parts.body.y);
+        assert!(app.combined_tab().unwrap().unavailable_count() == 1);
+        let toolbar: Vec<_> = app
+            .hits
+            .combined
+            .iter()
+            .filter(|(rect, _)| rect.y < parts.toolbar.bottom())
+            .collect();
+        for (n, (rect, hit)) in toolbar.iter().enumerate() {
+            assert!(
+                rect.x >= parts.toolbar.x && rect.right() <= parts.toolbar.right(),
+                "{width} {hit:?} {rect:?}"
+            );
+            assert!(
+                toolbar[..n]
+                    .iter()
+                    .all(|(r, _)| rect.intersect(*r).w <= 0.0),
+                "{width}: {toolbar:?}"
+            );
+        }
+        shoot_if_asked(&mut app, &format!("review-before-{locale}-{width}"));
+        press_review_button(&mut app, CombinedHit::Review(first));
+        assert_eq!(app.combined_tab().unwrap().review_counts(), (1, 3));
+        shoot_if_asked(&mut app, &format!("review-{locale}-{width}"));
+        let scope = app.combined_tab().unwrap().scope;
+        press_review_button(&mut app, CombinedHit::Scope);
+        assert_ne!(app.combined_tab().unwrap().scope, scope);
+        press_review_button(&mut app, CombinedHit::Review(first));
+        assert_eq!(app.combined_tab().unwrap().review_counts(), (0, 3));
+        press_review_button(&mut app, CombinedHit::NextUnread);
+        assert_eq!(app.combined_tab().unwrap().current, Some(second));
+        if app
+            .hits
+            .combined
+            .iter()
+            .any(|(_, h)| *h == CombinedHit::More)
+        {
+            let layout = app
+                .combined_tools()
+                .iter()
+                .position(|(h, _)| *h == CombinedHit::Layout)
+                .unwrap();
+            let before = app.editor.diff_unified;
+            press_review_button(&mut app, CombinedHit::More);
+            app.run_menu_command(MenuCommand::Choice(layout));
+            assert_ne!(app.editor.diff_unified, before);
+            app.press_combined(CombinedHit::Layout);
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn review_toolbar_survives_narrow_windows_and_find() {
+    check_review_widths();
+}
+
+// 语言设置为进程全局，单独运行，避免影响并行的中文测试。
+#[test]
+#[ignore]
+fn review_toolbar_english_snapshots() {
+    struct Restore(inlay_i18n::Locale);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            inlay_i18n::set_locale(self.0);
+        }
+    }
+    let _restore = Restore(inlay_i18n::locale());
+    inlay_i18n::set_locale(inlay_i18n::Locale::EnUs);
+    check_review_widths();
 }

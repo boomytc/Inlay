@@ -106,7 +106,7 @@ fn target_gate(path: &Path) -> Arc<Mutex<()>> {
 
 pub(super) fn save_checked(doc: &mut Document, path: &Path) -> Result<(), String> {
     let current = inlay_backend::fs::metadata(path).map_err(|e| e.to_string())?;
-    if doc.disk_stamp() != (current.modified, current.len) {
+    if doc.disk_differs(&current) {
         return Err(inlay_i18n::t!("editor-original-changed").to_owned());
     }
     doc.save().map_err(|e| e.to_string())

@@ -9,6 +9,9 @@
 //! 绘制在 `view/git/commit.rs`，点击区域见 `commit_hits`。
 
 mod actions;
+mod plan;
+pub(crate) use plan::CommitPlan;
+use plan::{AfterCommit, Transfer};
 mod compose;
 mod copy_prompt;
 mod ignore;
@@ -663,7 +666,7 @@ enum Outcome {
     /// 提交完成：新提交的提交号，或者失败的原因。
     ///
     /// 第二项是提交的信息，第三项是在哪个仓库里提交的。
-    Committed(Result<String, String>, String, PathBuf),
+    Committed(Result<Vec<Transfer>, String>, String, PathBuf),
     /// 取到了上一次提交的信息（打开「修改上一次提交」时）。
     LastMessage(String),
     /// 取到了 `HEAD` 指向的提交（`HEAD` 变了以后），第二项是在哪个仓库里取的。
@@ -762,11 +765,10 @@ pub(crate) struct CommitState {
     draft: Option<String>,
     /// 各位置写了一半的提交信息：切换仓库、工作树时不丢。
     drafts: HashMap<PathBuf, String>,
-    /// 「提交并同步」要先确认强制推送时，一并提交了、确认以后要推送的其他仓库。
-    force_others: Vec<PathBuf>,
-    /// 这次提交一并写入的其他仓库的根目录：「提交并推送」
-    /// 「提交并同步」时一并推送。
-    committed_with: Vec<PathBuf>,
+    /// 用户确认的提交范围，跨暂存、格式化和 TODO 检查沿用。
+    plan: Option<CommitPlan>,
+    /// 当前仓库需要强推时，确认后继续同步的本次提交。
+    force_sync: Vec<Transfer>,
     /// 这次提交时其他仓库中暂存了而没有一并提交的文件数（修改上一次提交、该仓库有合并
     /// 或变基进行中）：提交成功后说明。
     others_left: usize,
@@ -879,10 +881,6 @@ pub(crate) struct CommitState {
     /// 正在询问新增的 TODO 要不要仍然提交：这次提交在等回答。
     todo_asked: bool,
     prompt_copy: Option<copy_prompt::Running>,
-    /// 提交成功以后继续推送（「提交并推送」）。
-    push_after: bool,
-    /// 与 `push_after` 一起：推送改为同步，先拉取上游的新提交再推送（「提交并同步」）。
-    sync_after: bool,
     /// `HEAD` 指向的提交，「上一次提交」那一行用。
     pub last: Option<LastCommit>,
     /// `last` 是按哪个 `HEAD` 取的（外层为 `None` 表示还没取过）；`HEAD` 变了重新取。
@@ -894,12 +892,11 @@ pub(crate) struct CommitState {
 }
 
 impl CommitState {
-    /// 放弃「提交以后推送」：这次提交没有开始，或没有成功。
-    ///
-    /// 推送的意图只属于发起它的那一次提交；留到之后，下一次普通的提交会不经确认就推送。
-    pub(super) fn drop_push_intent(&mut self) {
-        self.push_after = false;
-        self.sync_after = false;
+    /// 等待中的操作及检查结果只属于这一次提交。
+    pub(super) fn drop_plan(&mut self) {
+        self.plan = None;
+        self.todo_passed = false;
+        self.reformat_passed = false;
     }
 
     /// 是否有一次提交在进行或在等待：后台正在提交或检查、在等暂存写完，或在等用户回答。
@@ -910,7 +907,9 @@ impl CommitState {
     /// 是否这次提交成功以后继续推送；只有在真实仓库里提交的测试用到，这些测试只在 Unix 上编译。
     #[cfg(all(test, unix))]
     pub(crate) fn pushes_after(&self) -> bool {
-        self.push_after
+        self.plan
+            .as_ref()
+            .is_some_and(|p| p.after != AfterCommit::Local)
     }
 
     /// 清掉选中的文件和多选（换目录时）。
@@ -935,8 +934,8 @@ impl Default for CommitState {
             into: None,
             draft: None,
             drafts: HashMap::new(),
-            force_others: Vec::new(),
-            committed_with: Vec::new(),
+            force_sync: Vec::new(),
+            plan: None,
             others_left: 0,
             other_folds: HashSet::new(),
             other_collapsed_dirs: HashSet::new(),
@@ -988,8 +987,6 @@ impl Default for CommitState {
             peek_request: 0,
             todo_asked: false,
             prompt_copy: None,
-            push_after: false,
-            sync_after: false,
             last: None,
             last_for: None,
             hits_generation: 0,

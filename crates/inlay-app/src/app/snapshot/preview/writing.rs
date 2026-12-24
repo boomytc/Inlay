@@ -50,6 +50,125 @@ fn select_with_toolbar(app: &mut App, needle: &str) {
 }
 
 #[test]
+fn paste_url_in_destination_preserves_surroundings_and_undo() {
+    let text = "![概览]()\n\n[Guide](旧路径)\n\n<img src=\"\" width=\"240\">\n\n`code`\n\n~~~\nexample\n~~~\n\n正文\n\n";
+    let (mut app, dir) = source_doc("md-url-in-target", text);
+    let url = "https://example.com/overview.png";
+    for mode in [
+        PreviewMode::Source,
+        PreviewMode::Split,
+        PreviewMode::Preview,
+    ] {
+        app.set_preview_mode(mode);
+        settle(&mut app);
+        for (needle, replace) in [
+            ("![概览](", false),
+            ("旧路径", true),
+            ("<img src=\"", false),
+            ("`code", false),
+            ("example", false),
+        ] {
+            put_caret(&mut app, needle, true);
+            if replace {
+                select(&mut app, needle);
+            }
+            app.clipboard.copied = Some(url.to_owned());
+            app.clipboard.copied_html = Some(format!("<a href=\"{url}\">{url}</a>"));
+            app.paste();
+            let insert = if replace {
+                url.to_owned()
+            } else {
+                format!("{needle}{url}")
+            };
+            assert_eq!(
+                doc_text(&app),
+                text.replacen(needle, &insert, 1),
+                "{mode:?} {needle}"
+            );
+            app.run(Command::Undo);
+            assert_eq!(doc_text(&app), text);
+        }
+        app.clipboard.copied_html = None;
+        put_caret(&mut app, "正文\n", true);
+        app.paste();
+        assert!(
+            doc_text(&app).contains(&format!("\n![]({url})")),
+            "{mode:?}"
+        );
+        app.run(Command::Undo);
+        assert_eq!(doc_text(&app), text);
+        put_caret(&mut app, "正文", true);
+        app.paste();
+        assert_eq!(
+            doc_text(&app),
+            text.replace("正文", &format!("正文![]({url})"))
+        );
+        app.run(Command::Undo);
+        select(&mut app, "正文");
+        app.paste();
+        assert_eq!(
+            doc_text(&app),
+            text.replace("正文", &format!("[正文]({url})"))
+        );
+        app.run(Command::Undo);
+        assert_eq!(doc_text(&app), text);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn resized_images_stay_auditable_after_undo_and_reopen() {
+    use crate::app::input::context_menu::MenuCommand::{Choice, ImageWidth};
+    let dir = sample_folder("md-resized-audit");
+    let image = dir.join("demo.png");
+    let png = inlay_editor::paste::encode_png(400, 200, &[90; 400 * 200 * 4]).unwrap();
+    std::fs::write(&image, png).unwrap();
+    let path = dir.join("README.md");
+    let source = "# 项目概览\n\n![图](demo.png)\n\n示例 `<img src='skip.png'>`\n\n<img src='https://example.com/image.png'>\n";
+    std::fs::write(&path, source).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let rect = app.hits.markdown_images[0].rect;
+    right_click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    app.run_menu_command(ImageWidth(50));
+    let sized = r#"<img src="demo.png" alt="图" width="50%">"#;
+    assert!(doc_text(&app).contains(sized));
+    std::fs::remove_file(image).unwrap();
+    let check = |app: &mut App, snippet: &str| {
+        assert!(app.run_action(Action::MarkdownCheckLinks));
+        assert_eq!(app.overlays.context_menu.as_ref().unwrap().entries.len(), 1);
+        assert!(
+            app.menu_label(Choice(0))
+                .subtitle
+                .unwrap()
+                .contains("demo.png")
+        );
+        app.run_menu_command(Choice(0));
+        let doc = app.editor.active().unwrap();
+        assert_eq!(
+            doc.text_range(doc.selection.from(), doc.selection.to())
+                .unwrap(),
+            snippet
+        );
+    };
+    check(&mut app, sized);
+    shoot_if_asked(&mut app, "md-resized-broken-link");
+    app.run(Command::Undo);
+    assert_eq!(doc_text(&app), source);
+    check(&mut app, "![图](demo.png)");
+    app.run(Command::Redo);
+    assert!(app.run_action(Action::Save));
+    assert!(std::fs::read_to_string(&path).unwrap().contains(sized));
+    drop(app);
+    let mut reopened = app_with(&path, false);
+    paint(&mut reopened);
+    check(&mut reopened, sized);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn writing_commands_edit_the_markdown_source() {
     let (mut app, dir) = source_doc("md-writing", "标题\n\n一\n二\n\n正文\n");
     assert_eq!(app.key_context(), Context::Markdown);

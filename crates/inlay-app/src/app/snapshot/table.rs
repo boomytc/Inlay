@@ -698,3 +698,64 @@ fn revoking_the_document_releases_the_workbook_before_reopening() {
     assert_eq!(shown_table(&app).sheets.len(), 2);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn elapsed_workbook_displays_and_copies_totals_and_clock_time() {
+    const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    let dir = sample_folder("hours");
+    let path = dir.join("工时.xlsx");
+    let data = stored_zip(&[
+        (
+            "xl/workbook.xml",
+            format!(
+                r#"<workbook xmlns="{NS}" xmlns:r="{REL}"><sheets><sheet name="工时" sheetId="1" r:id="s"/></sheets></workbook>"#
+            ),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            format!(
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+            <Relationship Id="s" Type="{REL}/worksheet" Target="worksheets/a.xml"/>
+            <Relationship Id="t" Type="{REL}/styles" Target="styles.xml"/>
+            </Relationships>"#
+            ),
+        ),
+        (
+            "xl/styles.xml",
+            format!(
+                r#"<styleSheet xmlns="{NS}"><numFmts count="1"><numFmt numFmtId="164" formatCode="[h]:mm"/></numFmts>
+            <cellXfs count="3"><xf numFmtId="164"/><xf numFmtId="46"/><xf numFmtId="21"/></cellXfs></styleSheet>"#
+            ),
+        ),
+        (
+            "xl/worksheets/a.xml",
+            format!(
+                r#"<worksheet xmlns="{NS}"><sheetData>
+            <row r="1"><c r="A1" t="inlineStr"><is><t>累计时分</t></is></c><c r="B1" t="inlineStr"><is><t>累计时分秒</t></is></c><c r="C1" t="inlineStr"><is><t>时刻</t></is></c></row>
+            <row r="2"><c r="A2" s="0"><v>1.5</v></c><c r="B2" s="1"><v>1.5</v></c><c r="C2" s="2"><v>1.5</v></c></row>
+            </sheetData></worksheet>"#
+            ),
+        ),
+    ]);
+    std::fs::write(&path, &data).unwrap();
+    let mut app = app_with(&path, false);
+    app.wait_for_tables();
+    assert_eq!(
+        shown_table(&app).sheets[0].row(1).collect::<Vec<_>>(),
+        ["36:00", "36:00:00", "12:00:00"]
+    );
+    let point = cell_center(&app, 1, 0);
+    click(&mut app, point);
+    for _ in 0..2 {
+        table_key(&mut app, winit::keyboard::NamedKey::ArrowRight, true);
+    }
+    app.copy(false);
+    assert_eq!(
+        app.clipboard.copied.as_deref(),
+        Some("36:00\t36:00:00\t12:00:00\n")
+    );
+    shoot_if_asked(&mut app, "xlsx-elapsed");
+    assert_eq!(std::fs::read(&path).unwrap(), data);
+    std::fs::remove_dir_all(dir).unwrap();
+}

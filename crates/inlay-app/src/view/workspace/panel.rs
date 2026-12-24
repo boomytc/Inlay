@@ -13,6 +13,7 @@ use crate::layout::{
 };
 
 mod overflow;
+mod summary;
 mod terminal_tips;
 mod tree;
 
@@ -185,7 +186,7 @@ pub(super) fn draw_panel(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
     app.panels.global.include = include;
     app.panels.global.exclude = exclude;
 
-    draw_summary(app, frame, &parts);
+    summary::draw_summary(app, frame, &parts);
     draw_results(app, frame, &parts);
 
     caret
@@ -433,59 +434,6 @@ fn reveal(band: Rect) -> Rect {
     Rect::new(band.x, band.y, band.w, band.h + 1.0)
 }
 
-/// 绘制结果统计行：显示「3 个文件中有 12 个结果」等统计，或搜索中、没有结果、出错的状态。
-///
-/// 没有内容时这一行不占空间（`parts.summary` 高度为 0），不绘制。
-fn draw_summary(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
-    if parts.summary.h <= 0.0 {
-        return;
-    }
-    let p = &*app.palette;
-    let g = &app.panels.global;
-    let engine = &g.engine;
-    let row = parts.summary;
-    let files = engine.results.len();
-    let total = engine.total();
-    let searching = engine.is_running() || g.due.is_some();
-
-    let (text, color) = if let Some(error) = engine.error().filter(|_| g.due.is_none()) {
-        (error.to_owned(), p.error)
-    } else if g.query.text().is_empty() {
-        (String::new(), p.text_dim)
-    } else if searching && total == 0 {
-        (t!("workspace-search-searching").to_owned(), p.text_muted)
-    } else {
-        // 截断了、有行因正则回溯过多而放弃查找，或远端没能搜完：计数是下限。
-        let more = if engine.is_truncated() || engine.gave_up() || engine.remote_failed() {
-            "+"
-        } else {
-            ""
-        };
-        let text = if searching {
-            t!(
-                "workspace-search-summary-searching",
-                files = files,
-                total = total,
-                more = more
-            )
-        } else {
-            t!(
-                "workspace-search-summary",
-                files = files,
-                total = total,
-                more = more
-            )
-        };
-        (text, p.text_muted)
-    };
-
-    // 文本与输入框里的文字对齐。
-    let x = row.x + PANEL_LEFT;
-    let max = (parts.query.right() - x).max(0.0);
-    let text = ellipsize(frame, &text, app.fonts.ui_small, max);
-    ui_text_small(frame, app, x, row, &text, color, row);
-}
-
 /// 绘制结果列表：每个文件一行（箭头、图标、文件名、所在目录、匹配数），其下每处匹配一行；以树形
 /// 显示时文件排在各级目录下面，不写所在目录。
 fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
@@ -504,6 +452,16 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             (area, sidebar_span(app)),
             t!("workspace-search-remote-failed"),
             Some(t!("workspace-search-remote-failed-hint")),
+        );
+        return;
+    }
+    if app.no_search_results() && app.panels.global.engine.scope_warning().is_some() {
+        draw_empty_state(
+            app,
+            frame,
+            (area, sidebar_span(app)),
+            t!("workspace-search-no-results"),
+            Some(t!("workspace-search-partial-empty")),
         );
         return;
     }
@@ -1279,6 +1237,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 None => app.hits.diff.iter().find(|(_, t)| *t == target)?.0,
             };
             let label = match target {
+                DiffTarget::Batch(action) => app.batch_review()?.tip(action)?,
                 DiffTarget::Previous => with_key(
                     t!("workspace-tip-previous-change"),
                     Some(Action::PreviousDifference),
@@ -1445,6 +1404,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Panel(PanelButton::OpenOnly) => Some((
             app.panel_parts().open_toggle,
             t!("workspace-search-open-only").to_owned(),
+        )),
+        Hover::Panel(PanelButton::ScopeWarning) => Some((
+            app.panel_parts().summary,
+            app.panels.global.engine.scope_details()?,
         )),
         Hover::Panel(PanelButton::Details) => {
             let label = if app.panels.global.details_open {

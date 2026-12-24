@@ -294,6 +294,42 @@ impl App {
             if view.editing || view.read_selection.is_some())
     }
 
+    /// 次要操作在窄栏用菜单显示，顺序、命令与宽栏相同。
+    pub(crate) fn combined_tools(&self) -> Vec<(CombinedHit, &'static str)> {
+        use CombinedHit::*;
+        let mut tools = vec![];
+        if self.combined_tab().is_some_and(|t| !t.sections.is_empty()) {
+            let label = if self.combined_files_folded() {
+                t!("git-combined-expand-files")
+            } else {
+                t!("git-combined-collapse-files")
+            };
+            tools.push((FoldFiles, label));
+        }
+        tools.push((Previous, t!("git-combined-previous")));
+        tools.push((Next, t!("git-combined-next")));
+        tools.push((
+            Collapse,
+            if self.combined_collapses() {
+                t!("workspace-tip-expand-unchanged")
+            } else {
+                t!("workspace-tip-collapse-unchanged")
+            },
+        ));
+        tools.push((
+            Layout,
+            if self.editor.diff_unified {
+                t!("workspace-tip-diff-side-by-side")
+            } else {
+                t!("workspace-tip-diff-inline")
+            },
+        ));
+        if self.combined_commit().is_none() {
+            tools.push((View, t!("settings-git-combined-diff")));
+        }
+        tools
+    }
+
     /// 点了标签上的 `hit`。
     pub(in crate::app) fn press_combined(&mut self, hit: CombinedHit) {
         match hit {
@@ -316,6 +352,16 @@ impl App {
             CombinedHit::OpenDiff(i) => self.open_combined_diff(i),
             CombinedHit::ToggleVisual(i) => self.toggle_combined_svg_visual(i),
             CombinedHit::Scope => self.cycle_combined_scope(),
+            CombinedHit::More => {
+                let tools = self.combined_tools();
+                let titles = tools.iter().map(|(_, title)| (*title).to_owned()).collect();
+                let doc = self.combined_tab().map(|tab| tab.doc);
+                self.choose_titles(titles, move |app, i| {
+                    if app.combined_active() && app.combined_tab().map(|tab| tab.doc) == doc {
+                        app.press_combined(tools[i].0);
+                    }
+                });
+            }
             CombinedHit::Review(i) => self.toggle_reviewed(i),
             CombinedHit::NextUnread => self.next_unread(),
             CombinedHit::Previous => self.step_combined_change(false),

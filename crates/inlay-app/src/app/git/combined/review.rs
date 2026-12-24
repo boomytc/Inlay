@@ -28,8 +28,8 @@ pub(super) fn version(view: &DiffView) -> Option<String> {
 impl Section {
     fn key(&self) -> String {
         let kind = match self.kind {
-            DiffKind::Whole => "all",
-            DiffKind::Staged => "index",
+            // 两者都从 HEAD 开始，整份暂存与撤回沿用段标识。是否已阅仍逐字节核对两侧摘要。
+            DiffKind::Whole | DiffKind::Staged => "all",
             DiffKind::Unstaged => "work",
         };
         match &self.from {
@@ -55,46 +55,107 @@ impl CombinedTab {
     }
 
     pub(crate) fn file_count(&self) -> usize {
-        self.progress().2
+        self.progress().files
     }
 
-    /// 部分暂存的文件只有两段都审阅后才计为已阅。
+    /// 一个段对应一个可勾选的审阅标记。部分暂存时，暂存区和工作区各算一段。
     pub(crate) fn review_counts(&self) -> (usize, usize) {
-        let (done, available, _) = self.progress();
-        (done, available)
+        let counts = self.progress();
+        (counts.reviewed, counts.available)
     }
 
-    // 只统计能核对版本的内容，不能比较的文件仍计入文件总数。
-    fn progress(&self) -> (usize, usize, usize) {
-        *self.counts.get_or_init(|| {
-            let mut all = HashSet::new();
-            let mut available = HashSet::new();
-            let mut unread = HashSet::new();
+    pub(crate) fn unavailable_count(&self) -> usize {
+        self.progress().unavailable
+    }
+
+    fn progress(&self) -> &Progress {
+        self.counts.get_or_init(|| {
+            let mut files = HashSet::new();
+            let mut progress = Progress::default();
             for section in &self.sections {
-                all.insert(&section.path);
+                files.insert(&section.path);
                 if section.reviewable() {
-                    available.insert(&section.path);
-                    if !self.reviewed(section) {
-                        unread.insert(&section.path);
-                    }
+                    progress.available += 1;
+                    progress.reviewed += usize::from(self.reviewed(section));
+                } else if !matches!(section.body, Body::Waiting) {
+                    progress.unavailable += 1;
                 }
             }
-            (available.len() - unread.len(), available.len(), all.len())
+            progress.files = files.len();
+            progress
         })
     }
 }
 
+#[derive(Default, Debug)]
+pub(super) struct Progress {
+    files: usize,
+    available: usize,
+    reviewed: usize,
+    unavailable: usize,
+}
+
 impl App {
+    /// 启用模块时已经发起刷新。测试中结果可能已经到达，桌面端通常稍后才到。
+    pub(in crate::app) fn review_from_welcome(&mut self) {
+        if !self.panels.sidebar.visible {
+            self.set_sidebar(true);
+        }
+        self.set_sidebar_view(SidebarView::Commit);
+        self.focus = Focus::CommitList;
+        self.git.welcome_review = self.editor.root().map(Path::to_path_buf);
+        if self.git.status.is_some() || self.git.problem.is_some() || self.git.root.is_none() {
+            self.finish_welcome_review();
+        }
+        self.request_redraw();
+    }
+
+    pub(in crate::app::git) fn finish_welcome_review(&mut self) {
+        let Some(folder) = self.git.welcome_review.take() else {
+            return;
+        };
+        if self.editor.root() != Some(&folder)
+            || self.editor.active().is_some()
+            || self.focus != Focus::CommitList
+            || !self.panels.sidebar.visible
+            || self.panels.sidebar.view != SidebarView::Commit
+        {
+            return;
+        }
+        let Some(status) = &self.git.status else {
+            return;
+        };
+        if status.entries.is_empty() {
+            self.flash(t!("git-combined-empty"));
+        } else {
+            self.open_combined(None);
+            self.focus = Focus::Editor;
+        }
+    }
+
     pub(super) fn saved_review(&self) -> GitReview {
         let root = self.git.root.clone().unwrap_or_default();
-        self.current_session()
+        let mut saved = self
+            .current_session()
             .and_then(|s| s.review.as_ref())
             .filter(|r| r.root == root)
             .cloned()
             .unwrap_or_else(|| GitReview {
                 root,
                 ..Default::default()
-            })
+            });
+        // 兼容早期版本中按暂存状态分别保存的阅读位置与摘要。
+        let normalize = |key: String| match key.strip_prefix("index:") {
+            Some(path) => format!("all:{path}"),
+            None => key,
+        };
+        saved.anchor = normalize(saved.anchor);
+        saved.reviewed = saved
+            .reviewed
+            .into_iter()
+            .map(|(k, v)| (normalize(k), v))
+            .collect();
+        saved
     }
 
     pub(in crate::app) fn review_session(&self) -> Option<GitReview> {
@@ -197,7 +258,17 @@ impl App {
             .chain(0..first)
             .find(|&i| tab.sections[i].reviewable() && !tab.reviewed(&tab.sections[i]))
         else {
-            self.flash(t!("git-review-complete"));
+            if tab
+                .sections
+                .iter()
+                .any(|s| s.running || s.stale || matches!(s.body, Body::Waiting))
+            {
+                self.flash(t!("git-combined-comparing"));
+            } else if tab.unavailable_count() > 0 {
+                self.flash(t!("git-review-incomplete", count = tab.unavailable_count()));
+            } else {
+                self.flash(t!("git-review-complete"));
+            }
             return;
         };
         self.finish_combined_fold(true);

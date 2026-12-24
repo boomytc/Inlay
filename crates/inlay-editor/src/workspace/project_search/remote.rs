@@ -140,10 +140,9 @@ impl Walk {
                     if truncated {
                         self.run.budget.mark_truncated();
                     }
-                    if gave_up {
-                        self.matcher.mark_gave_up();
-                    }
-                    return Ok(());
+                    return host::finish_search(&mut input, &self.matcher, gave_up, |path| {
+                        inlay_backend::virtual_path(&remote.target, path)
+                    });
                 }
                 Some(Record::File {
                     path,

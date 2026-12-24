@@ -191,16 +191,21 @@ impl App {
         (self.one_off.stdin.as_ref()).is_some_and(|(stdin, _)| *stdin == id)
     }
 
-    /// 返回是否保存成功：把标签 `id` 另存为 `path`（见 [`App::save_document`]）。
+    /// 把标签 `id` 另存为 `path`，`as_is` 沿用发起文件面板时的保存方式。
     ///
     /// 仍在读取的标准输入标签保存成功后转为对应该文件的普通标签，不再接收之后的输入；保存失败时
     /// 仍为只读的输出标签，继续接收。
-    pub(in crate::app) fn save_picked(&mut self, id: DocumentId, path: PathBuf) -> bool {
+    pub(in crate::app) fn save_picked(
+        &mut self,
+        id: DocumentId,
+        path: PathBuf,
+        as_is: bool,
+    ) -> bool {
         let stdin = self.reading_stdin(id);
         if stdin && let Some(doc) = self.editor.document_mut(id) {
             doc.make_untitled();
         }
-        let saved = self.save_document(id, Some(path));
+        let saved = self.write_document_as(id, Some(path), false, false, as_is);
         if stdin {
             if saved {
                 self.one_off.stdin = None;

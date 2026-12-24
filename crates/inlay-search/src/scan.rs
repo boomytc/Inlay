@@ -83,11 +83,11 @@ pub fn search_file(
         return Some((matches, lossy));
     }
 
-    // 跨行查找需要整个文件的内容；大文件（按需从磁盘读取）不支持跨行查找，与文件内查找相同。
-    if matcher.is_multiline() {
-        if large {
-            return None;
-        }
+    // 大文件不能整篇连接。仍按完整行搜索（例如 foo\Wbar 可命中 foo-bar），
+    // 但跨行匹配和环视的结果可能不同。即使没有命中，也要向调用方报告范围受限。
+    if matcher.is_multiline() && large {
+        matcher.mark_large_line_only(path);
+    } else if matcher.is_multiline() {
         let mut bytes = std::mem::take(buffer);
         bytes.try_reserve_exact(size as usize + 1).ok()?;
         file.read_to_end(&mut bytes).ok()?;

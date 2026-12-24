@@ -25,19 +25,14 @@ impl std::fmt::Debug for Append {
 
 /// 后台读好的追加部分，交给 [`Document::apply_append`]。
 ///
-/// `len`、`mtime` 是接上以后的文件大小（字节）和修改时间。
+/// `disk` 是接上以后的磁盘版本。
 pub(super) enum Appended {
     /// 末尾已经接上追加内容的 rope，换掉原来那份。
-    Rope {
-        rope: Rope,
-        len: u64,
-        mtime: Option<Stamp>,
-    },
+    Rope { rope: Rope, disk: DiskVersion },
     /// 行索引已经扩展好的大文件，换掉原来那份。
     Large {
         text: Box<LargeText>,
-        len: u64,
-        mtime: Option<Stamp>,
+        disk: DiskVersion,
     },
 }
 
@@ -57,12 +52,8 @@ impl Append {
                 if text.grow().is_none() || text.has_overlong_lines() {
                     return None;
                 }
-                let metadata = inlay_backend::fs::metadata(path).ok();
-                Some(Appended::Large {
-                    text,
-                    len: metadata.map_or(0, |m| m.len),
-                    mtime: metadata.and_then(|m| m.modified),
-                })
+                let disk = inlay_backend::fs::metadata(path).ok()?.into();
+                Some(Appended::Large { text, disk })
             }
         }
     }
@@ -145,8 +136,10 @@ fn read_rope(path: &Path, mut rope: Rope, disk_len: u64, bom: u64) -> Option<App
     rope.insert(rope.len_chars(), &added);
     Some(Appended::Rope {
         rope,
-        len: old + complete as u64,
-        mtime: metadata.modified,
+        disk: DiskVersion {
+            len: old + complete as u64,
+            ..metadata.into()
+        },
     })
 }
 
@@ -159,7 +152,7 @@ impl Document {
         match &self.text {
             Content::Rope(rope) => Some(Append::Rope {
                 rope: rope.clone(),
-                disk_len: self.disk_len,
+                disk_len: self.disk.len,
                 bom: if self.encoding == Encoding::Utf8Bom {
                     3
                 } else {
@@ -178,15 +171,15 @@ impl Document {
         // 最后一行可能变长，其列索引不再可用。
         self.whole.forget();
         match appended {
-            Appended::Rope { rope, len, mtime } => {
+            Appended::Rope { rope, disk } => {
                 self.text = Content::Rope(rope);
-                (self.disk_len, self.disk_mtime) = (len, mtime);
+                self.disk = disk;
                 self.appended_rope(line);
             }
             // 大文件：原文留在磁盘上，换上行索引向后扩展过的那份。
-            Appended::Large { text, len, mtime } => {
+            Appended::Large { text, disk } => {
                 self.text = Content::Large(text);
-                (self.disk_len, self.disk_mtime) = (len, mtime);
+                self.disk = disk;
                 self.highlighter.invalidate_from(line);
                 self.revision += 1;
             }

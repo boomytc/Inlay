@@ -44,6 +44,102 @@ fn the_exclude_field_toggles_searching_ignored_files() {
 }
 
 #[test]
+fn multiline_large_files_block_partial_replacements() {
+    let dir = sample_folder("multiline-large-files");
+    let small = dir.join("small.txt");
+    std::fs::write(&small, "foo\nbar\n").unwrap();
+    let large = dir.join("large.txt");
+    let mut bytes = b"foo-bar\n".to_vec();
+    bytes.resize(inlay_editor::LARGE_FILE as usize + 1, b'x');
+    std::fs::write(&large, &bytes).unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_global_search(true);
+    app.panels.global.regex = true;
+    app.panels.global.query.set_text(r"foo\Wbar");
+    app.panels.global.replace.set_text("changed");
+    app.run_global_search();
+    finish_search(&mut app);
+    assert_eq!(app.panels.global.engine.total(), 2);
+    let reason = app.panels.global.engine.scope_warning().unwrap();
+    let summary = app.panel_parts().summary;
+    app.on_mouse_move(summary.x + 44.0, summary.y + summary.h / 2.0);
+    let (_, tip) = crate::view::tooltip::current_tooltip(&app).unwrap();
+    assert!(tip.contains("large.txt") && tip.contains("16 MiB"), "{tip}");
+    shoot_if_asked(&mut app, "search-limited");
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.focus, Focus::GlobalExclude);
+    assert!(app.panels.global.details_open);
+    let plan = app.replacement_confirmation();
+    assert!(!app.confirmation_current(&plan));
+    app.ask_replace_all();
+    assert!(app.overlays.alert.is_none());
+    assert!(app.status.message.as_deref().unwrap().contains(reason));
+    app.status.message = None;
+    let row = app
+        .panels
+        .global
+        .rows()
+        .iter()
+        .position(|r| matches!(r, ResultRow::Match(_, _)))
+        .unwrap();
+    app.press_row_action(row, RowAction::Replace);
+    assert!(app.status.message.as_deref().unwrap().contains(reason));
+    app.replace_all_confirmed(plan);
+    assert_eq!(std::fs::read_to_string(&small).unwrap(), "foo\nbar\n");
+    assert_eq!(std::fs::read(&large).unwrap(), bytes);
+    app.panels.global.query.set_text(r"miss\nmissing");
+    app.run_global_search();
+    finish_search(&mut app);
+    assert!(app.no_search_results() && app.panel_parts().summary.h > 0.0);
+    app.panels.global.query.set_text(r"foo\Wbar");
+    app.panels.global.exclude.set_text("large.txt");
+    app.run_global_search();
+    finish_search(&mut app);
+    assert_eq!(app.panels.global.engine.total(), 1);
+    assert!(app.panels.global.engine.scope_warning().is_none());
+    app.ask_replace_all();
+    super::confirm_direct_replacement(&mut app);
+    assert_eq!(std::fs::read_to_string(&small).unwrap(), "changed\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn multiline_large_files_show_paths_in_dialog_and_dock() {
+    let dir = sample_folder("multiline-large-tip");
+    let mut bytes = b"foo\nbar\n".to_vec();
+    bytes.resize(inlay_editor::LARGE_FILE as usize + 1, b'x');
+    std::fs::write(dir.join("src/日志.txt"), bytes).unwrap();
+    let mut app = app_with(&dir, false);
+    app.search_dialog.regex = true;
+    app.open_search_dialog_with(Some(r"foo\nbar".to_owned()));
+    app.search_dialog_changed(true);
+    app.search_dialog.engine.wait();
+    app.poll_search_dialog(Instant::now());
+    assert_eq!(app.search_dialog.engine.total(), 0);
+    for dock in [false, true] {
+        if dock {
+            app.dock_search_results();
+        }
+        paint(&mut app);
+        let area = app.hits.search_scope.unwrap();
+        app.on_mouse_move(area.x + area.w / 2.0, area.y + area.h / 2.0);
+        assert!(app.pointer.hover.has_tooltip());
+        let (_, tip) = crate::view::tooltip::current_tooltip(&app).unwrap();
+        assert!(
+            tip.contains("src/日志.txt") && tip.contains("16 MiB"),
+            "{tip}"
+        );
+    }
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.focus, Focus::GlobalExclude);
+    assert_eq!(app.panels.global.query.text(), r"foo\nbar");
+    app.panels.global.engine.wait();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn global_regex_replace_all_uses_the_same_groups_as_the_preview() {
     let dir = search_folder("global-regex-replace");
     let open = dir.join("open.txt");
@@ -545,6 +641,109 @@ fn readonly_blocks_row_and_batch_even_for_closed_files() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+use crate::app::workspace::batch::BatchAction;
+
+pub(super) fn click_batch(app: &mut App, action: BatchAction) {
+    paint(app);
+    let r = app
+        .hits
+        .diff
+        .iter()
+        .find(|(_, h)| *h == crate::app::DiffTarget::Batch(action))
+        .unwrap()
+        .0;
+    app.pointer.last_click = None;
+    click(app, (r.x + r.w / 2., r.y + r.h / 2.));
+    paint(app);
+}
+
+#[test]
+fn batch_list_keeps_one_preview_while_selecting_three_files() {
+    let dir = sample_folder("batch-list");
+    for name in ["a", "b", "c"] {
+        std::fs::write(dir.join(format!("{name}.txt")), format!("needle {name}")).unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.open_global_search(true);
+    app.panels.global.query.set_text("needle");
+    app.panels.global.replace.set_text("replacement");
+    app.run_global_search();
+    finish_search(&mut app);
+    app.run_action(Action::ReviewBatch);
+    let id = app.editor.active().unwrap().id;
+    for i in 0..3 {
+        click_batch(&mut app, BatchAction::Select(i));
+        assert_eq!(app.editor.active().unwrap().id, id);
+        let r = app.batch_review().unwrap();
+        assert_eq!(r.selected, i);
+        let name = r.rows[i].name.trim_end_matches(".txt");
+        assert_eq!(
+            app.editor
+                .active()
+                .unwrap()
+                .diff_view()
+                .unwrap()
+                .new
+                .text
+                .to_string(),
+            format!("replacement {name}")
+        );
+        if i == 1 {
+            click_batch(&mut app, BatchAction::Toggle(i));
+        }
+    }
+    shoot_if_asked(&mut app, "batch-review-wide");
+    app.frame.renderer = Some(offscreen(&app, (690., 570.), SCALE));
+    app.relayout();
+    assert!(app.run_action(Action::PreviousDiffFile));
+    shoot_if_asked(&mut app, "batch-review-compact");
+    app.focus = Focus::Editor;
+    app.run_action(Action::Find);
+    paint(&mut app);
+    assert!(app.layout.search.y >= app.batch_panel().unwrap().area.bottom());
+    app.close_search();
+    let r = app.batch_review().unwrap();
+    assert_eq!(r.selected, 1);
+    assert!(!r.rows[1].checked);
+    click_batch(&mut app, BatchAction::Apply);
+    assert!(app.batch_review().is_none());
+    assert_eq!(
+        app.editor.documents.iter().filter(|d| d.is_dirty()).count(),
+        2
+    );
+    assert!(app.editor.documents.iter().all(|d| d.name() != "b.txt"));
+    for name in ["a", "b", "c"] {
+        assert_eq!(
+            std::fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap(),
+            format!("needle {name}")
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn batch_close_resumes_choices_and_cancel_discards_only_preview() {
+    let (mut app, path) = batch_fixture("batch-resume");
+    click_batch(&mut app, BatchAction::Toggle(1));
+    app.close_tab(app.editor.active.unwrap());
+    assert!(app.batch_review().is_none());
+    app.run_action(Action::ReviewBatch);
+    assert!(!app.batch_review().unwrap().rows[1].checked);
+    click_batch(&mut app, BatchAction::All);
+    click_batch(&mut app, BatchAction::All);
+    assert!(app.batch_review().unwrap().rows.iter().all(|r| !r.checked));
+    assert!(
+        !app.hits
+            .diff
+            .iter()
+            .any(|(_, h)| *h == crate::app::DiffTarget::Batch(BatchAction::Apply))
+    );
+    click_batch(&mut app, BatchAction::Cancel);
+    assert!(app.batch_review().is_none());
+    assert!(app.editor.documents.iter().all(|d| !d.is_dirty()));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "a=needle123\r\n");
+}
+
 fn batch_fixture(name: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);
     let path = dir.join("closed.txt");
@@ -561,22 +760,19 @@ fn batch_fixture(name: &str) -> (App, PathBuf) {
     app.run_global_search();
     finish_search(&mut app);
     app.run_action(Action::ReviewBatch);
-    assert!(app.overlays.context_menu.is_some());
+    assert!(app.batch_review().is_some());
     (app, path)
 }
 
 #[test]
 fn batch_preview_and_undo_include_previously_unopened_files() {
-    use crate::app::input::context_menu::MenuCommand::Choice;
     let (mut app, path) = batch_fixture("review-batch");
-    app.run_menu_command(Choice(1));
-    app.run_menu_command(Choice(1));
+    click_batch(&mut app, BatchAction::Select(1));
     let view = app.editor.active().unwrap().diff_view().unwrap();
     assert_eq!(view.old.text.to_string(), "a=needle123\r\n");
     assert_eq!(view.new.text.to_string(), "a=new123\r\nend\r\n");
     assert!(view.new.path.is_none());
-    app.run_action(Action::ReviewBatch);
-    app.run_menu_command(Choice(0));
+    click_batch(&mut app, BatchAction::Apply);
     assert_eq!(
         app.editor.documents.iter().filter(|d| d.is_dirty()).count(),
         2
@@ -588,21 +784,20 @@ fn batch_preview_and_undo_include_previously_unopened_files() {
 
 #[test]
 fn batch_respects_checks_and_rejects_late_external_or_editor_changes() {
-    use crate::app::input::context_menu::MenuCommand::Choice;
     let (mut app, path) = batch_fixture("batch-stale");
     std::fs::write(&path, "external").unwrap();
-    app.run_menu_command(Choice(0));
+    click_batch(&mut app, BatchAction::Apply);
     assert!(!app.editor.documents.iter().any(|d| d.is_dirty()));
     let (mut app, _) = batch_fixture("batch-checks");
-    app.run_menu_command(Choice(5));
-    assert!(!app.menu_checked(Choice(5)));
-    app.run_menu_command(Choice(0));
+    click_batch(&mut app, BatchAction::Toggle(1));
+    assert!(!app.batch_review().unwrap().rows[1].checked);
+    click_batch(&mut app, BatchAction::Apply);
     assert_eq!(
         app.editor.documents.iter().filter(|d| d.is_dirty()).count(),
         1
     );
     let (mut app, _) = batch_fixture("batch-undo-stale");
-    app.run_menu_command(Choice(0));
+    click_batch(&mut app, BatchAction::Apply);
     app.run(Command::Insert("mine".into()));
     app.undo_batch();
     assert_eq!(

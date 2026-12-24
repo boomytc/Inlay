@@ -366,6 +366,8 @@ pub(crate) struct GitState {
     /// 「未提交的更改」标签；没有打开时为 `None`。
     pub(crate) combined: Option<combined::CombinedTab>,
     pub(crate) reopen_review: bool,
+    /// 用户从空编辑区选择了审阅，只等这个项目的首次状态，换仓库或收到结果后即清除。
+    welcome_review: Option<PathBuf>,
     /// 最近一次切换文件时的（差异标签，切换到的文件）。
     stepped: Option<(DocumentId, PathBuf)>,
     /// 最近一次预览请求的序号。
@@ -483,6 +485,7 @@ impl Default for GitState {
             diff_tabs: HashMap::new(),
             combined: None,
             reopen_review: false,
+            welcome_review: None,
             stepped: None,
             preview_seq: 0,
             conflict_preview: None,
@@ -577,6 +580,7 @@ impl GitState {
         self.untracked_lines = Default::default();
         self.again = false;
         self.conflict_preview = None;
+        self.welcome_review = None;
         self.recheck_due = None;
         self.refs_wanted = false;
         self.root = None;
@@ -1295,6 +1299,7 @@ impl App {
                 self.sync_index_texts();
                 self.prefill_merge_message();
             }
+            self.finish_welcome_review();
             // 改动全部提交后，提交卡片随之收起。
             self.settle_commit_focus();
             self.request_redraw();

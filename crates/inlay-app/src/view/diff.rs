@@ -6,6 +6,7 @@
 //! 一层。并排时「»」和改动勾选框位于带子上，「»」用左侧的一段替换右侧；行勾选框位于行号栏靠近
 //! 文字的一侧。折叠的一段同样用带子连接。
 
+mod batch;
 mod blame;
 mod code_fold;
 pub(super) mod combined;
@@ -249,6 +250,7 @@ pub(super) fn draw_diff(app: &mut App, frame: &mut Frame<'_>, index: usize) {
     files::draw(app, frame, &parts, &mut hits);
     overview::draw_overview(app, frame, &view, &parts, index);
 
+    batch::draw(app, frame, &mut hits);
     hits.extend(split::hit(&parts));
     app.hits.diff = hits;
     app.editor.documents[index].set_diff(Some(view));

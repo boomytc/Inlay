@@ -334,12 +334,8 @@ pub enum UserEvent {
     GitOutput,
     /// 正在进行的克隆报告了新的进度。
     GitProgress,
-    /// 提示框中确认执行跨仓库普通提交。
-    GitCommitConfirmed,
-    /// 提示框中确认提交已暂存的文件并推送。
-    GitCommitAndPush,
-    /// 「提交并同步」的提示框确认了。
-    GitCommitAndSync,
+    /// 提交确认框中选定的仓库、分支和后续操作。
+    GitCommitConfirmed(git::commit::CommitPlan),
     /// 提示框中确认撤销上一次提交。
     GitUndoCommit,
     /// 后台已取得某个文件在 `HEAD` 中的内容（行号栏改动标记的基准）。

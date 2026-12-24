@@ -48,7 +48,15 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>) {
     let (count, count_color) = summary(app);
     let room = (parts.track.x - 12.0 - end - 10.0).max(0.0);
     let count = ellipsize(frame, &count, app.fonts.ui_small, room);
-    ui_text_small(frame, app, end + 10.0, header, &count, count_color, card);
+    let right = ui_text_small(frame, app, end + 10.0, header, &count, count_color, card);
+    if has_scope_warning(app) {
+        app.hits.search_scope = Some(Rect::new(
+            end + 10.0,
+            header.y,
+            (right - end - 10.0).max(0.0),
+            header.h,
+        ));
+    }
     draw_scopes(app, frame, &parts);
     let replace = parts.replace;
     draw_button(
@@ -271,6 +279,13 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::keymap::{KeyCode, Mods, Os, Stroke};
     use crate::layout::{SearchButton, TIP_KEY};
     let part = match app.pointer.hover {
+        Hover::SearchDock(DialogPart::ScopeWarning)
+        | Hover::SearchDialog(DialogPart::ScopeWarning) => {
+            return Some((
+                app.hits.search_scope?,
+                app.search_dialog.engine.scope_details()?,
+            ));
+        }
         Hover::PickerPart(crate::app::PickerPart::DockPlaces) => {
             let rect = (app.hits.picker_parts.iter())
                 .find(|(_, part)| *part == crate::app::PickerPart::DockPlaces)?;
@@ -474,6 +489,9 @@ fn draw_dock_query(app: &mut App, frame: &mut Frame<'_>, dock: &DockParts) {
         ui_text_small(frame, app, chip.x + 7.0, chip, &text, p.accent, card);
     }
     ui_text_small(frame, app, summary_x, row, &summary, color, card);
+    if has_scope_warning(app) {
+        app.hits.search_scope = Some(Rect::new(summary_x, row.y, summary_w, row.h));
+    }
     let on = [d.case_sensitive, d.whole_word, d.regex];
     let hovered = |i| app.pointer.hover == Hover::SearchDock(DialogPart::Option(i));
     let toggles = [0, 1, 2].map(|i| (dock.options[i], on[i], hovered(i)));
@@ -506,6 +524,8 @@ fn draw_empty(app: &App, frame: &mut Frame<'_>, area: Rect, dialog: bool) {
         t!("workspace-search-empty")
     } else if !searching && !failed && d.engine.remote_failed() {
         t!("workspace-search-remote-failed")
+    } else if !searching && !failed && d.engine.scope_warning().is_some() {
+        t!("workspace-search-partial-empty")
     } else if !searching && !failed {
         t!("editor-places-no-match")
     } else {
@@ -573,6 +593,11 @@ fn draw_empty(app: &App, frame: &mut Frame<'_>, area: Rect, dialog: bool) {
     }
 }
 
+fn has_scope_warning(app: &App) -> bool {
+    let d = &app.search_dialog;
+    d.due.is_none() && !d.engine.is_running() && d.engine.scope_warning().is_some()
+}
+
 /// 返回底栏的结果统计和颜色：「3 个文件中有 12 个结果」，或搜索中、出错的状态。
 fn summary(app: &App) -> (String, Color) {
     let p = &*app.palette;
@@ -588,6 +613,9 @@ fn summary(app: &App) -> (String, Color) {
     let searching = engine.is_running() || pending;
     if searching && engine.total() == 0 {
         return (t!("workspace-search-searching").to_owned(), p.text_dim);
+    }
+    if !searching && let Some(reason) = engine.scope_warning() {
+        return (format!("ⓘ {reason} · {}", engine.total()), p.error);
     }
     let more = if engine.is_truncated() || engine.gave_up() || engine.remote_failed() {
         "+"

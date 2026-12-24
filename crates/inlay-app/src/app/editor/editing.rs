@@ -360,6 +360,7 @@ impl App {
             return self.hex_parts().body;
         }
         if let Some(view) = self.editor.active().and_then(|d| d.diff_view()) {
+            let editor = self.batch_panel().map_or(editor, |p| p.diff);
             let header = crate::app::diff::diff_top(view);
             Rect::new(
                 editor.x,

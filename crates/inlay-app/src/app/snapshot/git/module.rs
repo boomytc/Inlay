@@ -613,13 +613,15 @@ fn welcome_git_offer_only_for_unconfigured_local_repositories() {
     let mut app = app_with(&dir, false);
     app.frame.renderer = Some(offscreen(&app, (540.0, 500.0), SCALE));
     app.relayout();
-    paint(&mut app);
+    shoot_if_asked(&mut app, "welcome-git-narrow");
     let enable = offer(&app, StartAction::EnableGit).unwrap();
     let dismiss = offer(&app, StartAction::DismissGit).unwrap();
     assert!(enable.right() <= dismiss.x && dismiss.right() <= app.layout.editor.right());
     click(&mut app, (enable.x + 6.0, enable.y + 6.0));
     assert_eq!(app.config.git_enabled, Some(true));
     assert_eq!(app.panels.sidebar.view, SidebarView::Commit);
+    assert!(app.combined_active());
+    assert_eq!(app.focus, Focus::Editor);
     assert!(
         app.git
             .status
@@ -632,4 +634,98 @@ fn welcome_git_offer_only_for_unconfigured_local_repositories() {
     assert!(offer(&app, StartAction::DismissGit).is_none());
     std::fs::remove_dir_all(dir).unwrap();
     std::fs::remove_dir_all(plain).unwrap();
+}
+
+#[test]
+fn welcome_review_waits_for_status_without_stealing_focus() {
+    let Some((mut app, root)) = git_app("welcome-review", false) else {
+        return;
+    };
+    // 模拟首次状态尚未返回，走实际仓库的状态刷新与结果处理。
+    app.git.status = None;
+    app.review_from_welcome();
+    assert!(app.combined_tab().is_none());
+    app.show_files();
+    app.git_refresh();
+    assert_eq!(app.focus, Focus::Tree);
+    assert!(app.combined_tab().is_none());
+
+    app.git.status = None;
+    app.review_from_welcome();
+    app.git_refresh();
+    assert!(app.combined_active());
+    assert_eq!(app.focus, Focus::Editor);
+    app.close_tab(app.editor.active.unwrap());
+    app.git_refresh();
+    assert!(app.combined_tab().is_none());
+
+    let other = search_folder("welcome-review-switch");
+    assert!(make_repo(&other));
+    app.git.status = None;
+    app.review_from_welcome();
+    app.switch_folder(&other);
+    assert_ne!(app.editor.root(), Some(root.as_path()));
+    assert!(app.combined_tab().is_none());
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(other).unwrap();
+}
+
+#[test]
+fn welcome_review_on_a_clean_repository_stays_in_the_list() {
+    let dir = search_folder("welcome-clean");
+    if !make_repo(&dir) {
+        return;
+    }
+    git_in(&dir, &["add", "."]);
+    git_in(&dir, &["commit", "-q", "-m", "clean"]);
+    let mut app = app_with(&dir, false);
+    app.run_start_action(StartAction::EnableGit);
+    assert!(app.git.status.as_ref().unwrap().entries.is_empty());
+    assert!(app.combined_tab().is_none());
+    assert_eq!(app.focus, Focus::CommitList);
+    fs::write(dir.join("later.txt"), "after").unwrap();
+    app.git_refresh();
+    assert!(app.combined_tab().is_none());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn review_rechecks_same_size_replacement_preserving_mtime() {
+    let Some((mut app, root)) = git_app("review-replaced", false) else {
+        return;
+    };
+    let path = root.join("src/main.rs");
+    app.open_combined(None);
+    paint(&mut app);
+    let reviewed = |app: &App| {
+        let tab = app.combined_tab().unwrap();
+        tab.reviewed(tab.sections.iter().find(|s| s.path == path).unwrap())
+    };
+    let i = app
+        .combined_tab()
+        .unwrap()
+        .sections
+        .iter()
+        .position(|s| s.path == path)
+        .unwrap();
+    app.press_combined(crate::app::git::combined::CombinedHit::Review(i));
+    assert!(reviewed(&app));
+    let stamp = fs::metadata(&path).unwrap().modified().unwrap();
+    let temp = root.join("incoming");
+    fs::write(&temp, "fn next() {}\n").unwrap();
+    assert_eq!(
+        fs::metadata(&temp).unwrap().len(),
+        fs::metadata(&path).unwrap().len()
+    );
+    fs::File::options()
+        .write(true)
+        .open(&temp)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    fs::rename(temp, &path).unwrap();
+    app.git_refresh();
+    paint(&mut app);
+    assert!(!reviewed(&app));
+    fs::remove_dir_all(root).unwrap();
 }

@@ -428,6 +428,54 @@ fn conflict_compare_with_identical_contents_preserves_undo() {
 }
 
 #[test]
+fn same_size_replacement_preserving_mtime_reaches_watch_and_save_guards() {
+    let dir = inlay_config::files::canonicalize(sample_folder("watch-replaced")).unwrap();
+    let path = dir.join("a.txt");
+    std::fs::write(&path, "aaaa\n").unwrap();
+    let stamp = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let replace = |text: &str| {
+        let temp = dir.join("other");
+        std::fs::write(&temp, text).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&temp)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        std::fs::rename(temp, &path).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), stamp);
+    };
+    let mut app = app_with(&path, false);
+    replace("bbbb\n");
+    app.apply_changes(changes(&dir, &["a.txt"]));
+    let id = app.editor.active().unwrap().id;
+    let text = |app: &App| {
+        app.editor
+            .active()
+            .unwrap()
+            .text_range(0, usize::MAX)
+            .unwrap()
+    };
+    assert_eq!(text(&app), "bbbb\n");
+    app.config.auto_save = Some(inlay_config::AutoSave::OnFocusChange);
+    app.run(Command::Insert("local ".into()));
+    replace("cccc\n");
+    // 通知尚未送达时，自动保存和手动保存都不能覆盖其他程序的版本。
+    app.auto_save(&[id]);
+    app.save_active();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "cccc\n");
+    assert_eq!(text(&app), "local bbbb\n");
+    assert!(app.active_conflict().is_some());
+    app.resolve_conflict(ConflictAction::KeepMine);
+    app.save_active();
+    app.apply_changes(changes(&dir, &["a.txt"]));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "local bbbb\n");
+    assert!(!app.editor.active().unwrap().is_dirty());
+    assert!(app.active_conflict().is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn no_save_path_overwrites_a_conflict() {
     let dir = sample_folder("watch-no-overwrite");
     let dir = inlay_config::files::canonicalize(&dir).unwrap();

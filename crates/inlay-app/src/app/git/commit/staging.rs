@@ -322,7 +322,7 @@ impl App {
             // 界面已按成功的结果显示：放弃其余的操作，按仓库的实际状态重新显示。
             self.git.commit.staging_queue.clear();
             self.git.commit.commit_queued = false;
-            self.git.commit.drop_push_intent();
+            self.git.commit.drop_plan();
             self.git.commit.index.clear();
             let message = t!("git-stage-failed", error = e);
             match self.git_trust_action(Some(root)) {

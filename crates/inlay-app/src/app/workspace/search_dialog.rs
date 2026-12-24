@@ -55,6 +55,8 @@ const MIN_SIZE: (f32, f32) = (480.0, 360.0);
 pub enum DialogPart {
     /// 标题行的空白处：按住拖动。
     Title,
+    /// 搜索范围警告。点击可在侧栏排除受限文件。
+    ScopeWarning,
     /// 右上角的关闭按钮。
     Close,
     /// 关闭按钮左边的「在底部显示」。
@@ -307,6 +309,10 @@ impl App {
     /// 关闭对话框并在侧栏全局搜索中打开，带入当前查询词、大小写/全词/正则选项（以及已启用的
     /// 文件掩码）并展开替换框。
     pub(in crate::app) fn open_sidebar_replace_from_dialog(&mut self) {
+        self.open_sidebar_search_from_dialog(true);
+    }
+
+    fn open_sidebar_search_from_dialog(&mut self, replace: bool) {
         let d = &self.search_dialog;
         let query = d.query.text().to_owned();
         let (case, word, regex) = (d.case_sensitive, d.whole_word, d.regex);
@@ -331,7 +337,10 @@ impl App {
         let query_changed = seed
             .as_deref()
             .is_some_and(|s| s != self.panels.global.query.text());
-        self.show_global_search(true, seed);
+        self.show_global_search(replace, seed);
+        if !replace {
+            self.press_panel_button(PanelButton::ScopeWarning);
+        }
         if (options_changed || include_changed)
             && !query_changed
             && !self.panels.global.query.text().is_empty()
@@ -908,6 +917,9 @@ impl App {
             return Some(DialogPart::Option(i));
         }
         if dock.summary.contains(x, y) {
+            if searching && self.hits.search_scope.is_some_and(|r| r.contains(x, y)) {
+                return Some(DialogPart::ScopeWarning);
+            }
             return Some(if searching {
                 DialogPart::Query
             } else {
@@ -925,6 +937,7 @@ impl App {
     /// 一行选中，双击打开。
     pub(in crate::app) fn press_docked_search(&mut self, part: DialogPart, x: f32, y: f32) {
         match part {
+            DialogPart::ScopeWarning => return self.open_sidebar_search_from_dialog(false),
             DialogPart::Query => {
                 // 对话框与查询框共用同一段文字，先关掉对话框，点击按这里的框定位。
                 if self.search_dialog.open {
@@ -1211,6 +1224,9 @@ impl App {
             return Some(DialogPart::Scope(i));
         }
         if parts.header.contains(x, y) {
+            if self.hits.search_scope.is_some_and(|r| r.contains(x, y)) {
+                return Some(DialogPart::ScopeWarning);
+            }
             return Some(DialogPart::Title);
         }
         let row = parts.list.row_at(y, self.search_dialog.scroll);
@@ -1243,6 +1259,7 @@ impl App {
         match part {
             DialogPart::Dock => return self.dock_search_results(),
             DialogPart::Replace => return self.open_sidebar_replace_from_dialog(),
+            DialogPart::ScopeWarning => return self.open_sidebar_search_from_dialog(false),
             DialogPart::Close => return self.close_search_dialog(),
             DialogPart::Title => {
                 self.pointer.drag = Drag::SearchDialog {

@@ -77,6 +77,38 @@ fn requests_and_records_survive_encoding() {
 }
 
 #[test]
+fn multiline_search_checks_legacy_or_inconsistent_coverage() {
+    let matcher = || {
+        let query = Query {
+            text: r"foo\Wbar".into(),
+            regex: true,
+            ..Query::default()
+        };
+        crate::Matcher::new(&query.text, query.options()).unwrap()
+    };
+    let old = matcher();
+    let path = |p: &[u8]| std::path::PathBuf::from(String::from_utf8_lossy(p).as_ref());
+    finish_search(&mut io::empty(), &old, false, path).unwrap();
+    assert!(old.remote_unverified());
+    let mut body = Vec::new();
+    let mut flags = Encoder::default();
+    flags.flag(false).flag(true).u64(1).bytes(b"/large.txt");
+    frame(&mut body, &flags.0).unwrap();
+    assert!(finish_search(&mut body.as_slice(), &matcher(), false, path).is_err());
+    let new = matcher();
+    finish_search(&mut body.as_slice(), &new, true, path).unwrap();
+    assert_eq!(new.large_files(), (1, vec![path(b"/large.txt")]));
+    assert!(new.large_line_only() && !new.gave_up() && !new.remote_unverified());
+    new.mark_large_line_only(&path(b"/large.txt"));
+    for n in 1..10 {
+        new.mark_large_line_only(&std::path::PathBuf::from(format!("/{n}.txt")));
+    }
+    let (count, examples) = new.large_files();
+    assert_eq!(count, 10);
+    assert_eq!(examples.len(), crate::LARGE_EXAMPLES);
+}
+
+#[test]
 fn malformed_data_is_rejected() {
     let encoded = request(Mode::Files).encode();
     assert!(Request::decode(&encoded[..encoded.len() - 1]).is_err());

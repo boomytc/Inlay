@@ -571,14 +571,14 @@ impl App {
         self.place_panes();
         // 编辑区宽度已定：合并提交的审阅按它决定显示三栏还是两栏差异，之后的排布按结果进行。
         self.fit_merge_review();
-        // 查找条放在差异标题栏下面，「未提交的更改」（含换进某一段期间）放在工具栏和段头下面，
+        // 查找条放在差异标题栏下面，「未提交的更改」（含换进某一段期间）放在工具栏和段头之间，
         // 不遮住按钮。拆分时窗格会重新放置查找条，因此在窗格之后下移。
         let doc = self.editor.active().map(|d| d.id);
         let top = if self.combined_tab().is_some_and(|t| Some(t.doc) == doc) {
-            Some(crate::app::diff::DIFF_HEADER + crate::app::git::combined::SECTION_ROW)
+            Some(self.combined_toolbar_height())
         } else {
             let diff = self.editor.active().and_then(|d| d.diff_view());
-            diff.map(crate::app::diff::diff_top)
+            diff.map(|view| self.diff_parts(view).body.y - self.layout.editor.y)
         };
         if let Some(top) = top.filter(|_| self.layout.search.h > 0.0) {
             self.layout.search.y += top;
@@ -1322,6 +1322,9 @@ fn focus_window(window: &Window) {
 
 /// 系统窗口及其状态：窗口句柄、是否有焦点、是否隐藏、是否由应用绘制窗口按钮、保存的位置。
 pub struct WindowState {
+    /// 无系统窗口时保留实际命令发起的选择请求，测试用它回送面板结果。
+    #[cfg(test)]
+    pub(in crate::app) pending_pick: Option<crate::app::Pick>,
     pub(in crate::app) handle: Option<Arc<Window>>,
     /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
@@ -1370,6 +1373,8 @@ pub struct WindowState {
 impl Default for WindowState {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
+            pending_pick: None,
             handle: None,
             controls: false,
             focused: true,

@@ -823,9 +823,11 @@ impl App {
             Some((seen, at)) if *seen == dirty && now < *at => Some(*at),
             Some((seen, _)) if *seen == dirty => {
                 let ids: Vec<DocumentId> = dirty.iter().map(|&(id, _)| id).collect();
-                watch.due = None;
-                watch.tried = dirty;
-                self.auto_save(&ids);
+                // 弹框只是暂缓保存，保留到期的任务，关闭弹框后的下一轮事件再尝试。
+                if self.auto_save(&ids) {
+                    self.auto_save_watch.due = None;
+                    self.auto_save_watch.tried = dirty;
+                }
                 None
             }
             _ => {
@@ -843,15 +845,15 @@ impl App {
         }
     }
 
-    /// 开启「自动保存」时，保存 `ids` 中有修改的文档。
+    /// 开启「自动保存」时，保存 `ids` 中有修改的文档。未开启或被弹框暂缓时返回 false。
     ///
     /// 只保存有路径且可写的文档，跳过几种情况：不格式化，因为用户不在操作，不应产生额外改动；正在
     /// 格式化的文档，格式化结果返回时会修改内容；磁盘上已被其他程序修改的文档，避免未经提示覆盖；
     /// 窗口上有提示框时也不保存，提示框会使窗口失去焦点，用户随后点「不保存」就不再有效。保存成功
     /// 时不提示，失败时仍然提示。
-    pub(in crate::app) fn auto_save(&mut self, ids: &[DocumentId]) {
+    pub(in crate::app) fn auto_save(&mut self, ids: &[DocumentId]) -> bool {
         if self.config.auto_save.unwrap_or_default() == AutoSave::Off {
-            return;
+            return false;
         }
         #[cfg(target_os = "macos")]
         if self
@@ -860,11 +862,11 @@ impl App {
             .as_deref()
             .is_some_and(crate::macos::has_sheet)
         {
-            return;
+            return false;
         }
         // 窗口内绘制的提示框，以及尚未答复的关闭询问，与系统的提示框同样处理。
         if self.overlays.alert.is_some() || self.closing_pending() {
-            return;
+            return false;
         }
         for &id in ids {
             let Some(doc) = self.editor.document(id) else {
@@ -893,6 +895,7 @@ impl App {
                 self.write_document_with(id, None, true, true);
             }
         }
+        true
     }
 
     /// 返回是否保存成功：保存标签 `id`（给出 `to` 时另存为到该路径），并在状态栏提示结果。
@@ -929,7 +932,7 @@ impl App {
 
     /// 同 [`Self::write_document_with`]；`as_is` 为真时不做保存前的整理（见
     /// `Document::tidy_for_save`），原样写出。
-    fn write_document_as(
+    pub(in crate::app) fn write_document_as(
         &mut self,
         id: DocumentId,
         to: Option<PathBuf>,

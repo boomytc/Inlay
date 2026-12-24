@@ -67,7 +67,8 @@ fn a_commit_and_push_that_never_starts_leaves_no_push_behind() {
     std::fs::write(root.join("src/main.rs"), "fn main() {} // TODO: 加日志\n").unwrap();
     app.git_refresh();
     ready_to_commit(&mut app, "带 TODO");
-    app.git_commit_and_push();
+    app.confirm_commit_and_push();
+    press_alert(&mut app, 0);
     assert!(app.overlays.alert.is_some());
     assert!(app.git.commit.pushes_after());
     app.git.commit.message.set_text("");
@@ -421,4 +422,231 @@ fn reformatting_does_not_overwrite_edits_made_while_the_tool_runs() {
         .unwrap();
     assert_eq!(committed.stdout, b"fn main() {}\n");
     let _ = std::fs::remove_dir_all(root);
+}
+
+fn revision(repo: &Path, name: &str) -> String {
+    let out = Command::new(git_program())
+        .arg("-C")
+        .arg(repo)
+        .args(["rev-parse", "--verify", name])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{name}: {:?}", out.stderr);
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn only_the_committed_repository_is_pushed_or_synced() {
+    let Some((mut app, a, b)) = super::others::two_repositories("git-other-only-publish", false)
+    else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let remote_a = temp.path().join("a.git");
+    let remote_b = temp.path().join("b.git");
+    for (repo, remote) in [(&a, &remote_a), (&b, &remote_b)] {
+        let url = remote.to_str().unwrap();
+        git_in(repo, &["init", "-q", "--bare", "-b", "main", url]);
+        git_in(repo, &["remote", "add", "origin", url]);
+        git_in(repo, &["push", "-q", "-u", "origin", "main"]);
+    }
+    let remote_before = revision(&remote_a, "HEAD");
+    git_in(&a, &["commit", "--allow-empty", "-qm", "private"]);
+    let private = revision(&a, "HEAD");
+    git_in(&b, &["branch", "-m", "topic"]);
+    git_in(&b, &["branch", "--unset-upstream"]);
+    git_in(&b, &["add", "src/main.rs"]);
+    app.run_action(Action::ShowCommit);
+    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.git_refresh();
+    app.git_read_summaries();
+    app.poll_git();
+    assert_eq!(app.git.root.as_ref(), Some(&a));
+    app.git.commit.message.set_text("publish-b");
+    app.run_commit_button_command(MenuCommand::CommitPush);
+    let detail = &app.overlays.alert.as_ref().unwrap().detail;
+    assert!(detail.contains("b · topic · 1"), "{detail}");
+    assert!(!detail.contains("main"), "{detail}");
+    shoot_if_asked(&mut app, "commit-only-b");
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    app.poll_branch_ops();
+    assert_eq!(last_message(&b), "publish-b");
+    assert_eq!(
+        revision(&remote_b, "refs/heads/topic"),
+        revision(&b, "HEAD")
+    );
+    assert_eq!(revision(&a, "HEAD"), private);
+    assert_eq!(revision(&remote_a, "HEAD"), remote_before);
+
+    // A 的旧提交数只在 A 也被纳入范围时显示。取消后不推送。
+    git_in(&a, &["add", "src/main.rs"]);
+    app.git_refresh();
+    app.git.commit.message.set_text("cancel-a");
+    app.run_commit_button_command(MenuCommand::CommitPush);
+    let detail = &app.overlays.alert.as_ref().unwrap().detail;
+    assert!(
+        detail.contains("a · main · 1") && detail.contains("领先 1 个提交"),
+        "{detail}"
+    );
+    press_alert(&mut app, 1);
+    assert_eq!(revision(&a, "HEAD"), private);
+    assert_eq!(revision(&remote_a, "HEAD"), remote_before);
+
+    // A 没有远程且工作区干净。B 上游新增提交，必须同步 B，不能只推送。
+    git_in(&a, &["remote", "remove", "origin"]);
+    git_in(&a, &["add", "-A"]);
+    git_in(&a, &["commit", "-qm", "clean-a"]);
+    let clean = revision(&a, "HEAD");
+    let other = temp.path().join("other");
+    git_in(
+        &b,
+        &[
+            "clone",
+            "-q",
+            "-b",
+            "topic",
+            remote_b.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    git_in(
+        &other,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "upstream",
+        ],
+    );
+    git_in(&other, &["push", "-q", "origin", "topic"]);
+    git_in(&b, &["config", "pull.rebase", "true"]);
+    git_in(&b, &["add", "src/new.rs"]);
+    app.git_refresh();
+    app.git_read_summaries();
+    app.poll_git();
+    assert!(app.git.status.as_ref().unwrap().entries.is_empty());
+    assert!(
+        app.commit_button_menu()
+            .contains(&MenuEntry::Item(MenuCommand::CommitSync, true))
+    );
+    app.git.commit.message.set_text("sync-b");
+    app.run_commit_button_command(MenuCommand::CommitSync);
+    let detail = &app.overlays.alert.as_ref().unwrap().detail;
+    assert!(
+        detail.contains("b · topic · 1") && !detail.contains("main"),
+        "{detail}"
+    );
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    app.poll_branch_ops();
+    assert_eq!(
+        revision(&remote_b, "refs/heads/topic"),
+        revision(&b, "HEAD")
+    );
+    assert_eq!(revision(&b, "HEAD~1"), revision(&other, "HEAD"));
+    assert_eq!(last_message(&b), "sync-b");
+    assert_eq!(revision(&a, "HEAD"), clean);
+    assert_eq!(revision(&remote_a, "HEAD"), remote_before);
+    std::fs::remove_dir_all(a.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn confirmed_commit_rejects_new_targets_and_external_branch_changes() {
+    let Some((mut app, a, b)) = super::others::two_repositories("git-confirm-stale", false) else {
+        return;
+    };
+    git_in(&b, &["add", "src/main.rs"]);
+    app.run_action(Action::ShowCommit);
+    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.git_read_summaries();
+    app.poll_git();
+    app.git.commit.message.set_text("only b");
+    app.git_commit();
+    git_in(&a, &["add", "src/main.rs"]);
+    app.git_refresh();
+    press_alert(&mut app, 0);
+    assert_eq!(last_message(&a), "first");
+    assert_eq!(last_message(&b), "first");
+
+    app.git_commit();
+    git_in(&b, &["checkout", "-qb", "other"]);
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    assert_eq!(last_message(&a), "first");
+    assert_eq!(last_message(&b), "first");
+    std::fs::remove_dir_all(a.parent().unwrap()).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn empty_message_cannot_run_tools_or_restage_files() {
+    let Some((mut app, root)) = git_app("git-empty-message-tools", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    let file = root.join("src/main.rs");
+    let marker = root.join("ran");
+    app.config.format_commands.insert(
+        "rust".into(),
+        format!(r#"sh -c "touch '{}'; tr a-z A-Z""#, marker.display()),
+    );
+    app.run_commit_button_command(MenuCommand::CommitReformat);
+    ready_to_commit(&mut app, "  \n ");
+    let before = std::fs::read(&file).unwrap();
+    let staged = revision(&root, ":src/main.rs");
+    let head = revision(&root, "HEAD");
+    assert!(app.commit_message_key(&Key::Named(NamedKey::Enter), true, false));
+    app.run_commit_button_command(MenuCommand::CommitPush);
+    app.run_commit_button_command(MenuCommand::CommitSync);
+    app.poll_commit();
+    assert!(!marker.exists());
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    assert_eq!(revision(&root, ":src/main.rs"), staged);
+    assert_eq!(revision(&root, "HEAD"), head);
+    assert!(app.overlays.alert.is_none());
+    assert!(!app.git.commit.pushes_after());
+    assert_eq!(app.focus, Focus::CommitMessage);
+    // 正常提交会运行同一工具，证明前面确实有可执行的配置。
+    app.git.commit.message.set_text("valid");
+    app.git_commit();
+    app.poll_commit();
+    assert!(marker.exists());
+    assert_ne!(revision(&root, "HEAD"), head);
+    assert_ne!(std::fs::read(&file).unwrap(), before);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// 修改上次提交时即使当前仓库没有暂存内容，也只改当前仓库。
+#[test]
+fn amend_never_includes_the_other_repository() {
+    let Some((mut app, a, b)) = super::others::two_repositories("git-amend-selected", false) else {
+        return;
+    };
+    git_in(&b, &["add", "src/main.rs"]);
+    let other_head = revision(&b, "HEAD");
+    let other_index = revision(&b, ":src/main.rs");
+    let tree = revision(&a, "HEAD^{tree}");
+    app.run_action(Action::ShowCommit);
+    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.git_read_summaries();
+    app.poll_git();
+    assert_eq!(app.other_staged_count(), 1);
+    app.run_commit_button_command(MenuCommand::CommitAmend);
+    app.poll_commit();
+    app.git.commit.message.set_text("amended");
+    app.git_commit();
+    app.poll_commit();
+    assert!(app.overlays.alert.is_none());
+    assert_eq!(last_message(&a), "amended");
+    assert_eq!(revision(&a, "HEAD^{tree}"), tree);
+    assert_eq!(revision(&b, "HEAD"), other_head);
+    assert_eq!(revision(&b, ":src/main.rs"), other_index);
+    std::fs::remove_dir_all(a.parent().unwrap()).unwrap();
 }

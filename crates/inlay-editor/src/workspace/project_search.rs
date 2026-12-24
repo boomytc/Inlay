@@ -423,6 +423,53 @@ impl ProjectSearch {
         self.matcher.as_ref().is_some_and(Matcher::gave_up)
     }
 
+    /// 结果只反映部分查找范围时的简短说明。没有任何命中时也要显示。
+    pub fn scope_warning(&self) -> Option<&'static str> {
+        let matcher = self.matcher.as_ref()?;
+        if matcher.remote_unverified() || (self.remote_failed && matcher.is_multiline()) {
+            Some(inlay_i18n::t!("workspace-search-large-unverified"))
+        } else if matcher.large_line_only() {
+            Some(inlay_i18n::t!("workspace-search-large-line-only"))
+        } else {
+            None
+        }
+    }
+
+    /// 与结果列表使用相同的相对路径。在零命中时也能定位受限文件，不再访问磁盘。
+    pub fn scope_details(&self) -> Option<String> {
+        let matcher = self.matcher.as_ref()?;
+        self.scope_warning()?;
+        let (count, examples) = matcher.large_files();
+        let mut lines = Vec::new();
+        if count > 0 {
+            lines.push(inlay_i18n::t!(
+                "workspace-search-limited-files",
+                count = count,
+                mib = crate::LARGE_FILE / (1 << 20)
+            ));
+            for path in &examples {
+                let label = crate::workspace::tree::labelled_path(&self.root, &self.labelled, path);
+                lines.push(label.replace(char::is_control, " "));
+            }
+            if count > examples.len() {
+                lines.push(inlay_i18n::t!(
+                    "workspace-search-limited-more",
+                    count = count - examples.len()
+                ));
+            }
+        }
+        if matcher.remote_unverified() || (self.remote_failed && matcher.is_multiline()) {
+            lines.push(inlay_i18n::t!("workspace-search-limited-remote").to_owned());
+        }
+        lines.push(inlay_i18n::t!("workspace-search-limited-filter").to_owned());
+        Some(lines.join("\n"))
+    }
+
+    /// 跨行查询完成前，远端的范围报告可能尚未返回，单处替换也要等待。
+    pub fn scope_pending(&self) -> bool {
+        self.is_running() && self.matcher.as_ref().is_some_and(Matcher::is_multiline)
+    }
+
     /// 返回正则表达式或 glob 有误时的说明；没有错误时返回 `None`。
     pub fn error(&self) -> Option<&str> {
         self.error.as_ref().map(|error| match error {

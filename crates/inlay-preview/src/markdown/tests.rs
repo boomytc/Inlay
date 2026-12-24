@@ -18,6 +18,29 @@ fn spans(inline: &Inline) -> Vec<(&str, u16)> {
 }
 
 #[test]
+fn html_image_sources_are_located_outside_comments_and_code() {
+    let inline = r#"<img alt="a > b src='fake.png'" src="图&amp;表.png">"#;
+    let block = "<IMG\n SRC=assets/overview.png width=200 />";
+    let source = format!(
+        "正文 {inline} English\n\n<div>\n<!-- <img src='skip.png'> -->\n{block}<img src='第二.png'>\n</div>\n\n\
+        `<img src='literal.png'>`\n\n~~~html\n<img src='code.png'>\n~~~\n\n<pre><img src='ignored.png'></pre>\n"
+    );
+    let refs = source_links(&source);
+    let found = refs
+        .iter()
+        .map(|(span, url)| (&source[span.clone()], url.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        found,
+        [
+            (inline, "图&表.png"),
+            (block, "assets/overview.png"),
+            ("<img src='第二.png'>", "第二.png")
+        ]
+    );
+}
+
+#[test]
 fn blocks_come_out_in_order() {
     let doc = parse("# 标题\n\n第一段\n第二行\n\n---\n\n```rust title\nfn main() {}\n```\n");
     assert_eq!(doc.blocks.len(), 4);

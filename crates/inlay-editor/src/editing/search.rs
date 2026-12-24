@@ -40,6 +40,9 @@ const CLOCK_INTERVAL: usize = 256;
 /// 只按行数计时，大文件中每行几 MB 时 256 行就是数百 MB，一次调用会阻塞界面数秒。取自调参。
 const CLOCK_BYTES: usize = 256 << 10;
 
+/// 一处替换的字符范围和替换文字。
+type ReplacementEdit = ((usize, usize), String);
+
 /// 不依赖文档的查找：使用与 [`Search`] 相同的查找条件，忽略空匹配。
 #[derive(Debug)]
 pub struct TextSearch(Matcher);
@@ -138,6 +141,8 @@ pub struct Search {
     joined_cursor: JoinedCursor,
     /// 已搜索的行里，最早一处因正则回溯过多而放弃查找的行号；没有时为 `None`。
     gave_up: Option<usize>,
+    /// 当前文档只能逐行查找，而查询可能需要跨行。
+    line_only: bool,
 }
 
 /// 搜索结果所属的文档、版本，以及差异快照的一侧。
@@ -255,6 +260,11 @@ impl Search {
         self.gave_up.is_some()
     }
 
+    /// 是否仅能查看大文件中的逐行结果，无法执行需要全文核对的替换。
+    pub fn line_only(&self) -> bool {
+        self.line_only
+    }
+
     /// 是否已完成计数，窗口填充不改变计数状态。
     pub fn is_counted(&self) -> bool {
         self.resume.is_none() || self.refilling
@@ -285,7 +295,7 @@ impl Search {
         })
     }
 
-    /// 返回查询的错误说明（正则语法错误，或大文件上的跨行查找）；没有错误时返回 `None`。
+    /// 返回查询的正则语法错误说明；没有错误时返回 `None`。
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
@@ -406,6 +416,7 @@ impl Search {
         self.joined_cursor = JoinedCursor::default();
         self.lines.clear();
         self.gave_up = None;
+        self.line_only = false;
         self.current = None;
         self.resume = self.matcher.is_some().then(Resume::default);
     }
@@ -496,12 +507,9 @@ impl Search {
             return;
         };
         self.scanned = true;
-        if matcher.is_multiline() {
-            if multiline {
-                self.scan_joined(text, from, slice, ends);
-            } else {
-                self.error = Some(t!("editor-find-large-multiline").to_owned());
-            }
+        self.line_only = matcher.is_multiline() && !multiline;
+        if matcher.is_multiline() && multiline {
+            self.scan_joined(text, from, slice, ends);
         } else {
             self.scan_lines(text, from, slice);
         }
@@ -911,9 +919,9 @@ impl Search {
         &self,
         doc: &Document,
         ranges: &[(usize, usize)],
-    ) -> Vec<((usize, usize), String)> {
+    ) -> Result<Vec<ReplacementEdit>, &'static str> {
         let Some(matcher) = &self.matcher else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let regex = matcher.template_regex();
         let template = regex.map(|_| Replacement::new(&self.replacement, doc.line_ending.as_str()));
@@ -921,10 +929,10 @@ impl Search {
         let mut edits = Vec::new();
 
         // 跨行查找：在整篇文本上重新匹配，只替换 `ranges` 中仍恰好是匹配的位置；
-        // 大文件不支持跨行查找，返回空结果。
+        // 大文件无法核对跨行上下文，连单处替换也不允许。
         if matcher.is_multiline() {
             if text.rope().is_none() {
-                return edits;
+                return Err(t!("editor-find-large-multiline"));
             }
             let (joined, starts) = joined(text);
             let mut found = Vec::new();
@@ -948,7 +956,7 @@ impl Search {
                 };
                 edits.push((range, inserted));
             }
-            return edits;
+            return Ok(edits);
         }
         // 一行内的匹配：（在文档中的位置范围，在该行内的字节范围）。
         let mut found: Vec<((usize, usize), (usize, usize))> = Vec::new();
@@ -993,7 +1001,7 @@ impl Search {
             }
         }
 
-        edits
+        Ok(edits)
     }
 
     /// 替换与选区完全重合的匹配，返回是否发生了替换；替换后光标位于新文字之后。
@@ -1009,7 +1017,7 @@ impl Search {
 
         self.ensure_matcher();
         let range = (doc.selection.from(), doc.selection.to());
-        let edits = self.edits_for(doc, &[range]);
+        let edits = self.edits_for(doc, &[range])?;
         let Some((_, inserted)) = edits.first() else {
             return Ok(false);
         };
@@ -1057,7 +1065,7 @@ impl Search {
         ranges: &[(usize, usize)],
     ) -> Result<Vec<Change>, &'static str> {
         self.ensure_matcher();
-        let edits = self.edits_for(doc, ranges);
+        let edits = self.edits_for(doc, ranges)?;
         Ok(replace_transaction(doc, &edits, doc.selection)?.changes)
     }
 
@@ -1130,7 +1138,7 @@ impl SliceBudget {
 /// 构造替换 `edits`（按位置排序、互不重叠）的事务；变更从后往前排列，使前面的位置不受影响。
 fn replace_transaction(
     doc: &Document,
-    edits: &[((usize, usize), String)],
+    edits: &[ReplacementEdit],
     after: Selection,
 ) -> Result<Transaction, &'static str> {
     let changes = edits

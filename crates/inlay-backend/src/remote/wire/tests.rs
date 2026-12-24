@@ -80,6 +80,8 @@ fn fields_are_read_back_in_the_order_they_were_written() {
 fn metadata_and_errors_survive_a_round_trip() {
     let full = Metadata {
         kind: Kind::Symlink,
+        #[cfg(windows)]
+        created: None,
         len: 1 << 40,
         modified: Some(Stamp {
             secs: -5,
@@ -96,6 +98,8 @@ fn metadata_and_errors_survive_a_round_trip() {
     };
     let bare = Metadata {
         kind: Kind::Dir,
+        #[cfg(windows)]
+        created: None,
         len: 0,
         modified: None,
         readonly: false,

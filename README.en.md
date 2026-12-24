@@ -117,9 +117,9 @@ In Settings → Modules → Extensions, select the local folder containing `mani
 
 ### Reviewing Git changes
 
-When you first open a local repository, choose **Enable Git and View Changes** in the empty editor. Run **Git: Show Uncommitted Changes** from the command palette to review files together. Find searches added and removed lines by default. Click the scope in the toolbar to cycle through Before, After and Both sides.
+When you first open a local repository, choose **Enable Git and Review Changes** in the empty editor. The setting applies to all projects. Inlay opens the combined diff when there are changes. You can also run **Git: Show Uncommitted Changes** from the command palette. Find searches added and removed lines by default. Click the scope in the toolbar to cycle through Before, After and Both sides.
 
-Use **Mark reviewed** in a file header and **Next unread** to continue. Review both sections of a partially staged file. Review marks leave the index untouched. If the combined view of uncommitted changes is active on exit, reopening the workspace attempts to restore your position. Changed sections show **Recheck**. Stage or unstage a rename as a whole.
+Use **Mark reviewed** in a file header and **Next unread** to continue. Progress counts reviewable sections and lists unavailable sections separately. Review both sections of a partially staged file. Staging or unstaging a whole file preserves its review mark when both sides of the diff stay identical. Review marks leave the index untouched. If the combined view of uncommitted changes is active on exit, reopening the workspace attempts to restore your position. Changed sections show **Recheck**. Stage or unstage a rename as a whole.
 
 ### Working with external tools
 
@@ -127,7 +127,7 @@ Select files or folders in the file tree and choose **Copy as Prompt** to put Ma
 
 **Copy Selection as Prompt** copies nonempty text selections in document order with relative paths and line numbers. The 1 MiB limit includes Markdown headers. Larger selections leave the clipboard unchanged.
 
-Choose **Git: Copy Pending Changes as Prompt** from the command palette or open **⋯ → Changes** in the commit view. Both commits and copies use the Git index. Stage files, hunks or lines explicitly. An empty index never causes unstaged changes to be committed. By default only the current repository is included. Show All Repositories includes staged changes in other eligible repositories. Use the combined diff to review and stage changes, and open an individual diff to edit. When amending, only the new delta is included. Copying leaves the index and commit draft untouched.
+Choose **Git: Copy Pending Changes as Prompt** from the command palette or open **⋯ → Changes** in the commit view. Both commits and copies use the Git index. Stage files, hunks or lines explicitly. An empty index never causes unstaged changes to be committed. By default only the current repository is included. Show All Repositories includes staged changes in other eligible repositories. Commit and Push and Commit and Sync act only on repositories included in that commit. Check the repository names, branches and file counts before confirming. Use the combined diff to review and stage changes, and open an individual diff to edit. When amending, only the new delta is included. Copying leaves the index and commit draft untouched.
 
 The Markdown diff is for review only. It covers up to 64 files, 16 KiB per file and 64 KiB of patch text in total. Omissions are marked. Do not apply this summary as a patch.
 
@@ -147,7 +147,9 @@ Run **Check Workspace Markdown Links** in the command palette to check files, im
 
 When replacing from a folder or file row in search results, check the scope, match count and number of files that a direct replacement would write to disk. An empty replacement deletes the matches.
 
-Choose **Review and Select** when replacing across files or review a multi-file rename. Toggle files, inspect diffs and reopen the menu with **Review Batch Edits**. Apply changes to editor buffers, then save or use **Undo Last Batch Edit**. Closing or changing an affected document blocks batch undo. Replacement review allows up to 64 MiB of text and changes. **Replace Directly** writes unopened files to disk without batch undo.
+Choose **Review and Select** when replacing across files or review a multi-file rename. Click a file name to inspect its diff. Use the checkboxes to choose which edits to apply. After closing the tab, run **Review Batch Edits** to resume. Apply changes to editor buffers, then save or use **Undo Last Batch Edit**. Closing or changing an affected document blocks batch undo. Replacement review allows up to 64 MiB of text and changes. **Replace Directly** writes unopened files to disk without batch undo.
+
+Files larger than 16 MiB are searched line by line. Queries that can match across lines show a warning when coverage is limited. Hover to see affected paths or click to edit exclusions. Narrow the search or adjust the query before replacing matches in incomplete results.
 
 ### Local history
 

@@ -146,7 +146,15 @@ impl Document {
         if to.is_none() {
             self.editorconfig = config.clone();
         }
-        let markdown = self.highlighter.language().id == "markdown";
+        // 另存为时按新文件名判定 Markdown，普通保存则尊重用户在状态栏指定的语言。
+        let language = to
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .map_or_else(
+                || self.highlighter.language(),
+                |name| self.language_for_name(name),
+            );
+        let markdown = language.id == "markdown";
         (config.trim_trailing_whitespace)
             .get_or_insert(defaults.trim_trailing_whitespace && !markdown);
         (config.insert_final_newline).get_or_insert(defaults.insert_final_newline);

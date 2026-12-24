@@ -21,7 +21,7 @@ impl App {
         .into_iter()
         .filter_map(|(on, task)| on.then_some(task))
         .collect::<Vec<Task>>();
-        if std::mem::take(&mut self.git.commit.reformat_passed) || tasks.is_empty() {
+        if self.git.commit.reformat_passed || tasks.is_empty() {
             return false;
         }
         let Some(status) = self.git.status.as_ref() else {
@@ -144,7 +144,7 @@ impl App {
     pub(super) fn reformatted(&mut self, count: usize, failed: usize, tasks: &[Task], root: &Path) {
         self.git.commit.busy = false;
         if self.git.root.as_deref() != Some(root) {
-            self.git.commit.drop_push_intent();
+            self.git.commit.drop_plan();
             return;
         }
         // 用提示而不是状态栏：状态栏随后会换成提交完成的消息。

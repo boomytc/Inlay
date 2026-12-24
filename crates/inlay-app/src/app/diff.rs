@@ -185,6 +185,8 @@ pub(crate) struct DiffCross {
 /// 差异标签中的可点击目标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiffTarget {
+    /// 批量修改的文件列表和操作。
+    Batch(crate::app::workspace::batch::BatchAction),
     /// 「合并差异视图」开关：打开后换成「未提交的更改」，停在这个文件。
     Combined,
     /// 上一处改动。
@@ -406,6 +408,7 @@ impl App {
     /// 处理差异标签中 `target` 的点击。
     pub(super) fn press_diff(&mut self, target: DiffTarget) {
         match target {
+            DiffTarget::Batch(action) => self.press_batch(action),
             DiffTarget::Previous => self.jump_difference(false),
             DiffTarget::Next => self.jump_difference(true),
             DiffTarget::PreviousFile => self.step_diff_file(false),
@@ -1226,7 +1229,10 @@ impl App {
     /// 按当前编辑区和差异分栏比例计算布局。
     pub(crate) fn diff_parts(&self, view: &DiffView) -> DiffParts {
         let share = self.diff.split_share;
-        diff_parts(self.layout.editor, view, self.metrics.cell, share)
+        let area = self
+            .batch_panel()
+            .map_or(self.layout.editor, |panel| panel.diff);
+        diff_parts(area, view, self.metrics.cell, share)
     }
 
     /// 返回当前差异标签的横向滚动范围和轨道；当前标签不是差异时返回 `None`。

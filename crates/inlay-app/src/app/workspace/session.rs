@@ -892,7 +892,7 @@ impl App {
                 }
                 if action == StartAction::EnableGit {
                     self.settings_set_switch(Setting::GitModule, true);
-                    self.show_commit();
+                    self.review_from_welcome();
                 } else {
                     // 「不再提示」等同于明确选择停用 Git；保留在设置中重新开启的入口。
                     self.config.git_enabled = Some(false);

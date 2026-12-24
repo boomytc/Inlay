@@ -68,6 +68,10 @@ impl Document {
     ///
     /// 磁盘上已没有该文件、没有路径时返回 `false`：保存只会新建文件。
     pub fn check_overwrite(&mut self) -> bool {
+        // 十六进制、专用预览等视图没有文本的磁盘基线。只读的文本仍可检查外部变更。
+        if !self.holds_file_text() {
+            return false;
+        }
         if self.conflict {
             return true;
         }
@@ -78,7 +82,7 @@ impl Document {
             return false;
         };
         if self.disk_differs(&metadata) {
-            (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
+            self.disk = metadata.into();
             self.conflict = true;
         }
         self.conflict
@@ -205,8 +209,7 @@ impl Document {
         self.encoding = loaded.encoding;
         self.escape_origin = loaded.origin;
         self.line_ending = loaded.line_ending;
-        self.disk_mtime = loaded.mtime;
-        self.disk_len = loaded.len;
+        self.disk = loaded.disk;
         self.history.mark_saved();
         self.conflict = false;
     }
@@ -216,7 +219,7 @@ impl Document {
         if let Some(path) = &self.path
             && let Ok(metadata) = inlay_backend::fs::metadata(path)
         {
-            (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
+            self.disk = metadata.into();
         }
         self.conflict = false;
     }

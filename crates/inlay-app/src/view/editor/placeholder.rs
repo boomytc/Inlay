@@ -218,14 +218,17 @@ pub(super) fn draw_welcome(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     let left = (editor.x + (editor.w - width) / 2.0).round();
-    let offer = app.offer_git() && width >= 135.0 && editor.h >= (items.len() + 1) as f32 * ROW;
+    const OFFER: f32 = 58.0;
+    let rows = items.len() as f32 * ROW;
+    let offer = app.offer_git() && width >= 135.0 && editor.h >= rows + OFFER;
     let count = items.len() + usize::from(offer);
-    let mut top = (editor.y + (editor.h - count as f32 * ROW) / 2.0).round();
+    let height = rows + if offer { OFFER } else { 0.0 };
+    let mut top = (editor.y + (editor.h - height) / 2.0).round();
     let mut hits = Vec::with_capacity(count + usize::from(offer));
     if offer {
-        let row = Rect::new(left, top, width, ROW);
+        let row = Rect::new(left, top, width, OFFER);
         draw_git_offer(app, frame, row, &mut hits);
-        top += ROW;
+        top += OFFER;
     }
     for (i, (icon, action, key)) in items.into_iter().enumerate() {
         let row = Rect::new(left, top + i as f32 * ROW, width, ROW);
@@ -286,7 +289,9 @@ fn draw_git_offer(
     let p = &*app.palette;
     let dismiss = t!("editor-welcome-dismiss-git");
     let full = frame.measure(Font::ui(app.fonts.ui_small), dismiss) + 16.0;
-    let compact = row.w < full + 188.0;
+    let title = t!("editor-welcome-enable-git");
+    let title_w = frame.measure(Font::ui(app.fonts.ui), title);
+    let compact = row.w < full + title_w + 34.0;
     let w = if compact { 28.0 } else { full };
     let button = row.inset(-8.0, 4.0);
     let close = Rect::new(button.right() - w, button.y, w, button.h);
@@ -300,17 +305,31 @@ fn draw_git_offer(
         }
         hits.push((rect, action));
     }
-    let cy = icon_center_y(app, row, app.fonts.ui);
-    icons::git(frame, (row.x + 10.0, cy), 1.0, p.accent, enable);
-    let label = ellipsize(
-        frame,
-        t!("editor-welcome-enable-git"),
-        app.fonts.ui,
-        enable.w - 46.0,
-    );
-    ui_text(frame, app, row.x + 32.0, row, &label, p.accent, enable);
+    let heading = Rect::new(row.x, row.y + 7.0, row.w, 24.0);
+    let detail = Rect::new(row.x, heading.bottom(), row.w, 18.0);
+    let scope = t!("editor-welcome-git-scope");
+    let x = if frame.measure(Font::ui(app.fonts.ui_small), scope) <= enable.w - 46.0 {
+        let cy = icon_center_y(app, heading, app.fonts.ui);
+        icons::git(frame, (row.x + 10.0, cy), 1.0, p.accent, enable);
+        row.x + 32.0
+    } else {
+        row.x
+    };
+    let label = if title_w <= enable.right() - x - 6.0 {
+        title
+    } else {
+        t!("editor-welcome-enable-git-short")
+    };
+    ui_text(frame, app, x, heading, label, p.accent, enable);
+    ui_text_small(frame, app, x, detail, scope, p.text_muted, enable);
     if compact {
-        icons::close(frame, (close.x + w / 2.0, cy), 6.0, p.text_muted, close);
+        icons::close(
+            frame,
+            (close.x + w / 2.0, close.y + close.h / 2.0),
+            6.0,
+            p.text_muted,
+            close,
+        );
     } else {
         ui_text_small(frame, app, close.x + 8.0, row, dismiss, p.text_muted, close);
     }

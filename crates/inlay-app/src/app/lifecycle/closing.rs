@@ -71,7 +71,7 @@ impl App {
         }
     }
 
-    /// 一次关闭多个标签：没有修改的直接关闭，有修改的合并为一次询问。
+    /// 一次关闭多个标签：合并询问所有未保存的修改，确认后再统一关闭。
     pub(in crate::app) fn close_tabs(&mut self, ids: Vec<DocumentId>) {
         if !self.confirm_editor_terminal_tabs(&ids) {
             self.request_close(CloseRequest::Tabs(ids));
@@ -218,7 +218,7 @@ impl App {
         }
     }
 
-    /// 处理关闭请求 `request`：没有修改的标签直接关闭，有未保存修改的先询问。
+    /// 处理关闭请求 `request`：只要存在未保存修改，就把完整关闭请求保留到确认后。
     ///
     /// 退出、关闭目录窗口或切换目录时先备份未保存的内容，已备份的文档不再询问。
     pub(in crate::app) fn request_close(&mut self, request: CloseRequest) {
@@ -271,20 +271,6 @@ impl App {
             .map(|d| d.id)
             .collect();
 
-        // 没有修改的标签先关闭，只有剩下的才需要询问。
-        let request = match request {
-            CloseRequest::Tabs(ids) => {
-                let clean: Vec<_> = ids
-                    .iter()
-                    .copied()
-                    .filter(|id| !dirty.contains(id))
-                    .collect();
-                self.remove_tabs(&clean);
-                CloseRequest::Tabs(dirty.clone())
-            }
-            other => other,
-        };
-
         if dirty.is_empty() {
             self.finish_close(request);
             return;
@@ -297,6 +283,20 @@ impl App {
         self.show_save_prompt();
     }
 
+    pub(in crate::app) fn save_prompt_names(&self, ids: &[DocumentId]) -> Vec<String> {
+        let docs = &self.editor.documents;
+        ids.iter()
+            .filter_map(|&id| self.editor.index_of(id))
+            .map(|index| {
+                let name = docs[index].name();
+                match crate::app::workspace::tab_names::tab_folder(docs, index) {
+                    Some(folder) => format!("{folder}/{name}"),
+                    None => name.into_owned(),
+                }
+            })
+            .collect()
+    }
+
     /// 弹出保存提示框。
     ///
     /// 没有窗口（测试中）时只保留 `Closing::prompt`，等待测试代码直接回答。
@@ -304,12 +304,7 @@ impl App {
         let Some(prompt) = &self.closing.prompt else {
             return;
         };
-        let names: Vec<String> = prompt
-            .dirty
-            .iter()
-            .filter_map(|&id| self.editor.document(id))
-            .map(|d| d.name().into_owned())
-            .collect();
+        let names = self.save_prompt_names(&prompt.dirty);
 
         let (message, detail, save) = if let [name] = names.as_slice() {
             (
@@ -416,7 +411,7 @@ impl App {
 
             if doc.path.is_none() {
                 self.closing.continuation = Some(prompt);
-                self.pick(Pick::SaveAs(id));
+                self.pick(Pick::SaveAs { id, as_is: false });
                 return;
             }
             if self.prepares_on_save(id) {
@@ -431,6 +426,8 @@ impl App {
         }
 
         match prompt.request {
+            // 另存为或格式化期间，原来干净的标签也可能变脏，关闭前重新检查。
+            Some(request @ CloseRequest::Tabs(_)) => self.request_close(request),
             Some(request) => self.finish_close(request),
             None => self.request_redraw(),
         }

@@ -37,6 +37,7 @@ mod question;
 mod rebase;
 mod repo_list;
 mod repository;
+mod review_identity;
 mod rewrite;
 mod trust;
 mod worktree;

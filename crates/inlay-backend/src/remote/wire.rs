@@ -343,6 +343,8 @@ pub(crate) fn read_metadata(input: &mut Reader<'_>) -> io::Result<Metadata> {
     }
     Ok(Metadata {
         kind,
+        #[cfg(windows)]
+        created: None,
         len,
         modified: has_modified.then_some(stamp),
         readonly,

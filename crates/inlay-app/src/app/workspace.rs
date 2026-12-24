@@ -10,7 +10,7 @@
 use super::*;
 
 pub(super) mod background_save;
-pub(in crate::app) mod batch;
+pub(crate) mod batch;
 pub(super) mod compare;
 mod copy_prompt;
 pub(crate) use copy_prompt::PromptCopyError;

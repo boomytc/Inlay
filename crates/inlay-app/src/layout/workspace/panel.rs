@@ -50,6 +50,8 @@ pub enum PanelButton {
     OpenOnly,
     /// 全部替换。
     ReplaceAll,
+    /// 部分文件无法跨行搜索，点击打开排除输入框。
+    ScopeWarning,
     /// 结果统计行右端的「过滤」按钮：展开或收起「包含」「排除」两个输入。
     Details,
 }

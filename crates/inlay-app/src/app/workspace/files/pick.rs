@@ -14,8 +14,8 @@ pub enum Pick {
     FolderOf(PathBuf),
     /// 选择目录，初始位置是参数指定的 WSL 发行版的根目录。
     WslFolder(#[cfg_attr(not(windows), allow(dead_code))] String),
-    /// 把文档另存为，参数为要保存的文档。
-    SaveAs(DocumentId),
+    /// 面板返回时仍按发起时的选择保存。原样保存跳过目标文件的整理规则。
+    SaveAs { id: DocumentId, as_is: bool },
     /// 新建工作树对话框「位置」右端的目录按钮：选工作树放在哪个目录下面。
     WorktreeFolder,
     /// 选择要加为附加目录的目录。
@@ -83,12 +83,16 @@ impl App {
     /// 桌面环境显示面板（`portal.rs`），门户不可用时说明原因（`App::pick_failed`）。
     pub(in crate::app) fn pick(&mut self, kind: Pick) {
         let Some(proxy) = self.link.proxy.clone() else {
+            #[cfg(test)]
+            {
+                self.window.pending_pick = Some(kind);
+            }
             return;
         };
         // 另存为：默认使用原来的名字，从原来所在的目录开始；新文件的名字带上所用语言的扩展名，
         // 从已打开的目录开始。
         let (name, dir) = match &kind {
-            Pick::SaveAs(id) => {
+            Pick::SaveAs { id, .. } => {
                 let doc = self.editor.document(*id);
                 let name = self.save_name(*id);
                 let dir = doc
@@ -146,7 +150,7 @@ impl App {
                     dir: dir.as_deref(),
                     types: &[],
                 },
-                Pick::SaveAs(_) | Pick::SaveProject | Pick::ExportSettings => Panel::Save {
+                Pick::SaveAs { .. } | Pick::SaveProject | Pick::ExportSettings => Panel::Save {
                     name: &name,
                     dir: dir.as_deref(),
                 },
@@ -228,7 +232,7 @@ impl App {
                     };
                     (choose, t!("menu-download"))
                 }
-                Pick::SaveAs(_) => (
+                Pick::SaveAs { .. } => (
                     Choose::Save {
                         name: &name,
                         dir: dir.as_deref(),
@@ -274,7 +278,7 @@ impl App {
                 Pick::AddFolder => t!("cmd-add-folder"),
                 Pick::InstallExtension => t!("settings-extensions-install"),
                 Pick::WslFolder(_) => t!("cmd-open-wsl-folder"),
-                Pick::SaveAs(_) => t!("cmd-save-as"),
+                Pick::SaveAs { .. } => t!("cmd-save-as"),
                 Pick::SaveProject => t!("cmd-save-project-as"),
                 Pick::ExportSettings => t!("cmd-export-settings"),
                 Pick::ImportTheme => t!("theme-import-file"),
@@ -325,7 +329,7 @@ impl App {
                     | Pick::InstallExtension
                     | Pick::AddFolder
                     | Pick::Download(_) => dialog.pick_folder(),
-                    Pick::SaveAs(_) | Pick::SaveProject | Pick::ExportSettings => {
+                    Pick::SaveAs { .. } | Pick::SaveProject | Pick::ExportSettings => {
                         dialog.set_file_name(&name).save_file()
                     }
                 };
@@ -360,12 +364,22 @@ impl App {
         );
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn answer_pick(&mut self, path: Option<PathBuf>) {
+        let kind = self
+            .window
+            .pending_pick
+            .take()
+            .expect("尚未发起系统文件选择");
+        self.on_picked(kind, path);
+    }
+
     /// 处理系统面板的选择结果：`path` 为选中的路径，用户取消时为 `None`。
     pub(in crate::app) fn on_picked(&mut self, kind: Pick, path: Option<PathBuf>) {
         // 关闭流程中的「保存」在等待这次另存为：保存成功后继续处理剩下的文档；
         // 取消或保存失败时放弃整个关闭。
         let continuation = match kind {
-            Pick::SaveAs(_) => self.closing.continuation.take(),
+            Pick::SaveAs { .. } => self.closing.continuation.take(),
             Pick::Open
             | Pick::OpenFolder
             | Pick::FolderOf(_)
@@ -397,8 +411,8 @@ impl App {
             Pick::ExportSettings => self.export_settings(&path),
             Pick::ImportTheme => self.preview_theme_import(&path, None),
             Pick::ImportSettings => self.import_settings(&path),
-            Pick::SaveAs(id) => {
-                if self.save_picked(id, path)
+            Pick::SaveAs { id, as_is } => {
+                if self.save_picked(id, path, as_is)
                     && let Some(prompt) = continuation
                 {
                     self.save_then_close(prompt);

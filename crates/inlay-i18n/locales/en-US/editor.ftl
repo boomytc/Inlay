@@ -9,8 +9,10 @@ editor-reading-failed = Couldn’t load “{ $name }”
 editor-open-in-browser = View in Browser
 editor-open-anyway = Open as Text
 editor-retry = Retry
-editor-welcome-enable-git = Enable Git and View Changes
-editor-welcome-dismiss-git = Dismiss
+editor-welcome-enable-git = Enable Git and Review Changes
+editor-welcome-enable-git-short = Enable Git
+editor-welcome-git-scope = All projects
+editor-welcome-dismiss-git = Don’t ask again
 editor-welcome-open = Open File or Folder
 editor-welcome-open-file = Open File
 editor-welcome-open-folder = Open Folder
@@ -35,7 +37,7 @@ editor-replaced = Replaced { $count ->
         [one] { $count } occurrence
        *[other] { $count } occurrences
     }
-editor-find-large-multiline = Multiline search isn’t supported in large files
+editor-find-large-multiline = Large files are searched line by line. Use a single-line query to replace.
 editor-replace-all-pending = Search isn’t finished yet; try Replace All again shortly
 editor-replace-all-too-many = More than 10,000 matches; can’t replace all
 editor-replace-all-gave-up = The regular expression backtracked too much on some lines, so the results are incomplete; can’t replace all

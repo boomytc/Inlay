@@ -143,6 +143,35 @@ fn auto_save_waits_while_the_close_prompt_is_open() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn delayed_auto_save_resumes_after_cancel_but_never_after_discard() {
+    use std::time::{Duration, Instant};
+
+    let dir = inlay_config::files::canonicalize(sample_folder("auto-save-resume")).unwrap();
+    let path = dir.join("a.txt");
+    let mut app = app_with(&dir, false);
+    app.config.auto_save = Some(inlay_config::AutoSave::AfterDelay);
+    app.open_path(&path);
+    let read = || std::fs::read_to_string(&path).unwrap();
+    let original = read();
+    let second = Duration::from_secs(1);
+    for choice in [SaveChoice::Cancel, SaveChoice::Discard] {
+        let before = read();
+        app.run(Command::Insert("x".into()));
+        let now = Instant::now();
+        assert_eq!(app.auto_save_tick(now), Some(now + second));
+        app.close_tab(0);
+        assert!(app.closing_pending());
+        assert_eq!(app.auto_save_tick(now + second), None);
+        assert_eq!(read(), before);
+        app.answer_save_prompt(choice);
+        assert_eq!(app.auto_save_tick(now + second * 2), None);
+        assert_eq!(read(), format!("x{original}"));
+    }
+    assert!(app.editor.active().is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 焦点离开编辑区（切到终端）时保存当前文档，查找条不算离开；「停止输入后」在最后一次修改
 /// 一秒后保存，再修改时重新计时，没有保存成功的文档不反复重试。
 #[test]
@@ -390,6 +419,49 @@ fn editorconfig_sets_indentation_and_tidies_on_save() {
     assert_eq!(std::fs::read_to_string(&md).unwrap(), "#a  \nb\n");
 
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn save_as_tidies_for_the_destination_and_preserves_raw_save_intent() {
+    let dir = inlay_config::files::canonicalize(sample_folder("first-save-format")).unwrap();
+    let mut app = app_with(&dir, false);
+    app.config.files_trim_trailing_whitespace = Some(true);
+    let original = "one  \ntwo";
+    let create = |app: &mut App| {
+        app.new_file();
+        app.run(Command::Insert(original.into()));
+    };
+    let save_to = |app: &mut App, action: Action, path: &Path| {
+        assert!(app.run_action(action));
+        app.answer_pick(Some(path.to_path_buf()));
+    };
+    let markdown = dir.join("note.md");
+    let plain = dir.join("note.txt");
+    create(&mut app);
+    save_to(&mut app, Action::Save, &markdown);
+    assert_eq!(std::fs::read_to_string(&markdown).unwrap(), original);
+    app.save_active();
+    assert_eq!(std::fs::read_to_string(&markdown).unwrap(), original);
+    // 由 Markdown 另存为纯文本，重新按目标格式整理，原文件保留硬换行。
+    save_to(&mut app, Action::SaveAs, &plain);
+    assert_eq!(std::fs::read_to_string(&plain).unwrap(), "one\ntwo");
+    assert_eq!(std::fs::read_to_string(&markdown).unwrap(), original);
+
+    std::fs::write(
+        dir.join(".editorconfig"),
+        "root = true\n[*.md]\ntrim_trailing_whitespace = true\ninsert_final_newline = true\n",
+    )
+    .unwrap();
+    create(&mut app);
+    let raw = dir.join("raw.md");
+    save_to(&mut app, Action::SaveWithoutFormatting, &raw);
+    assert_eq!(std::fs::read_to_string(&raw).unwrap(), original);
+    assert!(app.run_action(Action::SaveWithoutFormatting));
+    assert_eq!(std::fs::read_to_string(&raw).unwrap(), original);
+    // 只跳过这一次。下次普通保存仍执行项目明确指定的 Markdown 规则。
+    app.save_active();
+    assert_eq!(std::fs::read_to_string(&raw).unwrap(), "one\ntwo\n");
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

@@ -54,6 +54,9 @@ fn bytes_are_selected_copied_and_found_by_offset() {
     assert!(!doc.holds_file_text());
     let error = doc.save().unwrap_err().to_string();
     assert_eq!(error, inlay_i18n::t!("editor-readonly-hex"));
+    assert!(!doc.in_conflict());
+    app.save_active();
+    assert!(app.active_conflict().is_none());
 
     // 点列标题一行不选字节。
     let header = app.hex_parts().header;

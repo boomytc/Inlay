@@ -397,11 +397,13 @@ git-commit-done = Committed { $oid }: { $subject }
 git-commit-failed = Couldn’t commit: { $error }
 git-commit-done-in = Committed { $oid } in “{ $name }”
 git-commit-failed-in = Couldn’t commit in “{ $name }”: { $error }
-git-commit-push-others = { $count ->
-    [one] Also pushes 1 repository: { $names }
-   *[other] Also pushes { $count } repositories: { $names }
+git-commit-target-files = { $count ->
+    [one] 1 file
+   *[other] { $count } files
 }
-git-push-others-failed = Pushed the current repository; other repositories failed: { $failed }
+git-commit-scope-changed = The repositories, branches or files changed. Review them before committing again.
+git-commit-head-changed = The branch or commit changed. Review it before pushing again.
+git-commit-sync-force = Switch to this repository to confirm a force push.
 git-commit-partial = committed in { $done }; { $name }: { $error }
 git-commit-others-left = Committed. { $count ->
     [one] 1 checked file in other repositories was
@@ -489,18 +491,10 @@ git-commit-multi-repo-confirm-detail = { $count ->
 }
 git-commit-multi-repo-confirm-button = Commit
 git-commit-push-confirm = Commit and push?
-git-commit-push-confirm-scope = { $count ->
-    [one] 1 file will be committed to “{ $branch }” and pushed to upstream.
-   *[other] { $count } files will be committed to “{ $branch }” and pushed to upstream.
-}
-git-commit-push-confirm-detail = The commit will be pushed to the upstream branch.
+git-commit-push-confirm-detail = Commit and push only these branches. Publishing a branch without an upstream includes its history.
 git-commit-push-confirm-button = Commit and Push
 git-commit-sync-confirm = Commit and sync?
-git-commit-sync-confirm-scope = { $count ->
-    [one] 1 file will be committed to “{ $branch }”, then synced with the upstream: pull, then push.
-   *[other] { $count } files will be committed to “{ $branch }”, then synced with the upstream: pull, then push.
-}
-git-commit-sync-confirm-detail = After committing, sync with the upstream: pull, then push.
+git-commit-sync-confirm-detail = Commit and sync only these branches. Pull before pushing, or publish the branch with its history if there is no upstream.
 git-commit-sync-confirm-button = Commit and Sync
 git-undo-commit-done = Undid commit { $oid }; its changes are staged
 git-undo-commit-done-in = Undid commit { $oid } in “{ $name }”
@@ -1164,11 +1158,18 @@ git-find-before = Before
 git-find-after = After
 git-find-both = Both sides
 git-find-switch = Cycle search scope · Changes / Before / After / Both sides
+git-review-progress = Reviewed { $done }/{ $count } sections
+git-review-unavailable = { $count } unavailable
+git-review-staged = Staged · HEAD → Index
+git-review-unstaged = Unstaged · Index → Worktree
+git-review-worktree = Unstaged · HEAD → Worktree
+git-review-conflict = Conflict · HEAD → Worktree
 git-review-next = Next unread
 git-review-done = Reviewed
 git-review-mark = Mark reviewed
 git-review-unmark = Mark unread
 git-review-again = Recheck
+git-review-incomplete = All available changes reviewed. Cannot compare { $count } sections.
 git-review-complete = All changes reviewed
 git-find-label = Find
 git-find-old = Old

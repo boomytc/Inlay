@@ -86,7 +86,12 @@ fn draw_search_bar(
             format!("{count}{}", if searching { "…" } else { "" })
         }
     };
-    let failed = search.error().is_some() || (!query.is_empty() && matches == 0 && !searching);
+    if search.line_only() {
+        count = format!("{} · {count}", t!("workspace-find-line-only"));
+    }
+    let failed = search.error().is_some()
+        || search.line_only()
+        || (!query.is_empty() && matches == 0 && !searching);
     let count_color = if failed { p.error } else { p.text_muted };
 
     // 匹配计数夹紧在输入区内部右端，为输入框保底保留至少 `SEARCH_FIELD_MIN`（90px）可用宽度，

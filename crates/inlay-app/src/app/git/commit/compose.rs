@@ -70,18 +70,18 @@ impl App {
     /// 提交前检查新增的 TODO：开着检查、这次还没检查过时在后台检查，返回 `true`，提交等结果
     /// 出来再继续（[`App::todo_checked`]）。检查过一次后放行这一次提交。
     pub(super) fn check_todo_first(&mut self) -> bool {
-        if std::mem::take(&mut self.git.commit.todo_passed) || !self.state.commit_check_todo {
+        if self.git.commit.todo_passed || !self.state.commit_check_todo {
             return false;
         }
-        let Some(scopes) = self.commit_scopes() else {
+        let Some(plan) = self.git.commit.plan.as_ref() else {
             return false;
         };
+        let scopes: Vec<_> = plan.targets.iter().map(|t| t.root.clone()).collect();
         let sender = self.git.commit.results.sender();
         self.git.commit.busy = true;
         self.run_git_job(move |git, root| {
             let mut lines = Vec::new();
             for repo in &scopes {
-                let repo = repo.as_deref().unwrap_or(root);
                 let added = git
                     .as_ref()
                     .ok()
@@ -98,7 +98,7 @@ impl App {
     pub(super) fn todo_checked(&mut self, count: usize, root: &Path) {
         self.git.commit.busy = false;
         if self.git.root.as_deref() != Some(root) {
-            self.git.commit.drop_push_intent();
+            self.git.commit.drop_plan();
             return;
         }
         if count == 0 {
@@ -114,7 +114,7 @@ impl App {
         });
         self.git.commit.todo_asked = shown;
         if !shown {
-            self.git.commit.drop_push_intent();
+            self.git.commit.drop_plan();
         }
     }
 
@@ -125,7 +125,7 @@ impl App {
             self.git.commit.todo_passed = true;
             self.git_commit_resumed();
         } else {
-            self.git.commit.drop_push_intent();
+            self.git.commit.drop_plan();
         }
     }
 
@@ -249,22 +249,6 @@ pub(super) fn has_todo(line: &str) -> bool {
             edge(before) && edge(after)
         })
     })
-}
-
-impl App {
-    /// 检查实际参与本次提交的仓库。当前仓库用 None 表示。
-    fn commit_scopes(&self) -> Option<Vec<Option<PathBuf>>> {
-        let status = self.git.status.as_ref()?;
-        let mut repos = vec![None];
-        if !self.git.commit.amend && status.operation.is_none() {
-            repos.extend(
-                self.other_staged_roots()
-                    .into_iter()
-                    .map(|(root, _)| Some(root)),
-            );
-        }
-        Some(repos)
-    }
 }
 
 #[cfg(test)]

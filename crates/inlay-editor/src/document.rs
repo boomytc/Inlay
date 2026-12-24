@@ -439,10 +439,8 @@ pub struct Document {
     edits: EditLog,
     /// 文档的文本：`rope`，或按需读取磁盘的大文件。
     pub(crate) text: Content,
-    /// 最近一次读写时磁盘文件的修改时间。
-    disk_mtime: Option<Stamp>,
-    /// 最近一次读写时磁盘文件的大小（字节，含 BOM），用于判断文件是否只在末尾追加了内容。
-    disk_len: u64,
+    /// 最近一次读写时的磁盘版本，始终随对应的内容一起更新。
+    disk: disk::DiskVersion,
     /// 磁盘文件已被其他程序修改，而文档也有未保存的修改：任何一边的内容都不能被静默覆盖。
     ///
     /// 保存或重新加载后清除。
@@ -473,10 +471,7 @@ struct Loaded {
     encoding: Encoding,
     /// 检测到的换行风格。
     line_ending: LineEnding,
-    /// 读取时文件的修改时间。
-    mtime: Option<Stamp>,
-    /// 读取时文件的大小（字节）。
-    len: u64,
+    disk: disk::DiskVersion,
     /// 按 Unicode 转义读入时各行原来的写法，见 [`charset::EscapeOrigin`]。
     origin: Option<std::sync::Arc<charset::EscapeOrigin>>,
 }
@@ -545,8 +540,7 @@ impl Document {
             whole: WholeLines::default(),
             edits: EditLog::default(),
             text,
-            disk_mtime: None,
-            disk_len: 0,
+            disk: disk::DiskVersion::default(),
             conflict: false,
             pending: false,
             pending_as_text: false,
@@ -854,7 +848,7 @@ impl Document {
     pub fn missing(id: DocumentId, path: PathBuf, mtime: Option<Stamp>) -> Self {
         let mut document = Document::empty(id);
         document.set_path(path);
-        document.disk_mtime = mtime;
+        document.disk.modified = mtime;
         document
     }
 
@@ -1076,6 +1070,15 @@ impl Document {
     ///
     /// 语言变化会影响列对齐和折叠，因此同时递增 `revision`，使按内容缓存的结果失效。
     pub fn set_language(&mut self, file_name: &str) {
+        let language = self.language_for_name(file_name);
+        self.choose_language(language);
+        if let Some(custom) = Highlighter::for_file(file_name, language) {
+            self.highlighter = custom;
+        }
+        self.language_chosen = false;
+    }
+
+    fn language_for_name(&self, file_name: &str) -> &'static inlay_syntax::Language {
         // `#!` 行通常很短，只取开头 `SHEBANG_CHARS` 个字符，超长的首行无需整行复制。
         let first_line: String = self
             .text
@@ -1084,12 +1087,7 @@ impl Document {
             .chars()
             .take(SHEBANG_CHARS)
             .collect();
-        let language = inlay_syntax::detect_with_first_line(file_name, &first_line);
-        self.choose_language(language);
-        if let Some(custom) = Highlighter::for_file(file_name, language) {
-            self.highlighter = custom;
-        }
-        self.language_chosen = false;
+        inlay_syntax::detect_with_first_line(file_name, &first_line)
     }
 
     /// 改用状态栏中选择的语言 `language`：重建高亮状态，并使按内容缓存的结果失效，见
@@ -1135,13 +1133,13 @@ impl Document {
 
     /// 最近一次读写时磁盘文件的修改时间。
     pub fn disk_mtime(&self) -> Option<Stamp> {
-        self.disk_mtime
+        self.disk.modified
     }
 
-    /// 最近一次读写时磁盘文件的修改时间和长度（字节）。文件每被读写一次都可能改变，按磁盘上的
+    /// 最近一次读写时磁盘文件的身份、修改时间和长度（字节）。文件每被读写一次都可能改变，按磁盘上的
     /// 内容算出的结果（例如与已保存版本的改动）据此判断是否过时。
-    pub fn disk_stamp(&self) -> (Option<Stamp>, u64) {
-        (self.disk_mtime, self.disk_len)
+    pub fn disk_stamp(&self) -> disk::DiskVersion {
+        self.disk
     }
 
     /// 恢复备份中上次未保存的内容，返回备份写入后磁盘文件是否被外部修改；无法恢复时返回 `None`。
@@ -1179,7 +1177,7 @@ impl Document {
         }
         self.selection = selection.clamped(self.text.end_pos());
 
-        let changed = conflict || (self.disk_mtime.is_some() && mtime != self.disk_mtime);
+        let changed = conflict || (self.disk.modified.is_some() && mtime != self.disk.modified);
         if changed && self.is_dirty() {
             self.conflict = true;
         }

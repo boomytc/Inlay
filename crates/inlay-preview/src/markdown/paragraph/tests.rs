@@ -65,6 +65,30 @@ fn blocks_and_links_place_the_caret_where_typing_continues() {
 }
 
 #[test]
+fn pasted_urls_are_literal_in_a_destination_but_not_after_the_link() {
+    for before in [
+        "![概览](",
+        "[doc](https://",
+        "[图](<a b",
+        "[x](a(b)",
+        "<IMG SRC=\"",
+        "看 <a href='",
+    ] {
+        assert!(inside_link_target(before), "{before}");
+    }
+    for before in [
+        "",
+        "正文",
+        "[doc](url) ",
+        "![图](<a b>)",
+        "<img src='图.png'> 后文",
+        "a<b ",
+    ] {
+        assert!(!inside_link_target(before), "{before}");
+    }
+}
+
+#[test]
 fn link_targets_are_found_while_typing_a_path() {
     assert_eq!(link_target("见 [文档]("), Some((13, Target::File)));
     assert_eq!(link_target("![图](img/a"), Some((7, Target::Image)));

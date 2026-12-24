@@ -65,7 +65,7 @@ fn saving_stdin_while_reading_turns_the_tab_into_the_file() {
     // 上级是普通文件，保存失败：仍是只读的输出标签，继续接收。
     let file = dir.join("file");
     std::fs::write(&file, "").unwrap();
-    assert!(!app.save_picked(id, file.join("out.txt")));
+    assert!(!app.save_picked(id, file.join("out.txt"), false));
     assert!(app.reading_stdin(id));
     let doc = app.editor.document(id).unwrap();
     assert_eq!(doc.title.as_deref(), Some(STDIN_TITLE));
@@ -74,7 +74,7 @@ fn saving_stdin_while_reading_turns_the_tab_into_the_file() {
     send.send(Piece::Text("two\n".to_owned())).unwrap();
     app.poll_stdin();
     let path = dir.join("out.txt");
-    assert!(app.save_picked(id, path.clone()));
+    assert!(app.save_picked(id, path.clone(), false));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntwo\n");
     let doc = app.editor.document(id).unwrap();
     assert_eq!(doc.name(), "out.txt");

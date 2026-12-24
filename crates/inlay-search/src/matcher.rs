@@ -5,8 +5,9 @@
 
 use std::borrow::Cow;
 use std::ops::ControlFlow;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use inlay_core::Lines;
 use memchr::memmem::Finder;
@@ -112,11 +113,25 @@ pub struct Matcher {
     /// 时，这里是 `relaxed` 放宽后的版本；调用方给出必含的文字时（见 [`Self::requiring`]），这里只找
     /// 这段文字。
     block: Option<Block>,
-    /// 是否有匹配因回溯超出 `fancy-regex` 的上限而放弃：放弃的那一处之后，同一行（跨行查找时为
-    /// 整篇文本）不再查找，结果不完整。
-    ///
-    /// 各副本共用（并行搜索的每个线程一个副本）；由 [`Self::take_gave_up`] 读出并清除。
-    gave_up: Arc<AtomicBool>,
+    /// 同一次查询的工作线程和增量刷新共用；开始下一次查询时重新创建。
+    limits: Arc<Limits>,
+}
+
+#[derive(Debug, Default)]
+struct Limits {
+    gave_up: AtomicBool,
+    large_line_only: AtomicBool,
+    large_files: Mutex<LargeFiles>,
+    remote_unverified: AtomicBool,
+}
+
+/// 一个查询最多展示三条大文件路径，遍历继续时只累加数量。
+pub(crate) const LARGE_EXAMPLES: usize = 3;
+
+#[derive(Debug, Default)]
+struct LargeFiles {
+    count: usize,
+    examples: Vec<PathBuf>,
 }
 
 /// 整块预筛器：优先使用纯字节 SIMD（零 UTF-8 校验与正则状态机开销），复杂正则退回 `regex::Regex`。
@@ -502,7 +517,7 @@ impl Matcher {
             include_empty: false,
             multiline,
             block,
-            gave_up: Arc::default(),
+            limits: Arc::default(),
         })
     }
 
@@ -557,17 +572,67 @@ impl Matcher {
 
     /// 是否有匹配因回溯过多而放弃（自上次 [`Self::take_gave_up`] 以来），不清除标记。
     pub fn gave_up(&self) -> bool {
-        self.gave_up.load(Ordering::Relaxed)
+        self.limits.gave_up.load(Ordering::Relaxed)
     }
 
     /// 记下有匹配在别处（远端主机上的搜索）因回溯过多而放弃。
     pub fn mark_gave_up(&self) {
-        self.gave_up.store(true, Ordering::Relaxed);
+        self.limits.gave_up.store(true, Ordering::Relaxed);
     }
 
     /// 返回上次调用以来是否有匹配因回溯过多而放弃，并清除该标记。
     pub fn take_gave_up(&self) -> bool {
-        self.gave_up.swap(false, Ordering::Relaxed)
+        self.limits.gave_up.swap(false, Ordering::Relaxed)
+    }
+
+    /// 跨行查询是否遇到了只能逐行查找的大文件。零命中也不代表查全。
+    pub fn large_line_only(&self) -> bool {
+        self.limits.large_line_only.load(Ordering::Relaxed)
+    }
+
+    /// 逐行搜索的大文件总数及有限的路径示例。仅在需要展示详情或发送远端范围时复制。
+    pub fn large_files(&self) -> (usize, Vec<PathBuf>) {
+        let files = self
+            .limits
+            .large_files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        (files.count, files.examples.clone())
+    }
+
+    pub(crate) fn mark_large_line_only(&self, path: &Path) {
+        self.add_large_files(1, [path]);
+    }
+
+    pub(crate) fn add_large_files<'a>(
+        &self,
+        count: usize,
+        paths: impl IntoIterator<Item = &'a Path>,
+    ) {
+        let mut files = self
+            .limits
+            .large_files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut added = count;
+        for path in paths {
+            if files.examples.iter().any(|p| p == path) {
+                added = added.saturating_sub(1);
+            } else if files.examples.len() < LARGE_EXAMPLES {
+                files.examples.push(path.to_owned());
+            }
+        }
+        files.count = files.count.saturating_add(added);
+        self.limits.large_line_only.store(true, Ordering::Relaxed);
+    }
+
+    /// 旧版远端未报告跨行查询的大文件覆盖范围。
+    pub fn remote_unverified(&self) -> bool {
+        self.limits.remote_unverified.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn mark_remote_unverified(&self) {
+        self.limits.remote_unverified.store(true, Ordering::Relaxed);
     }
 
     /// 是否跨行查找。
@@ -662,7 +727,7 @@ impl Matcher {
                 .find(text.as_bytes(), from)
                 .map(|at| (at, at + finder.needle.len())),
             Kind::Regex(regex) => regex.find_at(text, from).unwrap_or_else(|GaveUp| {
-                self.gave_up.store(true, Ordering::Relaxed);
+                self.mark_gave_up();
                 None
             }),
         }

@@ -19,6 +19,7 @@ pub struct SaveJob {
     target: PathBuf,
     /// 发起时的内容。
     text: Snapshot,
+    known: DiskVersion,
     /// 发起时的撤销版本，即 [`inlay_core::History::seal`] 的返回值。
     version: u64,
     /// 发起时的文档版本号（`revision`）。
@@ -32,11 +33,10 @@ enum Snapshot {
         text: Box<LargeText>,
         encoding: Encoding,
     },
-    /// 普通文档的文本、编码，以及上次读写时文件的修改时间和大小。
+    /// 普通文档的文本和编码。
     Rope {
         rope: Rope,
         encoding: Encoding,
-        known: (Option<Stamp>, u64),
         /// 按 Unicode 转义保存时各行原来的写法。
         origin: Option<std::sync::Arc<super::charset::EscapeOrigin>>,
     },
@@ -49,7 +49,7 @@ pub struct Saved {
     revision: u64,
     result: io::Result<Written>,
     /// 文件已被其他程序修改而没有写入时，文件当前的修改时间和大小。
-    changed: Option<(Option<Stamp>, u64)>,
+    changed: Option<DiskVersion>,
 }
 
 /// 交给另一个进程写出的保存（以管理员身份写入），由 [`Document::begin_handed_save`] 创建：内容已
@@ -74,8 +74,7 @@ impl HandedSave {
             let metadata = inlay_backend::fs::metadata(&self.target)?;
             Ok(Written {
                 fresh: None,
-                mtime: metadata.modified,
-                len: metadata.len,
+                disk: metadata.into(),
             })
         });
         Saved {
@@ -92,16 +91,33 @@ impl HandedSave {
 struct Written {
     /// 重新打开的刚写好的文件；打不开时为 `None`，继续引用原来的原文件。
     fresh: Option<LargeText>,
-    mtime: Option<Stamp>,
-    len: u64,
+    disk: DiskVersion,
 }
 
 impl SaveJob {
     /// 写出并改名替换原文件（在后台线程上调用）。大文件随后打开写好的文件并建好行索引，耗时
     /// 和文件大小成正比。
     pub fn run(self) -> Saved {
-        let mut changed = None;
-        let result = match &self.text {
+        let changed = inlay_backend::fs::metadata(&self.target)
+            .ok()
+            .map(DiskVersion::from)
+            .filter(|found| *found != self.known);
+        let result = if changed.is_some() {
+            Err(io::Error::other(t!("editor-original-changed")))
+        } else {
+            self.write()
+        };
+        Saved {
+            path: self.path,
+            version: self.version,
+            revision: self.revision,
+            result,
+            changed,
+        }
+    }
+
+    fn write(&self) -> io::Result<Written> {
+        match &self.text {
             // 片段引用原文件的字节范围，不用原地写入（会先截断原文件）。
             Snapshot::Large { text, encoding } => {
                 write_atomic(&self.target, *encoding == Encoding::Utf8Bom, false, |out| {
@@ -118,37 +134,19 @@ impl SaveJob {
                         })
                         .ok()
                         .and_then(|(text, found)| (found == *encoding).then_some(text)),
-                    mtime: written.modified,
-                    len: written.len,
+                    disk: written.into(),
                 })
             }
             Snapshot::Rope {
                 rope,
                 encoding,
-                known,
                 origin,
-            } => {
-                let found = inlay_backend::fs::metadata(&self.target).ok();
-                let found = found.map(|metadata| (metadata.modified, metadata.len));
-                if found.is_some_and(|found| found != *known) {
-                    changed = found;
-                    Err(io::Error::other(t!("editor-original-changed")))
-                } else {
-                    let origin = origin.as_deref();
-                    write_rope(&self.target, rope, *encoding, origin).map(|written| Written {
-                        fresh: None,
-                        mtime: written.modified,
-                        len: written.len,
-                    })
+            } => write_rope(&self.target, rope, *encoding, origin.as_deref()).map(|written| {
+                Written {
+                    fresh: None,
+                    disk: written.into(),
                 }
-            }
-        };
-        Saved {
-            path: self.path,
-            version: self.version,
-            revision: self.revision,
-            result,
-            changed,
+            }),
         }
     }
 }
@@ -173,12 +171,14 @@ impl Document {
         if let Some(reason) = self.unwritable_reason() {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason));
         }
+        if self.in_conflict() {
+            return Err(io::Error::other(t!("editor-original-changed")));
+        }
         let text = match &self.text {
             Content::Rope(_) if !inlay_backend::is_remote(path) => return Ok(None),
             Content::Rope(rope) => Snapshot::Rope {
                 rope: rope.clone(),
                 encoding: self.encoding,
-                known: (self.disk_mtime, self.disk_len),
                 origin: self.escape_origin.clone(),
             },
             Content::Large(large) if large.original_changed() => {
@@ -193,6 +193,7 @@ impl Document {
             path: path.clone(),
             target: inlay_config::files::canonicalize(path).unwrap_or_else(|_| path.clone()),
             text,
+            known: self.disk,
             version: self.history.seal(),
             revision: self.revision,
         }))
@@ -237,7 +238,7 @@ impl Document {
         if let Some(found) = saved.changed
             && self.path.as_deref() == Some(saved.path.as_path())
         {
-            (self.disk_mtime, self.disk_len) = found;
+            self.disk = found;
             self.conflict = true;
         }
         let written = saved.result?;
@@ -253,8 +254,7 @@ impl Document {
         } else {
             self.history.mark_saved_version(saved.version);
         }
-        self.disk_mtime = written.mtime;
-        self.disk_len = written.len;
+        self.disk = written.disk;
         self.conflict = false;
         Ok(())
     }

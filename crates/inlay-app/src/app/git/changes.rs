@@ -16,7 +16,6 @@ use std::sync::Arc;
 use ropey::Rope;
 
 use cpui_render::Rect;
-use inlay_backend::fs::Stamp;
 use inlay_core::diff::{self, LineHunk};
 use inlay_core::{Change, EditKind, Lines, Transaction};
 use inlay_editor::diff_view::inline_marks;
@@ -50,8 +49,8 @@ pub(crate) fn mark_x(gutter: Rect, line_numbers: bool) -> f32 {
     }
 }
 
-/// 磁盘上文件的修改时间和长度（`Document::disk_stamp`），识别已保存的版本。
-type DiskStamp = (Option<Stamp>, u64);
+/// 磁盘上文件的身份、修改时间和长度（`Document::disk_stamp`），识别已保存的版本。
+type DiskStamp = inlay_editor::DiskVersion;
 
 /// 改动的基准是哪一份内容。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

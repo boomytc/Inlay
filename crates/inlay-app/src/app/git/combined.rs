@@ -76,13 +76,13 @@ pub(crate) struct Section {
     running: bool,
     /// 比较时编辑器中这个文件的版本号；比较的是磁盘内容时为 `None`。
     revision: Option<u64>,
-    /// 比较磁盘内容时文件的大小和修改时间（读文件之前取）；比较的是编辑器中的内容、远端的文件
+    /// 比较磁盘内容时文件的版本（读文件之前取）；比较的是编辑器中的内容、远端的文件
     /// 或者取不到时为 `None`。
     stamp: Option<FileStamp>,
 }
 
-/// 文件的大小和修改时间：没变时磁盘上的内容不必重新比较。
-type FileStamp = (u64, Option<inlay_backend::fs::Stamp>);
+/// 文件身份、大小和修改时间：没变时磁盘上的内容不必重新比较。
+type FileStamp = inlay_editor::DiskVersion;
 
 /// `a` 与 `b` 两侧的内容是否都相同。
 fn same_text(a: &DiffView, b: &DiffView) -> bool {
@@ -109,13 +109,13 @@ fn same_text(a: &DiffView, b: &DiffView) -> bool {
     }
 }
 
-/// 本机文件 `path` 现在的大小和修改时间；远端的文件、取不到时为 `None`（每次都重新比较）。
+/// 本机文件 `path` 现在的版本；远端的文件、取不到时为 `None`（每次都重新比较）。
 fn file_stamp(path: &Path) -> Option<FileStamp> {
     if inlay_backend::is_remote(path) {
         return None;
     }
     let meta = inlay_backend::fs::metadata(path).ok()?;
-    Some((meta.len, meta.modified))
+    Some(meta.into())
 }
 
 impl Section {
@@ -199,7 +199,7 @@ pub(crate) struct CombinedTab {
     pub(crate) scope: find::FindScope,
     review: inlay_config::GitReview,
     resume: bool,
-    counts: std::cell::OnceCell<(usize, usize, usize)>,
+    counts: std::cell::OnceCell<review::Progress>,
     /// 查找用的快照（见 [`App::update_combined_find`]）。
     find: Option<FindText>,
     /// 查找选中的匹配在快照中的位置。
@@ -243,6 +243,7 @@ pub(crate) enum CombinedHit {
     /// 第几段的段头：折叠或展开这一段；按住 ⌥ 时全部折叠或展开。
     Header(usize),
     Scope,
+    More,
     Review(usize),
     NextUnread,
     /// 段头上的「打开文件」。
@@ -321,16 +322,31 @@ impl App {
         self.editor.documents.iter().position(|d| d.id == id)
     }
 
+    /// 窄栏将进度和操作分成两行，查找条和内容区沿用同一高度。
+    pub(in crate::app) fn combined_toolbar_height(&self) -> f32 {
+        let narrow = if self.layout.search.h > 0.0 {
+            480.0
+        } else {
+            340.0
+        };
+        if self.layout.editor.w < narrow {
+            DIFF_HEADER + 30.0
+        } else {
+            DIFF_HEADER
+        }
+    }
+
     /// 标签的排版：工具栏和排各段的区域。
     pub(crate) fn combined_parts(&self) -> CombinedParts {
         let editor = self.layout.editor;
-        let toolbar = Rect::new(editor.x, editor.y, editor.w, DIFF_HEADER);
-        let body = Rect::new(
-            editor.x,
-            toolbar.bottom(),
-            editor.w,
-            (editor.bottom() - toolbar.bottom()).max(0.0),
-        );
+        let toolbar = Rect::new(editor.x, editor.y, editor.w, self.combined_toolbar_height());
+        let search = self.layout.search;
+        let top = if search.h > 0.0 {
+            toolbar.bottom().max(search.bottom() + 4.0)
+        } else {
+            toolbar.bottom()
+        };
+        let body = Rect::new(editor.x, top, editor.w, (editor.bottom() - top).max(0.0));
         CombinedParts { toolbar, body }
     }
 
@@ -343,9 +359,18 @@ impl App {
         1.0 + (self.fonts.line_height - 1.0) * open
     }
 
-    /// 段头的高度（逻辑像素）：上面的间隔和下面的一行。
+    /// 窄栏把比较两端放到文件名下面，段头吸顶和查找定位也用这个高度。
+    pub(crate) fn combined_section_height(&self) -> f32 {
+        if self.layout.editor.w < 545.0 && self.combined_commit().is_none() {
+            SECTION_ROW + 20.0
+        } else {
+            SECTION_ROW
+        }
+    }
+
+    /// 段头的高度（逻辑像素），含前面的间隔。
     pub(crate) fn combined_header(&self, i: usize) -> f32 {
-        self.combined_gap(i) + SECTION_ROW
+        self.combined_gap(i) + self.combined_section_height()
     }
 
     /// 段头占几个显示行（可以是小数）。

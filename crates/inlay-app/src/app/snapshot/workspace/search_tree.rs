@@ -231,7 +231,6 @@ fn tree_f4_and_shift_f4_follow_display_order_from_dirs_through_folds_and_truncat
 
 #[test]
 fn directory_review_is_scoped_and_cancel_never_writes_files() {
-    use crate::app::input::context_menu::MenuCommand::Choice;
     use winit::keyboard::{Key, NamedKey};
     let dir = tree_folder("search-tree-review");
     let mut app = searched(&dir);
@@ -275,8 +274,7 @@ fn directory_review_is_scoped_and_cancel_never_writes_files() {
     );
     app.run_menu_command(MenuCommand::ReplaceDirResults);
     assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
-    assert!(app.overlays.context_menu.is_some());
-    app.run_menu_command(Choice(0));
+    super::search::click_batch(&mut app, crate::app::workspace::batch::BatchAction::Apply);
     let edited: Vec<_> = app
         .editor
         .documents

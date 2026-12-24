@@ -25,8 +25,8 @@ use inlay_platform::test_util;
 
 pub use document::content::Content;
 pub use document::disk::{
-    DiskRead, DiskSync, DiskTake, DiskTaken, EncodingRead, EncodingReread, HandedSave, Opened,
-    Reread, SaveJob, Saved, saved_text,
+    DiskRead, DiskSync, DiskTake, DiskTaken, DiskVersion, EncodingRead, EncodingReread, HandedSave,
+    Opened, Reread, SaveJob, Saved, saved_text,
 };
 pub use document::encoding::Encoding;
 pub use document::large::LargeText;

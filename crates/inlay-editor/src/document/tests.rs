@@ -362,8 +362,10 @@ fn sync_reloads_clean_and_flags_dirty() {
     assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
     assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Unchanged);
     assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "xtwo\n");
-    // 已提示过冲突，自动保存仍不能覆盖磁盘内容；用户手动保存后冲突解除。
+    // 已提示过冲突，所有保存入口都要等用户明确保留本地版本。
     assert!(!doc.can_save_quietly());
+    assert!(doc.save().is_err());
+    doc.keep_mine();
     doc.save().unwrap();
     assert!(doc.can_save_quietly());
     fs::remove_dir_all(&dir).unwrap();

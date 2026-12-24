@@ -5,6 +5,7 @@
 //! 只绘制正文，不绘制差异的标题栏。
 
 use super::*;
+use crate::app::git::DiffKind;
 use crate::app::git::combined::{Body, CombinedHit, SECTION_ROW, Section};
 use crate::layout::{GIT_LANE, Ruler, editor_content_height};
 use crate::view::workspace::sidebar::git_color;
@@ -99,8 +100,9 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
     if let Some(i) = current {
         // 下一段的间隔上来时把它顶上去。
         let next = y_of(starts[i + 1]);
-        let y = (next - SECTION_ROW).min(parts.body.y);
-        let header = Rect::new(parts.body.x, y, parts.body.w, SECTION_ROW);
+        let height = app.combined_section_height();
+        let y = (next - height).min(parts.body.y);
+        let header = Rect::new(parts.body.x, y, parts.body.w, height);
         draw_section_header(app, frame, i, header, parts.body, true, &mut hits);
     }
 
@@ -238,7 +240,7 @@ fn draw_section_header(
         if i > 0 {
             draw_gap(frame, p, gap, clip);
         }
-        Rect::new(rect.x, gap.bottom(), rect.w, SECTION_ROW)
+        Rect::new(rect.x, gap.bottom(), rect.w, app.combined_section_height())
     };
     let clip = rect.intersect(clip);
     if clip.h <= 0.0 {
@@ -268,6 +270,9 @@ fn draw_section_header(
         frame.rect_clipped(line, 0.0, p.separator, clip);
     }
 
+    hits.push((rect.intersect(clip), CombinedHit::Header(i)));
+    let stacked = rect.h > SECTION_ROW;
+    let rect = Rect::new(rect.x, rect.y, rect.w, SECTION_ROW);
     let cy = icon_center_y(app, rect, app.fonts.ui);
     // 折叠、展开的过渡中箭头跟着正文转动。
     let angle = app.combined_section_open(i) * std::f32::consts::FRAC_PI_2;
@@ -275,7 +280,31 @@ fn draw_section_header(
     let name = (section.path.file_name())
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let x = draw_file_icon(frame, p, (rect.x + ICON_X, cy), &name, clip) + 8.0;
+    let mut x = draw_file_icon(frame, p, (rect.x + ICON_X, cy), &name, clip) + 8.0;
+    // 同一个文件可能同时有两段。先确定比较范围占用的位置，避免后面的增删行数挤掉它。
+    if app.combined_commit().is_none() {
+        let (label, color) = match section.kind {
+            DiffKind::Staged => (t!("git-review-staged"), p.git_added),
+            DiffKind::Unstaged => (t!("git-review-unstaged"), p.git_modified),
+            DiffKind::Whole if section.change == inlay_git::Change::Conflicted => {
+                (t!("git-review-conflict"), p.git_deleted)
+            }
+            DiffKind::Whole => (t!("git-review-worktree"), p.text_muted),
+        };
+        let small = app.fonts.ui_small;
+        if stacked {
+            let row = Rect::new(
+                x,
+                rect.bottom() - 4.0,
+                (rect.right() - x - END_PAD).max(0.0),
+                20.0,
+            );
+            let label = ellipsize(frame, label, small, row.w);
+            ui_text_small(frame, app, x, row, &label, color, clip);
+        } else {
+            x = ui_text_small(frame, app, x, rect, label, color, clip) + 12.0;
+        }
+    }
 
     // 右端自右向左：状态字母、删除和新增的行数（为 0 的不写），不显示内容时是原因。
     let small = app.fonts.ui_small;
@@ -312,7 +341,17 @@ fn draw_section_header(
         _ => (false, false, false, None, None),
     };
     match (&section.body, section.stats(), media_badge) {
-        (Body::Skipped(reason), _, _) => texts.push((reason.clone(), p.text_dim)),
+        (Body::Skipped(reason), _, _) => {
+            // 错误句截掉中间的否定词会改变含义。窄栏只显示状态，悬停再给出原文。
+            let room =
+                right - x - NAME_MIN - STAT_GAP - frame.measure(Font::ui(small), &texts[0].0);
+            let label = if frame.measure(Font::ui(small), reason) <= room {
+                reason.clone()
+            } else {
+                t!("git-review-unavailable", count = 1)
+            };
+            texts.push((label, p.text_dim));
+        }
         (_, _, Some(badge)) => {
             if let Some((delta_text, delta)) = media_delta {
                 let color = match delta.cmp(&0) {
@@ -344,7 +383,6 @@ fn draw_section_header(
         ui_text_small(frame, app, right, rect, &text, *color, clip);
         right -= STAT_GAP;
     }
-    hits.push((rect.intersect(clip), CombinedHit::Header(i)));
     // 媒体段始终显示「在差异标签中打开」（便于精细缩放/同步对比），SVG 段提供「视觉对比 / 源码差异」切换；
     // 其余文本段悬停时出现按钮。
     let y = rect.y + (rect.h - BUTTON) / 2.0;
@@ -421,6 +459,7 @@ fn draw_section_header(
 
     // 文件名，后面是仓库内的目录（淡色、小一号，过长时从中间截短）。
     let name_clip = Rect::new(x, rect.y, (right - 8.0 - x).max(0.0), rect.h).intersect(clip);
+    let name = ellipsize(frame, &name, app.fonts.ui, name_clip.w);
     let end = ui_text(frame, app, x, rect, &name, p.text, name_clip);
     let dir = if let Some(from) = &section.from {
         let relative = |path: &std::path::Path| {
@@ -448,13 +487,14 @@ fn draw_section_header(
     }
 }
 
-/// 返回工具栏和段头上按钮 `hit` 的悬停提示（按钮矩形和提示文本）；段头本身没有提示。
+/// 返回工具栏和段头上按钮的悬停提示。跳过的段提供完整原因。
 pub(in crate::view) fn tooltip(app: &App, hit: CombinedHit) -> Option<(Rect, String)> {
     use crate::keymap::Action;
     use crate::layout::with_key;
     let rect = app.hits.combined.iter().find(|(_, h)| *h == hit)?.0;
     let tip = match hit {
         CombinedHit::Scope => t!("git-find-switch").to_owned(),
+        CombinedHit::More => t!("workspace-tip-more-actions").to_owned(),
         CombinedHit::NextUnread => t!("git-review-next").to_owned(),
         CombinedHit::Review(i) => {
             let tab = app.combined_tab()?;
@@ -483,28 +523,25 @@ pub(in crate::view) fn tooltip(app: &App, hit: CombinedHit) -> Option<(Rect, Str
             Some(Action::PreviousDifference),
         ),
         CombinedHit::Next => with_key(t!("git-combined-next"), Some(Action::NextDifference)),
-        CombinedHit::FoldFiles if app.combined_files_folded() => {
-            t!("git-combined-expand-files").to_owned()
-        }
-        CombinedHit::FoldFiles => t!("git-combined-collapse-files").to_owned(),
-        CombinedHit::Collapse if app.combined_collapses() => {
-            t!("workspace-tip-expand-unchanged").to_owned()
-        }
-        CombinedHit::Collapse => t!("workspace-tip-collapse-unchanged").to_owned(),
-        CombinedHit::Layout if app.editor.diff_unified => {
-            t!("workspace-tip-diff-side-by-side").to_owned()
-        }
-        CombinedHit::Layout => t!("workspace-tip-diff-inline").to_owned(),
+        CombinedHit::FoldFiles | CombinedHit::Collapse | CombinedHit::Layout => app
+            .combined_tools()
+            .into_iter()
+            .find(|(tool, _)| *tool == hit)?
+            .1
+            .to_owned(),
         CombinedHit::View => with_key(
             t!("settings-git-combined-diff"),
             Some(Action::GitToggleCombinedDiff),
         ),
-        CombinedHit::Header(_) => return None,
+        CombinedHit::Header(i) => match &app.combined_tab()?.sections.get(i)?.body {
+            Body::Skipped(reason) => reason.clone(),
+            _ => return None,
+        },
     };
     Some((rect, tip))
 }
 
-/// 绘制工具栏：左侧为文件数和总的增删行数，右端为与差异标签的标题栏相同的按钮和「折叠所有文件」。
+/// 进度和审阅操作优先。空间不足时整组差异工具移到菜单，统计按完整字段取舍。
 fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rect, CombinedHit)>) {
     let p = &*app.palette;
     frame.surface(bar, p.editor_bg);
@@ -512,96 +549,34 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rec
         Rect::new(bar.x, bar.bottom() - 1.0, bar.w, 1.0),
         p.separator,
     );
-    // 右端自右向左，与差异标签的标题栏相同：合并差异视图（开着）、单栏与并排、折叠未更改的
-    // 行、下一处、上一处；最左是「折叠所有文件」，有文件时才显示。显示提交时没有合并差异视图的
-    // 开关：该开关只用于未提交的更改。
-    let y = bar.y + (bar.h - BUTTON) / 2.0;
-    let mut right = bar.right() - 10.0;
-    let commit = app.combined_commit();
-    let sections = app.combined_tab().map_or(&[][..], |t| &t.sections[..]);
-    let buttons = [
-        CombinedHit::View,
-        CombinedHit::Layout,
-        CombinedHit::Collapse,
-        CombinedHit::Next,
-        CombinedHit::Previous,
-        CombinedHit::FoldFiles,
-    ];
-    for hit in buttons.into_iter().filter(|hit| match hit {
-        CombinedHit::View => commit.is_none(),
-        CombinedHit::FoldFiles => !sections.is_empty(),
-        _ => true,
-    }) {
-        // 查找时给范围选择留位置，优先保留操作而非统计数字。
-        let rect = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
-        if rect.x
-            < bar.x
-                + if app.layout.search.h > 0.0 {
-                    115.0
-                } else {
-                    65.0
-                }
-        {
-            break;
-        }
-        right = rect.x - 2.0;
-        let hovered = app.pointer.hover == Hover::Combined(hit);
-        draw_button(frame, p, rect, bar, hovered, hit == CombinedHit::View);
-        let c = center(rect);
-        let color = p.text_muted;
-        match hit {
-            CombinedHit::View => icons::files(frame, c, 1.0, p.text, rect),
-            CombinedHit::Layout if app.editor.diff_unified => icons::split(frame, c, color, rect),
-            CombinedHit::Layout => icons::diff_inline(frame, c, color, rect),
-            CombinedHit::Collapse if app.combined_collapses() => {
-                icons::expand_all(frame, c, color, rect);
-            }
-            CombinedHit::Collapse => icons::collapse_all(frame, c, color, rect),
-            CombinedHit::Next => icons::chevron(frame, c, 8.0, Direction::Down, color, rect),
-            // 图标表示点击后的动作，同「折叠未更改的行」。
-            CombinedHit::FoldFiles => {
-                icons::fold_files(frame, c, !app.combined_files_folded(), color, rect);
-            }
-            _ => icons::chevron(frame, c, 8.0, Direction::Up, color, rect),
-        }
-        hits.push((rect, hit));
-    }
-
-    // 提交的增删行数取自 Git 列出文件时的统计，读到文件列表即为最终的数字；未提交的更改按各段的
-    // 比较结果累加，包括编辑器中尚未保存的内容。
-    let (added, removed) = match commit {
-        Some(commit) => commit.lines,
-        None => (sections.iter().filter_map(Section::stats))
-            .fold((0, 0), |(a, r), (x, y)| (a + x, r + y)),
-    };
-    // 标签上已经写着「未提交的更改」或提交，这里只写文件数和增删行数（为 0 的不写），与段头的
-    // 箭头左对齐。
     let Some(tab) = app.combined_tab() else {
         return;
     };
+    let small = app.fonts.ui_small;
+    let font = Font::ui(small);
     let (done, count) = tab.review_counts();
-    let mut action = |hit, label: &str, selected| {
-        let width = (frame.measure(Font::ui(app.fonts.ui_small), label) + 18.0).ceil();
-        if right - width < bar.x + 4.0 {
-            return;
-        }
-        let button = Rect::new(right - width, y, width, BUTTON);
-        let hover = app.pointer.hover == Hover::Combined(hit);
-        draw_button(frame, p, button, bar, hover, selected);
-        ui_text_small(
-            frame,
-            app,
-            button.x + 9.0,
-            button,
-            label,
-            if selected { p.accent } else { p.text },
-            bar,
-        );
-        hits.push((button, hit));
-        right = button.x - 5.0;
+    let skipped = tab.unavailable_count();
+    let commit = app.combined_commit();
+    let mut progress = if commit.is_some_and(|c| c.loading) {
+        t!("git-log-details-loading-files").to_owned()
+    } else {
+        t!("git-review-progress", done = done, count = count)
     };
+    if skipped > 0 {
+        progress.push_str(" · ");
+        progress.push_str(&t!("git-review-unavailable", count = skipped));
+    }
+    let split = bar.h > crate::app::diff::DIFF_HEADER;
+    let summary = Rect::new(bar.x, bar.y, bar.w, bar.h - if split { 30.0 } else { 0.0 });
+    let y = bar.bottom() - (crate::app::diff::DIFF_HEADER + BUTTON) / 2.0;
+    let progress_w = frame.measure(font, &progress).ceil();
+    let mut actions = vec![];
     if app.layout.search.h > 0.0 {
-        let mut label = format!("{} · {}", t!("git-find-label"), tab.scope.label());
+        let mut label = if bar.w >= 620.0 {
+            format!("{} · {}", t!("git-find-label"), tab.scope.label())
+        } else {
+            tab.scope.label().to_owned()
+        };
         if let Some(side) = app.combined_match_side() {
             label.push_str(" · ");
             label.push_str(if side == LEFT {
@@ -610,28 +585,124 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rec
                 t!("git-find-new")
             });
         }
-        action(CombinedHit::Scope, &label, true);
+        actions.push((CombinedHit::Scope, label, true));
     }
     if done < count {
-        action(CombinedHit::NextUnread, t!("git-review-next"), false);
+        actions.push((
+            CombinedHit::NextUnread,
+            t!("git-review-next").to_owned(),
+            false,
+        ));
     }
-    let files = match commit {
-        Some(commit) if commit.loading => t!("git-log-details-loading-files").to_owned(),
-        _ if count > 0 => format!(
-            "{}   {} {done}/{count}",
-            t!("git-combined-files", count = tab.file_count()),
-            t!("git-review-done")
-        ),
-        _ => t!("git-combined-files", count = tab.file_count()),
+    let action_w: f32 = actions
+        .iter()
+        .map(|(_, label, _)| frame.measure(font, label).ceil() + 23.0)
+        .sum();
+    let reserve = action_w + if split { 0.0 } else { progress_w + 12.0 };
+    let mut right = bar.right() - 10.0;
+    let mut tools = app.combined_tools();
+    if bar.w < 20.0 + reserve + (BUTTON + 2.0) * tools.len() as f32 {
+        tools = vec![(CombinedHit::More, t!("workspace-tip-more-actions"))];
+    }
+    for (hit, _) in tools.into_iter().rev() {
+        let rect = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
+        if rect.x < bar.x {
+            break;
+        }
+        right = rect.x - 2.0;
+        let hovered = app.pointer.hover == Hover::Combined(hit);
+        draw_button(frame, p, rect, bar, hovered, hit == CombinedHit::View);
+        let c = center(rect);
+        let color = p.text_muted;
+        match hit {
+            CombinedHit::More => icons::more(frame, c, color, rect),
+            CombinedHit::View => icons::files(frame, c, 1.0, p.text, rect),
+            CombinedHit::Layout if app.editor.diff_unified => icons::split(frame, c, color, rect),
+            CombinedHit::Layout => icons::diff_inline(frame, c, color, rect),
+            CombinedHit::Collapse if app.combined_collapses() => {
+                icons::expand_all(frame, c, color, rect)
+            }
+            CombinedHit::Collapse => icons::collapse_all(frame, c, color, rect),
+            CombinedHit::Next => icons::chevron(frame, c, 8.0, Direction::Down, color, rect),
+            CombinedHit::FoldFiles => {
+                icons::fold_files(frame, c, !app.combined_files_folded(), color, rect)
+            }
+            _ => icons::chevron(frame, c, 8.0, Direction::Up, color, rect),
+        }
+        hits.push((rect, hit));
+    }
+    let mut remaining = actions.len();
+    for (hit, label, selected) in actions {
+        let room = right - bar.x - 5.0;
+        let max_width = if room < action_w && remaining > 1 {
+            room / remaining as f32 - 4.0
+        } else {
+            room
+        };
+        remaining -= 1;
+        if max_width < BUTTON {
+            continue;
+        }
+        let label = ellipsize(frame, &label, small, max_width - 18.0);
+        let width = (frame.measure(font, &label) + 18.0).ceil().min(max_width);
+        let button = Rect::new(right - width, y, width, BUTTON);
+        let hover = app.pointer.hover == Hover::Combined(hit);
+        draw_button(frame, p, button, bar, hover, selected);
+        ui_text_small(
+            frame,
+            app,
+            button.x + 9.0,
+            button,
+            &label,
+            if selected { p.accent } else { p.text },
+            button,
+        );
+        hits.push((button, hit));
+        right = button.x - 5.0;
+    }
+    if split {
+        right = summary.right() - 8.0;
+    }
+    let clip = Rect::new(
+        summary.x,
+        summary.y,
+        (right - summary.x).max(0.0),
+        summary.h,
+    );
+    let mut x = ui_text_small(
+        frame,
+        app,
+        summary.x + 10.0,
+        summary,
+        &progress,
+        p.text,
+        clip,
+    ) + 12.0;
+    let (added, removed) = match commit {
+        Some(commit) => commit.lines,
+        None => tab
+            .sections
+            .iter()
+            .filter_map(Section::stats)
+            .fold((0, 0), |(a, r), (x, y)| (a + x, r + y)),
     };
-    let text_clip = Rect::new(bar.x, bar.y, (right - bar.x).max(0.0), bar.h);
-    let mut x = ui_text(frame, app, bar.x + 10.0, bar, &files, p.text, text_clip) + 10.0;
-    let counts = [
+    let files = t!("git-combined-files", count = tab.file_count());
+    if x + frame.measure(font, &files) <= right {
+        x = ui_text_small(frame, app, x, summary, &files, p.text_muted, clip) + 12.0;
+    }
+    let stats = [
         (added, format!("+{added}"), p.git_added),
         (removed, format!("−{removed}"), p.git_deleted),
     ];
-    for (_, text, color) in counts.iter().filter(|(n, ..)| *n > 0) {
-        x = ui_text_small(frame, app, x, bar, text, *color, text_clip) + STAT_GAP;
+    let visible = stats.iter().filter(|(n, ..)| *n > 0);
+    let needed: f32 = visible
+        .clone()
+        .map(|(_, text, _)| frame.measure(font, text) + STAT_GAP)
+        .sum();
+    if x + needed <= right {
+        for (_, text, color) in visible {
+            x = ui_text_small(frame, app, x, summary, text, *color, clip) + STAT_GAP;
+        }
     }
 }
 

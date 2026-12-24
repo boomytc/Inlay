@@ -209,6 +209,7 @@ impl Hover {
                     PanelButton::OpenFolder
                         | PanelButton::Tool(_)
                         | PanelButton::Details
+                        | PanelButton::ScopeWarning
                         | PanelButton::Expand
                         | PanelButton::Case
                         | PanelButton::Word
@@ -221,12 +222,16 @@ impl Hover {
                 | Hover::SearchDialog(
                     workspace::search_dialog::DialogPart::Option(_)
                         | workspace::search_dialog::DialogPart::MaskToggle
+                        | workspace::search_dialog::DialogPart::ScopeWarning
                         | workspace::search_dialog::DialogPart::Dock
                         | workspace::search_dialog::DialogPart::Replace
                         | workspace::search_dialog::DialogPart::Close
                         | workspace::search_dialog::DialogPart::Scope(1)
                 )
-                | Hover::SearchDock(workspace::search_dialog::DialogPart::Option(_))
+                | Hover::SearchDock(
+                    workspace::search_dialog::DialogPart::Option(_)
+                        | workspace::search_dialog::DialogPart::ScopeWarning
+                )
                 | Hover::Change(_)
                 | Hover::RulerChange(_)
                 | Hover::Log(
@@ -252,6 +257,7 @@ impl Hover {
                 )
                 | Hover::Combined(
                     git::combined::CombinedHit::Scope
+                        | git::combined::CombinedHit::More
                         | git::combined::CombinedHit::Review(_)
                         | git::combined::CombinedHit::NextUnread
                         | git::combined::CombinedHit::OpenFile(_)
@@ -299,7 +305,8 @@ impl Hover {
                         | CommitTarget::OtherDirStage(..)
                 )
                 | Hover::Diff(
-                    DiffTarget::Combined
+                    DiffTarget::Batch(_)
+                        | DiffTarget::Combined
                         | DiffTarget::Previous
                         | DiffTarget::Next
                         | DiffTarget::PreviousFile

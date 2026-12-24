@@ -17,16 +17,9 @@ fn add_references(app: &mut App) {
 }
 
 fn accept_review(app: &mut App) {
-    wait_for(app, |a| {
-        a.overlays.context_menu.as_ref().is_some_and(|m| {
-            matches!(
-                m.target,
-                crate::app::input::context_menu::MenuTarget::Choices(_)
-            )
-        })
-    });
+    wait_for(app, |a| a.batch_review().is_some());
     assert!(!app.lsp_renaming());
-    app.run_menu_command(crate::app::input::context_menu::MenuCommand::Choice(0));
+    app.press_batch(crate::app::workspace::batch::BatchAction::Apply);
 }
 
 /// 通过实际命令开始重命名，等到服务器给出各处出现后进入编辑。

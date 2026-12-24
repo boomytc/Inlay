@@ -129,7 +129,8 @@ fn saving_an_untitled_file_suggests_the_extension_of_its_language() {
     let id = app.editor.active().unwrap().id;
     let name = app.save_name(id);
     assert_eq!(name, "untitled.json");
-    app.on_picked(Pick::SaveAs(id), Some(dir.join(&name)));
+    app.save_active();
+    app.answer_pick(Some(dir.join(&name)));
     assert_eq!(language(&app), "json");
     // 已有名字的文件沿用原名，不随所选的语言改。
     app.use_language(inlay_syntax::detect("a.md"));
