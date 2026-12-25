@@ -56,6 +56,7 @@ const BRANCHES_RANGE: (f32, f32) = (140.0, 480.0);
 /// 日志标签的几何。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LogParts {
+    pub worktrees: Option<Rect>,
     pub remote: Option<[Rect; 3]>,
     /// 顶部标题栏的垂直范围：与编辑区同宽、高 [`LOG_HEADER`]，三段标题共用这一高度。
     pub header: Rect,
@@ -117,6 +118,9 @@ impl LogParts {
 
     /// 优先利用详情标题栏空位。窄布局和收起详情时在列表工具栏留位，筛选框与提交数共用同一边界。
     pub(super) fn with_remote_tools(mut self) -> Self {
+        let mut button = self.branches_button();
+        button.x += button.w + 4.0;
+        self.worktrees = Some(button);
         if tool_in(self.details_header, 3, true).x >= self.details_header.x + 8.0 {
             self.remote = Some(std::array::from_fn(|i| {
                 tool_in(self.details_header, 3 - i, true)
@@ -144,7 +148,10 @@ impl LogParts {
         let x = if self.branches_header.w > 0.0 {
             header.x + 8.0
         } else {
-            self.branches_button().right() + 6.0
+            self.worktrees
+                .unwrap_or_else(|| self.branches_button())
+                .right()
+                + 6.0
         };
         // 列表标题栏从 `SEARCH_ROOMY` 窄到 `SEARCH_ROOMY - SEARCH_SPAN` 时，输入框按比例变窄，
         // 窄窗格里不超过右端工具按钮的左边界。
@@ -162,7 +169,11 @@ impl LogParts {
         if header.w <= 0.0 {
             return Rect::new(header.x, header.y + 6.0, 0.0, header.h - 12.0);
         }
-        let x = self.branches_button().right() + 6.0;
+        let x = self
+            .worktrees
+            .unwrap_or_else(|| self.branches_button())
+            .right()
+            + 6.0;
         let room = (header.right() - 8.0 - x).max(0.0);
         Rect::new(x, header.y + 6.0, room.round(), header.h - 12.0)
     }
@@ -192,6 +203,7 @@ fn with_headers(
     let (y, h) = (header.y, header.h);
     let details_w = if stacked { 0.0 } else { details.w };
     LogParts {
+        worktrees: None,
         remote: None,
         header,
         branches_header: Rect::new(branches.x, y, branches.w, h),

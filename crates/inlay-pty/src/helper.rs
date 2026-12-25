@@ -22,8 +22,8 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use inlay_pty::Terminal;
-use inlay_pty::protocol::{
+use crate::Terminal;
+use crate::protocol::{
     Decoder, Event, FromHelper, Line, MAGIC, Message, Size, StartFailure, Theme, ToHelper, VERSION,
 };
 use pty::{Command, Pty};
@@ -230,7 +230,7 @@ impl Helper {
             stdout.write_all(&self.out)?;
             stdout.flush()?;
             self.out.clear();
-            self.out.shrink_to(inlay_pty::protocol::IDLE_BUFFER);
+            self.out.shrink_to(crate::protocol::IDLE_BUFFER);
         }
         Ok(())
     }
@@ -1073,7 +1073,7 @@ impl PendingInput {
 
     fn clear(&mut self) {
         self.buf.clear();
-        self.buf.shrink_to(inlay_pty::protocol::IDLE_BUFFER);
+        self.buf.shrink_to(crate::protocol::IDLE_BUFFER);
         self.start = 0;
     }
 }

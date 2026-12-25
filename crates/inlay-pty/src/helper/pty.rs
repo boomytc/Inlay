@@ -12,7 +12,7 @@ use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use inlay_pty::protocol::Size;
+use crate::protocol::Size;
 
 /// 进程号；shell 是会话首进程，进程组号与 shell 的进程号相同。
 pub type Pid = libc::pid_t;

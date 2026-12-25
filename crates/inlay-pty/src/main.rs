@@ -4,11 +4,8 @@
 //! 一个进程管理所有终端标签，关闭最后一个标签或者主程序退出（stdin 结束）时退出。
 
 #[cfg(any(unix, windows))]
-mod helper;
-
-#[cfg(any(unix, windows))]
 fn main() -> std::process::ExitCode {
-    match helper::run() {
+    match inlay_pty::run_helper() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("inlay-pty: {error}");

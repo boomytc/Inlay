@@ -1041,6 +1041,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, tip))
         }
+        Hover::Log(target @ crate::app::git::log::LogTarget::Worktrees) => {
+            let rect = app.hits.log.iter().find(|(_, t)| *t == target)?.0;
+            Some((rect, t!("git-worktree-manage").to_owned()))
+        }
         // 提交按钮在无法提交时提示原因。
         Hover::Commit(CommitTarget::StageAndCommit) => {
             let tip = if app.git.commit.message.text().trim().is_empty() {

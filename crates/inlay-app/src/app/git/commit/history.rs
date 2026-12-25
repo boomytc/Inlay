@@ -271,7 +271,7 @@ impl App {
     pub(crate) fn repo_log_visible(&self) -> bool {
         let is_repo_log = |doc: &inlay_editor::Document| {
             doc.panel_ref::<LogView>()
-                .is_some_and(|view| view.query.path.is_none())
+                .is_some_and(|view| view.query.path.is_none() && view.root == self.git.root)
         };
         if self.git.panel.docked {
             let panel = &self.git.panel;

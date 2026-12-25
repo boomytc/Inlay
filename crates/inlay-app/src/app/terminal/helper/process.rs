@@ -59,8 +59,12 @@ impl App {
             self.start_failed(&owner, t!("terminal-needs-conpty").to_owned());
             return;
         }
-        let process = Bundled::current()
-            .and_then(|bundle| inlay_modules::ServiceProvider::provide(&bundle, TERMINAL));
+        let process = Bundled::current().and_then(|bundle| {
+            // 测试程序由 Rust 测试框架接管入口，不能作为辅助进程重启。
+            #[cfg(all(debug_assertions, not(test), any(unix, windows)))]
+            let bundle = bundle.with_dev_pty(crate::DEV_PTY_ARG);
+            inlay_modules::ServiceProvider::provide(&bundle, TERMINAL)
+        });
         let proxy = self.link.proxy.clone();
         let wake = move || {
             if let Some(proxy) = &proxy {

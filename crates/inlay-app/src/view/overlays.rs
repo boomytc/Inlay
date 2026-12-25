@@ -59,6 +59,20 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
                 t!("workspace-stash-placeholder"),
                 t!("workspace-stash-hint").to_owned(),
             ),
+            crate::app::PromptKind::WorktreePath { repair, .. } => (
+                if *repair {
+                    t!("git-worktree-repair")
+                } else {
+                    t!("git-worktree-move")
+                },
+                t!("git-worktree-path"),
+                if *repair {
+                    t!("git-worktree-repair-hint")
+                } else {
+                    t!("git-worktree-move-hint")
+                }
+                .to_owned(),
+            ),
             crate::app::PromptKind::RenameBranch { .. } => (
                 t!("workspace-rename-branch-title"),
                 t!("workspace-rename-branch-placeholder"),

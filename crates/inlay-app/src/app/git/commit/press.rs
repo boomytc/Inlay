@@ -25,6 +25,8 @@ impl App {
                 | CommitTarget::StashFile(_)
                 | CommitTarget::StashApply(_)
                 | CommitTarget::StashMenu(_)
+                | CommitTarget::WorktreeRow(_)
+                | CommitTarget::WorktreeMenu(_)
                 | CommitTarget::History(HistoryTarget::Commit(_))
         );
         let history = matches!(target, CommitTarget::History(_));

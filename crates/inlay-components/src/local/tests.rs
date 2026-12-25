@@ -11,6 +11,7 @@ fn release_enforces_signature_and_ignores_helper_override() {
         bin: directory.path().into(),
         resources: directory.path().into(),
         system: "Darwin-arm64".into(),
+        dev_pty_arg: Some("--dev-pty"),
     };
     let pty = Component::terminal(11);
     let path = install
@@ -30,7 +31,15 @@ fn release_enforces_signature_and_ignores_helper_override() {
         install.resolve(pty, None, Some(outside.clone())).unwrap(),
         outside
     );
-    assert!(install.resolve(pty, key, None).is_err());
+    let dev = install.terminal_command(pty, None, None).unwrap();
+    assert_eq!(dev.get_program(), std::env::current_exe().unwrap());
+    assert_eq!(dev.get_args().next().unwrap(), "--dev-pty");
+    let explicit = install
+        .terminal_command(pty, None, Some(outside.clone()))
+        .unwrap();
+    assert_eq!(explicit.get_program(), outside);
+    assert!(install.terminal_command(pty, key, None).is_err());
+
     let (item, _) = Artifact::from_file(pty, &install.system, &path).unwrap();
     let contract = Component {
         version: "0.1.012",

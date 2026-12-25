@@ -55,10 +55,6 @@ impl App {
             item(Action::GitNewBranch),
             item(Action::GitGoToRevision),
         ];
-        let mut worktrees = vec![item(Action::GitNewWorktree)];
-        if self.git_has_worktrees() {
-            worktrees.insert(0, item(Action::GitSwitchWorktree));
-        }
         let mut repositories = vec![item(Action::GitAddRepository), item(Action::GitClone)];
         if self.git.repositories.len() >= 2 {
             repositories.insert(0, item(Action::GitSwitchRepository));
@@ -90,7 +86,6 @@ impl App {
             MenuEntry::Submenu(t!("menu-commit-changes").to_owned(), changes),
             MenuEntry::Submenu(t!("menu-git-branches").to_owned(), branches),
             MenuEntry::Submenu(t!("menu-git-tags").to_owned(), tags),
-            MenuEntry::Submenu(t!("menu-git-worktrees").to_owned(), worktrees),
             MenuEntry::Submenu(t!("menu-git-repositories").to_owned(), repositories),
         ]);
         let mut view = vec![

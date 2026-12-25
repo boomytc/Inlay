@@ -670,6 +670,23 @@ impl App {
         self.open_prompt(PromptKind::NewTag { at }, ref_name_field());
     }
 
+    pub(in crate::app) fn open_worktree_path(&mut self, source: PathBuf, repair: bool) {
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
+        let mut field = TextField::default();
+        field.set_text(&self.git_path_arg(&source));
+        self.make_room_for_editor();
+        self.open_prompt(
+            PromptKind::WorktreePath {
+                root,
+                source,
+                repair,
+            },
+            field,
+        );
+    }
+
     /// 打开输入条，输入本地分支 `old` 的新名称；输入框预填当前名称并已全选。
     pub(in crate::app) fn open_rename_prompt(&mut self, old: String) {
         let mut field = ref_name_field();
@@ -762,6 +779,23 @@ impl App {
             PromptKind::Stash => self.git_stash(&input),
             PromptKind::StashFiles(paths) => self.git_stash_files(&input, paths),
             PromptKind::NewTag { at } => self.git_new_tag(&input, at),
+            PromptKind::WorktreePath {
+                root,
+                source,
+                repair,
+            } => {
+                if self.git.root.as_ref() == Some(&root) && !input.trim().is_empty() {
+                    let dest = inlay_platform::host::resolve(&root, &input);
+                    self.edit_worktree(
+                        source,
+                        if repair {
+                            inlay_git::WorktreeEdit::Repair(dest)
+                        } else {
+                            inlay_git::WorktreeEdit::Move(dest)
+                        },
+                    );
+                }
+            }
             PromptKind::RenameBranch { old } => self.git_rename_branch(old, &input),
             PromptKind::VimSearch { .. } | PromptKind::VimCommand => {
                 self.vim_prompt_submit(&input);

@@ -465,6 +465,31 @@ impl App {
         self.git_refresh();
     }
 
+    pub(in crate::app) fn edit_worktree(&mut self, source: PathBuf, edit: inlay_git::WorktreeEdit) {
+        use inlay_git::WorktreeEdit;
+        let what = match &edit {
+            WorktreeEdit::Lock(true) => t!("git-worktree-lock"),
+            WorktreeEdit::Lock(false) => t!("git-worktree-unlock"),
+            WorktreeEdit::Move(_) => {
+                if self
+                    .link
+                    .shared
+                    .window_with(&source, self.link.key)
+                    .is_some()
+                {
+                    self.ask_close_worktree_window(&inlay_git::repo_name(&source), &source);
+                    return;
+                }
+                t!("git-worktree-move")
+            }
+            WorktreeEdit::Repair(_) => t!("git-worktree-repair"),
+        };
+        self.git_operate_then(what.into(), move |git, root| {
+            git.edit_worktree(root, &source, edit)
+                .map(|s| (s, Then::Refresh))
+        });
+    }
+
     /// 位置选择器的「清理」：目录已经不在的，去掉 git 里的记录。
     pub(in crate::app) fn prune_worktrees(&mut self) {
         self.git_operate_then(t!("git-op-prune-worktrees").into(), |git, root| {

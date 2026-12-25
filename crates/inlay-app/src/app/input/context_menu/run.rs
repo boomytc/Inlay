@@ -78,15 +78,13 @@ impl App {
                     }
                 }
             }
-            MenuTarget::StatusPlaces(places) => match command {
-                MenuCommand::StatusPlace(i) => {
-                    if let Some(place) = places.get(i) {
-                        self.go_to_place(place);
-                    }
+            MenuTarget::StatusPlaces(places) => {
+                if let MenuCommand::StatusPlace(i) = command
+                    && let Some(place) = places.get(i)
+                {
+                    self.go_to_place(place);
                 }
-                MenuCommand::NewWorktree => self.open_worktree_dialog(),
-                _ => {}
-            },
+            }
             MenuTarget::LogColumns => {
                 if let MenuCommand::LogColumn(column) = command {
                     self.toggle_log_column(column);
@@ -563,32 +561,9 @@ impl App {
                     self.run_picker_tag(op, i);
                 }
             }
-            MenuTarget::Location(path, worktree) => match command {
-                MenuCommand::LocationThisWindow => {
-                    self.close_picker();
-                    self.switch_folder(&path);
-                }
-                MenuCommand::LocationNewWindow => self.open_in_new_window(&path),
-                MenuCommand::LocationReveal => self.reveal_in_file_manager(&path),
-                MenuCommand::LocationPrune => {
-                    self.close_picker();
-                    self.prune_worktrees();
-                }
-                MenuCommand::LocationForget => self.remove_repository(&path),
-                MenuCommand::LocationMerge => {
-                    let tree = worktree.and_then(|i| self.git.worktrees.get(i));
-                    if let Some(name) = tree.and_then(|w| w.branch()).map(str::to_owned) {
-                        self.close_picker();
-                        self.git_merge_branch(name);
-                    }
-                }
-                MenuCommand::LocationRemove => {
-                    if let Some(i) = worktree {
-                        self.remove_worktree(i);
-                    }
-                }
-                _ => {}
-            },
+            MenuTarget::Location(path, worktree) => {
+                self.run_location_command(path, worktree, command);
+            }
             MenuTarget::CommitMore => self.run_commit_more_command(command),
             // 按弹出菜单时记下的那份储藏找：菜单开着的时候储藏的编号可能已经变了。
             MenuTarget::StashRow(_) | MenuTarget::StashList => {

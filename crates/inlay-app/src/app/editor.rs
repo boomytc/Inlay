@@ -118,6 +118,11 @@ pub enum PromptKind {
     NewTag { at: String },
     /// 分支的新名称；`old` 为当前名称。
     RenameBranch { old: String },
+    WorktreePath {
+        root: PathBuf,
+        source: PathBuf,
+        repair: bool,
+    },
     /// Vim 模式下查找的模式；`forward` 为真时向后文查找。
     VimSearch { forward: bool },
     /// Vim 模式的命令行。
@@ -134,7 +139,11 @@ impl PromptKind {
     pub fn takes_text(&self) -> bool {
         matches!(
             self,
-            Self::Stash | Self::StashFiles(_) | Self::NewTag { .. } | Self::RenameBranch { .. }
+            Self::Stash
+                | Self::StashFiles(_)
+                | Self::NewTag { .. }
+                | Self::RenameBranch { .. }
+                | Self::WorktreePath { .. }
         )
     }
 }

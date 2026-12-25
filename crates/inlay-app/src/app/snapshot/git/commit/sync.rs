@@ -77,7 +77,11 @@ fn the_last_local_commit_can_be_undone() {
     assert_eq!(app.commit_undoable().unwrap().subject, "加上改动");
     paint(&mut app);
     let parts = app.commit_parts();
-    assert_eq!(parts.history.unwrap().bottom(), app.layout.sidebar.bottom());
+    assert_eq!(parts.history.unwrap().bottom(), parts.worktrees.unwrap().y);
+    assert_eq!(
+        parts.worktrees.unwrap().bottom(),
+        app.layout.sidebar.bottom()
+    );
     assert!(
         !app.hits
             .commit

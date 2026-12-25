@@ -528,7 +528,7 @@ impl App {
     }
 
     /// 状态栏位置菜单的菜单项：只有一个仓库时直接列工作树，多个仓库时有多个工作树的仓库收进子
-    /// 菜单；最后是新建工作树。
+    /// 菜单。这里只切换位置，管理操作留在 Git 面板。
     pub(in crate::app) fn location_menu(&self) -> Vec<MenuEntry> {
         let groups = self.location_groups();
         let single = groups.len() == 1;
@@ -548,10 +548,6 @@ impl App {
                 menu.push(MenuEntry::Submenu(label.clone(), items));
             }
         }
-        menu.extend([
-            MenuEntry::Separator,
-            MenuEntry::Item(MenuCommand::NewWorktree, true),
-        ]);
         menu
     }
 
@@ -604,8 +600,18 @@ impl App {
             let scroll = self.git.commit.scroll;
             self.git_switch_repository(i);
             self.keep_commit_scroll(scroll);
-        } else if let Some(i) = place.worktree {
-            self.open_worktree_asking(i);
+        } else if place.worktree.is_some() {
+            // 状态栏菜单打开期间，刷新可能改变工作树顺序。
+            if let Some(i) = self
+                .git
+                .worktrees
+                .iter()
+                .position(|w| w.path == place.path && !w.prunable)
+            {
+                self.open_worktree_asking(i);
+            } else {
+                self.flash(t!("git-worktree-stale"));
+            }
         } else {
             self.switch_folder(&place.path);
         }
@@ -638,9 +644,12 @@ impl App {
     ) -> Vec<MenuEntry> {
         let tree = worktree.and_then(|i| self.git.worktrees.get(i));
         let idle = self.git.branch.running.is_none();
-        // 目录已不存在：只能清理。
+        // 外部移动的目录可重新关联，确认废弃后也可清理。
         if tree.is_some_and(|w| w.prunable) {
-            return vec![MenuEntry::Item(MenuCommand::LocationPrune, idle)];
+            return vec![
+                MenuEntry::Item(MenuCommand::LocationRepair, idle),
+                MenuEntry::Item(MenuCommand::LocationPrune, idle),
+            ];
         }
         let mut menu = vec![MenuEntry::Item(MenuCommand::LocationNewWindow, true)];
         // 远端主机上的目录无法在本机的文件管理器中显示。
@@ -653,25 +662,98 @@ impl App {
             menu.insert(0, MenuEntry::Item(MenuCommand::LocationThisWindow, !here));
         }
         let other = tree.filter(|_| self.git.current_worktree() != worktree);
+        if other.is_some_and(|w| w.oid.is_some()) {
+            menu.push(MenuEntry::Separator);
+            menu.push(MenuEntry::Item(MenuCommand::LocationCompare, idle));
+        }
         // 其他工作树有提交不在当前分支上时可以合并。
         if let Some(other) = other.filter(|w| w.branch().is_some()) {
             let ahead = self.worktree_divergence(&other.path);
             let any = ahead.is_none_or(|(_, ahead)| ahead > 0);
-            menu.push(MenuEntry::Separator);
             menu.push(MenuEntry::Item(MenuCommand::LocationMerge, idle && any));
         }
-        if worktree.is_some_and(|i| i > 0) {
+        if worktree.is_some_and(|i| i > 0)
+            && let Some(tree) = tree
+        {
             let removable = other.is_some_and(|w| !w.locked) && idle;
             menu.push(MenuEntry::Separator);
+            menu.push(MenuEntry::Item(
+                MenuCommand::LocationLock(!tree.locked),
+                idle,
+            ));
+            menu.push(MenuEntry::Item(MenuCommand::LocationMove, removable));
             menu.push(MenuEntry::Item(MenuCommand::LocationRemove, removable));
         }
         // 仓库选择器中的仓库：可以从列表中移除，列表里至少留一个。
-        if self.git.location_all && self.git.repositories.iter().any(|r| r == path) {
+        if self.picker_lists_repositories() && self.git.repositories.iter().any(|r| r == path) {
             let more = self.git.repositories.len() >= 2;
             menu.push(MenuEntry::Separator);
             menu.push(MenuEntry::Item(MenuCommand::LocationForget, more));
         }
         menu
+    }
+
+    pub(in crate::app) fn run_location_command(
+        &mut self,
+        path: PathBuf,
+        worktree: Option<usize>,
+        command: MenuCommand,
+    ) {
+        // 刷新可能改变顺序，按弹出时的路径重新定位。
+        let worktree = if worktree.is_some() {
+            let Some(i) = self.git.worktrees.iter().position(|w| w.path == path) else {
+                return;
+            };
+            Some(i)
+        } else {
+            None
+        };
+        match command {
+            MenuCommand::LocationThisWindow => {
+                self.close_picker();
+                self.switch_folder(&path);
+            }
+            MenuCommand::LocationNewWindow => self.open_in_new_window(&path),
+            MenuCommand::LocationReveal => self.reveal_in_file_manager(&path),
+            MenuCommand::LocationPrune => {
+                self.close_picker();
+                self.prune_worktrees();
+            }
+            MenuCommand::LocationForget => self.remove_repository(&path),
+            MenuCommand::LocationCompare => {
+                if let Some(w) = worktree.and_then(|i| self.git.worktrees.get(i))
+                    && let Some(oid) = w.oid.clone()
+                {
+                    let label = w
+                        .branch()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| worktree_name(w));
+                    self.close_picker();
+                    self.git_compare_branch(oid, label, false);
+                }
+            }
+            MenuCommand::LocationLock(lock) => {
+                self.close_picker();
+                self.edit_worktree(path, inlay_git::WorktreeEdit::Lock(lock));
+            }
+            MenuCommand::LocationMove | MenuCommand::LocationRepair => {
+                self.close_picker();
+                self.open_worktree_path(path, command == MenuCommand::LocationRepair);
+            }
+            MenuCommand::LocationMerge => {
+                let tree = worktree.and_then(|i| self.git.worktrees.get(i));
+                if let Some(name) = tree.and_then(|w| w.branch()).map(str::to_owned) {
+                    self.close_picker();
+                    self.git_merge_branch(name);
+                }
+            }
+            MenuCommand::LocationRemove => {
+                if let Some(i) = worktree {
+                    self.remove_worktree(i);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// 在第 `row` 行的右端弹出位置 `place` 的操作菜单。

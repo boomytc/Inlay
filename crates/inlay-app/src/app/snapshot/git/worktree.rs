@@ -75,6 +75,15 @@ fn worktrees_show_in_the_location_picker_and_the_branch_menu() {
     assert_eq!(app.git.worktrees.len(), 2);
     assert_eq!(app.git.current_worktree(), Some(0));
 
+    // 状态栏只提供切换，不重复显示面板中的管理操作。
+    use crate::app::input::context_menu::MenuEntry;
+    assert_eq!(
+        app.location_menu(),
+        vec![
+            MenuEntry::Item(MenuCommand::StatusPlace(0), true),
+            MenuEntry::Item(MenuCommand::StatusPlace(1), true),
+        ]
+    );
     // 位置选择器：两个工作树排在仓库下面，当前的选中，另一个显示分支。
     assert!(app.git_has_locations());
     app.run_action(Action::ShowCommit);
@@ -106,6 +115,18 @@ fn worktrees_show_in_the_location_picker_and_the_branch_menu() {
     );
     app.overlays.context_menu = None;
     app.close_picker();
+
+    app.open_places(true);
+    let forget = MenuEntry::Item(MenuCommand::LocationForget, false);
+    assert!(app.location_row_menu(&root, Some(0)).contains(&forget));
+    app.close_picker();
+    assert!(!app.location_row_menu(&root, Some(0)).contains(&forget));
+
+    // 菜单中的路径已经消失，旧下标即使仍有效也不能打开另一个工作树。
+    let mut stale = places[1].clone();
+    stale.path = linked.with_extension("gone");
+    app.go_to_place(&stale);
+    assert_eq!(app.editor.root(), Some(root.as_path()));
 
     // 分支菜单：`feat` 已被其他工作树签出，「签出」表示切换过去，且不能删除。
     let feat = app
@@ -329,8 +350,11 @@ fn a_worktree_row_tells_unmerged_commits_and_merges_them() {
     assert_eq!(app.worktree_divergence(&linked), Some((0, 1)));
     assert!(!app.worktree_merged(&place));
 
+    app.press_commit(CommitTarget::Worktrees);
+    app.settle_animations();
     paint(&mut app);
     app.press_commit(CommitTarget::WorktreeMenu(1));
+    shoot_if_asked(&mut app, "worktree-row-menu");
     let merge = MenuEntry::Item(MenuCommand::LocationMerge, true);
     assert!(
         app.overlays
@@ -584,4 +608,134 @@ fn the_branch_form_can_reselect_detached_head_from_a_remote_base() {
     app.picker_accept();
     assert_eq!(app.focus, Focus::Dialog);
     assert_eq!(app.overlays.form_dialog.as_ref().unwrap().base, None);
+}
+
+#[test]
+fn worktree_controls_follow_the_visible_repository_log() {
+    use crate::app::git::log::LogTarget;
+    let Some((mut app, root)) = git_app("git-worktree-controls", false) else {
+        return;
+    };
+    app.config.git_log_placement = Some(inlay_config::LogPlacement::Panel);
+    app.git.panel.docked = true;
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    let sidebar = |app: &App| {
+        app.hits
+            .commit
+            .iter()
+            .any(|(_, t)| *t == CommitTarget::WorktreeNew)
+    };
+    assert!(sidebar(&app));
+    assert_eq!(app.worktree_places().len(), 1);
+    app.run_action(Action::GitShowLog);
+    for open in [true, false] {
+        app.state.log_branches = Some(open);
+        paint(&mut app);
+        assert!(!sidebar(&app));
+        let button = app
+            .hits
+            .log
+            .iter()
+            .find(|(_, t)| *t == LogTarget::Worktrees)
+            .unwrap()
+            .0;
+        let parts = app.log_parts();
+        assert!(
+            button.right()
+                <= if open {
+                    parts.branch_search()
+                } else {
+                    parts.search()
+                }
+                .x
+        );
+        click(
+            &mut app,
+            (button.x + button.w / 2.0, button.y + button.h / 2.0),
+        );
+        if open {
+            shoot_if_asked(&mut app, "worktree-panel");
+        } else {
+            paint(&mut app);
+        }
+        let anchor = app.log_parts().worktrees.unwrap();
+        assert_eq!(app.layout.picker.x, anchor.x);
+        assert!(app.layout.picker.bottom() <= anchor.y || app.layout.picker.y >= anchor.bottom());
+        assert!(app.picker_lists_worktrees() && app.git_picker_footer() > 0.0);
+        let add = app
+            .hits
+            .picker_parts
+            .iter()
+            .find(|(_, part)| *part == crate::app::PickerPart::NewWorktree)
+            .unwrap()
+            .0;
+        click(&mut app, (add.x + add.w / 2.0, add.y + add.h / 2.0));
+        assert!(app.overlays.form_dialog.is_some());
+        app.close_form_dialog();
+    }
+    app.hide_git_panel();
+    paint(&mut app);
+    assert!(sidebar(&app));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn worktree_menu_protects_and_relinks_the_selected_folder() {
+    use crate::app::input::context_menu::{MenuCommand as Cmd, MenuEntry, MenuTarget};
+    let Some((mut app, root)) = git_app("git-worktree-edit", false) else {
+        return;
+    };
+    let linked = add_worktree(&root);
+    std::fs::write(linked.join("draft"), "unsaved").unwrap();
+    app.git_refresh();
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    let run = |app: &mut App, path: &Path, cmd, dest: Option<&Path>| {
+        app.open_context_menu(MenuTarget::Location(path.to_owned(), Some(1)), (20.0, 20.0));
+        assert!(
+            app.overlays
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .entries
+                .contains(&MenuEntry::Item(cmd, true))
+        );
+        app.run_menu_command(cmd);
+        if let Some(dest) = dest {
+            app.bars
+                .goto_input
+                .as_mut()
+                .unwrap()
+                .set_text(dest.to_str().unwrap());
+            app.submit_prompt();
+        }
+        app.poll_git();
+    };
+    run(&mut app, &linked, Cmd::LocationLock(true), None);
+    assert!(app.git.worktrees[1].locked);
+    let locked = app.location_row_menu(&linked, Some(1));
+    for cmd in [Cmd::LocationMove, Cmd::LocationRemove] {
+        assert!(locked.contains(&MenuEntry::Item(cmd, false)));
+    }
+    run(&mut app, &linked, Cmd::LocationLock(false), None);
+    run(&mut app, &linked, Cmd::LocationMove, Some(&root));
+    assert!(linked.is_dir());
+    let moved = linked.with_extension("new path");
+    run(&mut app, &linked, Cmd::LocationMove, Some(&moved));
+    assert_eq!(app.git.worktrees[1].path, moved);
+    std::fs::rename(&moved, &linked).unwrap();
+    app.git_refresh();
+    assert!(app.git.worktrees[1].prunable);
+    run(&mut app, &moved, Cmd::LocationRepair, Some(&root));
+    assert!(app.git.worktrees[1].prunable);
+    run(&mut app, &moved, Cmd::LocationRepair, Some(&linked));
+    assert_eq!(app.git.worktrees[1].path, linked);
+    assert!(!app.git.worktrees[1].prunable);
+    assert_eq!(
+        std::fs::read_to_string(linked.join("draft")).unwrap(),
+        "unsaved"
+    );
+    let _ = std::fs::remove_dir_all(linked);
+    let _ = std::fs::remove_dir_all(root);
 }

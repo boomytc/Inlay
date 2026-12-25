@@ -238,6 +238,7 @@ impl Hover {
                     git::log::LogTarget::CopyOid
                         | git::log::LogTarget::CompareTarget
                         | git::log::LogTarget::CompareSwap
+                        | git::log::LogTarget::Worktrees
                         | git::log::LogTarget::Remote(_)
                         | git::log::LogTarget::Refresh
                         | git::log::LogTarget::DetailsToggle

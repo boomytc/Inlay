@@ -1,6 +1,6 @@
 //! 提交视图底部的工作树：一组可以收起的行，当前仓库的每个工作树一行。
 //!
-//! 位于储藏一组的上面，当前仓库有多个工作树时显示；展开、收起的过渡见 [`Drawer`]。
+//! 位于储藏一组的上面，仓库日志可见时由日志工具栏接管；展开、收起的过渡见 [`Drawer`]。
 //! 列出的行数有上限，超出时最后一行显示剩余个数，点击后展开工作树选择器。
 
 use super::*;
@@ -57,16 +57,16 @@ impl App {
         self.git.commit.sections_known = self.git.status.is_some();
     }
 
-    /// 返回工作树一组的高度（逻辑像素），过渡中按时钟插值；当前仓库只有一个工作树时为 0。
+    /// 返回工作树一组的高度（逻辑像素），过渡中按时钟插值；日志接管时立即隐藏。
     pub(crate) fn worktree_section_height(&self) -> f32 {
+        if self.repo_log_visible() || self.git.root.is_none() {
+            return 0.0;
+        }
         (self.git.commit.worktrees).height(self.worktree_settled_height())
     }
 
     /// 返回工作树一组不在过渡中时的高度（逻辑像素）。
     fn worktree_settled_height(&self) -> f32 {
-        if !self.git_has_worktrees() {
-            return 0.0;
-        }
         if self.git.commit.worktrees.open {
             DRAWER_CLOSED + self.worktree_lines().len() as f32 * COMMIT_ROW
         } else {
@@ -93,6 +93,9 @@ impl App {
 
     /// 处理工作树一组中的目标：展开、切换、菜单和新建。
     pub(super) fn press_commit_worktree(&mut self, target: CommitTarget) {
+        if self.worktree_section_height() == 0.0 {
+            return;
+        }
         // 「⋯」只在悬停时绘制：没有它的位置时菜单弹在该行的右端。
         let at = |wanted: CommitTarget| {
             let hit = (self.hits.commit.iter()).find(|(_, t)| *t == wanted);
@@ -110,7 +113,7 @@ impl App {
                 let Some(place) = self.worktree_places().get(i).cloned() else {
                     return;
                 };
-                // 目录已不存在的工作树无法打开：点击该行弹出菜单，其中只有清理。
+                // 目录已不存在的工作树无法打开：点击该行弹出菜单，可修复或清理。
                 let menu = matches!(target, CommitTarget::WorktreeMenu(_)) || place.missing;
                 match (menu, place.worktree, rect) {
                     (true, _, Some(rect)) => {

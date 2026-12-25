@@ -85,6 +85,7 @@ pub(crate) type AuthorFitKey = (DocumentId, u64, bool, usize, u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogTarget {
     Remote(crate::app::PickerPart),
+    Worktrees,
     /// 一个提交（`commits` 的下标）。
     Row(usize),
     /// 提交行中的作者头像：悬停时提示作者的名字和邮箱（列表较窄、只绘制头像时用于辨认作者），
@@ -1059,6 +1060,11 @@ impl App {
                 if let Some(oid) = oid {
                     self.flash(t!("git-log-copied-oid", commit = short(&oid)));
                     self.set_clipboard(oid, false);
+                }
+            }
+            LogTarget::Worktrees => {
+                if self.log_is_current_repo() {
+                    self.open_places(false);
                 }
             }
             LogTarget::Remote(part) => {

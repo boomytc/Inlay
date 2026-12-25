@@ -686,9 +686,10 @@ impl App {
             self.layout.picker = Rect::new(x, bottom - h, w, h);
             return;
         }
-        if self.picker_filters_history() {
-            let anchor = self
-                .hits
+        let anchor = if self.picker_lists_worktrees() && self.repo_log_visible() {
+            self.log_parts().worktrees
+        } else if self.picker_filters_history() {
+            self.hits
                 .commit
                 .iter()
                 .find(|(_, t)| {
@@ -704,10 +705,11 @@ impl App {
                             crate::app::COMMIT_ROW,
                         )
                     })
-                });
-            let Some(button) = anchor else {
-                return;
-            };
+                })
+        } else {
+            None
+        };
+        if let Some(button) = anchor {
             let top = crate::theme::TOP_BAR_END + 8.0;
             let bottom = window.bottom() - 8.0;
             let above = (button.y - GIT_PICKER_GAP - top).max(0.0);
@@ -725,7 +727,12 @@ impl App {
             let w = (sidebar.w - 16.0)
                 .clamp(GIT_PICKER_WIDTH.0, GIT_PICKER_WIDTH.1)
                 .min(most);
-            let x = (sidebar.x + 8.0).min(window.right() - 8.0 - w).max(8.0);
+            let left = if self.picker_filters_history() {
+                sidebar.x + 8.0
+            } else {
+                button.x
+            };
+            let x = left.min(window.right() - 8.0 - w).max(8.0);
             self.layout.picker = Rect::new(x, y, w, h);
             return;
         }

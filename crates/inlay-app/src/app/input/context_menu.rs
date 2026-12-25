@@ -261,8 +261,6 @@ pub enum MenuCommand {
     /// 项目菜单：关闭打开的远端目录并断开到该主机的连接。
     RemoteDisconnect,
     CloseFolder,
-    /// 提交视图「⋯」：新建工作树（输入新分支的名字）。
-    NewWorktree,
     /// 位置选择器的操作菜单：在当前窗口打开这个位置。
     LocationThisWindow,
     /// 位置选择器的操作菜单：在新窗口打开这个位置。
@@ -271,6 +269,10 @@ pub enum MenuCommand {
     LocationReveal,
     /// 位置选择器的操作菜单：把这个工作树的分支合并到当前分支。
     LocationMerge,
+    LocationCompare,
+    LocationLock(bool),
+    LocationMove,
+    LocationRepair,
     /// 位置选择器的操作菜单：移除这个工作树。
     LocationRemove,
     /// 位置选择器的操作菜单：清理目录已不存在的工作树。
@@ -819,9 +821,13 @@ impl MenuCommand {
             MenuCommand::RightClick(i) => inlay_config::TerminalRightClick::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::right_click_label(choice)),
-            MenuCommand::NewWorktree => t!("menu-new-worktree"),
             MenuCommand::LocationThisWindow => t!("git-location-this-window"),
             MenuCommand::LocationNewWindow => t!("git-location-new-window"),
+            MenuCommand::LocationCompare => t!("git-branch-compare-with-current"),
+            MenuCommand::LocationLock(true) => t!("git-worktree-lock"),
+            MenuCommand::LocationLock(false) => t!("git-worktree-unlock"),
+            MenuCommand::LocationMove => t!("git-worktree-move"),
+            MenuCommand::LocationRepair => t!("git-worktree-repair"),
             MenuCommand::LocationMerge => t!("git-branch-merge-into-current"),
             MenuCommand::LocationRemove => t!("git-location-remove"),
             // 文字来自当时的分支和位置（`App::menu_label`）。

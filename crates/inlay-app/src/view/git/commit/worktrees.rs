@@ -66,15 +66,15 @@ pub(super) fn draw_worktrees(
         let dot = Rect::new(end + 6.0, cy - 2.5, 5.0, 5.0);
         frame.rect_clipped(dot, 2.5, p.accent, clip);
     }
-    if on_title {
+    {
         let add = end_slot(head);
         let on = app.pointer.hover == Hover::Commit(CommitTarget::WorktreeNew);
         draw_button(frame, p, add, clip, on, false);
         let color = if on { p.text } else { p.text_muted };
         icons::plus(frame, center(add), PLUS, color, clip);
         hits.push((add, CommitTarget::WorktreeNew));
-    } else {
-        draw_count_pill(app, frame, head, &places.len().to_string(), clip);
+        let count = Rect::new(head.x, head.y, (add.x - head.x).max(0.0), head.h);
+        draw_count_pill(app, frame, count, &places.len().to_string(), clip);
     }
     hits.push((head, CommitTarget::Worktrees));
     // 过渡中各行的位置尚未确定，不响应点击。
@@ -165,7 +165,10 @@ pub(super) fn draw_worktrees(
         let x = ui_text(frame, app, left, row, &name, ink, room);
         if place.current {
             let text = t!("git-commit-repository-current");
-            ui_text_small(frame, app, x + 8.0, row, text, p.accent, room);
+            let end = ui_text_small(frame, app, x + 8.0, row, text, p.accent, room);
+            if locked {
+                icons::lock(frame, (end + LOCK_ROOM / 2.0 + 2.0, cy), p.text_dim, room);
+            }
         } else if let Some(head) = &state.head {
             let lock = if locked { LOCK_ROOM } else { 0.0 };
             let width = right - lock - (x + BRANCH_TEXT);

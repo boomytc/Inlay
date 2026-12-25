@@ -126,7 +126,79 @@ pub fn unique_dir(parent: &Path, branch: &str) -> PathBuf {
     dir
 }
 
+/// 对已登记的附属工作树执行的操作。
+pub enum WorktreeEdit {
+    /// 设置锁定状态。
+    Lock(bool),
+    /// 移动到尚不存在的路径。
+    Move(PathBuf),
+    /// 重新关联外部移动后的目录。
+    Repair(PathBuf),
+}
+
 impl Git {
+    /// 再读一次登记状态，避免菜单或路径输入期间工作树被移动、锁定或清理。
+    ///
+    /// # Errors
+    /// 登记状态已变化、目标路径不符合操作要求或 Git 执行失败时返回错误。
+    pub fn edit_worktree(
+        &self,
+        root: &Path,
+        source: &Path,
+        edit: WorktreeEdit,
+    ) -> Result<String, String> {
+        use inlay_backend::fs;
+        use inlay_i18n::t;
+        let cancel = Cancel::default();
+        let trees = self.worktrees(root, &cancel)?;
+        let stale = || t!("git-worktree-stale").to_owned();
+        let tree = trees
+            .iter()
+            .skip(1)
+            .find(|w| w.path == source)
+            .ok_or_else(stale)?;
+        let from = host::arg(root, source);
+        match edit {
+            WorktreeEdit::Lock(lock) if tree.locked != lock && !tree.prunable => self.operate(
+                root,
+                &[
+                    "worktree",
+                    if lock { "lock" } else { "unlock" },
+                    "--",
+                    &from,
+                ],
+            ),
+            WorktreeEdit::Move(dest) if !tree.locked && !tree.prunable && source != root => {
+                // Git 对已存在的目录会追加原目录名，和输入条显示的目标不符。
+                match fs::symlink_metadata(&dest) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.to_string()),
+                    Ok(_) => return Err(t!("git-worktree-destination-exists").to_owned()),
+                }
+                self.operate(
+                    root,
+                    &["worktree", "move", "--", &from, &host::arg(root, &dest)],
+                )
+            }
+            WorktreeEdit::Repair(dest) if tree.prunable && !tree.locked => {
+                // 核对双向链接：新目录指向本仓库的登记项，该项仍指向所选旧路径。
+                let invalid = || t!("git-worktree-wrong-folder").to_owned();
+                let real = |p: PathBuf| inlay_config::files::canonicalize(p).map_err(|_| invalid());
+                let records = real(self.common_dir(root, &cancel)?.join("worktrees"))?;
+                let dir = real(git_dir(&dest).ok_or_else(invalid)?)?;
+                if dir.parent() != Some(records.as_path()) {
+                    return Err(invalid());
+                }
+                let previous = fs::read_to_string(dir.join("gitdir")).map_err(|_| invalid())?;
+                if host::resolve(&dir, previous.trim()) != source.join(".git") {
+                    return Err(invalid());
+                }
+                self.operate(root, &["worktree", "repair", "--", &host::arg(root, &dest)])
+            }
+            _ => Err(stale()),
+        }
+    }
+
     /// 返回仓库 `root` 的所有工作树，主工作树在最前面。
     ///
     /// 只有一个工作树时（共用的 `git` 目录里没有 `worktrees/`，绝大多数仓库都是这样）不运行

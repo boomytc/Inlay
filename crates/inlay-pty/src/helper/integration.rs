@@ -14,11 +14,11 @@ use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use inlay_pty::scripts::{BASH, FISH, PYTHON, ZSH};
+use crate::scripts::{BASH, FISH, PYTHON, ZSH};
 
 /// 在 WSL 发行版内启动 shell 并注入集成脚本的脚本。
 #[cfg(any(windows, test))]
-const WSL: &[(&str, &str)] = inlay_pty::scripts::LAUNCH;
+const WSL: &[(&str, &str)] = crate::scripts::LAUNCH;
 
 /// 在发行版内运行 `WSL` 脚本的命令，`$0` 是脚本目录的 Windows 路径。
 ///
@@ -109,7 +109,7 @@ pub fn inject(
 }
 
 /// 为经 `ssh` 在远端主机上启动的 shell 准备注入：`args` 的最后一项（在远端运行的命令）里有
-/// [`inlay_pty::scripts::REMOTE_NONCE`] 时，把最后一处换成新生成的随机数并返回它。
+/// [`crate::scripts::REMOTE_NONCE`] 时，把最后一处换成新生成的随机数并返回它。
 ///
 /// 脚本已由 inlay 经它自己的连接写到远端；命令里没有该记号（没有启用集成、脚本没有写好）时
 /// 不注入，返回 `None`。
@@ -121,7 +121,7 @@ pub fn inject_remote(program: &[u8], args: &mut [Vec<u8>]) -> Option<String> {
     if !name.eq_ignore_ascii_case(b"ssh") && !name.eq_ignore_ascii_case(b"ssh.exe") {
         return None;
     }
-    let mark = inlay_pty::scripts::REMOTE_NONCE.as_bytes();
+    let mark = crate::scripts::REMOTE_NONCE.as_bytes();
     let command = args.last_mut()?;
     let at = command.windows(mark.len()).rposition(|part| part == mark)?;
     let nonce = match nonce() {
@@ -245,11 +245,11 @@ fn random_bytes() -> io::Result<[u8; 16]> {
 /// 内容不同的脚本重写一遍。
 ///
 /// 先写入同目录的临时文件再改名，同时启动的 shell 不会读到未写完的脚本。换行符统一为 LF（见
-/// [`inlay_pty::scripts::unix_lines`]），与写到远端主机上的相同。
+/// [`crate::scripts::unix_lines`]），与写到远端主机上的相同。
 fn write_scripts(dir: &Path, scripts: &[(&str, &str)]) -> io::Result<()> {
     for (relative, content) in scripts {
         let path = dir.join(relative);
-        let content = inlay_pty::scripts::unix_lines(content);
+        let content = crate::scripts::unix_lines(content);
         if fs::read(&path).is_ok_and(|old| old == content.as_bytes()) {
             continue;
         }

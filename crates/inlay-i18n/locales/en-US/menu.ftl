@@ -157,7 +157,6 @@ menu-table-align-right = Align Right
 
 ## Git menu items
 
-menu-new-worktree = New Worktree…
 menu-git-fetch = Fetch
 menu-git-pull = Pull
 menu-git-push = Push
@@ -238,7 +237,6 @@ menu-commit-changes = Changes
 menu-git-tags = Tags
 menu-commit-tree = Show as Tree
 menu-git-branches = Branches
-menu-git-worktrees = Worktrees
 menu-git-repositories = Repositories
 menu-commit-all-repositories = Show All Repositories
 menu-git-show-output = Show Git Output

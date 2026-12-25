@@ -147,7 +147,6 @@ menu-table-align-right = 右对齐
 
 ## Git 菜单项
 
-menu-new-worktree = 新建工作树…
 menu-git-fetch = 获取
 menu-git-pull = 拉取
 menu-git-push = 推送
@@ -228,7 +227,6 @@ menu-commit-changes = 更改
 menu-git-tags = 标签
 menu-commit-tree = 以树形显示
 menu-git-branches = 分支
-menu-git-worktrees = 工作树
 menu-git-repositories = 仓库
 menu-commit-all-repositories = 显示全部仓库
 menu-git-show-output = 显示 Git 输出

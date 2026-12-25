@@ -36,7 +36,7 @@ use windows_sys::Win32::System::Threading::{
     STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
-use inlay_pty::protocol::Size;
+use crate::protocol::Size;
 
 /// 进程号（Windows 上即进程 ID）。
 ///

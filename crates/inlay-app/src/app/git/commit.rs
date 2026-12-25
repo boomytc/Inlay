@@ -915,7 +915,7 @@ impl Default for CommitState {
             refreshed: None,
             labels: CommitLabels::default(),
             stashes: Drawer::new(false),
-            worktrees: Drawer::new(true),
+            worktrees: Drawer::new(false),
             history: Default::default(),
             sections_known: false,
             peek: None,

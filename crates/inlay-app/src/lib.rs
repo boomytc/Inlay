@@ -8,6 +8,9 @@
 // 测试直接在本机的临时目录中准备和检查文件。
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+#[cfg(all(debug_assertions, any(unix, windows)))]
+const DEV_PTY_ARG: &str = "--inlay-dev-pty";
+
 mod extensions;
 pub use extensions::check_folder as check_extension;
 mod app;
@@ -73,6 +76,17 @@ use inlay::{Envelope, Inlay};
 ///
 /// 无需窗口的情形（输出用法或版本、把目标交给已在运行的 inlay、参数有误）直接返回或退出进程。
 pub fn run() {
+    #[cfg(all(debug_assertions, any(unix, windows)))]
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsStr::new(DEV_PTY_ARG)])
+    {
+        if let Err(error) = inlay_pty::run_helper() {
+            eprintln!("inlay-pty: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // 作为 `git`、`ssh` 的 askpass 程序启动时不创建窗口。
     if let Some(code) = askpass::helper() {
         std::process::exit(code);

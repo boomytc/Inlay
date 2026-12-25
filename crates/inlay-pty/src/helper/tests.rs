@@ -1,7 +1,7 @@
 //! 辅助进程的单元测试：覆盖历史回答分条、粘贴的收发判断、行的编码长度和待写入的字节。
 
 use super::*;
-use inlay_pty::protocol::{Color, Run, Style};
+use crate::protocol::{Color, Run, Style};
 
 fn line(text: &str) -> Line {
     Line {
@@ -164,7 +164,7 @@ fn pending_input_releases_the_memory_of_a_large_paste() {
     let mut input = PendingInput::default();
     input.extend(&vec![b'x'; 1 << 20]);
     input.advance(1 << 20);
-    assert!(input.buf.capacity() <= inlay_pty::protocol::IDLE_BUFFER);
+    assert!(input.buf.capacity() <= crate::protocol::IDLE_BUFFER);
 }
 
 /// 外层终端和复用器的会话变量不传给 shell，用户自己的变量保留；缺少区域设置时只声明编码。

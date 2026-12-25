@@ -21,9 +21,17 @@ pub struct Bundled {
     bin: PathBuf,
     resources: PathBuf,
     system: String,
+    dev_pty_arg: Option<&'static str>,
 }
 
 impl Bundled {
+    /// 开发宿主可以用同一可执行文件的子命令运行终端，避免依赖上次构建的独立组件。
+    #[must_use]
+    pub fn with_dev_pty(mut self, arg: &'static str) -> Self {
+        self.dev_pty_arg = Some(arg);
+        self
+    }
+
     /// 从当前可执行文件确定平台与安装位置。
     ///
     /// # Errors
@@ -48,6 +56,7 @@ impl Bundled {
             bin,
             resources,
             system,
+            dev_pty_arg: None,
         })
     }
 }
@@ -55,12 +64,11 @@ impl Bundled {
 impl<'a> inlay_modules::ServiceProvider<Component<'a>> for Bundled {
     type Output = io::Result<Process>;
     fn provide(&self, component: Component<'a>) -> Self::Output {
-        let path = self.resolve(
+        let mut command = self.terminal_command(
             component,
             PUBLIC_KEY,
             std::env::var_os("INLAY_PTY").map(PathBuf::from),
         )?;
-        let mut command = Command::new(path);
         Process::spawn_with_stderr(&mut command, Stdio::inherit())
     }
 }
@@ -91,6 +99,25 @@ impl Bundled {
             return Err(LaunchError::Fetch(crate::FetchError::Invalid));
         }
         Cache::default().connect(catalog, activation, |_, _, _, _| Err(()))
+    }
+
+    fn terminal_command(
+        &self,
+        component: Component,
+        key: Option<&str>,
+        override_path: Option<PathBuf>,
+    ) -> io::Result<Command> {
+        if let Some(arg) = self.dev_pty_arg
+            && key.is_none()
+            && override_path.is_none()
+            && matches!(component.protocol, Protocol::Pty(_))
+        {
+            let mut command = Command::new(std::env::current_exe()?);
+            command.arg(arg);
+            return Ok(command);
+        }
+        self.resolve(component, key, override_path)
+            .map(Command::new)
     }
 
     fn resolve(

@@ -545,6 +545,19 @@ fn draw_place_row(
         let shown = ellipsize(frame, head, size, room.max(0.0));
         line.draw_meta(app, frame, &mut right, &shown);
     }
+    if place
+        .worktree
+        .and_then(|i| app.git.worktrees.get(i))
+        .is_some_and(|w| w.locked)
+    {
+        right -= 18.0;
+        icons::lock(
+            frame,
+            (right + 7.0, line.row.y + line.row.h / 2.0),
+            line.dim,
+            line.clip,
+        );
+    }
     let color = if place.missing { line.dim } else { line.text };
     let dotted = !place.missing && state.changes > 0;
     line.draw_dotted_name(

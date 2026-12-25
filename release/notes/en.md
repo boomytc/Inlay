@@ -1,3 +1,14 @@
+## 0.0.104 · 2026-12-25
+
+### Improvements
+
+- **Worktree management**. Create a worktree from the Git sidebar even when you only have the main worktree. Opening the repository log moves the controls next to branch search. The status bar menu is reserved for switching repositories and worktrees.
+- **Worktree actions**. Use the row menu to compare branches, lock or unlock a worktree, or move it to a new path. If you moved a worktree in your file manager, choose **Repair Worktree** and enter its new location to reconnect it.
+
+### Fixes
+
+- When you start Inlay from source with `cargo run`, the integrated terminal now uses the same build as the app. A leftover helper from an earlier version no longer prevents the terminal from starting.
+
 ## 0.0.103 · 2026-12-25
 
 ### Improvements

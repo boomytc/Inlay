@@ -438,6 +438,18 @@ fn draw_header(
         details_clip,
     );
     hits.push((details_toggle, LogTarget::DetailsToggle));
+    if let Some(rect) = parts.worktrees {
+        let target = LogTarget::Worktrees;
+        let hovered = app.pointer.hover == Hover::Log(target);
+        draw_button(frame, p, rect, rect, hovered, false);
+        icons::worktree_small(
+            frame,
+            center(rect),
+            if hovered { p.text } else { p.text_muted },
+            rect,
+        );
+        hits.push((rect, target));
+    }
     if let Some(tools) = parts.remote {
         for (part, rect) in super::REMOTE_TOOLS.into_iter().zip(tools) {
             let target = LogTarget::Remote(part);
