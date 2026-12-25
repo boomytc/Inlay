@@ -219,6 +219,7 @@ impl App {
             client.owner().fail(message.to_owned());
         }
         t.discard_pending_commands();
+        self.run.interrupted = None;
         t.ready = false;
         t.find = None;
         t.errors = None;
@@ -563,6 +564,7 @@ impl App {
         // 在编辑区新建的终端：先建在面板的栏里，客户端放回后移到编辑区。
         let mut to_editor = Vec::new();
         if let Some((cwd, shell, integration, python)) = spawn.filter(|_| t.error.is_none()) {
+            let mut runs = std::mem::take(&mut t.want_runs);
             let names = std::mem::take(&mut t.want_names);
             let shells = std::mem::take(&mut t.want_shells);
             let intos = std::mem::take(&mut t.want_into);
@@ -654,6 +656,15 @@ impl App {
                 // shell 报告当前目录之前先记下启动目录：此时重启标签或保存现场仍回到这里，
                 // 远端的终端不会因目录为空而换成本机的 shell。
                 tab.cwd = dir;
+                if let Some(entry) = runs.get_mut(i).and_then(Option::take) {
+                    let run = run::ShellRun::new(entry, None);
+                    client.send(&ToHelper::Input {
+                        tab: id,
+                        bytes: run.input(),
+                        rest: 0,
+                    });
+                    tab.shell_run = Some(run);
+                }
                 // 拆分出的终端加进原来的标签，排在前台终端的后面并成为前台。
                 let into = intos
                     .get(i)
@@ -735,6 +746,9 @@ impl App {
         }
         self.retire_run_tabs(replaced);
         self.drop_other_tab_state();
+        if waiting {
+            self.sync_run_directory();
+        }
         self.fetch_terminal_history();
     }
 
@@ -863,6 +877,7 @@ impl App {
                     }
                     tab.credit_due = true;
                 }
+                self.resume_interrupted_run(id);
                 self.terminal_find_output(id);
                 let t = &mut self.terminal;
                 if resized {
@@ -950,8 +965,12 @@ impl App {
                 Event::Cwd(path) => {
                     if let Some(path) = local_cwd(self.editor.root(), path)
                         && let Some(tab) = t.by_id(id)
+                        && tab.cwd != path
                     {
                         tab.cwd = path;
+                        if t.tab().is_some_and(|active| active.id == id) {
+                            self.sync_run_directory();
+                        }
                     }
                 }
                 Event::Bell => self.terminal_alert(id, None),
@@ -979,7 +998,12 @@ impl App {
                 tab: id,
                 blocks,
                 early,
-            } => self.terminal_blocks(id, blocks, early),
+            } => {
+                self.terminal_blocks(id, blocks, early);
+                if !early {
+                    self.resume_interrupted_run(id);
+                }
+            }
             FromHelper::Process { tab: id, name } => {
                 if let Some(tab) = t.by_id(id) {
                     tab.process = name;
@@ -1042,6 +1066,7 @@ impl App {
                         t.active = t.active.saturating_sub(1);
                     }
                     self.tidy_terminal_groups();
+                    self.sync_run_directory();
                     if self.terminal.tab_count() == 0 {
                         self.focus = Focus::Editor;
                     }

@@ -207,6 +207,7 @@ impl App {
                 None => dir.clone(),
             })
             .collect();
+        t.want_runs.clear();
         t.want = dirs.iter().map(|p| os_bytes(p.as_os_str())).collect();
         t.want_names.clone_from(&session.names);
         t.want_outputs.clone_from(&session.outputs);

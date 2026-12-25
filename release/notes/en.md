@@ -1,3 +1,11 @@
+## 0.0.102 · 2026-12-25
+
+### Improvements
+
+- **Subproject commands**. The Run menu follows the active terminal tab, split pane, and working directory within the workspace. Projects with several build tools now have room for common commands from each tool.
+- **Run in the current terminal**. Run ordinary commands in an idle shell in the same directory and keep your environment and history. When a command is running, you can open a new terminal, cancel, or interrupt the command and wait for the shell prompt to return.
+- **Run again**. Click the icon next to the elapsed time to repeat the original command. The completion message no longer takes up the last line of output.
+
 ## 0.0.101 · 2026-12-25
 
 ### Fixes

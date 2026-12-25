@@ -131,6 +131,8 @@ pub(crate) enum HeaderHit {
     New,
     /// 「重新启动」：shell 退出了、或者辅助进程退出了时。
     Restart,
+    /// 命令耗时旁的「重新运行」，绑定原标签的编号。
+    Rerun(u16),
     /// 收起标签栏所在的停靠面板。
     Hide,
     /// 「+」右边选 shell 的按钮。
@@ -234,6 +236,8 @@ pub(crate) struct TerminalPanel {
     want_active: Option<usize>,
     /// 等着启动的运行配置。
     run_queue: Vec<run::RunStart>,
+    /// 与 want 同下标，新 shell 首次执行的配置。
+    want_runs: Vec<Option<run::RunEntry>>,
     /// 新建的标签起来以后先写给它的输入（⌃⇧↩ 发代码时还没有终端）。
     pub pending_input: Option<Vec<u8>>,
     /// 辅助进程意外退出了：标签和最后一屏还留着，等用户重新启动。
@@ -274,6 +278,15 @@ impl TerminalPanel {
     /// 正在看的标签。
     pub fn tab(&self) -> Option<&TermTab> {
         self.tabs.get(self.active)
+    }
+
+    /// 可重新运行的标签和退出码。辅助进程中止或连接断开时使用终端恢复流程。
+    pub(crate) fn exited_run(&self) -> Option<(&TermTab, i32)> {
+        let tab = self.tab()?;
+        match tab.ended? {
+            TabEnd::Exited(code) if tab.run.is_some() && !self.crashed => Some((tab, code)),
+            _ => None,
+        }
     }
 
     /// 正在看的标签，可变引用。
@@ -625,6 +638,7 @@ impl App {
         let group = self.ensure_terminal_panel_group();
         self.blur_terminal_tab();
         self.rotate_terminal_group(group);
+        self.sync_run_directory();
         self.reveal_terminal_dock(Dock::Primary);
         self.set_terminal_open(true);
         if self.terminal.height <= 0.0 {
@@ -1113,6 +1127,7 @@ impl App {
     /// 换了正在看的标签：把它攒着的额度发出去，马上拿到最新的一帧。
     fn terminal_activated(&mut self) {
         self.drop_other_tab_state();
+        self.sync_run_directory();
         let t = &mut self.terminal;
         let (Some(client), Some(tab)) = (&t.client, t.tabs.get_mut(t.active)) else {
             return;

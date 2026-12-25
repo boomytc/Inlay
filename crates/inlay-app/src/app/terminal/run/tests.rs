@@ -52,8 +52,9 @@ fn the_banner_replaces_control_characters() {
         cwd: Some("out\x07".into()),
         ..config()
     };
+    let (_, _, header) = run_launch(&config, Path::new(""), None, false, Vec::new());
     assert_eq!(
-        String::from_utf8(banner(&config, ShellKind::Posix)).unwrap(),
+        String::from_utf8(header).unwrap(),
         "\x1b]133;A\x07\x1b]133;B\x07\x1b[2m▶ run [2J more  (out )\x1b[0m\r\n\x1b]133;C\x07"
     );
 }
@@ -65,7 +66,9 @@ fn posix_runs_the_line_in_the_default_shell() {
         (b"RUST_LOG".to_vec(), b"old".to_vec()),
         (b"HOME".to_vec(), b"/h".to_vec()),
     ];
-    let (launch, env) = run_launch(&config(), Path::new("/p"), None, false, env);
+    let (launch, env, header) = run_launch(&config(), Path::new("/p"), None, false, env);
+    let expected = format!("  ({})", Path::new("/p").join("crates/api").display());
+    assert!(String::from_utf8(header).unwrap().contains(&expected));
     assert_eq!(launch.program, None);
     assert!(launch.login);
     assert_eq!(
@@ -95,7 +98,7 @@ fn configured_shells_keep_their_arguments() {
         ..config()
     };
     let shell = Some("/bin/bash --norc");
-    let (launch, _) = run_launch(&plain, Path::new("/p"), shell, false, Vec::new());
+    let (launch, _, _) = run_launch(&plain, Path::new("/p"), shell, false, Vec::new());
     assert_eq!(launch.program.as_deref(), Some(&b"/bin/bash"[..]));
     assert_eq!(launch.cwd, b"/p");
     assert_eq!(texts(&launch.args), ["--norc", "-i", "-c", "cargo run"]);
@@ -106,7 +109,7 @@ fn configured_shells_keep_their_arguments() {
 fn windows_uses_powershell_and_ignores_variable_case() {
     let env = vec![(b"rust_log".to_vec(), b"old".to_vec())];
     let root = Path::new(r"C:\p");
-    let (launch, env) = run_launch(&config(), root, None, true, env);
+    let (launch, env, _) = run_launch(&config(), root, None, true, env);
     assert_eq!(launch.program, None);
     assert_eq!(
         texts(&launch.args),
@@ -123,7 +126,7 @@ fn wsl_sets_variables_inside_the_distribution() {
         cwd: None,
         ..config()
     };
-    let (launch, env) = run_launch(&plain, Path::new("/p"), Some("wsl.exe"), true, Vec::new());
+    let (launch, env, _) = run_launch(&plain, Path::new("/p"), Some("wsl.exe"), true, Vec::new());
     assert!(env.is_empty());
     assert_eq!(
         texts(&launch.args),
@@ -149,11 +152,11 @@ fn a_project_in_a_wsl_distro_runs_inside_it_despite_the_default_shell() {
         env: Vec::new(),
     };
     let root = Path::new(r"\\wsl.localhost\Ubuntu\home\me\project");
-    let (launch, _) = run_launch(&config, root, Some("pwsh.exe"), true, Vec::new());
+    let (launch, _, _) = run_launch(&config, root, Some("pwsh.exe"), true, Vec::new());
     assert_eq!(launch.program.as_deref(), Some(&b"wsl.exe"[..]));
     // 本机的项目按设置的 shell 运行。
     let local = Path::new(r"C:\code\project");
-    let (launch, _) = run_launch(&config, local, Some("pwsh.exe"), true, Vec::new());
+    let (launch, _, _) = run_launch(&config, local, Some("pwsh.exe"), true, Vec::new());
     assert_eq!(launch.program.as_deref(), Some(&b"pwsh.exe"[..]));
 }
 
@@ -229,7 +232,7 @@ fn a_script_runs_in_its_own_folder_under_its_file_name() {
     assert_eq!(config("/code/my project/build.sh").cwd, None);
     assert_eq!(config("/tmp/x/build.sh").cwd.as_deref(), Some("/tmp/x"));
 
-    let (launch, _) = run_launch(&nested, root, Some("/bin/zsh"), false, Vec::new());
+    let (launch, _, _) = run_launch(&nested, root, Some("/bin/zsh"), false, Vec::new());
     let line = "sh '/code/my project/tools/ci/build.sh'";
     assert_eq!(texts(&launch.args), ["-i", "-c", line]);
 }
@@ -339,7 +342,7 @@ fn virtual_environments_run_relative_to_the_script() {
     let python = || Python::Venv(".venv", 2);
     let config = script_config(path, root, ShellKind::Posix, (false, false), python).unwrap();
     assert_eq!(config.cwd.as_deref(), Some("tools/ci"));
-    let (launch, _) = run_launch(&config, root, Some("/bin/zsh"), false, Vec::new());
+    let (launch, _, _) = run_launch(&config, root, Some("/bin/zsh"), false, Vec::new());
     let line = "../../.venv/bin/python '/code/my project/tools/ci/run.py'";
     assert_eq!(texts(&launch.args), ["-i", "-c", line]);
 }

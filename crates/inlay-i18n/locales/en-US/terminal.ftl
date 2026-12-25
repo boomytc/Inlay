@@ -145,7 +145,7 @@ terminal-run-create-failed = Couldn’t create run configurations: { $error }
 terminal-run-add = Add Run Configuration
 terminal-run-remote = Folders on a remote host have no run configurations
 terminal-run-stopped = Stopped
-terminal-run-finished = Completed
+terminal-run-exit-code = Exit code { $code }
 terminal-run-failed = “{ $name }” failed (exit code { $code })
 terminal-run-file-unsupported = Couldn’t run “{ $name }” in the terminal: this kind of file isn’t supported
 terminal-run-menu-running = Running · { $command }
@@ -153,3 +153,9 @@ terminal-split-group = { $count ->
     [one] { $count } terminal
    *[other] { $count } terminals
 }
+terminal-run-busy = Interrupt the command running in this terminal?
+terminal-run-busy-detail = Interrupt and Run sends Ctrl+C and waits for the shell prompt before running { $command }.
+terminal-run-new = Run in New Terminal
+terminal-run-interrupt = Interrupt and Run
+terminal-run-expired = The shell prompt did not return in time. Run canceled.
+terminal-run-unknown = Cannot confirm that the terminal is idle. Run in a new terminal?

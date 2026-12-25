@@ -1,12 +1,12 @@
 //! 项目的运行配置（`.inlay/run.json`）：在终端面板的标签栏上选择、运行、重新运行和停止，输出显示在
 //! 终端标签中。
 //!
-//! 每个配置最多对应一个标签：再次运行时新标签替换旧标签。程序退出后标签保留，便于查看输出；运行
-//! 配置的标签不随现场恢复。没有配置文件时列出从项目文件识别出的命令，不写文件。配置和项目文件都来自
+//! 普通命令在交互式 shell 中执行（见 [`shell`]）。独立环境、脚本等使用专用标签，重跑时替换，
+//! 不随现场恢复。没有配置文件时列出从项目文件识别出的命令，不写文件。配置和项目文件都来自
 //! 仓库，内容不可信：每个配置第一次运行前和内容改变后都要用户确认（[`RunConfig::approval`]），
 //! 只由用户的操作触发运行。
 //!
-//! 打开的目录和各个附加的目录各有自己的配置，依次列出；配置的工作目录相对于所属的目录。
+//! 优先使用当前终端所在子目录的配置，没有时依次列出工作区各目录的配置。命令相对于所属目录运行。
 
 use crate::app::mailbox::Mailbox;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,9 @@ use inlay_config::{
 use inlay_i18n::t;
 use inlay_pty::protocol::ToHelper;
 
-use super::helper::{Integration, Launch, default_shell_applies, environment, launch, os_bytes};
+use super::helper::{
+    Integration, Launch, bytes_path, default_shell_applies, environment, launch, os_bytes,
+};
 use super::{HeaderHit, TermTab};
 use crate::app::NoticeKind;
 use crate::app::input::context_menu::menu_below;
@@ -43,7 +45,7 @@ pub(crate) enum RunButton {
 /// 一个运行配置和它所属的目录。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RunEntry {
-    /// 配置所属的目录（打开的目录或附加的目录）：相对的工作目录相对于它，用户同意运行的记录
+    /// 配置所属的目录（工作区文件夹或终端所在的子目录）：相对的工作目录相对于它，用户同意运行的记录
     /// 也按它区分。
     pub folder: PathBuf,
     pub config: RunConfig,
@@ -61,10 +63,14 @@ impl RunEntry {
 /// 窗口中各目录的运行配置。
 #[derive(Default)]
 pub(crate) struct RunConfigs {
-    /// 各目录的配置，打开的目录的在前，附加的目录的按添加的顺序在后。
+    /// 上一次请求读取的目录。切换目录时丢弃原目录的待办操作。
+    scope: RunScope,
+    /// 只在原终端的下一次提示符执行，中途切换或输入即取消。
+    pub(super) interrupted: Option<shell::Interrupted>,
+    /// 当前菜单中的配置。
     pub list: Vec<RunEntry>,
-    /// 用户选中的配置所属的目录和名字；为 `None` 或已不存在时使用第一个。
-    pub selected: Option<(PathBuf, String)>,
+    /// 每个目录上次选中的配置，最近选择的在后。现场只保存最后一次选择。
+    selected: Vec<(PathBuf, String)>,
     /// 上一次报告的问题：文件没有变化时不重复提示。
     problems: Vec<String>,
     /// 向后台发出过几次读取；只采用最后一次的结果。
@@ -80,9 +86,8 @@ type AfterLoad = Box<dyn FnOnce(&mut App)>;
 
 /// 后台读好的运行配置。
 struct Loaded {
-    /// 第几次读取，和读的是哪些目录的。
+    /// 第几次读取。
     load: u64,
-    folders: Vec<PathBuf>,
     list: Vec<RunEntry>,
     /// 遇到的问题，每项是一条完整的提示。
     problems: Vec<String>,
@@ -91,9 +96,11 @@ struct Loaded {
 impl RunConfigs {
     /// 当前选中的配置。
     pub fn current(&self) -> Option<&RunEntry> {
-        let selected = self.selected.as_ref();
-        let chosen =
-            selected.and_then(|(folder, name)| self.list.iter().find(|e| e.same(folder, name)));
+        let chosen = self
+            .selected
+            .iter()
+            .rev()
+            .find_map(|(folder, name)| self.list.iter().find(|entry| entry.same(folder, name)));
         chosen.or_else(|| self.list.first())
     }
 
@@ -108,39 +115,55 @@ impl RunConfigs {
     }
 }
 
-/// 读取目录 `folders` 中的运行配置，返回各目录的配置和遇到的问题；`folders` 的第一个是打开的
-/// 目录。
-fn load_folders(folders: &[PathBuf]) -> (Vec<RunEntry>, Vec<String>) {
-    let mut entries = Vec::new();
-    let mut messages = Vec::new();
-    for (i, folder) in folders.iter().enumerate() {
-        let (mut list, problems) = load_run_configs(folder);
-        // 配置文件优先；没有文件时列出识别到的命令。文件存在但为空时尊重用户的选择。
-        let detected = !inlay_backend::fs::exists(run_configs_path(folder));
-        if detected {
-            list = detected_run_configs(folder);
-        }
-        entries.extend(list.into_iter().map(|config| RunEntry {
-            folder: folder.clone(),
-            config,
-            detected,
-        }));
-        messages.extend(problems.iter().map(|problem| {
-            let problem = problem.as_str();
-            if i == 0 {
-                t!("terminal-run-config-problem", problem = problem).to_owned()
-            } else {
-                let folder = inlay_editor::display_name(folder);
-                t!(
-                    "terminal-run-config-problem-in",
-                    folder = folder,
-                    problem = problem
-                )
-                .to_owned()
-            }
-        }));
+#[derive(Clone, Default, PartialEq, Eq)]
+struct RunScope {
+    /// 当前终端在工作区内的子目录。
+    subdir: Option<PathBuf>,
+    /// 打开的目录在前，其后是附加的目录。
+    folders: Vec<PathBuf>,
+}
+
+impl RunScope {
+    fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.subdir.iter().chain(&self.folders)
     }
-    (entries, messages)
+
+    /// 子目录有配置文件（即使是空的）或识别到命令时，使用该目录的菜单。
+    fn load(&self) -> (Vec<RunEntry>, Vec<String>) {
+        let mut entries = Vec::new();
+        let mut messages = Vec::new();
+        for folder in self.paths() {
+            let (mut list, problems) = load_run_configs(folder);
+            // 配置文件优先；没有文件时列出识别到的命令。文件存在但为空时尊重用户的选择。
+            let detected = !inlay_backend::fs::exists(run_configs_path(folder));
+            if detected {
+                list = detected_run_configs(folder);
+            }
+            entries.extend(list.into_iter().map(|config| RunEntry {
+                folder: folder.clone(),
+                config,
+                detected,
+            }));
+            messages.extend(problems.iter().map(|problem| {
+                let problem = problem.as_str();
+                if Some(folder) == self.folders.first() {
+                    t!("terminal-run-config-problem", problem = problem).to_owned()
+                } else {
+                    let folder = inlay_editor::display_name(folder);
+                    t!(
+                        "terminal-run-config-problem-in",
+                        folder = folder,
+                        problem = problem
+                    )
+                    .to_owned()
+                }
+            }));
+            if Some(folder) == self.subdir.as_ref() && (!detected || !entries.is_empty()) {
+                break;
+            }
+        }
+        (entries, messages)
+    }
 }
 
 /// 等辅助进程准备好、知道面板尺寸以后要启动的配置。
@@ -210,23 +233,28 @@ fn launch_kind(launch: &Launch, windows: bool) -> ShellKind {
     }
 }
 
-/// 返回写在输出之前的一行：淡色的命令行，工作目录不是打开的目录时写在后面。
+/// 输出前显示命令行和完整工作目录，区分不同项目里的同名命令。
 ///
 /// 这一行带 shell 集成的命令边界标记（OSC 133 `A`、`B`，行尾 `C`），与终端里输入的命令一样
 /// 成为一个命令块：滚动时命令行吸顶，程序退出后由辅助进程写入结束标记和退出码。配置来自项目
 /// 仓库，控制字符换成空格，不能借此改写终端的内容。
-fn banner(config: &RunConfig, kind: ShellKind) -> Vec<u8> {
-    let mut line = format!("▶ {}", command_line(config, kind));
-    if let Some(cwd) = config.cwd.as_deref().filter(|cwd| *cwd != ".") {
-        line.push_str(&format!("  ({cwd})"));
-    }
+fn banner(command: &str, dir: &Path) -> Vec<u8> {
+    let line = format!("▶ {command}  ({})", dir.display());
     let line: String = (line.chars())
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     format!("\x1b]133;A\x07\x1b]133;B\x07\x1b[2m{line}\x1b[0m\r\n\x1b]133;C\x07").into_bytes()
 }
 
-/// 返回运行 `config` 的启动方式和完整的环境变量；`env` 是继承的环境。
+/// 确认框、终端首行和实际启动使用同一工作目录。
+fn run_directory(config: &RunConfig, folder: &Path) -> PathBuf {
+    match config.cwd.as_deref() {
+        None | Some(".") => folder.to_path_buf(),
+        Some(cwd) => folder.join(cwd),
+    }
+}
+
+/// 返回运行 `config` 的启动方式、完整的环境变量和终端首行；`env` 是继承的环境。
 ///
 /// 命令由用户的 shell 执行，和在终端里输入一样可以使用别名、管道和配置文件设置的 `PATH`。环境变量
 /// 不经 `wsl.exe` 传递，在发行版内的命令行中设置。
@@ -236,17 +264,15 @@ fn run_launch(
     shell: Option<&str>,
     windows: bool,
     mut env: Env,
-) -> (Launch, Env) {
-    let dir = config
-        .cwd
-        .as_ref()
-        .map_or(root.to_path_buf(), |cwd| root.join(cwd));
-    let dir = os_bytes(dir.as_os_str());
+) -> (Launch, Env, Vec<u8>) {
+    let dir = run_directory(config, root);
+    let cwd = os_bytes(dir.as_os_str());
     // 默认 shell 是本机的命令：目录在 WSL 发行版中时命令在发行版内运行。
-    let shell = shell.filter(|_| default_shell_applies(&dir, windows));
-    let mut launch = launch(shell, dir, windows, Integration::Off);
+    let shell = shell.filter(|_| default_shell_applies(&cwd, windows));
+    let mut launch = launch(shell, cwd, windows, Integration::Off);
     let kind = launch_kind(&launch, windows);
     let mut line = command_line(config, kind);
+    let banner = banner(&line, &dir);
     let args: Vec<String> = match kind {
         ShellKind::Posix => vec!["-i".into(), "-c".into(), line],
         ShellKind::PowerShell => vec!["-NoLogo".into(), "-Command".into(), line],
@@ -273,7 +299,7 @@ fn run_launch(
             env.push((key.clone().into_bytes(), value.clone().into_bytes()));
         }
     }
-    (launch, env)
+    (launch, env, banner)
 }
 
 /// 记录用户同意运行 `config` 时使用的键：同一个文件中的各配置分别记录。
@@ -296,33 +322,76 @@ impl App {
     /// 同 [`App::reload_run_configs`]，配置读好换上后在界面线程上调用 `after`；期间换了目录时
     /// 不调用。
     fn reload_run_configs_then(&mut self, after: impl FnOnce(&mut App) + 'static) {
+        let scope = self.run_scope();
+        if self.run.scope != scope {
+            self.run.after.clear();
+            self.run.list.clear();
+            self.run.scope = scope.clone();
+            if self.overlays.menu_button == Some(MenuButton::RunConfigs) {
+                self.dismiss_popup();
+            }
+            self.request_redraw();
+        }
         self.run.loads += 1;
         self.run.after.push(Box::new(after));
         let load = self.run.loads;
-        let folders = self.run_folders();
-        if folders.is_empty() {
+        if scope.folders.is_empty() {
             self.run_configs_loaded(Vec::new(), Vec::new());
             return;
         }
         let sender = self.run.results.sender();
         self.spawn_then(UserEvent::RunConfigsLoaded, move || {
-            let (list, problems) = load_folders(&folders);
+            let (list, problems) = scope.load();
             let _ = sender.send(Loaded {
                 load,
-                folders,
                 list,
                 problems,
             });
         });
     }
 
-    /// 返回读取运行配置的目录：打开的目录在前，其后是附加的目录；终端模块关着时为空。
-    fn run_folders(&self) -> Vec<PathBuf> {
-        let workspace = self.editor.workspace.as_ref();
-        let folders = workspace.filter(|_| self.terminal_enabled()).into_iter();
-        folders
-            .flat_map(|ws| ws.folders().map(Path::to_path_buf))
-            .collect()
+    /// 运行标签沿用命令的来源目录，避免切到输出时丢掉停止和重新运行的入口。
+    /// shell 上报的目录来自终端输出，只在工作区内查找，不接受带 `..` 的路径。
+    fn run_subdir(&self) -> Option<PathBuf> {
+        let ws = self.editor.workspace.as_ref()?;
+        let tab = self.terminal.tab()?;
+        if !self.terminal_enabled() || inlay_backend::is_remote(&ws.root) {
+            return None;
+        }
+        let path = match &tab.run {
+            Some(entry) => entry.folder.clone(),
+            None => bytes_path(&tab.cwd),
+        };
+        let path = ws.links().logical(&path).unwrap_or(path);
+        let folder = ws.folder_of(&path)?;
+        let relative = path.strip_prefix(folder).ok()?;
+        let safe = relative
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+        (safe && path != folder).then_some(path)
+    }
+
+    fn run_scope(&self) -> RunScope {
+        let Some(ws) = self
+            .editor
+            .workspace
+            .as_ref()
+            .filter(|_| self.terminal_enabled())
+        else {
+            return RunScope::default();
+        };
+        RunScope {
+            subdir: self.run_subdir(),
+            folders: ws.folders().map(Path::to_path_buf).collect(),
+        }
+    }
+
+    /// 切换终端或 shell 报告工作目录时调用。临时换入后台栏处理消息不算切换。
+    pub(super) fn sync_run_directory(&mut self) {
+        self.check_interrupt_target();
+        if !self.terminal.borrowed && self.run.scope.subdir != self.run_subdir() {
+            self.reload_run_configs();
+        }
     }
 
     /// 收取后台读好的运行配置：只采用最后一次读取的，期间换了目录的丢弃。
@@ -331,7 +400,7 @@ impl App {
             if loaded.load != self.run.loads {
                 continue;
             }
-            if self.run_folders() == loaded.folders {
+            if self.run_scope() == self.run.scope {
                 self.run_configs_loaded(loaded.list, loaded.problems);
             } else {
                 self.run.after.clear();
@@ -358,8 +427,7 @@ impl App {
         }
     }
 
-    /// 打开另一个目录时换上它的运行配置和现场中选中的配置（`run` 是名字，`folder` 是所属的附加
-    /// 目录，见 [`App::session_run`]）；读好之前没有配置。
+    /// 打开另一个目录时恢复现场中选中的配置（`run` 是名字，`folder` 是所属目录）。
     pub(in crate::app) fn switch_run_configs(
         &mut self,
         run: Option<String>,
@@ -368,7 +436,10 @@ impl App {
         let root = self.editor.root().map(Path::to_path_buf);
         self.run.selected = run
             .zip(folder.or(root))
-            .map(|(name, folder)| (folder, name));
+            .map(|(name, folder)| (folder, name))
+            .into_iter()
+            .collect();
+        self.run.interrupted = None;
         self.run.problems.clear();
         self.run.list.clear();
         self.run.after.clear();
@@ -386,7 +457,7 @@ impl App {
     /// 返回现场中记下的选中的配置：名字，和不在打开的目录中时所属的目录（在打开的目录中时只记
     /// 名字，与只有一个目录时相同）。
     pub(in crate::app) fn session_run(&self) -> (Option<String>, Option<PathBuf>) {
-        let Some((folder, name)) = self.run.selected.clone() else {
+        let Some((folder, name)) = self.run.selected.last().cloned() else {
             return (None, None);
         };
         let root = self.editor.root();
@@ -398,11 +469,8 @@ impl App {
 
     /// 一批文件变化里有某个目录的运行配置文件时重新读取。
     pub(in crate::app) fn run_configs_changed(&mut self, rescan: bool, paths: &[PathBuf]) {
-        let Some(workspace) = &self.editor.workspace else {
-            return;
-        };
         let affected = |path: &PathBuf| {
-            (workspace.folders()).any(|folder| {
+            self.run.scope.paths().any(|folder| {
                 *path == run_configs_path(folder) || affects_detected_configs(folder, path)
             })
         };
@@ -428,7 +496,9 @@ impl App {
 
     /// 当前选中的配置是否正在运行。
     pub(crate) fn run_config_running(&self) -> bool {
-        (self.run.current()).is_some_and(|entry| self.running_config(entry).is_some())
+        self.run
+            .current()
+            .is_some_and(|entry| self.config_running(entry))
     }
 
     /// 运行当前选中的配置，已在运行时结束后重新运行；还没有配置时打开配置文件。
@@ -436,7 +506,26 @@ impl App {
         if self.remote_has_no_run_configs() {
             return;
         }
-        self.reload_run_configs_then(Self::run_loaded_config);
+        // 刷新期间子项目的命令消失时，不能误运行回退菜单中的另一条命令。
+        let tab = self.terminal.tab().map(|tab| tab.id);
+        let target = self
+            .run
+            .current()
+            .map(|entry| (entry.folder.clone(), entry.config.name.clone()));
+        self.reload_run_configs_then(move |app| {
+            if app.terminal.tab().map(|tab| tab.id) != tab {
+                return;
+            }
+            if let Some((folder, name)) = target
+                && !app
+                    .run
+                    .current()
+                    .is_some_and(|entry| entry.same(&folder, &name))
+            {
+                return;
+            }
+            app.run_loaded_config();
+        });
     }
 
     /// 运行刚读好的配置里当前选中的一个：第一次运行或内容变了时先询问。
@@ -450,7 +539,7 @@ impl App {
         let trusted = self.state.command_approved(&key, &config.approval());
         // 没有窗口（测试）时无法询问，也不会有用户的操作触发运行。
         if trusted || self.window.handle.is_none() {
-            self.start_run(entry);
+            self.run_in_shell(entry);
             return;
         }
         let label = self.run.label(&entry);
@@ -463,9 +552,11 @@ impl App {
         let command = command_line(config, ShellKind::Posix);
         detail.push_str("\n\n");
         detail.push_str(&t!("terminal-run-confirm-command", command = command));
-        if let Some(cwd) = config.cwd.as_deref().filter(|cwd| *cwd != ".") {
+        let dir = run_directory(config, &entry.folder);
+        if self.editor.root() != Some(dir.as_path()) {
+            let cwd = dir.to_string_lossy();
             detail.push('\n');
-            detail.push_str(&t!("terminal-run-confirm-cwd", cwd = cwd));
+            detail.push_str(&t!("terminal-run-confirm-cwd", cwd = cwd.as_ref()));
         }
         for (key, value) in &config.env {
             detail.push('\n');
@@ -477,8 +568,9 @@ impl App {
             AlertButton::new(t!("terminal-run-confirm-action")),
             AlertButton::cancel(t!("common-cancel")),
         ];
+        let tab = self.terminal.tab().map(|tab| tab.id);
         self.show_alert(&message, &detail, buttons, None, move |index, _| {
-            (index == 0).then(|| UserEvent::RunApproved(Box::new(entry.clone())))
+            (index == 0).then(|| UserEvent::RunApproved(Box::new(entry.clone()), tab))
         });
     }
 
@@ -487,7 +579,7 @@ impl App {
         let key = trust_key(&entry.folder, &entry.config);
         let approval = entry.config.approval();
         self.update_state(move |state| state.approve_command_only(&key, &approval));
-        self.start_run(entry);
+        self.run_in_shell(entry);
     }
 
     /// 启动 `entry`：还在运行时先停止，退出后再启动；已退出的标签被新标签替换。
@@ -525,8 +617,7 @@ impl App {
         let env = environment(prompt, &super::python::TermPython::Found);
         let shell = self.config.terminal_shell.as_deref();
         let config = &entry.config;
-        let (launch, env) = run_launch(config, &entry.folder, shell, cfg!(windows), env);
-        let banner = banner(config, launch_kind(&launch, cfg!(windows)));
+        let (launch, env, banner) = run_launch(config, &entry.folder, shell, cfg!(windows), env);
         let label = self.run.label(&entry);
         self.terminal.run_queue.push(RunStart {
             entry,
@@ -556,6 +647,19 @@ impl App {
 
     /// 停止当前选中的配置，标签保留。
     pub(in crate::app) fn stop_current_config(&mut self) {
+        if self
+            .run
+            .current()
+            .is_some_and(|entry| self.shell_running(entry))
+        {
+            if let Some(tab) = self.terminal.tab_mut()
+                && let Some(run) = &mut tab.shell_run
+            {
+                run.stopped = true;
+            }
+            self.terminal_input(vec![3]);
+            return;
+        }
         let Some((at, index)) = (self.run.current()).and_then(|entry| self.running_config(entry))
         else {
             return;
@@ -592,7 +696,12 @@ impl App {
     /// 选中第 `index` 个配置。
     pub(in crate::app) fn select_run_config(&mut self, index: usize) {
         if let Some(entry) = self.run.list.get(index) {
-            self.run.selected = Some((entry.folder.clone(), entry.config.name.clone()));
+            self.run
+                .selected
+                .retain(|(folder, _)| *folder != entry.folder);
+            self.run
+                .selected
+                .push((entry.folder.clone(), entry.config.name.clone()));
             self.remember_session();
         }
     }
@@ -613,7 +722,7 @@ impl App {
             return;
         }
         let current = self.run.current().map(|entry| entry.folder.clone());
-        let Some(folder) = current.or_else(|| self.editor.root().map(Path::to_path_buf)) else {
+        let Some(folder) = current.or_else(|| self.run.scope.paths().next().cloned()) else {
             return;
         };
         match create_run_configs(&folder) {
@@ -639,8 +748,12 @@ impl App {
     /// 不再询问。
     pub(in crate::app) fn run_file_saved(&mut self, id: inlay_editor::DocumentId) {
         let doc = self.editor.document(id).and_then(|doc| doc.path.as_ref());
-        let folder = (self.run_folders().into_iter())
-            .find(|folder| doc.is_some_and(|doc| *doc == run_configs_path(folder)));
+        let folder = self
+            .run
+            .scope
+            .paths()
+            .find(|folder| doc.is_some_and(|doc| *doc == run_configs_path(folder)))
+            .cloned();
         if let Some(folder) = folder {
             self.reload_run_configs_then(move |app| app.trust_run_configs(&folder));
         }
@@ -661,7 +774,7 @@ impl App {
 
     /// 配置 `entry` 的程序是否正在运行。
     pub(in crate::app) fn config_running(&self, entry: &RunEntry) -> bool {
-        self.running_config(entry).is_some()
+        self.shell_running(entry) || self.running_config(entry).is_some()
     }
 
     /// 编号是 `id` 的运行配置标签的程序退出了：不在眼前时用标签上的小点提醒，失败时再提示一声。
@@ -712,6 +825,9 @@ impl super::TerminalPanel {
 }
 
 mod script;
+mod shell;
+pub(crate) use shell::RunChoice;
+pub(super) use shell::ShellRun;
 
 #[cfg(test)]
 mod tests;

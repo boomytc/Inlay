@@ -387,6 +387,28 @@ fn names_stay_unique_and_the_list_stays_short() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// 同一目录里的前端和 Rust 命令不能挤掉排在后面的 Makefile 常用目标。
+#[test]
+fn a_full_menu_shares_space_between_tools() {
+    let scripts = r#"{"scripts":{"dev":"","build":"","test":"","lint":"","web":"","bench":""}}"#;
+    let found = commands_in(
+        "mixed",
+        &[
+            ("package.json", scripts),
+            ("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\", \"c\"]"),
+            ("a/Cargo.toml", "[package]\nname = \"a\"\n[[bin]]"),
+            ("b/Cargo.toml", "[package]\nname = \"b\"\n[[bin]]"),
+            ("c/Cargo.toml", "[package]\nname = \"c\"\n[[bin]]"),
+            ("Makefile", "help:\ndev:\nrun:\nbuild:\ntest:\nclean:\n"),
+        ],
+    );
+    assert_eq!(found.len(), MAX_COMMANDS);
+    assert_eq!(
+        &found[8..],
+        ["make dev", "make run", "make build", "make test"]
+    );
+}
+
 /// 同名标记的工具：`-m` 指定的模块优先，否则是程序名。
 #[test]
 fn the_label_names_the_tool() {

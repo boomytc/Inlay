@@ -78,14 +78,27 @@ pub(super) fn detect_commands(root: &Path) -> Vec<(String, String)> {
         node, deno, rust, go, python, maven, gradle, dotnet, ruby, php, swift, dart, elixir, zig,
         cmake, make, just,
     ];
-    let mut commands: Vec<(String, String)> = Vec::new();
-    for found in sources.into_iter().flat_map(|source| source(root)) {
-        // `deno.json` 和 `deno.jsonc` 可能声明同一个任务。
-        if !commands.contains(&found) {
-            commands.push(found);
+    let mut groups = Vec::new();
+    for source in sources {
+        let mut group = Vec::new();
+        for found in source(root) {
+            // `deno.json` 和 `deno.jsonc` 可能声明同一个任务。
+            if !group.contains(&found) {
+                group.push(found);
+            }
+        }
+        if !group.is_empty() {
+            groups.push(group);
         }
     }
-    commands.truncate(MAX_COMMANDS);
+    // 超出上限时从最长的组末尾删，保留各工具排在前面的命令和原有的分组顺序。
+    let total: usize = groups.iter().map(Vec::len).sum();
+    for _ in MAX_COMMANDS..total {
+        if let Some(longest) = groups.iter_mut().max_by_key(|group| group.len()) {
+            longest.pop();
+        }
+    }
+    let commands: Vec<_> = groups.into_iter().flatten().collect();
     // 不同来源可能同名（`npm run test` 和 `cargo test`）：都标上工具，名字唯一且能看出区别。
     let labelled = commands.iter().map(|(name, command)| {
         let shared = commands.iter().filter(|(other, _)| other == name).count() > 1;

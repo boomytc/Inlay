@@ -684,6 +684,7 @@ impl App {
                     HeaderHit::New => self.new_terminal_tab(),
                     HeaderHit::ShellMenu => self.open_terminal_shell_menu(),
                     HeaderHit::Restart => self.request_terminal_restart(),
+                    HeaderHit::Rerun(id) => self.rerun_in_tab(id),
                     HeaderHit::Position if showing_aux => {
                         if let Some(tab) = self.shown_aux_tab_in(dock) {
                             self.move_aux_tab(tab, !self.aux_tab_right(tab));

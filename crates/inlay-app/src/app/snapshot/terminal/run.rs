@@ -7,9 +7,10 @@ use crate::app::terminal::run::RunButton;
 use crate::app::terminal::{HeaderHit, TabEnd};
 use inlay_pty::protocol::ToHelper;
 
+// 含环境变量的配置使用独立进程，覆盖隔离运行、停止与替换。
 const FILE: &str = r#"{"configurations": [
-    {"name": "api", "command": "cargo run", "args": ["--release"]},
-    {"name": "web", "command": "npm run dev"}
+    {"name": "api", "command": "cargo run", "args": ["--release"], "env": {"RUST_LOG":"info"}},
+    {"name": "web", "command": "npm run dev", "env": {"NODE_ENV":"development"}}
 ]}"#;
 
 /// 打开目录、开启终端模块并写好运行配置，接上记录消息的辅助进程。
@@ -101,6 +102,57 @@ fn running_opens_a_tab_and_replaces_it_after_exit() {
     );
     // 还连着辅助进程：只替换了标签，没有因为关掉最后一个标签而断开。
     assert!(app.terminal_connected());
+    clean(&dir);
+}
+
+/// 结束后只在命令行右端重跑，吸顶时也能点。切换工具栏配置不改变这条命令。
+#[test]
+fn rerun_follows_the_result_and_repeats_the_original_command() {
+    let (mut app, dir, log) = themed_app_with_configs("run-outcome", true);
+    run_current(&mut app);
+    app.select_run_config(1);
+    for (name, lines, code, stopped) in [
+        ("success", 2, 0, false),
+        ("sticky", 80, 0, false),
+        ("failure", 2, 3, false),
+        ("stopped", 2, 130, true),
+    ] {
+        let tab = app.terminal.tab().unwrap();
+        let (id, size) = (tab.id, tab.size);
+        let mut term = inlay_pty::Terminal::new(size.cols.into(), size.rows.into(), 1000);
+        term.feed(b"\x1b]133;A\x07\x1b]133;B\x07\x1b[2m\xe2\x96\xb6 cargo run --release  (/workspace/api)\x1b[0m\r\n\x1b]133;C\x07");
+        for i in 0..lines {
+            term.feed(format!("output {i}\r\n").as_bytes());
+        }
+        term.feed(format!("\x1b]133;D;{code}\x07").as_bytes());
+        let tab = app.terminal.tab_mut().unwrap();
+        tab.stopped = stopped;
+        tab.apply(term.take_frame().unwrap());
+        let mut blocks = term.take_blocks().unwrap();
+        blocks[0].duration = Some(243_000);
+        app.terminal_blocks(id, blocks, false);
+        serve(&mut app, &term);
+        app.terminal_message(FromHelper::Exited { tab: id, code });
+        shoot_if_asked(&mut app, &format!("run-outcome-{name}"));
+        assert_eq!(app.terminal.tab().unwrap().sticky().is_some(), lines == 80);
+        let hits = &app.hits.terminal;
+        assert!(!hits.iter().any(|(_, hit)| *hit == HeaderHit::Restart));
+        let &(button, _) = hits
+            .iter()
+            .find(|(_, hit)| *hit == HeaderHit::Rerun(id))
+            .unwrap();
+        let grid = app.terminal_grid();
+        assert!(button.y < grid.y + app.fonts.terminal_line_height);
+        assert!((button.right() - grid.right()).abs() < 1.0);
+        let at = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+        click(&mut app, at);
+        app.relayout();
+        assert_ne!(app.terminal.tab().unwrap().id, id);
+        assert_eq!(app.terminal.tabs.len(), 1);
+        assert_eq!(app.terminal.tab().unwrap().label(), "api");
+        assert_eq!(app.run.current().unwrap().config.name, "web");
+    }
+    assert_eq!(spawned(&app.sent_to_helper(&log)), 5);
     clean(&dir);
 }
 
@@ -374,13 +426,15 @@ fn detected_commands_run_without_a_file() {
     app.relayout();
     let log = app.attach_recording_helper(&dir);
     assert!(app.run.current().unwrap().detected);
-    let name = app.run.current().unwrap().config.name.clone();
     run_current(&mut app);
-    assert_eq!(app.terminal.tabs[0].label(), name);
+    assert_eq!(app.terminal.tabs.len(), 1);
+    let tab = app.terminal.tab().unwrap();
+    assert!(tab.run.is_none());
+    assert_eq!(app.input_sent_to(&log, tab.id), b"cargo check\r");
     assert!(!dir.join(".inlay").exists());
     assert!(app.sent_to_helper(&log).iter().any(|m| matches!(
         m,
-        ToHelper::Spawn { banner, .. } if String::from_utf8_lossy(banner).contains("cargo check")
+        ToHelper::Spawn { banner, .. } if banner.is_empty()
     )));
 
     std::fs::create_dir_all(dir.join(".inlay")).unwrap();
@@ -391,6 +445,211 @@ fn detected_commands_run_without_a_file() {
     std::fs::write(dir.join(".inlay/run.json"), "{}").unwrap();
     app.reload_run_configs();
     assert!(app.run.list.is_empty());
+    clean(&dir);
+}
+
+fn shell_block(app: &mut App, tab: u16, id: u32, running: bool) {
+    let block = inlay_pty::protocol::Block {
+        id,
+        output: running.then_some(1),
+        text: if running {
+            "sleep 60".into()
+        } else {
+            String::new()
+        },
+        ..Default::default()
+    };
+    app.terminal_message(FromHelper::Blocks {
+        tab,
+        blocks: vec![block],
+        early: false,
+    });
+}
+
+fn choose_busy(app: &mut App, index: usize) {
+    paint(app);
+    let alert = app.overlays.alert.as_ref().expect("当前终端的中断确认");
+    assert_eq!(alert.buttons.len(), 3);
+    let rect = alert.parts.buttons[index];
+    app.on_mouse_move(rect.x + 4.0, rect.y + 4.0);
+    assert!(app.alert_mouse_down());
+}
+
+#[test]
+fn a_busy_shell_waits_for_the_next_prompt_and_respects_cancel_and_new() {
+    let dir = sample_folder("run-busy");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.terminal_enabled = Some(true);
+    app.reload_run_configs();
+    let log = app.attach_recording_helper(&dir);
+    app.new_terminal_tab();
+    let id = app.terminal.tab().unwrap().id;
+    shell_block(&mut app, id, 1, true);
+    run_current(&mut app);
+    choose_busy(&mut app, 2);
+    assert!(app.input_sent_to(&log, id).is_empty());
+    run_current(&mut app);
+    choose_busy(&mut app, 1);
+    assert_eq!(app.input_sent_to(&log, id), b"\x03");
+    shell_block(&mut app, id, 1, true);
+    assert_eq!(app.input_sent_to(&log, id), b"\x03");
+    shell_block(&mut app, id, 2, false);
+    shell_block(&mut app, id, 2, false);
+    assert_eq!(app.input_sent_to(&log, id), b"\x03\x15cargo check\r");
+    shell_block(&mut app, id, 2, true);
+    app.stop_current_config();
+    assert_eq!(app.input_sent_to(&log, id), b"\x03\x15cargo check\r\x03");
+    run_current(&mut app);
+    choose_busy(&mut app, 0);
+    assert_eq!(app.terminal.tabs.len(), 2);
+    let other = app.terminal.tab().unwrap();
+    assert!(other.run.is_none());
+    assert_eq!(app.input_sent_to(&log, other.id), b"cargo check\r");
+    assert_eq!(app.input_sent_to(&log, id), b"\x03\x15cargo check\r\x03");
+    clean(&dir);
+}
+
+#[test]
+fn an_interrupt_never_delivers_after_a_switch_timeout_or_user_input() {
+    let dir = sample_folder("run-interrupt-cancel");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.terminal_enabled = Some(true);
+    app.reload_run_configs();
+    let log = app.attach_recording_helper(&dir);
+    app.new_terminal_tab();
+    let id = app.terminal.tab().unwrap().id;
+    app.new_terminal_tab();
+    app.activate_terminal_tab(0);
+    for block in [1, 3, 5] {
+        shell_block(&mut app, id, block, true);
+        run_current(&mut app);
+        choose_busy(&mut app, 1);
+        match block {
+            1 => {
+                app.activate_terminal_tab(1);
+                app.activate_terminal_tab(0);
+            }
+            3 => {
+                let deadline = app.interrupt_run_tick(std::time::Instant::now()).unwrap();
+                assert!(app.interrupt_run_tick(deadline).is_none());
+            }
+            _ => app.terminal_input(b"x".to_vec()),
+        }
+        shell_block(&mut app, id, block + 1, false);
+    }
+    assert_eq!(app.input_sent_to(&log, id), b"\x03\x03\x03x");
+    app.terminal_message(FromHelper::Exited { tab: id, code: 3 });
+    run_current(&mut app);
+    let new = app.terminal.tab().unwrap();
+    assert_ne!(id, new.id);
+    assert_eq!(app.terminal.tabs.len(), 2);
+    assert_eq!(app.input_sent_to(&log, new.id), b"cargo check\r");
+    clean(&dir);
+}
+
+#[test]
+fn a_different_run_directory_leaves_the_busy_shell_alone() {
+    let dir = sample_folder("run-other-directory");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.terminal_enabled = Some(true);
+    app.reload_run_configs();
+    let log = app.attach_recording_helper(&dir);
+    app.new_terminal_tab_in(dir.join("src").as_os_str().as_encoded_bytes().to_vec());
+    let id = app.terminal.tab().unwrap().id;
+    shell_block(&mut app, id, 1, true);
+    run_current(&mut app);
+    assert!(app.overlays.alert.is_none());
+    assert!(app.input_sent_to(&log, id).is_empty());
+    let new = app.terminal.tab().unwrap();
+    assert_eq!(new.cwd, dir.as_os_str().as_encoded_bytes());
+    assert_eq!(app.input_sent_to(&log, new.id), b"cargo check\r");
+    clean(&dir);
+}
+
+fn report_cwd(app: &mut App, tab: u16, dir: &Path) {
+    app.terminal_message(FromHelper::Event {
+        tab,
+        event: Event::Cwd(dir.as_os_str().as_encoded_bytes().to_vec()),
+    });
+}
+
+/// 标签切换、前台 shell 的 cd 和后台 shell 的 cd。运行标签保留来源目录和停止入口。
+#[test]
+fn commands_follow_the_active_shell_and_launch_in_its_directory() {
+    let (mut app, dir, log) = app_with_configs("run-cwd");
+    let audio = dir.join("products/audio studio");
+    let dream = dir.join("products/dream");
+    for product in [&audio, &dream] {
+        std::fs::create_dir_all(product).unwrap();
+        std::fs::write(product.join("Makefile"), "dev:\nrun:\n").unwrap();
+    }
+    app.new_terminal_tab_in(Vec::new());
+    app.relayout();
+    let first = app.terminal.tab().unwrap().id;
+    report_cwd(&mut app, first, &audio);
+    assert_eq!(app.run.current().unwrap().config.command, "make dev");
+    assert_eq!(app.run.list.len(), 2);
+    app.select_run_config(1);
+    app.new_terminal_tab_in(dream.as_os_str().as_encoded_bytes().to_vec());
+    app.relayout();
+    let second = app.terminal.tab().unwrap().id;
+    assert_eq!(app.run.current().unwrap().folder, dream);
+    app.select_run_config(0);
+    report_cwd(&mut app, first, &dir);
+    assert_eq!(app.run.current().unwrap().folder, dream);
+    app.activate_terminal_tab(0);
+    assert_eq!(app.run.current().unwrap().config.name, "api");
+    report_cwd(&mut app, first, &audio);
+    assert_eq!(app.run.current().unwrap().config.command, "make run");
+    shell_block(&mut app, first, 1, false);
+    run_current(&mut app);
+    assert_eq!(app.terminal.tab().unwrap().id, first);
+    assert_eq!(app.input_sent_to(&log, first), b"\x15make run\r");
+    shell_block(&mut app, first, 1, true);
+    assert!(app.run_config_running());
+    assert_eq!(app.run.current().unwrap().folder, audio);
+    app.activate_terminal_tab(1);
+    assert_eq!(app.terminal.tab().unwrap().id, second);
+    assert_eq!(app.run.current().unwrap().folder, dream);
+    assert!(!app.run_config_running());
+    std::fs::remove_file(dream.join("Makefile")).unwrap();
+    run_current(&mut app);
+    assert_eq!(app.run.current().unwrap().folder, dir);
+    assert_eq!(app.terminal.tabs.len(), 2, "不能误运行根目录的命令");
+    assert!(!audio.join(".inlay").exists());
+    clean(&dir);
+}
+
+/// 切换拆分终端时跟随前台那一块。子目录没有命令时回退，新增标记和配置文件时重新识别。
+#[test]
+fn split_shells_watch_their_own_commands_and_respect_config_files() {
+    let (mut app, dir, _log) = app_with_configs("run-cwd-split");
+    app.new_terminal_tab_in(Vec::new());
+    app.relayout();
+    app.split_terminal();
+    app.relayout();
+    let second = app.terminal.tab().unwrap().id;
+    let sub = dir.join("src");
+    report_cwd(&mut app, second, &sub);
+    assert_eq!(app.run.current().unwrap().folder, dir);
+    let make = sub.join("Makefile");
+    std::fs::write(&make, "dev:\n").unwrap();
+    app.run_configs_changed(false, &[make]);
+    assert_eq!(app.run.current().unwrap().config.command, "make dev");
+    app.focus_terminal_pane(0);
+    assert_eq!(app.run.current().unwrap().folder, dir);
+    app.focus_terminal_pane(1);
+    assert_eq!(app.run.current().unwrap().folder, sub);
+
+    app.edit_run_configs();
+    let file = sub.join(".inlay/run.json");
+    assert!(file.exists());
+    assert!(!app.run.current().unwrap().detected);
+    std::fs::write(&file, r#"{"configurations":[]}"#).unwrap();
+    app.run_configs_changed(false, &[file]);
+    assert!(app.run.list.is_empty());
+    report_cwd(&mut app, second, &dir.join("src/../src"));
+    assert_eq!(app.run.current().unwrap().folder, dir);
     clean(&dir);
 }
 
@@ -456,7 +715,7 @@ fn a_configuration_runs_in_a_real_terminal() {
     assert_eq!(app.terminal.tabs.len(), 1);
 
     // 长时间运行的配置：重新运行时先结束旧的，停止后标签保留。
-    let long = r#"{"configurations": [{"name": "real", "command": "echo up; sleep 100"}]}"#;
+    let long = r#"{"configurations": [{"name": "real", "command": "echo up; sleep 100", "env": {"MODE":"test"}}]}"#;
     std::fs::write(
         inlay_config::run_configs_path(app.editor.root().unwrap()),
         long,
@@ -475,7 +734,8 @@ fn a_configuration_runs_in_a_real_terminal() {
     assert!(screen(&app).contains("up"));
 
     // 输出超过一屏：命令行那一行滚出视口后吸顶。
-    let many = r#"{"configurations": [{"name": "real", "command": "seq 1 300"}]}"#;
+    let many =
+        r#"{"configurations": [{"name": "real", "command": "seq 1 300", "env": {"MODE":"test"}}]}"#;
     std::fs::write(
         inlay_config::run_configs_path(app.editor.root().unwrap()),
         many,
@@ -486,6 +746,82 @@ fn a_configuration_runs_in_a_real_terminal() {
     wait(&mut app, &|app| {
         app.terminal.tab().is_some_and(|t| t.sticky() == Some(0))
     });
+
+    // 交互式 shell 切目录后，实际的 OSC 7 消息切换菜单，运行按钮在新目录中执行 make。
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    if ["zsh", "bash", "fish"].iter().any(|s| shell.ends_with(s)) {
+        std::fs::write(
+            dir.join("sub/Makefile"),
+            "run:\n\t@echo cwd-$(notdir $(CURDIR))\n",
+        )
+        .unwrap();
+        app.new_terminal_tab();
+        wait(&mut app, &|app| app.terminal.tabs.len() == 2);
+        app.terminal_input(b"cd sub\r".to_vec());
+        wait(&mut app, &|app| {
+            app.run
+                .current()
+                .is_some_and(|entry| entry.config.command == "make run")
+        });
+        wait(&mut app, &App::terminal_at_prompt);
+        let id = app.terminal.tab().unwrap().id;
+        let start = run_button(&mut app, RunButton::Start).unwrap();
+        click(&mut app, start);
+        wait(&mut app, &|app| {
+            app.terminal_at_prompt() && screen(app).contains("cwd-sub")
+        });
+        assert_eq!(app.terminal.tab().unwrap().id, id);
+        assert_eq!(app.terminal.tabs.len(), 2);
+        assert!(
+            app.terminal
+                .tab()
+                .unwrap()
+                .blocks
+                .iter()
+                .any(|b| b.text == "make run" && b.exit == Some(0))
+        );
+        paint(&mut app);
+        assert!(
+            app.hits
+                .terminal
+                .iter()
+                .any(|(_, hit)| *hit == HeaderHit::Rerun(id))
+        );
+        app.terminal_input(b"sleep 60\r".to_vec());
+        wait(&mut app, &|app| {
+            app.terminal
+                .tab()
+                .unwrap()
+                .blocks
+                .last()
+                .is_some_and(|b| b.running())
+        });
+        run_current(&mut app);
+        choose_busy(&mut app, 1);
+        wait(&mut app, &|app| {
+            app.terminal_at_prompt()
+                && app
+                    .terminal
+                    .tab()
+                    .unwrap()
+                    .blocks
+                    .iter()
+                    .filter(|b| b.text == "make run" && b.exit == Some(0))
+                    .count()
+                    == 2
+        });
+        assert_eq!(app.terminal.tab().unwrap().id, id);
+        assert_eq!(app.terminal.tabs.len(), 2);
+        // 新建和恢复也是可继续输入的普通 shell。
+        app.terminal_input(b"exit 3\r".to_vec());
+        wait(&mut app, &exited(3));
+        run_current(&mut app);
+        wait(&mut app, &|app| {
+            app.terminal_at_prompt() && screen(app).contains("cwd-sub")
+        });
+        assert_ne!(app.terminal.tab().unwrap().id, id);
+        assert_eq!(app.terminal.tabs.len(), 2);
+    }
     clean(&dir);
 }
 
@@ -633,7 +969,7 @@ fn each_folder_lists_and_runs_its_own_configs() {
     let (mut app, dir, log) = app_with_configs("run-folders");
     let other = sample_folder("run-folders-other");
     std::fs::create_dir_all(other.join(".inlay")).unwrap();
-    let file = r#"{"configurations": [{"name": "api", "command": "make", "cwd": "src"}]}"#;
+    let file = r#"{"configurations": [{"name": "api", "command": "make", "cwd": "src", "env": {"MODE":"test"}}]}"#;
     std::fs::write(other.join(".inlay/run.json"), file).unwrap();
     app.add_folder(&other);
     assert_eq!(app.run.list.len(), 3);

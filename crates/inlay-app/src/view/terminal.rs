@@ -332,6 +332,7 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
         .jump
         .and_then(|id| tab.blocks.iter().find(|b| b.id == id));
     let mut cursor_y = None;
+    let mut rerun = None;
     // 色带和文字裁到内容区域：滚动时最上面和最下面的行只露出一部分。
     let view = app.terminal_view();
     let band_clip = Rect::new(card.x, view.y, card.w, view.h);
@@ -413,11 +414,11 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
         if let Some(block) = tab.block_at(number).map(|i| &tab.blocks[i])
             && block.command == number
         {
-            draw_outcome(app, frame, block, line, row, view);
+            rerun = draw_outcome(app, frame, block, line, row, view).or(rerun);
         }
     }
     if let Some(block) = tab.sticky() {
-        draw_sticky(app, frame, tab, &colors, block, card);
+        rerun = draw_sticky(app, frame, tab, &colors, block, card).or(rerun);
     }
     if let Some(find) = find {
         draw_find_marks(frame, app, tab, find, card, view);
@@ -425,13 +426,35 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
     if let Some((Some(thumb), look)) = bar {
         draw_thumb(frame, p, thumb, look);
     }
+    if let Some(button) = rerun {
+        app.hits.terminal.push((button, HeaderHit::Rerun(tab.id)));
+    }
     if tab.ended.is_some() || app.terminal.crashed {
+        if rerun.is_some() {
+            return;
+        }
         // 往上翻着时看不到最后一行，也不写说明；↩ 仍然可以重新启动。
         if let Some(y) = cursor_y {
             let blank = (tab.rows.get(usize::from(tab.cursor.row)))
                 .is_none_or(|line| line.trimmed().is_empty());
-            let y = (y + if blank { 0.0 } else { lh }).min(view.bottom() - lh);
-            let row = Rect::new(grid.x, y, grid.w, lh);
+            let y = y + if blank { 0.0 } else { lh };
+            // 运行结果只借用输出后的空行，不覆盖最后一行日志。
+            if let Some((tab, code)) = app.terminal.exited_run() {
+                let next = tab.history.1 + u64::from(tab.cursor.row) + u64::from(!blank);
+                if (code == 0 && !tab.stopped) || y + lh > view.bottom() || next < tab.content_end()
+                {
+                    return;
+                }
+                let text = if tab.stopped {
+                    t!("terminal-run-stopped").to_owned()
+                } else {
+                    t!("terminal-run-exit-code", code = code)
+                };
+                let row = Rect::new(grid.x, y, grid.w, lh);
+                ui_text(frame, app, row.x, row, &text, p.text_dim, view);
+                return;
+            }
+            let row = Rect::new(grid.x, y.min(view.bottom() - lh), grid.w, lh);
             draw_end_notice(app, frame, row, view);
         }
         return;
@@ -473,10 +496,10 @@ fn draw_content(app: &mut App, frame: &mut Frame<'_>, focused: bool) {
 }
 
 /// 命令块的颜色：成功绿、失败红、还在运行灰；还没运行（在敲命令、空回车）的不绘制。
-fn band_color(p: &Palette, block: &Block) -> Option<Color> {
+fn band_color(p: &Palette, tab: &TermTab, block: &Block) -> Option<Color> {
     block.output?;
     Some(match block.exit {
-        _ if block.running() => p.text_dim,
+        _ if block.running() || tab.stopped || tab.shell_result(block) == Some(true) => p.text_dim,
         Some(0) => p.git_added.alpha(SUCCESS_BAND_ALPHA),
         Some(_) => p.error,
         None => p.text_dim,
@@ -494,7 +517,7 @@ fn draw_band(app: &App, frame: &mut Frame<'_>, tab: &TermTab, row: ViewRow, at: 
     let Some(block) = index.map(|i| &tab.blocks[i]) else {
         return;
     };
-    let Some(color) = band_color(&app.palette, block) else {
+    let Some(color) = band_color(&app.palette, tab, block) else {
         return;
     };
     let line = row.line(tab);
@@ -563,8 +586,7 @@ fn group_digits(n: u64) -> String {
 
 /// 命令行右边淡淡的结果：`✓ 12.4 s`、`✗ 1  0.8 s`。
 ///
-/// 成功又不到一秒的不写；右边放不下（提示符
-/// 本身写到了右边）时也不写。
+/// 普通 shell 命令成功又不到一秒的不写。运行配置在耗时后面附上重跑图标，返回其点击范围。
 fn draw_outcome(
     app: &App,
     frame: &mut Frame<'_>,
@@ -572,36 +594,59 @@ fn draw_outcome(
     line: &Line,
     row: Rect,
     clip: Rect,
-) {
+) -> Option<Rect> {
     let p = &*app.palette;
-    let Some(exit) = block.exit.filter(|_| block.output.is_some()) else {
-        return;
-    };
-    let duration = (block.duration)
+    let exit = block.exit.filter(|_| block.output.is_some())?;
+    let run = app
+        .terminal
+        .exited_run()
+        .filter(|(tab, _)| tab.blocks.last().is_some_and(|last| last.id == block.id));
+    let run = run.map(|(tab, _)| (tab, tab.stopped)).or_else(|| {
+        let tab = app.terminal.tab()?;
+        if tab.ended.is_some() || app.terminal.crashed {
+            return None;
+        }
+        Some((tab, tab.shell_result(block)?))
+    });
+    let stopped = run.is_some_and(|(_, stopped)| stopped);
+    let mut duration = (block.duration)
         .filter(|&ms| ms >= MIN_SHOWN_DURATION)
         .map(format_duration);
-    if exit == 0 && block.duration.is_none_or(|d| d < 1000) {
-        return;
+    if run.is_none() && exit == 0 && block.duration.is_none_or(|d| d < 1000) {
+        return None;
     }
-    let code = (exit != 0).then(|| exit.to_string());
+    let code = if stopped {
+        Some(t!("terminal-run-stopped").to_owned())
+    } else {
+        (exit != 0).then(|| exit.to_string())
+    };
     let measure = |frame: &mut Frame<'_>, s: &str| frame.measure(Font::ui(app.fonts.ui), s);
-    let icon = 10.0;
+    let icon = if stopped { 0.0 } else { 10.0 };
     let code_w = code.as_deref().map_or(0.0, |c| measure(frame, c) + 4.0);
     let time_w = duration.as_deref().map_or(0.0, |d| measure(frame, d) + 8.0);
-    let w = icon + code_w + time_w;
-    let x = row.right() - w - 4.0;
+    let button_w = if run.is_some() { 22.0 } else { 0.0 };
     let used =
         cells(line.trimmed()).map(|(_, w)| w).sum::<usize>() as f32 * app.metrics.terminal_cell;
-    if row.x + used + 2.0 * app.metrics.terminal_cell > x {
-        return;
+    let left = row.x + used + 2.0 * app.metrics.terminal_cell;
+    let mut x = row.right() - icon - code_w - time_w - button_w - 4.0;
+    // 空间有限时优先保留结果和操作，不截断命令或路径。
+    if x < left && run.is_some() {
+        duration = None;
+        x += time_w;
+    }
+    if x < left {
+        return None;
     }
     let center = (x + icon / 2.0, row.y + row.h / 2.0);
-    let color = if exit == 0 { p.git_added } else { p.error };
-    if exit == 0 {
-        icons::check(frame, center, 8.0, color, clip);
+    let color = if stopped {
+        p.text_dim
+    } else if exit == 0 {
+        icons::check(frame, center, 8.0, p.git_added, clip);
+        p.git_added
     } else {
-        icons::close(frame, center, 6.0, color, clip);
-    }
+        icons::close(frame, center, 6.0, p.error, clip);
+        p.error
+    };
     let mut tx = x + icon + 4.0;
     if let Some(code) = &code {
         ui_text(frame, app, tx, row, code, color, clip);
@@ -610,6 +655,17 @@ fn draw_outcome(
     if let Some(duration) = &duration {
         ui_text(frame, app, tx + 4.0, row, duration, p.text_dim, clip);
     }
+    let (tab, _) = run?;
+    let button = Rect::new(row.right() - button_w, row.y, button_w, row.h);
+    let hovered = app.pointer.hover == Hover::TerminalHeader(HeaderHit::Rerun(tab.id));
+    let color = if hovered {
+        frame.rect_clipped(button, RADIUS_ROW, p.hover, clip);
+        p.text
+    } else {
+        p.text_muted
+    };
+    icons::refresh(frame, (button.x + button.w / 2.0, center.1), color, clip);
+    Some(button.intersect(clip))
 }
 
 /// 吸顶的命令行：网格第一行在一条命令的输出里时，把那条命令那一行盖在最上面，下面带阴影。
@@ -622,7 +678,7 @@ fn draw_sticky(
     colors: &Colors<'_>,
     index: usize,
     card: Rect,
-) {
+) -> Option<Rect> {
     let p = &*app.palette;
     let grid = app.terminal_grid();
     let lh = app.fonts.terminal_line_height;
@@ -642,7 +698,7 @@ fn draw_sticky(
         let hover = Rect::new(grid.x - 4.0, row.y, grid.w + 4.0, lh);
         frame.rect_clipped(hover, RADIUS_ROW, p.hover, band);
     }
-    if let Some(color) = band_color(p, block) {
+    if let Some(color) = band_color(p, tab, block) {
         let bar = Rect::new(card.x + BAND_X, row.y + 2.0, MARK_W, lh - 4.0);
         frame.rect_clipped(bar, 0.0, color, band);
     }
@@ -654,11 +710,12 @@ fn draw_sticky(
     match tab.sticky_line(index) {
         Some(line) => {
             draw_line(app, frame, colors, line, row, baseline, &[], clip);
-            draw_outcome(app, frame, block, line, row, clip);
+            draw_outcome(app, frame, block, line, row, clip)
         }
         None => {
             let text = format!("$ {}", block.text);
             ui_text(frame, app, grid.x, row, &text, p.text_muted, clip);
+            None
         }
     }
 }
@@ -1139,7 +1196,7 @@ fn draw_tab_label(
     ui_text(frame, app, text.x, text, &label, color, clip);
 }
 
-/// 终端结束时的说明和颜色：shell 退出了、伪终端断开了、或者辅助进程退出了；还能用时为 `None`。
+/// 终端需要恢复时的说明。运行配置的结果已在命令行上显示。
 fn end_note(app: &App) -> Option<(String, Color)> {
     let p = &*app.palette;
     if app.terminal.crashed {
@@ -1147,18 +1204,12 @@ fn end_note(app: &App) -> Option<(String, Color)> {
     }
     let tab = app.terminal.tab()?;
     Some(match tab.ended? {
-        TabEnd::Exited(_) if tab.run.is_some() && tab.stopped => {
-            (t!("terminal-run-stopped").to_string(), p.text_dim)
-        }
-        TabEnd::Exited(0) if tab.run.is_some() => {
-            (t!("terminal-run-finished").to_string(), p.text_dim)
-        }
         TabEnd::Exited(code) => (t!("terminal-process-exited", code = code), p.text_dim),
         TabEnd::Disconnected => (t!("terminal-disconnected").to_string(), p.error),
     })
 }
 
-/// 终端结束后写在最后一行下面的一行：说明和「重新启动」按钮（↩ 也行）。
+/// shell 退出、伪终端断开或辅助进程中止时显示说明和恢复按钮。
 fn draw_end_notice(app: &mut App, frame: &mut Frame<'_>, row: Rect, clip: Rect) {
     let p = &*app.palette;
     let Some((note, color)) = end_note(app) else {

@@ -137,6 +137,10 @@ pub(super) fn header_tip(app: &App, hit: HeaderHit) -> Option<(Rect, String)> {
                 ),
             ))
         }
+        hit @ HeaderHit::Rerun(_) => {
+            let rect = app.terminal_hovered_hit(hit)?;
+            Some((rect, t!("terminal-run-again").to_owned()))
+        }
         hit @ HeaderHit::Run(button) => {
             use crate::app::terminal::run::RunButton;
             let rect = app.terminal_hovered_hit(hit)?;

@@ -236,7 +236,7 @@ pub struct Session {
     pub terminal: Option<TerminalSession>,
     /// 选中的运行配置的名字。
     pub run: Option<String>,
-    /// 选中的运行配置所属的附加目录；在打开的目录中时为 `None`。
+    /// 选中的运行配置所属的子目录或附加目录；在打开的目录中时为 `None`。
     pub run_folder: Option<PathBuf>,
     /// 用户为这组目录选择的 Python 解释器（可执行文件）；`None` 时按项目自动选择。
     pub python: Option<PathBuf>,

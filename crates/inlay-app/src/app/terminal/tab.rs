@@ -181,6 +181,8 @@ pub(crate) struct TermTab {
     pub run: Option<crate::app::terminal::run::RunEntry>,
     /// 程序退出后重新运行配置。
     pub rerun: bool,
+    /// 在普通 shell 里启动的配置和它的命令块。普通终端仍然参与会话保存。
+    pub(super) shell_run: Option<super::run::ShellRun>,
     /// 程序是用户停止的，不是自己退出的。
     pub stopped: bool,
     /// 最近一次告诉辅助进程的尺寸。
@@ -338,6 +340,7 @@ impl TermTab {
             remote_target: None,
             run: None,
             rerun: false,
+            shell_run: None,
             stopped: false,
             size,
             credit_due: false,
@@ -1058,6 +1061,9 @@ impl TermTab {
         let anchor = (self.scroll > 0).then(|| self.top());
         let frac = self.scroll_frac;
         self.folded.retain(|id| blocks.iter().any(|b| b.id == *id));
+        if let Some(run) = &mut self.shell_run {
+            run.observe(&blocks);
+        }
         self.blocks = blocks;
         if let Some(anchor) = anchor {
             self.scroll_to(anchor, 0);

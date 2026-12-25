@@ -204,6 +204,7 @@ impl App {
             .or_else(|| self.terminal.panel_groups().next());
         if let Some(at) = panel {
             self.rotate_terminal_group(at);
+            self.sync_run_directory();
         }
     }
 

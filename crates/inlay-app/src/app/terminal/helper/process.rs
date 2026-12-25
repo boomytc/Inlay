@@ -118,6 +118,7 @@ impl TerminalPanel {
     /// 进程失败或工作区改变后，重开终端不应替上次操作运行命令。
     pub(in crate::app::terminal) fn discard_pending_commands(&mut self) {
         self.pending_input = None;
+        self.want_runs.clear();
         self.run_queue.clear();
         self.deferred = None;
     }

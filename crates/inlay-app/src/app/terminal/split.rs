@@ -214,6 +214,7 @@ impl App {
         }
         self.blur_terminal_tab();
         self.rotate_terminal_pane(index, at);
+        self.sync_run_directory();
         self.terminal.focus_sent = false;
         self.focus = Focus::Terminal;
         self.relayout();

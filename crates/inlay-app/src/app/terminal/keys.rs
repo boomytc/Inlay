@@ -9,6 +9,7 @@ impl App {
     /// 把字节写给正在看的标签里的程序：回到最新的输出；程序的输出到了下一帧马上能发，不等这一帧
     /// 画完。
     pub(in crate::app) fn terminal_input(&mut self, bytes: Vec<u8>) {
+        self.run.interrupted = None;
         let t = &mut self.terminal;
         let (Some(client), Some(tab)) = (&t.client, t.tabs.get_mut(t.active)) else {
             return;

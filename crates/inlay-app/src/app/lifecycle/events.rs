@@ -609,7 +609,12 @@ impl App {
             UserEvent::GitUndoCommit => self.undo_last_commit(),
             UserEvent::ReviewReplacements(plan) => self.review_replacements(plan),
             UserEvent::ReplaceAllConfirmed(plan) => self.replace_all_confirmed(plan),
-            UserEvent::RunApproved(config) => self.approved_run(*config),
+            UserEvent::RunApproved(config, id) => {
+                if self.terminal.tab().map(|tab| tab.id) == id {
+                    self.approved_run(*config);
+                }
+            }
+            UserEvent::RunChoice(entry, choice) => self.apply_run_choice(*entry, choice),
             UserEvent::TerminalClose(id, whole) => self.confirmed_terminal_close(id, whole),
             UserEvent::TerminalRestart(id) => self.confirmed_terminal_restart(id),
             UserEvent::PythonEnvironment(venv, load) => {
@@ -812,6 +817,7 @@ impl App {
         }
         earliest(&mut wake, self.reading_tick(now));
         earliest(&mut wake, self.terminal_settle_tick(now));
+        earliest(&mut wake, self.interrupt_run_tick(now));
         earliest(&mut wake, self.auto_save_tick(now));
         let copying = self.copy_tick(now);
         earliest(&mut wake, copying);

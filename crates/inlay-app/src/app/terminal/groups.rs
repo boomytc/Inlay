@@ -288,6 +288,9 @@ impl TerminalPanel {
                 continue;
             }
             self.want.remove(i);
+            if i < self.want_runs.len() {
+                self.want_runs.remove(i);
+            }
             if i < self.want_groups.len() {
                 self.want_groups.remove(i);
             }
