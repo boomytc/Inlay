@@ -4,6 +4,43 @@ use super::*;
 use crate::app::HistoryTarget;
 
 #[test]
+fn clean_local_repository_has_one_remote_setup_menu() {
+    use crate::app::git::form::FormKind;
+    let Some((mut app, root)) = git_app("git-remote-setup-menu", false) else {
+        return;
+    };
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-q", "-m", "Clean workspace"]);
+    app.git_refresh();
+    app.run_action(Action::ShowCommit);
+    shoot_if_asked(&mut app, "remote-setup");
+    let parts = app.commit_parts();
+    let setup = CommitTarget::NextStep(SyncState::NoRemote);
+    assert_eq!(app.commit_primary(), setup);
+    let center = |rect: Rect| (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    for rect in [parts.commit, parts.commit_menu] {
+        let (x, y) = center(rect);
+        assert_eq!(crate::layout::hit(&app.hits.commit, x, y), Some(setup));
+    }
+    click(&mut app, center(parts.commit));
+    shoot_if_asked(&mut app, "remote-setup-menu");
+    assert_eq!(
+        menu_commands(&app),
+        [
+            (MenuCommand::GitAction(Action::GitPublishGitHub), true),
+            (MenuCommand::GitAddRemote, true),
+        ]
+    );
+    app.run_menu_command(MenuCommand::GitAddRemote);
+    assert!(matches!(
+        app.overlays.form_dialog.as_ref().map(|d| &d.kind),
+        Some(FormKind::Remote { editing: None })
+    ));
+    assert!(app.git.remotes.is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn the_commit_button_menu_pushes_after_committing_or_amends() {
     use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 
@@ -46,10 +83,10 @@ fn the_commit_button_menu_pushes_after_committing_or_amends() {
 
     // 「修改上次提交」启用时打勾，按钮写「修改提交」。
     assert!(!app.menu_checked(MenuCommand::CommitAmend));
-    app.run_commit_button_command(MenuCommand::CommitAmend);
+    app.run_commit_menu_command(MenuCommand::CommitAmend);
     assert!(app.git.commit.amend);
     assert!(app.menu_checked(MenuCommand::CommitAmend));
-    app.run_commit_button_command(MenuCommand::CommitAmend);
+    app.run_commit_menu_command(MenuCommand::CommitAmend);
     assert!(!app.git.commit.amend);
     let _ = std::fs::remove_dir_all(&root);
 }

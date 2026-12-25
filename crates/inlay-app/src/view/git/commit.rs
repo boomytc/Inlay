@@ -3,7 +3,7 @@
 //! 分组并按目录排成树的改动列表、提交历史、工作树、储藏。
 //!
 //! 每个文件占一行：文件图标、文件名（平铺时其后以淡色显示所在目录）、右端着色的
-//! 状态字母及其左侧的文本增删行数（`+N −M`）；悬停时增删行数替换为操作按钮。分组标题行常态
+//! 状态字母，宽度充足时另显示文本增删行数（`+N −M`）；悬停时增删行数替换为操作按钮。分组标题行常态
 //! 下在文件数徽标左侧汇总该组的 `+A −D`，悬停时替换为整组操作按钮。
 //! 坐标均为逻辑像素。
 
@@ -121,7 +121,7 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
             (Some(status), _)
                 if app.git.commit.shift.is_some() && !app.current_section_folded() =>
             {
-                draw_shift(app, frame, &parts, status, &mut hits);
+                draw_shift(app, frame, &parts, status);
                 // 其他仓库的各行直接画在过渡结束后的位置。
                 let block = app.commit_block_len() as f32 * COMMIT_ROW;
                 draw_sections(app, frame, parts.list, block);
@@ -135,7 +135,7 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
                 draw_sections(app, frame, parts.list, 0.0);
                 draw_other_rows(app, frame, parts.list, 0.0, &mut hits);
             }
-            (Some(_), _) => draw_empty(app, frame, &parts, &mut hits),
+            (Some(_), _) => {}
             // 没有可用的 `git` 时原因里已经写明处理办法，刷新不能解决。
             (None, Some(problem)) if app.git.missing => {
                 draw_note(app, frame, &parts, problem, true)
@@ -202,71 +202,6 @@ const STASH_FILE: f32 = STASH_TITLE + 12.0;
 /// 储藏那一行悬停时「应用」文字两侧的留白（逻辑像素）。
 const STASH_APPLY_PAD: f32 = 6.0;
 
-/// 没有改动时列表区的空状态：「暂无待提交的更改」，下面是当前分支与上游的
-/// 关系（已同步、领先、落后、还没发布），有上游时再一行淡色写上游的名字（很长时截短，不和关系
-/// 挤在一行里折断）；主按钮按分支状态显示推送、拉取、同步或发布。
-///
-/// 正在获取、拉取、推送时按钮灰掉，进度在状态栏的同步按钮上。
-fn draw_empty(
-    app: &App,
-    frame: &mut Frame<'_>,
-    parts: &CommitParts,
-    hits: &mut Vec<(Rect, CommitTarget)>,
-) {
-    let p = &*app.palette;
-    let list = parts.list;
-    if app.git_sync_state() == SyncState::NoRemote {
-        let mut top = draw_empty_state(
-            app,
-            frame,
-            (list, sidebar_span(app)),
-            t!("git-commit-view-empty"),
-            Some(t!("git-commit-empty-no-remote")),
-        );
-        let enabled = app.git.branch.running.is_none();
-        for (target, label, role) in [
-            (
-                CommitTarget::PublishGitHub,
-                t!("git-commit-next-publish-github"),
-                ButtonRole::Primary,
-            ),
-            (
-                CommitTarget::AddRemote,
-                t!("git-commit-next-add-remote"),
-                ButtonRole::Normal,
-            ),
-        ] {
-            let Some(rect) = empty_action_rect(app, frame, list, top, label) else {
-                return;
-            };
-            let hovered = app.pointer.hover == Hover::Commit(target);
-            draw_action_button(app, frame, rect, label, role, enabled, hovered);
-            if enabled {
-                hits.push((rect, target));
-            }
-            top = rect.bottom();
-        }
-        return;
-    }
-    let (_, detail, upstream) = next_step(app);
-    let bottom = draw_empty_state(
-        app,
-        frame,
-        (list, sidebar_span(app)),
-        t!("git-commit-view-empty"),
-        detail.as_deref(),
-    );
-    if let Some(upstream) = upstream {
-        let size = app.fonts.ui_small;
-        let row = Rect::new(list.x, bottom, list.w, 22.0);
-        // 两边和上面的说明一样各留 16，放不下时从中间截短，两端的远程名和分支名都留着。
-        let shown = fit(frame, upstream, size, (list.w - 32.0).max(0.0), true);
-        let w = frame.measure(Font::ui(size), &shown);
-        let x = list.x + ((list.w - w) / 2.0).max(16.0);
-        ui_text_small(frame, app, x, row, &shown, p.text_dim, list);
-    }
-}
-
 /// 打开的目录不是 Git 仓库时列表区的空状态：一句说明，下面是「初始化仓库」（主按钮）和
 /// 「克隆仓库…」两个按钮，上下排列。
 fn draw_no_repository(
@@ -308,36 +243,6 @@ fn draw_no_repository(
         }
         top = rect.bottom();
     }
-}
-
-/// 没有改动时的下一步：按钮上的动作（和上游一致、没有远程或这时不同步时为 `None`）、写在标题
-/// 下面的当前分支与上游的关系（没有远程时为 `None`：标题已经说明没有更改，不再重复），以及
-/// 上游的名字（没有上游时为 `None`）。
-fn next_step(app: &App) -> (Option<String>, Option<String>, Option<&str>) {
-    let upstream = (app.git.branches.iter())
-        .find(|b| b.current)
-        .and_then(|b| b.upstream.as_deref());
-    let (action, relation) = match app.git_sync_state() {
-        SyncState::Push(count) => (
-            Some(t!("git-commit-next-push")),
-            t!("git-commit-empty-ahead", count = count),
-        ),
-        SyncState::Pull(count) => (
-            Some(t!("git-commit-next-pull")),
-            t!("git-commit-empty-behind", count = count),
-        ),
-        SyncState::Both { ahead, behind } => (
-            Some(t!("git-commit-next-both")),
-            t!("git-commit-empty-diverged", ahead = ahead, behind = behind),
-        ),
-        SyncState::Publish => (
-            Some(t!("git-commit-next-publish")),
-            t!("git-commit-empty-unpublished").to_owned(),
-        ),
-        SyncState::InSync => (None, t!("git-commit-empty-in-sync").to_owned()),
-        SyncState::NoRemote | SyncState::Hidden => return (None, None, None),
-    };
-    (action.map(str::to_owned), Some(relation), upstream)
 }
 
 /// 列表的位置上写一行说明（没有改动、正在读取、出错的原因）。
@@ -500,17 +405,10 @@ fn draw_list(
 }
 
 /// 刷新以后各行过渡中的一帧（见 `CommitShift`）：离开的行按刷新前的状态画，和收起目录一样高度
-/// 收到 0、同时淡出；新出现的行像展开一样长出来、淡入；留下的行跟着上下移动。列表空了、或从空
-/// 变成有时，空状态同时淡入、淡出。
+/// 收到 0、同时淡出；新出现的行像展开一样长出来、淡入；留下的行跟着上下移动。
 ///
 /// 过渡只有一百多毫秒，其间各行都在移动，不记录命中区域，不画固定在顶部的行。
-fn draw_shift(
-    app: &App,
-    frame: &mut Frame<'_>,
-    parts: &CommitParts,
-    status: &Status,
-    hits: &mut Vec<(Rect, CommitTarget)>,
-) {
+fn draw_shift(app: &App, frame: &mut Frame<'_>, parts: &CommitParts, status: &Status) {
     let Some(shift) = &app.git.commit.shift else {
         return;
     };
@@ -548,16 +446,7 @@ fn draw_shift(
         .map(|i| (row_id(&shift.status, &shift.rows, i, &split), i))
         .collect();
 
-    // 两个列表为空时空状态一个淡出、一个淡入，另一边的行同时出现或离开。
     let mut ignored = Vec::new();
-    match (shift.rows.is_empty(), rows.is_empty()) {
-        (true, false) => frame.with_opacity(1.0 - t, |frame| {
-            draw_empty(app, frame, parts, &mut ignored);
-        }),
-        (false, true) => frame.with_opacity(t, |frame| draw_empty(app, frame, parts, hits)),
-        _ => {}
-    }
-
     // 把两版的行按顺序并成一列：留下的行按新的顺序；离开的行排在它在旧列表里后面那一个留下的
     // 行之前。离开的行高度从一行收到 0，新出现的从 0 长到一行，留下的行跟着上下移动，彼此不重叠。
     let mut slots: Vec<(Slot, f32)> = Vec::with_capacity(rows.len() + shift.rows.len());
@@ -719,6 +608,30 @@ fn draw_list_fade(app: &App, frame: &mut Frame<'_>, list: Rect, rest: f32) {
     });
 }
 
+/// 历史、工作树和储藏共用一套标题层级。展开时与「更改」同色，收起时弱化。
+fn drawer_title(
+    app: &App,
+    frame: &mut Frame<'_>,
+    head: Rect,
+    text: &str,
+    (open, hovered, turn): (bool, bool, f32),
+    clip: Rect,
+) -> f32 {
+    let p = &*app.palette;
+    if hovered {
+        let shade = Rect::new(head.x, head.y + 1.0, head.w, head.h - 2.0);
+        frame.rect_clipped(shade, RADIUS_ROW, p.hover, clip);
+    }
+    let (ink, arrow) = if open || hovered {
+        (p.text, p.text_muted)
+    } else {
+        (p.text_muted, p.text_dim)
+    };
+    let at = (head.x + ARROW, center(head).1);
+    icons::chevron_turned(frame, at, 6.0, turn * FRAC_PI_2, arrow, clip);
+    ui_text_small(frame, app, head.x + STASH_TITLE, head, text, ink, clip)
+}
+
 /// 在行底色 `row` 右端用淡色写数字 `count`，右边和行右端的悬停按钮对齐。
 pub(in crate::view) fn draw_count_pill(
     app: &App,
@@ -745,7 +658,7 @@ pub(in crate::view) fn draw_count_pill_in(
     clip: Rect,
 ) {
     let size = app.fonts.ui_small;
-    let w = frame.measure(Font::ui(size), count) + 12.0;
+    let w = count_tail(app, frame, count);
     // 只对行内的偏移取整：行高为奇数时（如分支选择器中让出分隔线的分组标题行）不落在半个
     // 像素上，滚动时也与行一起移动。
     let h = COUNT_PILL.min(row.h);
@@ -788,8 +701,8 @@ const END_PAD: f32 = END_CENTER - ACTION / 2.0;
 const STAT_PAIR_GAP: f32 = 4.0;
 /// 行尾 `+N −M` 左侧与文件名、组标题之间的空隙（逻辑像素）。
 const STAT_NAME_GAP: f32 = 8.0;
-/// 为文件名或组标题保留的最小宽度（逻辑像素）：剩余空间不足时隐藏 `+N −M`。
-const STAT_NAME_MIN: f32 = 60.0;
+/// 单文件统计只在还能留出至少 16 个汉字宽的名称区时显示，窄侧栏仍保留分组汇总。
+const FILE_NAME_EM: f32 = 16.0;
 /// `+N −M` 的颜色浓度：增删的颜色调淡后仍能一眼分辨，又不压过文件名和状态字母。
 const STAT_INK: f32 = 0.6;
 
@@ -839,6 +752,22 @@ pub(super) struct LineStatLayout {
 }
 
 impl LineStatLayout {
+    /// 主仓库和其他仓库共用同样的取舍：先保证完整的文件名和状态，再放行数。
+    fn for_file(
+        app: &App,
+        frame: &mut Frame<'_>,
+        stats: Option<(usize, usize)>,
+        (name, text_x, band): (&str, f32, Rect),
+    ) -> Option<Self> {
+        let right = stat_right(band, 0.0);
+        let reserve = app.fonts.ui * FILE_NAME_EM;
+        if stats.is_none() || right - text_x < reserve {
+            return None;
+        }
+        let min_room = reserve.max(frame.measure(Font::ui(app.fonts.ui), name));
+        Self::place(app, frame, stats, (text_x, min_room, right))
+    }
+
     /// 计算 `stats` 靠 `right` 右对齐时的位置；关闭了 `git.lineCounts`、没有文本变更，或留给
     /// `text_x` 起的名称的宽度不足 `min_room` 时返回 `None`。
     pub(super) fn place(
@@ -1051,18 +980,26 @@ fn draw_card(
     frame.rounded(whole, RADIUS_ROW, fill);
     let open = app.overlays.menu_button == Some(crate::app::MenuButton::CommitButton);
     let hover = |target: CommitTarget| !busy && app.pointer.hover == Hover::Commit(target);
-    if hover(primary) && ready {
-        frame.rect_clipped(main, RADIUS_ROW, shade, whole);
+    let configure = primary == CommitTarget::NextStep(SyncState::NoRemote);
+    if configure {
+        // 没有远程时整行只展开配置菜单，点击不会直接发布。
+        if open || (hover(primary) && ready) {
+            frame.rect_clipped(whole, RADIUS_ROW, shade, whole);
+        }
+        hits.push((whole, primary));
+    } else {
+        if hover(primary) && ready {
+            frame.rect_clipped(main, RADIUS_ROW, shade, whole);
+        }
+        hits.push((main, primary));
+        if hover(CommitTarget::CommitMenu) || open {
+            frame.rect_clipped(menu, RADIUS_ROW, shade, whole);
+        }
+        let divider = Rect::new(menu.x, menu.y + 6.0, 1.0, menu.h - 12.0);
+        frame.rect_clipped(divider, 0.0, ink.alpha(ink.a * 0.3), whole);
+        hits.push((menu, CommitTarget::CommitMenu));
     }
-    hits.push((main, primary));
-    let menu_lit = hover(CommitTarget::CommitMenu) || open;
-    if menu_lit {
-        frame.rect_clipped(menu, RADIUS_ROW, shade, whole);
-    }
-    let divider = Rect::new(menu.x, menu.y + 6.0, 1.0, menu.h - 12.0);
-    frame.rect_clipped(divider, 0.0, ink.alpha(ink.a * 0.3), whole);
     icons::chevron(frame, center(menu), 6.0, Direction::Down, ink, whole);
-    hits.push((menu, CommitTarget::CommitMenu));
 
     let size = app.fonts.ui_small;
     let text = commit_button_text(app, primary);
@@ -1086,7 +1023,10 @@ fn draw_card(
     } else {
         let shown = fit(frame, &text, size, (main.w - 8.0).max(0.0), false);
         let shown_w = frame.measure(Font::ui(size), &shown);
-        let x = (main.x + (main.w - shown_w) / 2.0).round();
+        let width = if configure { whole.w } else { main.w };
+        let x = (main.x + (width - shown_w) / 2.0)
+            .min(main.right() - shown_w - 4.0)
+            .round();
         ui_text_small(frame, app, x, main, &shown, ink, main_clip);
     }
 
@@ -1201,12 +1141,15 @@ fn commit_button_text(app: &App, primary: CommitTarget) -> String {
     match primary {
         CommitTarget::StageAndCommit => return t!("git-stage-commit").to_owned(),
         CommitTarget::NextStep(sync) => {
-            let label = next_step(app).0.unwrap_or_default();
             return match sync {
-                SyncState::Push(n) => format!("{label} ↑{n}"),
-                SyncState::Pull(n) => format!("{label} ↓{n}"),
-                SyncState::Both { ahead, behind } => format!("{label} ↓{behind} ↑{ahead}"),
-                _ => label,
+                SyncState::Push(n) => format!("{} ↑{n}", t!("git-commit-next-push")),
+                SyncState::Pull(n) => format!("{} ↓{n}", t!("git-commit-next-pull")),
+                SyncState::Both { ahead, behind } => {
+                    format!("{} ↓{behind} ↑{ahead}", t!("git-commit-next-both"))
+                }
+                SyncState::Publish => t!("git-commit-next-publish").to_owned(),
+                SyncState::NoRemote => t!("git-auth-configure-remote").to_owned(),
+                SyncState::Hidden | SyncState::InSync => t!("git-commit-button").to_owned(),
             };
         }
         _ => {}

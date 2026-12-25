@@ -452,7 +452,7 @@ fn shoot_log_graph() {
 fn log_filters_by_text_branch_and_author_and_shows_a_files_history() {
     use crate::app::git::branch::picker::BranchRow;
     use crate::app::git::log::LogTarget;
-    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+    use crate::app::input::context_menu::MenuCommand;
 
     let Some((mut app, root)) = history_app("git-log-filter", 10, false) else {
         return;
@@ -562,7 +562,7 @@ fn log_filters_by_text_branch_and_author_and_shows_a_files_history() {
 
     // 再按作者筛选（经作者菜单）：feature/login 上 Alice 的提交。
     paint(&mut app);
-    app.press_log(LogTarget::Author);
+    app.press_log(LogTarget::Filters);
     let alice = app
         .git
         .log
@@ -570,7 +570,6 @@ fn log_filters_by_text_branch_and_author_and_shows_a_files_history() {
         .iter()
         .position(|a| a == "Alice Chen")
         .unwrap();
-    app.open_context_menu(MenuTarget::LogAuthor, (0.0, 0.0));
     app.run_menu_command(MenuCommand::LogAuthor(alice + 1));
     assert_eq!(subjects(&app), ["登录：失败三次后锁定", "启动时先加载配置"]);
 

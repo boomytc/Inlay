@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 绘制第二行右端的五个按钮（左边是可折叠的更改标题）：「树形/列表切换」「全部折叠」「日志」
+/// 绘制第二行右端的五个按钮（左边是可折叠的更改标题）：「树形/列表切换」「审阅分支或全部折叠」「日志」
 /// 「刷新」「⋯」。
 ///
 /// 按钮都只有图标，做什么写在悬停提示里。
@@ -18,11 +18,13 @@ pub(super) fn draw_header(
     let p = &*app.palette;
     let text = t!("git-commit-group-changes");
     let need = STASH_TITLE + frame.measure(Font::ui(app.fonts.ui_small), text) + 8.0;
-    let skip = if app.git.commit.changes_closed || parts.tools[0].0.x - header.x - 12.0 < need {
-        2
-    } else {
-        0
-    };
+    let skip = parts.tools[..2]
+        .iter()
+        .take_while(|(rect, target)| {
+            rect.x - header.x - 12.0 < need
+                || (app.git.commit.changes_closed && *target != CommitTarget::ReviewBranch)
+        })
+        .count();
     let title = Rect::new(
         header.x + 8.0,
         header.y,
@@ -73,6 +75,7 @@ pub(super) fn draw_header(
                 icons::tree_view(frame, c, color, header);
             }
             CommitTarget::ToggleLayout => icons::list_view(frame, c, color, header),
+            CommitTarget::ReviewBranch => icons::compare(frame, c, color, header),
             CommitTarget::Log => icons::history(frame, c, color, header),
             CommitTarget::Refresh if app.commit_refreshing() => {
                 icons::refresh_turned(frame, c, icons::spin_turn(), color, header);

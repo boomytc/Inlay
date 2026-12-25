@@ -360,10 +360,7 @@ fn draw_file_row(
     let stat = (actions.is_none() && !wanted)
         .then(|| {
             let stats = file_line_stats(status, entry, group == Some(CommitGroup::Staged));
-            let min_room = frame
-                .measure(Font::ui(app.fonts.ui), &name)
-                .min(STAT_NAME_MIN.max((band.right() - text_x) * 0.7));
-            LineStatLayout::place(app, frame, stats, (text_x, min_room, stat_right(band, 0.0)))
+            LineStatLayout::for_file(app, frame, stats, (&name, text_x, band))
         })
         .flatten();
     // 截短时，文件名和平铺的目录路径都绘制到 `text_end` 为止。

@@ -429,6 +429,8 @@ pub enum CommitTarget {
     StageAndCommit,
     /// 标题行的「树形/列表切换」：在按目录排成树和平铺之间切换更改列表。
     ToggleLayout,
+    /// 选择比较基准，审阅当前分支自分叉以来的提交。
+    ReviewBranch,
     /// 标题行的「Git 日志」：打开日志标签。
     Log,
     /// 标题行的「刷新」：重新读取状态和分支，读取期间图标旋转。
@@ -453,12 +455,10 @@ pub enum CommitTarget {
     OtherBranch(usize),
     /// 打开的目录不是仓库时的「初始化仓库」。
     InitRepository,
-    /// 打开的目录不是仓库或尚未配置远程仓库时的「发布到 GitHub…」。
+    /// 打开的目录不是仓库时的「发布到 GitHub…」。
     PublishGitHub,
     /// 打开的目录不是仓库时的「克隆仓库…」。
     CloneRepository,
-    /// 已初始化但尚未配置远程仓库时的「添加远程仓库…」。
-    AddRemote,
     /// 暂存区视图中另一个仓库已暂存的文件（仓库的下标，文件的下标）：切换过去并选中该文件。
     OtherStagedFile(usize, usize),
     /// 暂存区视图中另一个仓库文件行行尾的「＋」（第三项为真）或「−」：暂存或取消暂存该文件。
@@ -595,7 +595,7 @@ impl CommitSort {
 pub(crate) struct CommitParts {
     /// 标题行（左边是可折叠的更改标题，右端是工具按钮）。
     pub header: Rect,
-    /// 标题行右端的「树形/列表」「全部折叠」「Git 日志」「刷新」「⋯」五个按钮。
+    /// 标题行右端的「树形/列表」「审阅分支（无基准时为全部折叠）」「Git 日志」「刷新」「⋯」五个按钮。
     pub tools: [(Rect, CommitTarget); 5],
     /// 合并、变基等操作暂停时改动列表上方的说明条及其右端的「中止」按钮。
     ///
@@ -1043,10 +1043,7 @@ impl App {
             && !self.git.commit.other_staging_active()
         {
             let sync = self.git_sync_state();
-            if !matches!(
-                sync,
-                SyncState::Hidden | SyncState::NoRemote | SyncState::InSync
-            ) {
+            if !matches!(sync, SyncState::Hidden | SyncState::InSync) {
                 return CommitTarget::NextStep(sync);
             }
         }

@@ -226,3 +226,60 @@ fn verbose_format_hints_are_omitted_and_short_sidebar_renders_safely() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn compact_git_list_keeps_group_totals_and_wide_rows_show_file_counts() {
+    let Some((mut app, root)) = git_app("git-commit-stat-width", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    app.poll_git();
+    let main = root.join("src/main.rs");
+    let status = app.git.status.as_ref().unwrap();
+    let index = status.entries.iter().position(|e| e.path == main).unwrap();
+    assert!(
+        status
+            .line_counts
+            .unstaged_of(&status.entries[index])
+            .is_some()
+    );
+
+    // 开关行数统计，两帧中只比较分组行、文件行右侧的实际字形变化。
+    let tail = |app: &App, target| {
+        let row = app
+            .hits
+            .commit
+            .iter()
+            .find(|(_, t)| *t == target)
+            .unwrap()
+            .0;
+        let image = app.frame.renderer.as_ref().unwrap().snapshot().unwrap();
+        let left = ((row.right() - 80.0) * SCALE) as usize;
+        let right = (row.right() * SCALE) as usize;
+        ((row.y * SCALE) as usize..(row.bottom() * SCALE) as usize)
+            .flat_map(|y| {
+                let start = y * image.width as usize;
+                &image.pixels[start + left..start + right]
+            })
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    for (width, per_file) in [
+        (crate::theme::MIN_PANEL_WIDTH, false),
+        (crate::theme::DEFAULT_PANEL_WIDTH, false),
+        (460.0, true),
+    ] {
+        app.panels.sidebar.width = width;
+        app.config.git_line_counts = Some(false);
+        paint(&mut app);
+        let group = CommitTarget::Group(CommitGroup::Changes);
+        let file = CommitTarget::File(index);
+        let totals_off = tail(&app, group);
+        let counts_off = tail(&app, file);
+        app.config.git_line_counts = Some(true);
+        paint(&mut app);
+        assert!(totals_off != tail(&app, group));
+        assert_eq!(counts_off != tail(&app, file), per_file);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

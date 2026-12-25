@@ -32,7 +32,7 @@ use inlay_i18n::t;
 use crate::app::Focus;
 use crate::app::git::log::{
     AUTHOR_PAD, LOG_FILTER_GAP, LOG_LIST_PAD, LogColumn, LogParts, LogPill, LogTarget, TextRun,
-    details_top, display_time, is_relative_time, list_time, log_author_width, short, since_label,
+    details_top, display_time, is_relative_time, list_time, log_author_width, short,
 };
 use crate::app::{StatusEntry, StatusRow};
 use crate::icons::Direction;
@@ -119,15 +119,27 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
     if branch_search.w > 0.0 {
         hits.push((branch_search, LogTarget::BranchSearch));
     }
+    // 「筛选」始终可达，窄栏折叠为图标。先留出它的空间，再分配活动条件。
+    let room = (parts.header_limit() - (search.right() + LOG_FILTER_GAP)).max(0.0);
+    let label_width =
+        frame.measure(Font::ui(app.fonts.ui_small), t!("git-log-filters")) + PILL_PAD_L + PILL_TAIL;
+    let mut filters_width = search.h;
     let pills = match app.log_document(id).and_then(|d| d.panel_ref::<LogView>()) {
         Some(view) => {
             // 优先保留「清除筛选」按钮与已激活筛选值，空间紧张时先压缩或让出未激活下拉。
             // `file_chip` 绘制前后各占一个 `PILL_GAP`，并预留微小浮点余量防止完整「清除筛选」误降级。
-            let room = (parts.header_limit() - (search.right() + LOG_FILTER_GAP)).max(0.0);
             let chip = file_chip(app, frame, &view.query).map_or(0.0, |(_, w)| w + 2.0 * PILL_GAP);
             let clear = clear_filter_width(app, frame, &view.query).map_or(0.0, |w| w + PILL_GAP);
-            let pill_room = (room - chip - clear - 0.25).max(0.0);
-            log_pills(app, frame, &view.query, pill_room)
+            let budget = (room - chip - clear - PILL_GAP - 0.25).max(0.0);
+            let compact = log_pills(app, frame, &view.query, (budget - filters_width).max(0.0));
+            let needed = compact
+                .iter()
+                .map(|entry| entry.width + PILL_GAP)
+                .sum::<f32>();
+            if budget >= needed + label_width {
+                filters_width = label_width;
+            }
+            compact
         }
         None => Vec::new(),
     };
@@ -143,7 +155,14 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
         let Some(view) = app.log_document(id).and_then(|d| d.panel_ref::<LogView>()) else {
             return;
         };
-        draw_header(app, frame, view, &parts, (search, &pills), &mut hits);
+        draw_header(
+            app,
+            frame,
+            view,
+            &parts,
+            (search, &pills, filters_width),
+            &mut hits,
+        );
         draw_branches_button(app, frame, &parts, &mut hits);
         draw_list(app, frame, view, &parts, scroll, &mut hits, &mut clipped);
         // 分支面板放不下的名字可以伸到提交列表上面，后画。
@@ -227,11 +246,23 @@ pub(in crate::view) fn draw_log(app: &mut App, frame: &mut Frame<'_>, id: Docume
 
 /// 绘制列表标题栏的提交筛选输入框，返回其位置（窗口坐标，逻辑像素）。
 fn draw_search(app: &mut App, frame: &mut Frame<'_>, parts: &LogParts) -> Rect {
-    let placeholder = match keymap::shortcut(Action::Find) {
-        Some(key) => t!("git-log-filter-placeholder-key", key = key),
-        None => t!("git-log-filter-placeholder").to_owned(),
-    };
     let search = parts.search();
+    // draw_search_field 在放大镜和右边距之间绘制提示。仅在完整放得下时附上快捷键。
+    let room = (search.w - 32.0).max(0.0);
+    let font = Font::ui(app.fonts.ui);
+    let placeholder = keymap::shortcut(Action::Find)
+        .map(|key| t!("git-log-filter-placeholder-key", key = key))
+        .filter(|s| frame.measure(font, s) <= room)
+        .unwrap_or_else(|| {
+            fit(
+                frame,
+                t!("git-log-filter-placeholder"),
+                app.fonts.ui,
+                room,
+                false,
+            )
+            .into_owned()
+        });
     let mut field = std::mem::take(&mut app.git.log.filter);
     let base = app.palette.editor_bg;
     let focus = Focus::LogFilter;
@@ -253,15 +284,15 @@ fn draw_branch_search(app: &mut App, frame: &mut Frame<'_>, parts: &LogParts) ->
     search
 }
 
-/// 绘制标题栏：列表标题栏里筛选输入框右侧是「分支」「作者」「日期」「路径」几个下拉框（已筛
-/// 选时铺淡强调色），文件历史另有一个显示文件名的标签，已筛选时最后是「清除筛选」；右端是提交
+/// 绘制标题栏：搜索框右侧保留分支和已启用的条件，其他条件从「筛选」展开。
+/// 文件历史另有一个显示文件名的标签，已筛选时最后是「清除筛选」；右端是提交
 /// 数、「⋯」和刷新。详情栏开关在详情并排显示时位于右侧标题栏，否则在列表标题栏最右边。
 fn draw_header(
     app: &App,
     frame: &mut Frame<'_>,
     view: &LogView,
     parts: &LogParts,
-    (search, pills): (Rect, &[StatusRow<LogPill>]),
+    (search, pills, filters_width): (Rect, &[StatusRow<LogPill>], f32),
     hits: &mut Vec<(Rect, LogTarget)>,
 ) {
     let p = &*app.palette;
@@ -278,9 +309,11 @@ fn draw_header(
     // 下拉或 `file_chip` 绘制后会推进一个 `PILL_GAP`，而「清除筛选」从 `x + PILL_GAP` 起画，共占两个间隔。
     let limit = parts.header_limit();
     let clear_width = clear_filter_width(app, frame, query);
-    let pills_limit = clear_width
+    let items_limit = clear_width
         .map(|w| (limit - (w + 2.0 * PILL_GAP)).max(x))
         .unwrap_or(limit);
+
+    let pills_limit = items_limit - filters_width - PILL_GAP;
 
     // 各个下拉框，宽度和文字随筛选条件过渡（`log_pills`）。
     let font = Font::ui(app.fonts.ui_small);
@@ -377,10 +410,51 @@ fn draw_header(
         }
     }
 
+    let filters = Rect::new(x, y, filters_width, pill_h);
+    if filters.right() <= limit {
+        let target = LogTarget::Filters;
+        let hovered = app.pointer.hover == Hover::Log(target);
+        let active = !query.authors.is_empty()
+            || query.since_days.is_some()
+            || !query.paths.is_empty()
+            || (query.filtered() && !hits.iter().any(|(_, t)| *t == LogTarget::Branch));
+        draw_button(frame, p, filters, header, hovered, active);
+        let ink = if active {
+            p.accent
+        } else if hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        if filters_width > pill_h {
+            ui_text_small(
+                frame,
+                app,
+                filters.x + PILL_PAD_L,
+                filters,
+                t!("git-log-filters"),
+                ink,
+                filters,
+            );
+            icons::chevron(
+                frame,
+                (filters.right() - PILL_CHEVRON, y + pill_h * 0.5),
+                6.0,
+                Direction::Down,
+                ink,
+                filters,
+            );
+        } else {
+            icons::filter(frame, center(filters), ink, filters);
+        }
+        hits.push((filters, target));
+        x = filters.right() + PILL_GAP;
+    }
+
     // 文件历史：显示所查看的文件。
     if let Some((text, w)) = file_chip(app, frame, query) {
         let rect = Rect::new(x + PILL_GAP, y, w, pill_h);
-        if rect.right() <= pills_limit {
+        if rect.right() <= items_limit {
             frame.rounded(rect, RADIUS_ROW, p.hover);
             ui_text_small(frame, app, rect.x + 10.0, rect, &text, p.text_muted, rect);
             x = rect.right() + PILL_GAP;
@@ -753,7 +827,7 @@ pub(super) fn fit_pill_specs(specs: &[PillSpec], room: f32) -> Vec<PillFit> {
         .collect()
 }
 
-/// 本帧标题栏的各个筛选下拉：未激活项省略「全部」只显示标签名；已激活项显示筛选值，按可用宽度
+/// 本帧标题栏的各个筛选下拉：分支默认保留，其他项启用时显示筛选值，按可用宽度
 /// `room` 优先压缩未激活项、保住已激活筛选值，再交给过渡（`LogState::pills`）。文件历史没有「路径」。
 fn log_pills(
     app: &App,
@@ -763,36 +837,15 @@ fn log_pills(
 ) -> Vec<StatusEntry<LogPill>> {
     let size = app.fonts.ui_small;
     let font = Font::ui(size);
-    let value_of = |pill| match pill {
-        LogPill::Branch => match (query.branches.as_slice(), query.branch_scope) {
-            ([], BranchScope::All) => None,
-            ([], BranchScope::Local) => Some(t!("git-log-filter-local").to_owned()),
-            ([], BranchScope::Remote) => Some(t!("git-log-filter-remote").to_owned()),
-            ([one], _) => Some(one.clone()),
-            (many, _) => Some(t!("git-log-filter-branches", count = many.len())),
-        },
-        // 按自己的邮箱筛选时写「我」。
-        LogPill::Author => match query.authors.as_slice() {
-            [] => None,
-            [me] if !app.git.my_email.is_empty() && *me == app.git.my_email => {
-                Some(t!("menu-log-author-me").to_owned())
-            }
-            [one] => Some(one.clone()),
-            many => Some(t!("git-log-filter-authors", count = many.len())),
-        },
-        LogPill::Date => query.since_days.map(since_label),
-        LogPill::Path => match query.paths.as_slice() {
-            [] => None,
-            [one] => Some(one.clone()),
-            many => Some(t!("git-log-filter-paths", count = many.len())),
-        },
-    };
     let items: Vec<(LogPill, Option<String>, PillSpec)> = LogPill::ALL
         .into_iter()
         .filter(|p| *p != LogPill::Path || query.path.is_none())
-        .map(|pill| {
+        .filter_map(|pill| {
             let (_, name, on) = pill_info(pill, query);
-            let value = value_of(pill);
+            if pill != LogPill::Branch && !on {
+                return None;
+            }
+            let value = app.log_filter_value(pill, query);
             let name_w = frame.measure(font, name);
             let value_w = value
                 .as_deref()
@@ -803,7 +856,7 @@ fn log_pills(
                 name_w,
                 value_w,
             };
-            (pill, value, spec)
+            Some((pill, value, spec))
         })
         .collect();
     let specs: Vec<PillSpec> = items.iter().map(|(_, _, spec)| *spec).collect();

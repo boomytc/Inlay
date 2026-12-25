@@ -8,7 +8,8 @@ impl App {
         // 按下标找文件的目标，状态在绘制以后变过就不处理：下标可能已经指向别的文件。
         let indexed = matches!(
             target,
-            CommitTarget::NextStep(_)
+            CommitTarget::ReviewBranch
+                | CommitTarget::NextStep(_)
                 | CommitTarget::History(HistoryTarget::Remote(_))
                 | CommitTarget::StageAndCommit
                 | CommitTarget::Commit
@@ -93,6 +94,7 @@ impl App {
     fn press_commit_button(&mut self, target: CommitTarget) {
         match target {
             CommitTarget::ToggleLayout => self.toggle_commit_layout(),
+            CommitTarget::ReviewBranch => self.open_branch_picker(GitAnchor::ReviewBranch),
             CommitTarget::Log => self.git_show_log(),
             CommitTarget::Refresh => {
                 self.git.commit.refreshed = Some(Instant::now());
@@ -133,16 +135,16 @@ impl App {
             }
             CommitTarget::StageAndCommit => self.confirm_stage_and_commit(),
             CommitTarget::NextStep(_)
-                if target == self.commit_primary() && self.git.branch.running.is_none() =>
+                if target != self.commit_primary() || self.git.branch.running.is_some() =>
             {
-                self.git_sync()
+                return;
             }
+            CommitTarget::NextStep(sync) if sync != SyncState::NoRemote => self.git_sync(),
             CommitTarget::InitRepository => self.git_init(),
             CommitTarget::PublishGitHub => self.open_publish_github_dialog(),
             CommitTarget::CloneRepository => self.open_clone_dialog(),
-            CommitTarget::AddRemote => self.open_remote_dialog(None),
             CommitTarget::Abort => self.confirm_abort(),
-            CommitTarget::CommitMenu => {
+            CommitTarget::CommitMenu | CommitTarget::NextStep(SyncState::NoRemote) => {
                 // 菜单挂在「⌄」那一段下方，右端与按钮右端对齐、向左展开，不从整个按钮的左端弹出，
                 // 避免菜单看起来与「⌄」无关。
                 let rect = self.commit_parts().commit_menu;

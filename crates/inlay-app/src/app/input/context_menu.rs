@@ -490,6 +490,9 @@ pub enum MenuCommand {
     StatusPlace(usize),
     /// 推送对话框的远程：远程列表里第几个。
     FormRemote(usize),
+    /// 紧凑标题栏中从筛选菜单切换分支或清空所有筛选条件。
+    LogFilterBranch,
+    LogClearFilters,
     /// 日志的作者筛选：0 是全部作者，`i + 1` 是作者菜单里第 `i` 个作者。
     LogAuthor(usize),
     /// 日志列表显示、隐藏一列。
@@ -953,6 +956,8 @@ impl MenuCommand {
             },
             MenuCommand::GitStashOp(op, _) => op.label(),
             MenuCommand::GitDropAllStashes => t!("git-stash-drop-all"),
+            MenuCommand::LogFilterBranch => t!("git-log-filter-branch"),
+            MenuCommand::LogClearFilters => t!("git-log-clear-filter"),
             MenuCommand::LogAuthor(0) => t!("menu-log-all-authors"),
             MenuCommand::LogSince(0) => t!("menu-log-all-dates"),
             MenuCommand::LogPath(0) => t!("menu-log-all-paths"),
@@ -1389,6 +1394,8 @@ pub enum MenuTarget {
     StashList,
     /// 状态栏的位置菜单：弹出时的各个位置，菜单项按下标对应。
     StatusPlaces(Vec<Place>),
+    /// 日志标题栏的「筛选」菜单。
+    LogFilters,
     /// 日志标题栏的「作者」下拉。
     LogAuthor,
     /// 日志标题栏的「⋯」：显示哪几列。

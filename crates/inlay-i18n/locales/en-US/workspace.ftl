@@ -454,6 +454,7 @@ workspace-tip-commit = Commit
 workspace-tip-open-file = Open file
 workspace-tip-revert-change = Revert change
 workspace-tip-commit-menu = More commit options
+workspace-tip-review-branch = Review current branch…
 workspace-tip-git-log = Git log
 workspace-tip-git-refresh = Refresh
 workspace-tip-more-actions = More actions

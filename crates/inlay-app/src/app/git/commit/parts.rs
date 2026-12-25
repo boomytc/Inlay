@@ -30,9 +30,18 @@ impl App {
             let x = header.right() - 8.0 - (5 - i) as f32 * TOOL;
             Rect::new(x, header.y + (header.h - TOOL) / 2.0, TOOL, TOOL)
         };
+        let review = self.git.status.as_ref().is_some_and(|s| s.oid.is_some())
+            && (self.git.branches.iter().any(|b| !b.current) || !self.git.tags.is_empty());
         let tools = [
             (tool(0), CommitTarget::ToggleLayout),
-            (tool(1), CommitTarget::CollapseAll),
+            (
+                tool(1),
+                if review {
+                    CommitTarget::ReviewBranch
+                } else {
+                    CommitTarget::CollapseAll
+                },
+            ),
             (tool(2), CommitTarget::Log),
             (tool(3), CommitTarget::Refresh),
             (tool(4), CommitTarget::More),

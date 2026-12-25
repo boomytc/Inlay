@@ -136,7 +136,14 @@ impl App {
         &self,
     ) -> Vec<crate::app::input::context_menu::MenuEntry> {
         use crate::app::input::context_menu::MenuEntry;
-        if matches!(self.commit_primary(), CommitTarget::NextStep(_)) {
+        if let CommitTarget::NextStep(sync) = self.commit_primary() {
+            if sync == SyncState::NoRemote {
+                let idle = self.git.branch.running.is_none();
+                return vec![
+                    MenuEntry::Item(MenuCommand::GitAction(Action::GitPublishGitHub), idle),
+                    MenuEntry::Item(MenuCommand::GitAddRemote, idle),
+                ];
+            }
             let mut items = self.remote_actions();
             items.extend([
                 MenuEntry::Separator,
@@ -197,29 +204,6 @@ impl App {
         });
     }
 
-    /// 「提交 ⌄」的菜单选了 `command`。
-    pub(in crate::app) fn run_commit_button_command(&mut self, command: MenuCommand) {
-        match command {
-            MenuCommand::GitPull
-            | MenuCommand::GitPullMerge
-            | MenuCommand::GitPullRebase
-            | MenuCommand::GitFetch
-            | MenuCommand::GitPush => self.run_branch_command(command),
-            MenuCommand::CommitPush => self.confirm_commit_and_push(),
-            MenuCommand::CommitSync => self.confirm_commit_and_sync(),
-            MenuCommand::CommitAmend => self.toggle_amend(),
-            MenuCommand::CommitSignOff => self.toggle_sign_off(),
-            MenuCommand::CommitCheckTodo => self.toggle_check_todo(),
-            MenuCommand::CommitReformat => self.toggle_reformat(),
-            MenuCommand::CommitFix => self.toggle_commit_fix(),
-            MenuCommand::CommitMessage(i) => self.use_commit_message(i),
-            MenuCommand::CommitCoAuthor(i) => self.add_co_author(i),
-            MenuCommand::CommitNoVerify => self.git.commit.no_verify = !self.git.commit.no_verify,
-            _ => {}
-        }
-        self.request_redraw();
-    }
-
     /// 在按目录排成树和平铺之间切换更改列表。
     ///
     /// 记进状态文件：以后打开的窗口、下次启动都用同一种显示方式。
@@ -237,8 +221,8 @@ impl App {
         self.request_redraw();
     }
 
-    /// 提交视图标题行「⋯」的菜单选了 `command`。
-    pub(in crate::app) fn run_commit_more_command(&mut self, command: MenuCommand) {
+    /// 标题行「⋯」和主按钮共用提交子菜单，统一分派两边的命令。
+    pub(in crate::app) fn run_commit_menu_command(&mut self, command: MenuCommand) {
         match command {
             MenuCommand::CommitTree | MenuCommand::CommitList => {
                 if self.git.commit.flat() != (command == MenuCommand::CommitList) {
@@ -250,11 +234,16 @@ impl App {
             MenuCommand::GitAbort => self.confirm_abort(),
             MenuCommand::GitSkip => self.confirm_skip(),
             MenuCommand::CommitRun => self.git_commit(),
-            MenuCommand::CommitPush
-            | MenuCommand::CommitSync
-            | MenuCommand::CommitAmend
-            | MenuCommand::CommitSignOff
-            | MenuCommand::CommitNoVerify => self.run_commit_button_command(command),
+            MenuCommand::CommitPush => self.confirm_commit_and_push(),
+            MenuCommand::CommitSync => self.confirm_commit_and_sync(),
+            MenuCommand::CommitAmend => self.toggle_amend(),
+            MenuCommand::CommitSignOff => self.toggle_sign_off(),
+            MenuCommand::CommitCheckTodo => self.toggle_check_todo(),
+            MenuCommand::CommitReformat => self.toggle_reformat(),
+            MenuCommand::CommitFix => self.toggle_commit_fix(),
+            MenuCommand::CommitMessage(i) => self.use_commit_message(i),
+            MenuCommand::CommitCoAuthor(i) => self.add_co_author(i),
+            MenuCommand::CommitNoVerify => self.git.commit.no_verify = !self.git.commit.no_verify,
             MenuCommand::CommitUndo => self.run_last_commit_command(command),
             MenuCommand::CommitDiscardAll => {
                 let entries = self.git.status.iter().flat_map(|s| &s.entries);

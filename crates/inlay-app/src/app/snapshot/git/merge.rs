@@ -660,7 +660,7 @@ fn a_stopped_rebase_shows_its_progress_and_can_skip_the_commit() {
     assert!(app.commit_more_menu().contains(&skip));
 
     // 跳过这个提交：没有其他提交要处理，变基结束，分支停在 `other` 的内容上。
-    app.run_commit_more_command(MenuCommand::GitSkip);
+    app.run_commit_menu_command(MenuCommand::GitSkip);
     let status = app.git.status.clone().unwrap();
     assert_eq!(status.operation, None);
     assert!(status.entries.is_empty());

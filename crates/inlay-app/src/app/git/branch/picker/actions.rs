@@ -64,10 +64,12 @@ impl App {
                 _ => None,
             };
             if let Some((rev, label)) = chosen {
+                let review = self.branch_picker_from(super::GitAnchor::ReviewBranch);
                 let target = self.overlays.picker.compare_file.take();
                 self.close_picker();
                 match target {
                     Some((root, path)) => self.compare_file_with_branch(root, path, rev, label),
+                    None if review => self.git_compare_branch(rev, label, false),
                     None => self.change_compare_target(rev, label),
                 }
                 return;
@@ -229,7 +231,7 @@ impl App {
     fn toggle_branch_folder(&mut self, remote: bool, path: String) {
         let before = self.picker_fold_before();
         let key = (remote, path);
-        let folders = if self.picker_chooses_form_base() || self.picker_filters_history() {
+        let folders = if self.overlays.picker.anchor.uses_own_folders() {
             &mut self.overlays.picker.form_branch_folders
         } else {
             &mut self.git.branch_folders

@@ -68,7 +68,7 @@ fn other_repository_rows_act_in_place() {
     };
     app.run_action(Action::ShowCommit);
     if !app.commit_shows_others() {
-        app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+        app.run_commit_menu_command(MenuCommand::CommitAllRepositories);
     }
     app.git_read_summaries();
     app.poll_git();

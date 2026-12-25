@@ -238,6 +238,8 @@ impl Hover {
                     git::log::LogTarget::CopyOid
                         | git::log::LogTarget::CompareTarget
                         | git::log::LogTarget::CompareSwap
+                        | git::log::LogTarget::Filters
+                        | git::log::LogTarget::ClearFilters
                         | git::log::LogTarget::Worktrees
                         | git::log::LogTarget::Remote(_)
                         | git::log::LogTarget::Refresh
@@ -273,6 +275,7 @@ impl Hover {
                 )
                 | Hover::Commit(
                     CommitTarget::ToggleLayout
+                        | CommitTarget::ReviewBranch
                         | CommitTarget::Log
                         | CommitTarget::History(
                             HistoryTarget::Scope
@@ -283,6 +286,7 @@ impl Hover {
                         | CommitTarget::StashDropAll
                         | CommitTarget::WorktreeNew
                         | CommitTarget::WorktreeMenu(_)
+                        | CommitTarget::NextStep(_)
                         | CommitTarget::StageAndCommit
                         | CommitTarget::Refresh
                         | CommitTarget::CollapseAll

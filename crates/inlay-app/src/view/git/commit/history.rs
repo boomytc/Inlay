@@ -69,25 +69,18 @@ pub(super) fn draw_history(
 
     let head = band(area.y + crate::app::DRAWER_TOP);
     let title_target = CommitTarget::History(HistoryTarget::Title);
-    if !hidden && app.pointer.hover == Hover::Commit(title_target) {
-        frame.rect_clipped(shade(head), RADIUS_ROW, p.hover, clip);
-    }
-    let cy = head.y + head.h / 2.0;
-    let turned = app.history_chevron() * FRAC_PI_2;
-    icons::chevron_turned(frame, (head.x + ARROW, cy), 6.0, turned, p.text_dim, clip);
     let size = app.fonts.ui_small;
-    let at = (head.x + STASH_TITLE, head);
-    let title_end = label(
-        frame,
+    let open = app.git.commit.history.drawer.open;
+    let hovered = !hidden && app.pointer.hover == Hover::Commit(title_target);
+    let title_end = drawer_title(
         app,
-        size,
-        at,
+        frame,
+        head,
         t!("git-history-group"),
-        p.text_muted,
+        (open, hovered, app.history_chevron()),
         clip,
     );
     let mut still = Vec::new();
-    let open = app.git.commit.history.drawer.open;
     if open {
         let tool_hits = if hidden { &mut still } else { &mut *hits };
         draw_history_tools(app, frame, head, title_end + 6.0, clip, tool_hits);

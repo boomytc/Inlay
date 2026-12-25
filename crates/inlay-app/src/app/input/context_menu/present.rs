@@ -1084,6 +1084,7 @@ impl App {
                 let actions = self.log_commit_actions(oid, in_log);
                 log_commit_menu(actions, &self.current_branch_label(), branches, &tags)
             }
+            MenuTarget::LogFilters => self.log_filters_menu(),
             MenuTarget::LogColumns => self.log_columns_menu(),
             MenuTarget::LogDate | MenuTarget::LogPath | MenuTarget::LogAuthor => {
                 self.log_filter_menu(&target)

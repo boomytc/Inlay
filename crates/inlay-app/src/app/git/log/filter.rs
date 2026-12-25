@@ -55,6 +55,77 @@ pub(crate) fn since_label(days: u32) -> String {
 }
 
 impl App {
+    /// 标题栏和筛选子菜单共用同一份条件摘要。
+    pub(crate) fn log_filter_value(&self, pill: LogPill, query: &LogQuery) -> Option<String> {
+        match pill {
+            LogPill::Branch => match (query.branches.as_slice(), query.branch_scope) {
+                ([], BranchScope::All) => None,
+                ([], BranchScope::Local) => Some(t!("git-log-filter-local").to_owned()),
+                ([], BranchScope::Remote) => Some(t!("git-log-filter-remote").to_owned()),
+                ([one], _) => Some(one.clone()),
+                (many, _) => Some(t!("git-log-filter-branches", count = many.len())),
+            },
+            // 按自己的邮箱筛选时写「我」。
+            LogPill::Author => match query.authors.as_slice() {
+                [] => None,
+                [me] if !self.git.my_email.is_empty() && *me == self.git.my_email => {
+                    Some(t!("menu-log-author-me").to_owned())
+                }
+                [one] => Some(one.clone()),
+                many => Some(t!("git-log-filter-authors", count = many.len())),
+            },
+            LogPill::Date => query.since_days.map(since_label),
+            LogPill::Path => match query.paths.as_slice() {
+                [] => None,
+                [one] => Some(one.clone()),
+                many => Some(t!("git-log-filter-paths", count = many.len())),
+            },
+        }
+    }
+
+    pub(in crate::app) fn log_filters_menu(&self) -> Vec<MenuEntry> {
+        let Some(view) = self.log_view() else {
+            return Vec::new();
+        };
+        let query = &view.query;
+        let visible = |target| self.hits.log.iter().any(|(_, t)| *t == target);
+        let mut menu = Vec::new();
+        if !visible(LogTarget::Branch) {
+            menu.push(MenuEntry::Item(MenuCommand::LogFilterBranch, true));
+        }
+        for (pill, title, target) in [
+            (
+                LogPill::Author,
+                t!("git-log-filter-author"),
+                MenuTarget::LogAuthor,
+            ),
+            (
+                LogPill::Date,
+                t!("git-log-filter-date"),
+                MenuTarget::LogDate,
+            ),
+            (
+                LogPill::Path,
+                t!("git-log-filter-path"),
+                MenuTarget::LogPath,
+            ),
+        ] {
+            if pill == LogPill::Path && query.path.is_some() {
+                continue;
+            }
+            let title = match self.log_filter_value(pill, query) {
+                Some(value) => format!("{title}  {value}"),
+                None => title.to_owned(),
+            };
+            menu.push(MenuEntry::Submenu(title, self.log_filter_menu(&target)));
+        }
+        if query.filtered() {
+            menu.push(MenuEntry::Separator);
+            menu.push(MenuEntry::Item(MenuCommand::LogClearFilters, true));
+        }
+        menu
+    }
+
     /// 标题栏「日期」「路径」「作者」下拉弹出的菜单：最上面是不筛选的一项，下面是各个选项；路径
     /// 菜单最后是「其他路径…」。
     pub(in crate::app) fn log_filter_menu(&self, target: &MenuTarget) -> Vec<MenuEntry> {

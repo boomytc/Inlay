@@ -1,3 +1,15 @@
+## 0.0.105 · 2026-12-25
+
+### New features
+
+- **Review the current branch**. Choose a base branch or tag from the Changes toolbar in the Git sidebar. Step through committed file changes since the branches diverged. Local edits stay in your working tree.
+
+### Improvements
+
+- **Changes list**. Narrow sidebars prioritize filenames and status, with line totals for each group. Widen the sidebar to see per-file counts. Worktree counts now sit next to the heading, and expanded groups stand out.
+- **Sync and remote setup**. With a clean working tree, the main button offers Push, Pull or Sync as needed. If the repository has no remote, choose Configure Remote to publish to GitHub or add a remote manually.
+- **Git log**. Find author, date and path under Filters. Adjust or clear active filters directly, or use the funnel icon in narrow windows.
+
 ## 0.0.104 · 2026-12-25
 
 ### Improvements

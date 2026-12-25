@@ -51,30 +51,35 @@ pub(super) fn draw_worktrees(
         app.pointer.hover,
         Hover::Commit(CommitTarget::Worktrees | CommitTarget::WorktreeNew)
     );
-    if on_title {
-        frame.rect_clipped(shade(head), RADIUS_ROW, p.hover, clip);
-    }
-    let cy = head.y + head.h / 2.0;
-    let turned = app.worktree_chevron() * FRAC_PI_2;
-    icons::chevron_turned(frame, (head.x + ARROW, cy), 6.0, turned, p.text_dim, clip);
-    let title = t!("git-worktree-group");
-    let at = (head.x + STASH_TITLE, head);
-    let end = label(frame, app, size, at, title, p.text_muted, clip);
     let moving = app.git.commit.worktrees.motion.is_some();
     let open = app.git.commit.worktrees.open;
+    let add = end_slot(head);
+    let title_clip = Rect::new(head.x, head.y, add.x - head.x, head.h).intersect(clip);
+    let end = drawer_title(
+        app,
+        frame,
+        head,
+        t!("git-worktree-group"),
+        (open, on_title, app.worktree_chevron()),
+        title_clip,
+    );
+    // 计数紧跟标题，与右侧新建按钮分开。收起时保留其他工作树的改动提示。
+    let count = places.len().to_string();
+    let width = count_tail(app, frame, &count);
+    let right = end + 6.0 + width;
+    let row = Rect::new(head.x, head.y, right + 4.0 - head.x, head.h);
+    let colors = (p.hover, p.text_muted);
+    draw_count_pill_in(app, frame, row, &count, colors, title_clip);
     if !open && !moving && app.git_other_changes() > 0 {
-        let dot = Rect::new(end + 6.0, cy - 2.5, 5.0, 5.0);
-        frame.rect_clipped(dot, 2.5, p.accent, clip);
+        let dot = Rect::new(right + 6.0, center(head).1 - 2.5, 5.0, 5.0);
+        frame.rect_clipped(dot, 2.5, p.accent, title_clip);
     }
     {
-        let add = end_slot(head);
         let on = app.pointer.hover == Hover::Commit(CommitTarget::WorktreeNew);
         draw_button(frame, p, add, clip, on, false);
         let color = if on { p.text } else { p.text_muted };
         icons::plus(frame, center(add), PLUS, color, clip);
         hits.push((add, CommitTarget::WorktreeNew));
-        let count = Rect::new(head.x, head.y, (add.x - head.x).max(0.0), head.h);
-        draw_count_pill(app, frame, count, &places.len().to_string(), clip);
     }
     hits.push((head, CommitTarget::Worktrees));
     // 过渡中各行的位置尚未确定，不响应点击。
@@ -114,7 +119,7 @@ pub(super) fn draw_worktrees(
         let locked = (place.worktree)
             .and_then(|w| app.git.worktrees.get(w))
             .is_some_and(|w| w.locked);
-        // 右端是提交数和更改数，与标题行的个数右对齐；悬停时「⋯」在最右，二者移到它的左边。
+        // 右端是提交数和更改数，与行尾操作列对齐；悬停时「⋯」在最右，二者移到它的左边。
         let mut right = row.right() - END_PAD - COUNT_INSET;
         if hovered {
             let more = end_slot(row);

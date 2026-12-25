@@ -124,8 +124,8 @@ fn the_commit_menu_signs_off_and_skips_hooks_once() {
         );
         assert!(!app.menu_checked(command));
     }
-    app.run_commit_button_command(CommitSignOff);
-    app.run_commit_button_command(CommitNoVerify);
+    app.run_commit_menu_command(CommitSignOff);
+    app.run_commit_menu_command(CommitNoVerify);
     assert!(app.menu_checked(CommitSignOff) && app.menu_checked(CommitNoVerify));
     assert_eq!(app.state.sign_off_repos, std::slice::from_ref(&root));
 
@@ -143,7 +143,7 @@ fn the_commit_menu_signs_off_and_skips_hooks_once() {
     assert!(message.contains("Signed-off-by: t <t@t>"), "{message}");
     // 提交成功后「跳过钩子」关闭，签署仍然开着；再点一次关闭签署。
     assert!(!app.menu_checked(CommitNoVerify) && app.menu_checked(CommitSignOff));
-    app.run_commit_button_command(CommitSignOff);
+    app.run_commit_menu_command(CommitSignOff);
     assert!(app.state.sign_off_repos.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -171,9 +171,9 @@ fn commit_card_modifier_pills_and_stage_all_action() {
     assert_eq!(app.commit_primary(), CommitTarget::StageAndCommit);
 
     // 开启「修改上次提交」后：空暂存区允许修改提交信息，整组提交消失，同时显现修改上次提交胶囊。
-    app.run_commit_button_command(CommitAmend);
-    app.run_commit_button_command(CommitSignOff);
-    app.run_commit_button_command(CommitNoVerify);
+    app.run_commit_menu_command(CommitAmend);
+    app.run_commit_menu_command(CommitSignOff);
+    app.run_commit_menu_command(CommitNoVerify);
     paint(&mut app);
     let parts = app.commit_parts();
     assert!(!app.can_stage_and_commit());

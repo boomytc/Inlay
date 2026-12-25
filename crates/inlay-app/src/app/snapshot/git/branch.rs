@@ -181,7 +181,7 @@ fn branch_menu_creates_switches_pushes_and_deletes() {
     app.stage_paths(&[root.join("src/main.rs")], true);
     app.poll_commit();
     app.edit_field(|f| f.insert("提交并推送"));
-    app.run_commit_button_command(crate::app::input::context_menu::MenuCommand::CommitPush);
+    app.run_commit_menu_command(crate::app::input::context_menu::MenuCommand::CommitPush);
     press_alert(&mut app, 0);
     app.git_refresh();
     let status = app.git.status.as_ref().unwrap();

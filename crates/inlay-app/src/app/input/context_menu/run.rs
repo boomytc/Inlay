@@ -90,12 +90,19 @@ impl App {
                     self.toggle_log_column(column);
                 }
             }
-            MenuTarget::LogDate => {
-                if let MenuCommand::LogSince(days) = command {
-                    self.change_log_query(|q| q.since_days = (days > 0).then_some(days));
+            MenuTarget::LogDate
+            | MenuTarget::LogPath
+            | MenuTarget::LogAuthor
+            | MenuTarget::LogFilters => match command {
+                MenuCommand::LogFilterBranch => {
+                    self.press_log(crate::app::git::log::LogTarget::Branch)
                 }
-            }
-            MenuTarget::LogPath => match command {
+                MenuCommand::LogClearFilters => {
+                    self.press_log(crate::app::git::log::LogTarget::ClearFilters)
+                }
+                MenuCommand::LogSince(days) => {
+                    self.change_log_query(|q| q.since_days = (days > 0).then_some(days))
+                }
                 MenuCommand::LogPath(0) => self.change_log_query(|q| q.paths.clear()),
                 MenuCommand::LogPath(i) => {
                     if let Some(path) = self.git.log.paths.get(i - 1).cloned() {
@@ -103,21 +110,15 @@ impl App {
                     }
                 }
                 MenuCommand::LogPathOther => self.open_log_path_dialog(),
-                _ => {}
-            },
-            MenuTarget::LogAuthor if command == MenuCommand::LogAuthorMe => {
-                let me = self.git.my_email.clone();
-                self.toggle_log_author(me);
-            }
-            // 作者可以选几位：选一位加上或去掉它，「全部作者」清空。
-            MenuTarget::LogAuthor => {
-                if let MenuCommand::LogAuthor(i) = command {
-                    match i.checked_sub(1).and_then(|i| self.git.log.authors.get(i)) {
-                        Some(author) => self.toggle_log_author(author.clone()),
-                        None => self.change_log_query(|q| q.authors.clear()),
+                MenuCommand::LogAuthorMe => self.toggle_log_author(self.git.my_email.clone()),
+                MenuCommand::LogAuthor(0) => self.change_log_query(|q| q.authors.clear()),
+                MenuCommand::LogAuthor(i) => {
+                    if let Some(author) = self.git.log.authors.get(i - 1).cloned() {
+                        self.toggle_log_author(author);
                     }
                 }
-            }
+                _ => {}
+            },
             MenuTarget::Editor(id) => self.run_editor_command(command, id),
             MenuTarget::Picture => {
                 if command == MenuCommand::CopyImage {
@@ -564,7 +565,9 @@ impl App {
             MenuTarget::Location(path, worktree) => {
                 self.run_location_command(path, worktree, command);
             }
-            MenuTarget::CommitMore => self.run_commit_more_command(command),
+            MenuTarget::CommitMore | MenuTarget::CommitButton => {
+                self.run_commit_menu_command(command)
+            }
             // 按弹出菜单时记下的那份储藏找：菜单开着的时候储藏的编号可能已经变了。
             MenuTarget::StashRow(_) | MenuTarget::StashList => {
                 if command == MenuCommand::GitDropAllStashes {
@@ -575,7 +578,6 @@ impl App {
                     self.run_stash_op(op, stash);
                 }
             }
-            MenuTarget::CommitButton => self.run_commit_button_command(command),
             MenuTarget::LastCommit => self.run_last_commit_command(command),
             MenuTarget::TabList => {
                 if let MenuCommand::ShowTab(i) = command {

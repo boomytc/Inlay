@@ -34,7 +34,7 @@ fn staged_files_of_other_repositories_are_committed_alongside() {
         return;
     };
     app.run_action(Action::ShowCommit);
-    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.run_commit_menu_command(MenuCommand::CommitAllRepositories);
     app.poll_git();
     paint(&mut app);
     let git = |repo: &Path, args: &[&str]| {
@@ -181,7 +181,7 @@ fn repository_rows_offer_the_folder_menu_for_their_own_root() {
         return;
     };
     app.run_action(Action::ShowCommit);
-    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.run_commit_menu_command(MenuCommand::CommitAllRepositories);
     app.poll_git();
     paint(&mut app);
     assert_eq!(app.git.root.as_ref(), Some(&a));
@@ -239,7 +239,7 @@ fn space_on_a_partially_staged_other_repository_uses_the_selected_side() {
     git_in(&b, &["add", "src/main.rs"]);
     std::fs::write(&main, "only in work tree\n").unwrap();
     app.run_action(Action::ShowCommit);
-    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.run_commit_menu_command(MenuCommand::CommitAllRepositories);
     app.git_read_summaries();
     app.poll_git();
     paint(&mut app);
@@ -272,7 +272,7 @@ fn multi_repo_commit_pill_button_label_and_confirm_guard() {
         return;
     };
     app.run_action(Action::ShowCommit);
-    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.run_commit_menu_command(MenuCommand::CommitAllRepositories);
     app.poll_git();
 
     // 在当前仓库 a 暂存 2 个文件，在另一仓库 b 暂存 1 个文件。
@@ -341,7 +341,7 @@ fn multi_repo_commit_pill_button_label_and_confirm_guard() {
     );
 
     // 4. 重新开启「显示全部仓库」并确认跨仓提交：两个仓库均落盘。
-    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.run_commit_menu_command(MenuCommand::CommitAllRepositories);
     app.poll_git();
     app.git_commit();
     assert!(app.overlays.alert.is_some());

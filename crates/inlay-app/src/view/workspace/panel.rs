@@ -6,7 +6,7 @@ use cpui_render::{Font, Frame, Rect};
 use inlay_i18n::t;
 
 use super::*;
-use crate::app::{Focus, MenuCommand, ResultRow, SyncState};
+use crate::app::{Focus, MenuCommand, ResultRow};
 use crate::layout::{
     PANEL_CHEVRON, PANEL_LEFT, PANEL_TEXT, PanelButton, PanelParts, PanelTool, RowAction,
     SearchButton, SidebarView, row_actions,
@@ -908,29 +908,11 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::Status(item @ crate::app::StatusItem::GitSync) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let upstream = (app.git.branches.iter())
-                .find(|b| b.current)
-                .and_then(|b| b.upstream.as_deref())
-                .unwrap_or_default();
-            let label = match (app.git.branch.running.as_deref(), app.git_sync_state()) {
-                (Some(task), _) => t!("workspace-status-branch-running", task = task),
-                (None, SyncState::Publish) => t!("git-tip-publish").to_owned(),
-                (None, SyncState::InSync) => t!("git-tip-in-sync", upstream = upstream),
-                (None, SyncState::Push(count)) => {
-                    t!("git-tip-push", count = count, upstream = upstream)
-                }
-                (None, SyncState::Pull(count)) => {
-                    t!("git-tip-pull", count = count, upstream = upstream)
-                }
-                (None, SyncState::Both { ahead, behind }) => t!(
-                    "git-tip-both",
-                    ahead = ahead,
-                    behind = behind,
-                    upstream = upstream
-                ),
-                (None, SyncState::NoRemote | SyncState::Hidden) => t!("git-tip-fetch").to_owned(),
-            };
-            Some((rect, label))
+            Some((rect, super::git::sync_tooltip(app)))
+        }
+        Hover::Commit(target @ CommitTarget::NextStep(_)) => {
+            let rect = app.hits.commit.iter().find(|(_, t)| *t == target)?.0;
+            Some((rect, super::git::sync_tooltip(app)))
         }
         Hover::Status(item @ crate::app::StatusItem::GitPanel) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
@@ -1040,6 +1022,14 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 label.subtitle.unwrap_or(label.title)
             };
             Some((rect, tip))
+        }
+        Hover::Log(target @ crate::app::git::log::LogTarget::Filters) => {
+            let rect = app.hits.log.iter().find(|(_, t)| *t == target)?.0;
+            Some((rect, t!("git-log-filters").to_owned()))
+        }
+        Hover::Log(target @ crate::app::git::log::LogTarget::ClearFilters) => {
+            let rect = app.hits.log.iter().find(|(_, t)| *t == target)?.0;
+            Some((rect, t!("git-log-clear-filter").to_owned()))
         }
         Hover::Log(target @ crate::app::git::log::LogTarget::Worktrees) => {
             let rect = app.hits.log.iter().find(|(_, t)| *t == target)?.0;
@@ -1198,6 +1188,9 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     t!("workspace-tip-show-as-list")
                 };
                 return Some((rect, label.to_owned()));
+            }
+            if target == CommitTarget::ReviewBranch {
+                return Some((rect, t!("workspace-tip-review-branch").to_owned()));
             }
             if target == CommitTarget::Log {
                 return Some((

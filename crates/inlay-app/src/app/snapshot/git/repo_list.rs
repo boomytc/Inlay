@@ -186,7 +186,7 @@ fn repository_switcher_appears_only_for_multiple_repos_when_single_view() {
 
     // 明确开启多仓后才合并展示。
     assert!(!app.commit_shows_others());
-    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.run_commit_menu_command(MenuCommand::CommitAllRepositories);
     paint(&mut app);
     assert!(app.commit_shows_others());
     assert!(app.commit_parts().location.is_none());
@@ -198,7 +198,7 @@ fn repository_switcher_appears_only_for_multiple_repos_when_single_view() {
     );
 
     // 关闭「显示全部仓库」后，多仓库单一视图按需在提交框上方显示仓库切换条。
-    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.run_commit_menu_command(MenuCommand::CommitAllRepositories);
     paint(&mut app);
     assert!(!app.commit_shows_others());
     let parts = app.commit_parts();

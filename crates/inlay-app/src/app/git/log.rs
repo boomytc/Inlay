@@ -31,7 +31,7 @@ pub(crate) use tree::FILES_TITLE;
 pub(crate) use branches::{BRANCH_ROW, BranchRow, PanelFold};
 pub(crate) use columns::{AUTHOR_PAD, LogColumn, author_fit, log_author_width};
 pub(crate) use details::{FileFolds, LogFileRow, RowName, dirs_open, path_tree_rows};
-pub(crate) use filter::{LogPill, since_label};
+pub(crate) use filter::LogPill;
 pub(crate) use parts::{
     DETAILS_FOOTER, LOG_FILE_ROW, LOG_FILTER_GAP, LOG_LIST_PAD, LogParts, details_top, log_parts,
 };
@@ -115,6 +115,8 @@ pub enum LogTarget {
     BranchSearch,
     /// 标题栏的「分支」下拉，点击时弹出分支菜单。
     Branch,
+    /// 筛选菜单。窄栏时也承接放不下的分支与清除按钮。
+    Filters,
     /// 标题栏的「作者」下拉，点击时弹出作者菜单。
     Author,
     /// 标题栏的「日期」下拉，点击时弹出日期菜单。
@@ -1091,19 +1093,28 @@ impl App {
                 self.click_field(x, y);
             }
             LogTarget::Branch => self.open_branch_picker(crate::app::GitAnchor::Log),
-            LogTarget::Author => {
-                let Some(rect) = self
-                    .hits
-                    .log
-                    .iter()
-                    .find(|(_, t)| *t == target)
-                    .map(|(r, _)| *r)
-                else {
+            LogTarget::Author | LogTarget::Date | LogTarget::Path | LogTarget::Filters => {
+                let Some(&(rect, _)) = self.hits.log.iter().find(|(_, t)| *t == target) else {
                     return;
                 };
-                self.git.log.authors = self.log_authors();
-                self.git.log.authors_of = self.log_doc().map(|d| d.id);
-                self.open_context_menu(MenuTarget::LogAuthor, (rect.x, rect.bottom() + 4.0));
+                if matches!(target, LogTarget::Filters | LogTarget::Author) {
+                    self.git.log.authors = self.log_authors();
+                    self.git.log.authors_of = self.log_doc().map(|d| d.id);
+                }
+                if matches!(target, LogTarget::Filters | LogTarget::Path)
+                    && self
+                        .log_view()
+                        .is_some_and(|view| view.query.path.is_none())
+                {
+                    self.git.log.paths = self.log_path_choices();
+                }
+                let menu = match target {
+                    LogTarget::Author => MenuTarget::LogAuthor,
+                    LogTarget::Date => MenuTarget::LogDate,
+                    LogTarget::Path => MenuTarget::LogPath,
+                    _ => MenuTarget::LogFilters,
+                };
+                self.open_context_menu(menu, (rect.x, rect.bottom() + 4.0));
             }
             LogTarget::FilesLayout => self.toggle_log_details_layout(),
             LogTarget::FilesFoldAll => self.fold_all_log_details(),
@@ -1125,20 +1136,6 @@ impl App {
                 }
             }
             LogTarget::BranchRow(i) => self.press_log_branch_row(i),
-            LogTarget::Date | LogTarget::Path => {
-                let hit = self.hits.log.iter().find(|(_, t)| *t == target);
-                let Some(rect) = hit.map(|(r, _)| *r) else {
-                    return;
-                };
-                let menu = match target {
-                    LogTarget::Date => MenuTarget::LogDate,
-                    _ => {
-                        self.git.log.paths = self.log_path_choices();
-                        MenuTarget::LogPath
-                    }
-                };
-                self.open_context_menu(menu, (rect.x, rect.bottom() + 4.0));
-            }
             LogTarget::ClearFilters => {
                 self.git.log.filter.set_text("");
                 self.change_log_query(|q| {

@@ -94,6 +94,8 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
         t!("git-worktree-picker-placeholder")
     } else if app.picker_lists_locations() {
         t!("git-location-picker-placeholder")
+    } else if app.branch_picker_from(crate::app::GitAnchor::ReviewBranch) {
+        t!("git-review-branch-picker-placeholder")
     } else if app.picker_compares_branch() {
         t!("git-compare-branch-picker-placeholder")
     } else if app.picker_filters_log()

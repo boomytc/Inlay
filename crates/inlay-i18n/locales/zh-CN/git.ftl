@@ -260,6 +260,7 @@ git-log-details-children = { $count ->
    *[other] 子提交
 }
 git-log-local-diff-title = { $name } · { $rev } ↔ 本地
+git-review-branch-picker-placeholder = 选择基准分支或标签，审阅分叉后的改动
 git-compare-branch-picker-placeholder = 搜索要比较的分支或标签
 git-compare-branch-missing = 「{ $name }」在「{ $branch }」上不存在
 git-compare-branch-identical = 「{ $name }」与「{ $branch }」内容相同
@@ -279,6 +280,7 @@ git-log-path-title = 按路径筛选
 git-log-path-label = 路径
 git-log-path-placeholder = 相对仓库根目录，例如 src/app 或 *.rs
 git-log-path-button = 筛选
+git-log-filters = 筛选
 git-log-filter-date = 日期
 git-log-filter-path = 路径
 git-log-filter-branches = { $count } 个分支
@@ -460,14 +462,9 @@ git-trust-allow = 信任
 
 git-commit-view-problem = { $problem }，请点击刷新按钮重试
 git-commit-view-loading = 正在读取仓库状态…
-git-commit-view-empty = 暂无待提交的更改
 git-commit-repository-current = 当前
 git-commit-group-quiet = 没有更改的仓库
-git-commit-empty-in-sync = 已与上游分支同步
 git-commit-empty-ahead = 比上游分支领先 { $count } 个提交
-git-commit-empty-behind = 比上游分支落后 { $count } 个提交
-git-commit-empty-diverged = 比上游分支领先 { $ahead } 个、落后 { $behind } 个提交
-git-commit-empty-unpublished = 此分支尚未发布到远程
 git-operation-banner = 正在{ $operation }
 git-operation-banner-resolved = 正在{ $operation } · 冲突已解决
 git-operation-banner-conflicts = 正在{ $operation } · { $count } 个文件有冲突
@@ -547,8 +544,8 @@ git-commit-button-finish-revert = 完成还原
 
 ## 日志
 
-git-log-filter-placeholder = 按说明或提交号筛选
-git-log-filter-placeholder-key = 按说明或提交号筛选（{ $key }）
+git-log-filter-placeholder = 搜索提交
+git-log-filter-placeholder-key = 搜索提交（{ $key }）
 git-log-branch-search-placeholder = 分支或标签
 git-log-all-branches = 全部分支
 git-log-local-branches = 本地分支
@@ -889,9 +886,6 @@ git-publish-failed = 无法发布到 GitHub：{ $error }
 git-publish-name-invalid = 仓库名只能包含字母、数字、点、连字符和下划线
 git-publish-no-folder = 请先打开一个目录
 git-publish-has-origin = 此仓库已有名为 origin 的远程仓库
-git-commit-empty-no-remote = 此仓库尚未配置远程仓库
-git-commit-next-publish-github = 发布到 GitHub…
-git-commit-next-add-remote = 添加远程仓库…
 git-account-picker-placeholder = 管理 Git 托管账号与已保存凭据
 git-account-sign-in-github = 使用浏览器登录 GitHub…
 git-account-sign-in-pat = 使用访问令牌（PAT）登录…

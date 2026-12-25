@@ -379,6 +379,7 @@ workspace-tip-commit = 提交
 workspace-tip-open-file = 打开文件
 workspace-tip-revert-change = 回滚更改
 workspace-tip-commit-menu = 更多提交方式
+workspace-tip-review-branch = 审阅当前分支…
 workspace-tip-git-log = Git 日志
 workspace-tip-git-refresh = 刷新
 workspace-tip-more-actions = 更多操作

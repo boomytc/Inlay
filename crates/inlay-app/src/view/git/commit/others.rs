@@ -576,12 +576,7 @@ fn draw_other_file(
     let letter_x = band.right() - END_CENTER - letter_w / 2.0;
     let stat = strip
         .is_none()
-        .then(|| {
-            let min_room = frame
-                .measure(Font::ui(app.fonts.ui), &name)
-                .min(STAT_NAME_MIN.max((band.right() - text_x) * 0.7));
-            LineStatLayout::place(app, frame, stats, (text_x, min_room, stat_right(band, 0.0)))
-        })
+        .then(|| LineStatLayout::for_file(app, frame, stats, (&name, text_x, band)))
         .flatten();
     if let Some(stat) = &stat {
         stat.draw(app, frame, band, 1.0, list);

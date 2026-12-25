@@ -157,7 +157,9 @@ impl LogParts {
         // 窄窗格里不超过右端工具按钮的左边界。
         let t = ((header.w - (SEARCH_ROOMY - SEARCH_SPAN)) / SEARCH_SPAN).clamp(0.0, 1.0);
         let room = (self.header_limit() - x).max(0.0);
-        let w = (SEARCH_MIN + (SEARCH_MAX - SEARCH_MIN) * t).min(room);
+        // 预留紧凑筛选按钮与间隔，窄窗格仍可从菜单访问所有条件。
+        let max_width = (room - LOG_FILTER_GAP - (header.h - 12.0)).floor().max(0.0);
+        let w = (SEARCH_MIN + (SEARCH_MAX - SEARCH_MIN) * t).min(max_width);
         Rect::new(x, header.y + 6.0, w.round(), header.h - 12.0)
     }
 

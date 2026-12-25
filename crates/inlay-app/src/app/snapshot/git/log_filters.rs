@@ -39,7 +39,7 @@ fn log_filters_by_date_and_path_and_lists_the_containing_branches() {
     // 日期：最近 7 天，与 `git log --since` 一致；改回全部日期。测试仓库每天一个提交，正好有
     // 一个在「7 天前」的分界上，筛选前后各数一次，和其中之一相同即可。
     let before = count(&root, &["--since=7.days.ago"]);
-    app.press_log(LogTarget::Date);
+    app.press_log(LogTarget::Filters);
     app.run_menu_command(MenuCommand::LogSince(7));
     let after = count(&root, &["--since=7.days.ago"]);
     assert!(after > 0 && before < all);
@@ -50,7 +50,7 @@ fn log_filters_by_date_and_path_and_lists_the_containing_branches() {
 
     // 路径：菜单里列出仓库根目录下的目录；输入的路径也算上，再选一次去掉。
     paint(&mut app);
-    app.press_log(LogTarget::Path);
+    app.press_log(LogTarget::Filters);
     assert!(app.git.log.paths.iter().any(|p| p == "src"));
     app.overlays.context_menu = None;
     app.toggle_log_path("src/login.rs".into());
@@ -119,7 +119,7 @@ fn log_menus_filter_by_me_copy_a_patch_and_compare_a_file_with_local() {
 
     // 作者菜单里「我」按仓库配置的邮箱筛选。
     assert_eq!(app.git.my_email, "alice@example.com");
-    app.press_log(LogTarget::Author);
+    app.press_log(LogTarget::Filters);
     app.run_menu_command(MenuCommand::LogAuthorMe);
     let mine = view(&app);
     assert!(!mine.is_empty() && mine.iter().all(|c| c.email == "alice@example.com"));
@@ -220,11 +220,11 @@ fn log_filters_pick_several_branches_and_authors() {
 
     // 作者菜单里选两位：两位的提交都列出；「全部作者」清空。
     paint(&mut app);
-    app.press_log(LogTarget::Author);
+    app.press_log(LogTarget::Filters);
     let authors = app.git.log.authors.clone();
     assert!(authors.len() >= 2);
     app.run_menu_command(MenuCommand::LogAuthor(1));
-    app.press_log(LogTarget::Author);
+    app.press_log(LogTarget::Filters);
     app.run_menu_command(MenuCommand::LogAuthor(2));
     assert_eq!(query(&app).authors, authors[..2]);
     let view = app.editor.active().unwrap().panel_ref::<LogView>().unwrap();
@@ -233,7 +233,7 @@ fn log_filters_pick_several_branches_and_authors() {
             .iter()
             .all(|c| authors[..2].contains(&c.author))
     );
-    app.press_log(LogTarget::Author);
+    app.press_log(LogTarget::Filters);
     app.run_menu_command(MenuCommand::LogAuthor(0));
     assert!(query(&app).authors.is_empty());
 }
@@ -515,5 +515,76 @@ fn log_header_clear_button_stays_full_width_and_non_overlapping_at_tight_boundar
             }
         }
     }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn log_filters_menu_exposes_active_pills_and_handles_compact_and_file_views() {
+    let Some((mut app, root)) = history_app("git-log-filters-menu", 10, false) else {
+        return;
+    };
+    show_all_log(&mut app);
+    let rect = |app: &App, target| {
+        app.hits
+            .log
+            .iter()
+            .find(|(_, t)| *t == target)
+            .map(|(r, _)| *r)
+    };
+    let open = |app: &mut App| {
+        let r = rect(app, LogTarget::Filters).expect("filters button");
+        click(app, (r.x + r.w * 0.5, r.y + r.h * 0.5));
+        assert_eq!(
+            app.overlays.context_menu.as_ref().unwrap().target,
+            MenuTarget::LogFilters
+        );
+    };
+    app.frame.renderer = Some(offscreen(&app, (1440.0, SIZE.1), SCALE));
+    paint(&mut app);
+    assert!(rect(&app, LogTarget::Branch).is_some());
+    for target in [
+        LogTarget::Date,
+        LogTarget::Author,
+        LogTarget::Path,
+        LogTarget::ClearFilters,
+    ] {
+        assert!(rect(&app, target).is_none(), "{target:?}");
+    }
+    open(&mut app);
+    shoot_if_asked(&mut app, "log-filters-open");
+    app.run_menu_command(MenuCommand::LogSince(7));
+    shoot_if_asked(&mut app, "log-filters-active");
+    assert!(rect(&app, LogTarget::Date).is_some());
+    assert!(rect(&app, LogTarget::ClearFilters).is_some());
+    app.press_log(LogTarget::Date);
+    assert_eq!(
+        app.overlays.context_menu.as_ref().unwrap().target,
+        MenuTarget::LogDate
+    );
+    app.overlays.context_menu = None;
+    let width = crate::app::lifecycle::placement::MIN_WIDTH as f32;
+    app.frame.renderer = Some(offscreen(&app, (width, SIZE.1), SCALE));
+    paint(&mut app);
+    let filters =
+        rect(&app, LogTarget::Filters).unwrap_or_else(|| panic!("parts={:?}", app.log_parts()));
+    assert_eq!(filters.w, filters.h);
+    assert!(filters.right() <= app.log_parts().header_limit());
+    assert!(filters.x >= rect(&app, LogTarget::Search).unwrap().right());
+    open(&mut app);
+    shoot_if_asked(&mut app, "log-filters-compact");
+    app.run_menu_command(MenuCommand::LogFilterBranch);
+    paint(&mut app);
+    assert!(app.picker_filters_log());
+    assert!(app.layout.picker.w > 0.0);
+    app.close_picker();
+    paint(&mut app);
+    open(&mut app);
+    app.run_menu_command(MenuCommand::LogClearFilters);
+    assert!(!app.log_view().unwrap().query.filtered());
+    app.change_log_query(|q| q.path = Some(root.join("src/login.rs")));
+    paint(&mut app);
+    open(&mut app);
+    app.run_menu_command(MenuCommand::LogPathOther);
+    assert!(app.overlays.form_dialog.is_none());
     let _ = std::fs::remove_dir_all(&root);
 }

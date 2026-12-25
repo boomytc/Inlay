@@ -167,6 +167,10 @@ impl App {
         let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
             return;
         };
+        // 分支比较的文件列表只在详情栏显示。
+        if self.state.log_details == Some(false) {
+            self.toggle_log_details();
+        }
         // 尚未返回的比较作废：连续换对象或交换两方时以最后一次为准。
         let Some((id, request)) = self.log_doc_mut().and_then(|doc| {
             let id = doc.id;

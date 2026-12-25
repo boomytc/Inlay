@@ -310,3 +310,105 @@ fn a_shorter_list_is_visible_after_scrolling_far_down() {
         "列表应当画出剩下的改动"
     );
 }
+
+#[test]
+fn review_branch_from_changes_opens_committed_files_and_steps_through_them() {
+    use crate::app::git::log::LogTarget;
+
+    let Some((mut app, root)) = git_app("git-commit-review-branch", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    let button = |app: &App| {
+        app.hits
+            .commit
+            .iter()
+            .find(|(_, t)| *t == CommitTarget::ReviewBranch)
+            .map(|(rect, _)| *rect)
+    };
+    paint(&mut app);
+    assert!(button(&app).is_none());
+
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-q", "-m", "base"]);
+    git_in(&root, &["switch", "-q", "-c", "topic"]);
+    for name in ["a.txt", "b.txt"] {
+        fs::write(root.join(name), name).unwrap();
+    }
+    git_in(&root, &["add", "."]);
+    git_in(&root, &["commit", "-q", "-m", "topic changes"]);
+    fs::write(root.join("a.txt"), "working tree").unwrap();
+    app.git_refresh();
+    // 日志里刚刚审阅的是反方向，而且用户收起了详情栏。
+    app.git_compare_branch("refs/heads/main".to_owned(), "main".to_owned(), true);
+    paint(&mut app);
+    let previous = app.log_view().unwrap().compare.as_ref().unwrap();
+    assert!(previous.branches.as_ref().unwrap().reversed);
+    app.press_log(LogTarget::DetailsToggle);
+    assert_eq!(app.log_details_shown(), 0.0);
+    paint(&mut app);
+    let rect = button(&app).expect("审阅分支");
+    click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+    assert!(app.picker_compares_branch());
+    shoot_if_asked(&mut app, "git-review-base");
+    app.picker_accept();
+    shoot_if_asked(&mut app, "git-review-files");
+    assert!(app.log_details_shown() > 0.0);
+    let compare = app.log_view().unwrap().compare.as_ref().unwrap();
+    let sides = compare.branches.as_ref().unwrap();
+    assert_eq!(sides.current, "topic");
+    assert_eq!(sides.other, "refs/heads/main");
+    assert!(!sides.reversed);
+    assert_eq!(compare.files.as_ref().unwrap().len(), 2);
+    app.press_log(LogTarget::File(0));
+    let text = |app: &App| {
+        app.editor
+            .active()
+            .unwrap()
+            .diff_view()
+            .unwrap()
+            .new
+            .text
+            .clone()
+    };
+    assert_eq!(text(&app), "a.txt");
+    assert!(app.step_log_file(true));
+    assert_eq!(text(&app), "b.txt");
+    assert_eq!(
+        fs::read_to_string(root.join("a.txt")).unwrap(),
+        "working tree"
+    );
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn review_can_start_with_only_a_remote_branch_or_tag() {
+    let Some((mut app, root)) = git_app("git-review-only-base", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    app.panels.sidebar.width = crate::theme::MIN_PANEL_WIDTH;
+    for reference in ["refs/tags/start", "refs/remotes/origin/main"] {
+        git_in(&root, &["update-ref", reference, "HEAD"]);
+        app.git_refresh();
+        paint(&mut app);
+        let (rect, _) = app
+            .hits
+            .commit
+            .iter()
+            .find(|(_, t)| *t == CommitTarget::ReviewBranch)
+            .copied()
+            .unwrap();
+        click(&mut app, (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0));
+        assert!(app.picker_compares_branch());
+        app.picker_accept();
+        paint(&mut app);
+        let compare = app
+            .log_view()
+            .and_then(|v| v.compare.as_ref())
+            .expect(reference);
+        assert_eq!(compare.branches.as_ref().unwrap().other, reference);
+        git_in(&root, &["update-ref", "-d", reference]);
+    }
+    let _ = fs::remove_dir_all(root);
+}

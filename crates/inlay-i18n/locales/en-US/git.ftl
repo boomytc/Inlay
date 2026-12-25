@@ -289,6 +289,7 @@ git-log-details-children = { $count ->
    *[other] Children
 }
 git-log-local-diff-title = { $name } · { $rev } ↔ Local
+git-review-branch-picker-placeholder = Choose a base branch or tag to review changes
 git-compare-branch-picker-placeholder = Search branches or tags to compare
 git-compare-branch-missing = “{ $name }” does not exist on “{ $branch }”
 git-compare-branch-identical = “{ $name }” matches “{ $branch }”
@@ -308,6 +309,7 @@ git-log-path-title = Filter by Path
 git-log-path-label = Path
 git-log-path-placeholder = Relative to the repository root, e.g. src/app or *.rs
 git-log-path-button = Filter
+git-log-filters = Filters
 git-log-filter-date = Date
 git-log-filter-path = Path
 git-log-filter-branches = { $count } branches
@@ -566,20 +568,12 @@ git-trust-allow = Trust
 
 git-commit-view-problem = { $problem }. Click Refresh to try again
 git-commit-view-loading = Reading repository status…
-git-commit-view-empty = Nothing to Commit
 git-commit-repository-current = Current
 git-commit-group-quiet = Repositories Without Changes
-git-commit-empty-in-sync = Up to date with the upstream branch
 git-commit-empty-ahead = { $count ->
     [one] 1 commit ahead of the upstream branch
    *[other] { $count } commits ahead of the upstream branch
 }
-git-commit-empty-behind = { $count ->
-    [one] 1 commit behind the upstream branch
-   *[other] { $count } commits behind the upstream branch
-}
-git-commit-empty-diverged = { $ahead } ahead and { $behind } behind the upstream branch
-git-commit-empty-unpublished = This branch hasn’t been published yet
 git-operation-banner = { $operation } in progress
 git-operation-banner-resolved = { $operation } in progress · Conflicts resolved
 git-operation-banner-conflicts = { $count ->
@@ -686,8 +680,8 @@ git-commit-button-finish-revert = Finish Revert
 
 ## Log
 
-git-log-filter-placeholder = Filter by message or hash
-git-log-filter-placeholder-key = Filter by message or hash ({ $key })
+git-log-filter-placeholder = Search
+git-log-filter-placeholder-key = Search commits ({ $key })
 git-log-branch-search-placeholder = Branch or tag
 git-log-all-branches = All Branches
 git-log-local-branches = Local Branches
@@ -1091,9 +1085,6 @@ git-publish-failed = Couldn’t publish to GitHub: { $error }
 git-publish-name-invalid = Repository name can only contain letters, digits, dots, hyphens, and underscores
 git-publish-no-folder = Open a folder first
 git-publish-has-origin = A remote named “origin” already exists
-git-commit-empty-no-remote = No remote configured for this repository
-git-commit-next-publish-github = Publish to GitHub…
-git-commit-next-add-remote = Add Remote…
 git-account-picker-placeholder = Manage Git accounts and saved credentials
 git-account-sign-in-github = Sign In to GitHub in Browser…
 git-account-sign-in-pat = Sign In with Personal Access Token…

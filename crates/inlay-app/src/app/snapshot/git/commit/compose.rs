@@ -49,6 +49,13 @@ fn commit_messages_are_remembered_and_offered_again() {
         .unwrap();
     assert_eq!(label.title, "修复登录");
     assert_eq!(label.subtitle.as_deref(), Some("说明原因"));
+    // 工作区干净时主按钮用于配置远程，仍可通过「⋯」里的提交菜单取回记录。
+    app.open_context_menu(MenuTarget::CommitMore, (0.0, 0.0));
+    app.run_menu_command(MenuCommand::CommitMessage(0));
+    assert_eq!(app.git.commit.message.text(), "修复登录\n\n说明原因");
+    std::fs::write(root.join("next.txt"), "next").unwrap();
+    app.git_refresh();
+    app.git.commit.message.set_text("");
     app.open_context_menu(MenuTarget::CommitButton, (0.0, 0.0));
     app.run_menu_command(MenuCommand::CommitMessage(0));
     assert_eq!(app.git.commit.message.text(), "修复登录\n\n说明原因");
@@ -165,7 +172,7 @@ fn files_are_reformatted_before_committing() {
     assert_eq!(committed("src/main.rs"), "FN OTHER() {}\n");
 
     // 关掉以后照原样提交。
-    app.run_commit_button_command(MenuCommand::CommitReformat);
+    app.run_commit_menu_command(MenuCommand::CommitReformat);
     std::fs::write(root.join("src/main.rs"), "fn third() {}\n").unwrap();
     git_in(&root, &["add", "src/main.rs"]);
     app.git_refresh();
@@ -177,8 +184,8 @@ fn files_are_reformatted_before_committing() {
     // 修复只认小写的 `fn`：先格式化就改不到，看得出先后。
     let fix = "sed s/fn/pubfn/".to_owned();
     app.config.fix_commands.insert("rust".to_owned(), fix);
-    app.run_commit_button_command(MenuCommand::CommitFix);
-    app.run_commit_button_command(MenuCommand::CommitReformat);
+    app.run_commit_menu_command(MenuCommand::CommitFix);
+    app.run_commit_menu_command(MenuCommand::CommitReformat);
     std::fs::write(root.join("src/main.rs"), "fn fourth() {}\n").unwrap();
     git_in(&root, &["add", "src/main.rs"]);
     app.git_refresh();
@@ -223,7 +230,7 @@ fn reformatting_staged_files_leaves_unstaged_edits_out() {
         .format_commands
         .insert("rust".to_owned(), command);
     app.run_action(Action::ShowCommit);
-    app.run_commit_button_command(MenuCommand::CommitReformat);
+    app.run_commit_menu_command(MenuCommand::CommitReformat);
 
     // 暂存之后磁盘上又改了，状态还没有刷新：照暂存的内容提交，磁盘上的修改留着。
     std::fs::write(&main, "fn staged() {}\n").unwrap();
@@ -409,7 +416,7 @@ fn reformatting_does_not_overwrite_edits_made_while_the_tool_runs() {
     app.config
         .format_commands
         .insert("rust".to_owned(), format!("sh '{}'", script.display()));
-    app.run_commit_button_command(MenuCommand::CommitReformat);
+    app.run_commit_menu_command(MenuCommand::CommitReformat);
     app.git_commit();
     app.poll_commit();
     assert_eq!(last_message(&root), "保留整理期间的编辑");
@@ -457,13 +464,13 @@ fn only_the_committed_repository_is_pushed_or_synced() {
     git_in(&b, &["branch", "--unset-upstream"]);
     git_in(&b, &["add", "src/main.rs"]);
     app.run_action(Action::ShowCommit);
-    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.run_commit_menu_command(MenuCommand::CommitAllRepositories);
     app.git_refresh();
     app.git_read_summaries();
     app.poll_git();
     assert_eq!(app.git.root.as_ref(), Some(&a));
     app.git.commit.message.set_text("publish-b");
-    app.run_commit_button_command(MenuCommand::CommitPush);
+    app.run_commit_menu_command(MenuCommand::CommitPush);
     let detail = &app.overlays.alert.as_ref().unwrap().detail;
     assert!(detail.contains("b · topic · 1"), "{detail}");
     assert!(!detail.contains("main"), "{detail}");
@@ -483,7 +490,7 @@ fn only_the_committed_repository_is_pushed_or_synced() {
     git_in(&a, &["add", "src/main.rs"]);
     app.git_refresh();
     app.git.commit.message.set_text("cancel-a");
-    app.run_commit_button_command(MenuCommand::CommitPush);
+    app.run_commit_menu_command(MenuCommand::CommitPush);
     let detail = &app.overlays.alert.as_ref().unwrap().detail;
     assert!(
         detail.contains("a · main · 1") && detail.contains("领先 1 个提交"),
@@ -537,7 +544,7 @@ fn only_the_committed_repository_is_pushed_or_synced() {
             .contains(&MenuEntry::Item(MenuCommand::CommitSync, true))
     );
     app.git.commit.message.set_text("sync-b");
-    app.run_commit_button_command(MenuCommand::CommitSync);
+    app.run_commit_menu_command(MenuCommand::CommitSync);
     let detail = &app.overlays.alert.as_ref().unwrap().detail;
     assert!(
         detail.contains("b · topic · 1") && !detail.contains("main"),
@@ -564,7 +571,7 @@ fn confirmed_commit_rejects_new_targets_and_external_branch_changes() {
     };
     git_in(&b, &["add", "src/main.rs"]);
     app.run_action(Action::ShowCommit);
-    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.run_commit_menu_command(MenuCommand::CommitAllRepositories);
     app.git_read_summaries();
     app.poll_git();
     app.git.commit.message.set_text("draft");
@@ -602,14 +609,14 @@ fn empty_message_cannot_run_tools_or_restage_files() {
         "rust".into(),
         format!(r#"sh -c "touch '{}'; tr a-z A-Z""#, marker.display()),
     );
-    app.run_commit_button_command(MenuCommand::CommitReformat);
+    app.run_commit_menu_command(MenuCommand::CommitReformat);
     ready_to_commit(&mut app, "  \n ");
     let before = std::fs::read(&file).unwrap();
     let staged = revision(&root, ":src/main.rs");
     let head = revision(&root, "HEAD");
     assert!(app.commit_message_key(&Key::Named(NamedKey::Enter), true, false));
-    app.run_commit_button_command(MenuCommand::CommitPush);
-    app.run_commit_button_command(MenuCommand::CommitSync);
+    app.run_commit_menu_command(MenuCommand::CommitPush);
+    app.run_commit_menu_command(MenuCommand::CommitSync);
     app.poll_commit();
     assert!(!marker.exists());
     assert_eq!(std::fs::read(&file).unwrap(), before);
@@ -639,11 +646,11 @@ fn amend_never_includes_the_other_repository() {
     let other_index = revision(&b, ":src/main.rs");
     let tree = revision(&a, "HEAD^{tree}");
     app.run_action(Action::ShowCommit);
-    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.run_commit_menu_command(MenuCommand::CommitAllRepositories);
     app.git_read_summaries();
     app.poll_git();
     assert_eq!(app.other_staged_count(), 1);
-    app.run_commit_button_command(MenuCommand::CommitAmend);
+    app.run_commit_menu_command(MenuCommand::CommitAmend);
     app.poll_commit();
     app.git.commit.message.set_text("amended");
     app.git_commit();
@@ -711,7 +718,7 @@ fn confirmed_commit_preflights_every_index_before_the_first_commit() {
     }
     app.git_refresh();
     app.run_action(Action::ShowCommit);
-    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.run_commit_menu_command(MenuCommand::CommitAllRepositories);
     app.git_read_summaries();
     app.poll_git();
     app.git.commit.message.set_text("reviewed");
@@ -743,7 +750,7 @@ fn reformatting_rejects_external_staging_during_the_tool() {
     app.config
         .format_commands
         .insert("rust".into(), format!("sh '{}'", script.display()));
-    app.run_commit_button_command(MenuCommand::CommitReformat);
+    app.run_commit_menu_command(MenuCommand::CommitReformat);
     app.confirm_commit_and_sync();
     press_alert(&mut app, 0);
     app.poll_commit();
@@ -792,7 +799,7 @@ fn an_expired_confirmation_cannot_launch_a_formatter_on_the_replacement() {
         "rust".into(),
         format!(r#"sh -c "touch '{}'; tr a-z A-Z""#, marker.display()),
     );
-    app.run_commit_button_command(MenuCommand::CommitReformat);
+    app.run_commit_menu_command(MenuCommand::CommitReformat);
     ready_to_commit(&mut app, "reviewed");
     app.confirm_commit_and_push();
     fs::write(root.join("src/main.rs"), "fn swapped() {}\n").unwrap();

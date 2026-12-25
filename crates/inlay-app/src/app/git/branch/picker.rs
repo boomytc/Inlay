@@ -41,6 +41,15 @@ pub enum GitAnchor {
     FormBase,
     /// 与分支比较时居于窗口上方中央的分支或标签选择器。
     Compare,
+    /// 从更改标题栏选择基准，始终审阅当前分支。
+    ReviewBranch,
+}
+
+impl GitAnchor {
+    /// 单独选择基准或范围时，不读取或改写切换分支面板的折叠状态。
+    fn uses_own_folders(self) -> bool {
+        matches!(self, Self::FormBase | Self::History | Self::ReviewBranch)
+    }
 }
 
 /// 选择面板里除了各行以外可以点的地方。
@@ -250,7 +259,7 @@ pub struct BranchList<'a> {
 
 /// 排出分支选择器的各行。
 pub fn branch_rows(list: &BranchList<'_>) -> Vec<BranchRow> {
-    branch_rows_for_base(list, None, false)
+    branch_rows_for_base(list, None, false, false)
 }
 
 /// 排列分支行，提供选中分支或标签时默认展开包含该项的分组和目录。
@@ -258,6 +267,7 @@ fn branch_rows_for_base(
     list: &BranchList<'_>,
     base: Option<usize>,
     open_tags: bool,
+    exclude_current: bool,
 ) -> Vec<BranchRow> {
     let (branches, query) = (list.branches, list.query);
     let searching = !query.is_empty();
@@ -291,7 +301,7 @@ fn branch_rows_for_base(
         branches
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.remote == remote && hit(b))
+            .filter(|(_, b)| b.remote == remote && (!exclude_current || !b.current) && hit(b))
             .map(|(i, b)| (i, b.name.as_str()))
             .collect()
     };
@@ -662,7 +672,10 @@ impl App {
             self.layout.picker = Rect::new(x, y, w, h);
             return;
         }
-        if self.overlays.picker.anchor == GitAnchor::Compare {
+        if matches!(
+            self.overlays.picker.anchor,
+            GitAnchor::Compare | GitAnchor::ReviewBranch
+        ) {
             let y = crate::theme::TOP_BAR_END + 16.0;
             let room = (window.bottom() - 16.0 - y).max(chrome + PICKER_ROW);
             let w = GIT_PICKER_WIDTH.1.min(most);
@@ -739,8 +752,17 @@ impl App {
         let (row, bottom) = if self.picker_filters_log() {
             // 从日志标题栏的「分支」按钮往下展开：位置取绘制时记录的按钮区域。底边与日志列表的
             // 底边相距 8，与面板离窗口左右边缘的距离相同。
-            let Some(&(button, _)) =
-                (self.hits.log.iter()).find(|(_, t)| *t == crate::app::git::log::LogTarget::Branch)
+            let Some(&(button, _)) = self
+                .hits
+                .log
+                .iter()
+                .find(|(_, t)| *t == crate::app::git::log::LogTarget::Branch)
+                .or_else(|| {
+                    self.hits
+                        .log
+                        .iter()
+                        .find(|(_, t)| *t == crate::app::git::log::LogTarget::Filters)
+                })
             else {
                 return;
             };
@@ -854,6 +876,7 @@ impl App {
     /// `PickerState::compare_file`），不切换分支。
     pub(crate) fn picker_compares_branch(&self) -> bool {
         self.branch_picker_from(GitAnchor::Compare)
+            || self.branch_picker_from(GitAnchor::ReviewBranch)
     }
 
     /// 是否从表单的起点字段展开。
@@ -967,7 +990,7 @@ impl App {
             self.overlays.picker.compare_file = None;
         }
         self.overlays.picker.anchor = anchor;
-        if matches!(anchor, GitAnchor::FormBase | GitAnchor::History) {
+        if anchor.uses_own_folders() {
             self.overlays.picker.form_branch_folders.clear();
         }
         if anchor == GitAnchor::FormBase {
@@ -980,7 +1003,7 @@ impl App {
         self.focus = Focus::Picker;
         self.picker_refresh();
         self.relayout();
-        if matches!(anchor, GitAnchor::FormBase | GitAnchor::History) {
+        if anchor.uses_own_folders() {
             self.picker_reveal();
         }
         self.reset_blink();
@@ -1175,16 +1198,17 @@ impl App {
         let query = needle(self.overlays.picker.input.text());
         let form = self.picker_chooses_form_base();
         let history = self.picker_filters_history();
+        let own_folders = self.overlays.picker.anchor.uses_own_folders();
         let list = BranchList {
             branches: &self.git.branches,
-            recent: if form || history {
+            recent: if own_folders {
                 &[]
             } else {
                 &self.git.recent_branches
             },
             query: &query,
             text: self.overlays.picker.input.text(),
-            toggled: if form || history {
+            toggled: if own_folders {
                 &self.overlays.picker.form_branch_folders
             } else {
                 &self.git.branch_folders
@@ -1192,7 +1216,7 @@ impl App {
             tags: if form { &[] } else { &self.git.tags },
         };
         if form {
-            let mut rows = branch_rows_for_base(&list, self.form_base_index(), false);
+            let mut rows = branch_rows_for_base(&list, self.form_base_index(), false, false);
             rows.retain(|r| !matches!(r, BranchRow::Create(_)));
             if !self.git.branches.iter().any(|branch| branch.current) {
                 let oid = self
@@ -1225,12 +1249,19 @@ impl App {
             } else {
                 &[]
             };
-            let rows = without_recent(branch_rows_for_base(&list, base, open_tags))
+            let rows = without_recent(branch_rows_for_base(&list, base, open_tags, false))
                 .into_iter()
                 .filter(|r| !matches!(r, BranchRow::Create(_)));
             return scopes.iter().cloned().chain(rows).collect();
         }
-        let rows = branch_rows(&list);
+        let review = self.branch_picker_from(GitAnchor::ReviewBranch);
+        // 审阅排除当前分支。仅有远程分支或标签可比较时，直接展开相应分组。
+        let base = if review {
+            list.branches.iter().position(|b| !b.current)
+        } else {
+            None
+        };
+        let rows = branch_rows_for_base(&list, base, review && base.is_none(), review);
         if self.picker_compares_branch() {
             return without_recent(rows)
                 .into_iter()

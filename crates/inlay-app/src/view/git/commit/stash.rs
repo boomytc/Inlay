@@ -29,26 +29,18 @@ pub(super) fn draw_stashes(
     };
     let shade = |band: Rect| Rect::new(band.x, band.y + 1.0, band.w, band.h - 2.0);
 
-    // 标题：和改动列表的组标题一样，小一号的次要色字，右端一个写数量的徽标。
     let head = band(0);
     let on_title = matches!(
         app.pointer.hover,
         Hover::Commit(CommitTarget::Stashes | CommitTarget::StashDropAll)
     );
-    if on_title {
-        frame.rect_clipped(shade(head), RADIUS_ROW, p.hover, clip);
-    }
-    let cy = head.y + head.h / 2.0;
-    let turned = app.stash_chevron() * FRAC_PI_2;
-    icons::chevron_turned(frame, (head.x + ARROW, cy), 6.0, turned, p.text_dim, clip);
-    let title = t!("git-stash-group");
-    label(
-        frame,
+    let open = app.git.commit.stashes.open;
+    drawer_title(
         app,
-        size,
-        (head.x + STASH_TITLE, head),
-        title,
-        p.text_muted,
+        frame,
+        head,
+        t!("git-stash-group"),
+        (open, on_title, app.stash_chevron()),
         clip,
     );
     if on_title && !app.git.stashes.is_empty() {
@@ -69,7 +61,7 @@ pub(super) fn draw_stashes(
     hits.push((head, CommitTarget::Stashes));
     // 展开、收起的途中各行跟着标题移动，露出多少由一组的范围裁掉；这时行还没停稳，不响应点击。
     let moving = app.git.commit.stashes.motion.is_some();
-    if !app.git.commit.stashes.open && !moving {
+    if !open && !moving {
         return;
     }
     let mut still = Vec::new();
