@@ -24,17 +24,28 @@ use std::path::{Path, PathBuf};
 ///
 /// 改名失败（Windows 上重试和移开都不行）时返回对应的 `std::io::Error`。
 pub fn replace_file(temp: &Path, path: &Path) -> std::io::Result<()> {
+    replace_checked(temp, path, || Ok(()))
+}
+
+/// Windows 上等待目标文件解锁时，目标可能被改写；每次重试前都要重新核验。
+pub(crate) fn replace_checked<E: From<std::io::Error>>(
+    temp: &Path,
+    path: &Path,
+    check: impl Fn() -> Result<(), E>,
+) -> Result<(), E> {
     let mut tries = 0;
     loop {
+        check()?;
         match std::fs::rename(temp, path) {
             Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => {
                 if tries >= 20 {
-                    return replace_aside(temp, path).map_err(|_| e);
+                    check()?;
+                    return replace_aside(temp, path).map_err(|_| e.into());
                 }
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(5 * tries));
             }
-            result => return result,
+            result => return result.map_err(E::from),
         }
     }
 }

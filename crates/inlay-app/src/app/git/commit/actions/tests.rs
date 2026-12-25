@@ -35,3 +35,19 @@ fn a_partly_finished_commit_names_what_was_committed() {
     );
     assert!(text.ends_with("hook"), "{text}");
 }
+
+#[cfg(unix)]
+impl App {
+    /// 模拟桌面端一次暂存还在写入。离屏后端通常在同一轮事件里就完成刷新。
+    pub(in crate::app) fn wait_for_staging_before_push_confirmation(&mut self) {
+        self.git.commit.staging_running = true;
+        self.git.status.as_mut().unwrap().index = None;
+        self.confirm_commit_and_push();
+        assert!(self.git.commit.commit_queued.is_some());
+        assert!(self.overlays.alert.is_none());
+        let root = self.git.root.clone().unwrap();
+        self.staging_finished(Ok(()), &root);
+        assert!(self.git.commit.commit_queued.is_none());
+        assert!(self.overlays.alert.is_some());
+    }
+}

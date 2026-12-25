@@ -691,7 +691,16 @@ fn welcome_review_on_a_clean_repository_stays_in_the_list() {
 
 #[test]
 fn review_rechecks_same_size_replacement_preserving_mtime() {
-    let Some((mut app, root)) = git_app("review-replaced", false) else {
+    check_review_after_rewrite("review-replaced", true);
+}
+
+#[test]
+fn review_rechecks_in_place_rewrite_preserving_mtime() {
+    check_review_after_rewrite("review-rewritten", false);
+}
+
+fn check_review_after_rewrite(name: &str, replace: bool) {
+    let Some((mut app, root)) = git_app(name, false) else {
         return;
     };
     let path = root.join("src/main.rs");
@@ -710,20 +719,24 @@ fn review_rechecks_same_size_replacement_preserving_mtime() {
         .unwrap();
     app.press_combined(crate::app::git::combined::CombinedHit::Review(i));
     assert!(reviewed(&app));
-    let stamp = fs::metadata(&path).unwrap().modified().unwrap();
-    let temp = root.join("incoming");
-    fs::write(&temp, "fn next() {}\n").unwrap();
-    assert_eq!(
-        fs::metadata(&temp).unwrap().len(),
-        fs::metadata(&path).unwrap().len()
-    );
-    fs::File::options()
-        .write(true)
-        .open(&temp)
-        .unwrap()
-        .set_modified(stamp)
-        .unwrap();
-    fs::rename(temp, &path).unwrap();
+    if replace {
+        let stamp = fs::metadata(&path).unwrap().modified().unwrap();
+        let temp = root.join("incoming");
+        fs::write(&temp, "fn next() {}\n").unwrap();
+        assert_eq!(
+            fs::metadata(&temp).unwrap().len(),
+            fs::metadata(&path).unwrap().len()
+        );
+        fs::File::options()
+            .write(true)
+            .open(&temp)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        fs::rename(temp, &path).unwrap();
+    } else {
+        rewrite_preserving_mtime(&path, "fn next() {}\n");
+    }
     app.git_refresh();
     paint(&mut app);
     assert!(!reviewed(&app));

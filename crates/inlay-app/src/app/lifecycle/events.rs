@@ -644,7 +644,7 @@ impl App {
             UserEvent::Indexed => self.picker_indexed(),
             UserEvent::QuitRequested => self.ask_quit(),
             UserEvent::SaveChoice(choice) => self.answer_save_prompt(choice),
-            UserEvent::Overwrite(id, choice) => self.answer_overwrite(id, choice),
+            UserEvent::Overwrite(id, choice) => self.answer_overwrite(id, *choice),
             UserEvent::FolderItem(path) => self.open_path(&path),
             // 提示框对应的窗口可能已经关闭：找不到目标窗口时不打开。
             UserEvent::FocusFolder(path) => _ = self.focus_window_with(&path),

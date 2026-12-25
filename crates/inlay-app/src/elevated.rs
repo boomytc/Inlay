@@ -1,7 +1,7 @@
 //! 以管理员身份保存：保存被系统拒绝时，经系统的授权对话框以管理员身份运行 inlay 自身，只把一个
 //! 临时文件的内容写进目标文件，写完即退出。
 //!
-//! 写入进程（[`helper`]）只接受 [`ARG`]、内容文件、目标文件和目标的身份（Unix），不执行其他
+//! 写入进程（[`helper`]）只接受 [`ARG`]、内容文件、目标文件、原始内容摘要和目标的身份（Unix），不执行其他
 //! 程序。目标文件原地覆盖，不新建再改名：系统文件（如 hosts）的属主、权限和硬链接保持不变。
 //! 授权每次都由用户确认，不常驻、不保留权限。Unix 上只写未提权的进程看到的那个文件，见
 //! [`Identity`]。
@@ -16,11 +16,12 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use inlay_i18n::t;
+use sha2::{Digest, Sha256};
 
 /// 写入进程的第一个参数。
 const ARG: &str = "--elevated-write";
 
-/// 作为以管理员身份启动的写入进程运行时（参数为 `ARG <内容文件> <目标文件>`，Unix 上再加
+/// 作为以管理员身份启动的写入进程运行时（参数为 `ARG <内容文件> <目标文件> <摘要或new>`，Unix 上再加
 /// [`Identity`]），写入并返回退出码：0 为写好，1 为写入失败（原因写到标准错误），2 为参数不对。
 /// 不是写入进程时返回 `None`。
 pub fn helper() -> Option<i32> {
@@ -28,27 +29,46 @@ pub fn helper() -> Option<i32> {
     if args.next()? != ARG {
         return None;
     }
-    let (Some(copy), Some(target)) = (args.next(), args.next()) else {
-        return Some(2);
-    };
-    #[cfg(unix)]
-    let Some(identity) = args.next().as_deref().and_then(Identity::parse) else {
-        return Some(2);
-    };
-    if args.next().is_some() {
-        return Some(2);
-    }
-    #[cfg(unix)]
-    let written = write_in_place(Path::new(&copy), Path::new(&target), identity);
-    #[cfg(not(unix))]
-    let written = write_in_place(Path::new(&copy), Path::new(&target));
-    Some(match written {
-        Ok(()) => 0,
-        Err(e) => {
+    Some(match write_from_args(args) {
+        None => 2,
+        Some(Ok(())) => 0,
+        Some(Err(e)) => {
             eprintln!("{e}");
             1
         }
     })
+}
+
+fn write_from_args(mut args: impl Iterator<Item = OsString>) -> Option<io::Result<()>> {
+    let (copy, target, raw) = (args.next()?, args.next()?, args.next()?);
+    let expected = if raw == "new" {
+        None
+    } else {
+        Some(parse_digest(raw.to_str()?)?)
+    };
+    #[cfg(unix)]
+    let identity = Identity::parse(&args.next()?)?;
+    if args.next().is_some() {
+        return None;
+    }
+    Some(write_in_place(
+        Path::new(&copy),
+        Path::new(&target),
+        expected,
+        #[cfg(unix)]
+        identity,
+    ))
+}
+
+fn parse_digest(hex: &str) -> Option<[u8; 32]> {
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut digest = [0; 32];
+    for (i, byte) in digest.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(digest)
 }
 
 /// 未提权的进程看到的目标的身份：设备号和 inode 号。
@@ -115,23 +135,22 @@ impl Identity {
     }
 }
 
-/// 把 `copy` 的内容原地写进身份为 `identity` 的 `target`，写完刷到磁盘；写到一半失败时写回
-/// 原来的内容。
-///
-/// 目标不跟随符号链接地打开，打开后核对身份，之后的读写都经这个已打开的文件，不再按路径访问。
-///
-/// # Errors
-///
-/// 读不到内容文件、目标已不是 `identity` 所指的文件或目录、写入失败时返回错误。
-#[cfg(unix)]
-fn write_in_place(copy: &Path, target: &Path, identity: Identity) -> io::Result<()> {
+/// 核对、写入和失败时的回滚都经同一个句柄。`expected` 为 `None` 只允许新建文件。
+fn write_in_place(
+    copy: &Path,
+    target: &Path,
+    expected: Option<[u8; 32]>,
+    #[cfg(unix)] identity: Identity,
+) -> io::Result<()> {
     use std::io::{Read, Seek};
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
 
     let content = std::fs::read(copy)?;
-    let changed = || io::Error::new(io::ErrorKind::InvalidInput, "the file was replaced");
+    let changed = || io::Error::other(inlay_backend::fs::SaveError::Changed);
+    #[cfg(unix)]
     let mut file = match identity {
-        Identity::File(..) => {
+        Identity::File(..) if expected.is_some() => {
             // 不阻塞地打开：目标被换成命名管道时不等待另一端。
             let file = std::fs::OpenOptions::new()
                 .read(true)
@@ -143,7 +162,7 @@ fn write_in_place(copy: &Path, target: &Path, identity: Identity) -> io::Result<
             }
             file
         }
-        Identity::Dir(..) => {
+        Identity::Dir(..) if expected.is_none() => {
             let parent = target.parent().unwrap_or(Path::new("/"));
             let dir = std::fs::OpenOptions::new()
                 .read(true)
@@ -155,9 +174,21 @@ fn write_in_place(copy: &Path, target: &Path, identity: Identity) -> io::Result<
             }
             create_in(&dir, name)?
         }
+        _ => return Err(changed()),
     };
+    #[cfg(not(unix))]
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(expected.is_none())
+        .open(target)?;
     let mut original = Vec::new();
     file.read_to_end(&mut original)?;
+    if let Some(expected) = expected
+        && <[u8; 32]>::from(Sha256::digest(&original)) != expected
+    {
+        return Err(changed());
+    }
     let mut rewrite = |bytes: &[u8]| {
         file.rewind()?;
         file.set_len(0)?;
@@ -187,28 +218,6 @@ fn create_in(dir: &std::fs::File, name: &std::ffi::OsStr) -> io::Result<std::fs:
     }
     // SAFETY: `fd` 是 `openat` 刚返回的有效描述符，没有其他持有者，所有权交给 `File`。
     Ok(unsafe { std::fs::File::from_raw_fd(fd) })
-}
-
-/// 把 `copy` 的内容原地写进 `target`（不存在时新建），写完刷到磁盘；写到一半失败时写回原来的
-/// 内容。
-#[cfg(not(unix))]
-fn write_in_place(copy: &Path, target: &Path) -> io::Result<()> {
-    let content = std::fs::read(copy)?;
-    let original = std::fs::read(target).ok();
-    let rewrite = |bytes: &[u8]| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(target)?;
-        file.write_all(bytes)?;
-        file.sync_all()
-    };
-    rewrite(&content).inspect_err(|_| {
-        if let Some(original) = &original {
-            let _ = rewrite(original);
-        }
-    })
 }
 
 /// 保存 `path` 失败、原因为 `error` 时能否以管理员身份重试：是本机的文件，且是系统拒绝了写入。
@@ -261,21 +270,31 @@ impl Owner {
 /// # Errors
 ///
 /// 用户取消时返回 `Interrupted`；拿不到授权或写入失败时返回说明原因的错误。
-pub fn write(copy: &Path, target: &Path, owner: Owner) -> io::Result<()> {
+pub fn write(
+    copy: &Path,
+    target: &Path,
+    expected: Option<[u8; 32]>,
+    owner: Owner,
+) -> io::Result<()> {
     #[cfg(unix)]
     let identity = Identity::of(target)?;
-    // 测试中没有授权对话框：直接写入，验证之后的流程。
-    if cfg!(test) {
+    let baseline = expected.map_or_else(
+        || "new".to_owned(),
+        |bytes| bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
+    );
+    let args = [
+        OsString::from(ARG),
+        copy.into(),
+        target.into(),
+        baseline.into(),
         #[cfg(unix)]
-        return write_in_place(copy, target, identity);
-        #[cfg(not(unix))]
-        return write_in_place(copy, target);
+        identity.argument(),
+    ];
+    // 测试中跳过系统授权，仍按写入进程实际收到的参数执行。
+    if cfg!(test) {
+        return write_from_args(args.into_iter().skip(1)).ok_or(io::ErrorKind::InvalidInput)?;
     }
     let exe = helper_program()?;
-    #[cfg(unix)]
-    let args = [ARG.into(), copy.into(), target.into(), identity.argument()];
-    #[cfg(not(unix))]
-    let args = [OsString::from(ARG), copy.into(), target.into()];
     // 授权对话框写明完整的路径：同名的文件可以在别的目录里。
     let name = target.to_string_lossy();
     match run_as_admin(&exe, &args, owner, &name) {
@@ -467,6 +486,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_in_place_rewrite_during_approval_is_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("hosts");
+        let copy = dir.path().join("content");
+        std::fs::write(&target, "old").unwrap();
+        std::fs::write(&copy, "mine").unwrap();
+        let stamp = std::fs::metadata(&target).unwrap().modified().unwrap();
+        let expected = Some(inlay_backend::fs::digest(&target, None).unwrap());
+        #[cfg(unix)]
+        let identity = Identity::of(&target).unwrap();
+        std::fs::write(&target, "new").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&target)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        #[cfg(unix)]
+        let result = write_in_place(&copy, &target, expected, identity);
+        #[cfg(not(unix))]
+        let result = write_in_place(&copy, &target, expected);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn content_is_written_in_place_and_keeps_the_file() {
         let dir = private_dir().unwrap();
         let (copy, target) = (dir.join("content"), dir.join("hosts"));
@@ -474,7 +519,9 @@ mod tests {
         std::fs::write(&target, "old and much longer content\n").unwrap();
         #[cfg(unix)]
         let inode = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&target).unwrap());
-        write(&copy, &target, Owner(0)).unwrap();
+        let expected = Some(inlay_backend::fs::digest(&target, None).unwrap());
+        assert!(write(&copy, &target, None, Owner(0)).is_err());
+        write(&copy, &target, expected, Owner(0)).unwrap();
         assert_eq!(
             std::fs::read_to_string(&target).unwrap(),
             "127.0.0.1 example.test\n"
@@ -500,7 +547,8 @@ mod tests {
         let target = dir.join("hosts");
         std::fs::write(&target, "original\n").unwrap();
         // 内容文件不存在：读取失败，原文件一个字节也不动。
-        assert!(write(&dir.join("missing"), &target, Owner(0)).is_err());
+        let expected = Some(inlay_backend::fs::digest(&target, None).unwrap());
+        assert!(write(&dir.join("missing"), &target, expected, Owner(0)).is_err());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "original\n");
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -515,18 +563,19 @@ mod tests {
         std::fs::write(&target, "original\n").unwrap();
         std::fs::write(&other, "elsewhere\n").unwrap();
         let identity = Identity::of(&target).unwrap();
+        let expected = Some(inlay_backend::fs::digest(&target, None).unwrap());
         assert_eq!(Identity::parse(&identity.argument()), Some(identity));
 
         // 换成指向别处的符号链接。原来的文件改名留着：删掉后它的 inode 号可以立刻分给新建的
         // 文件，下面换上的普通文件就无从区分。
         std::fs::rename(&target, dir.join("moved")).unwrap();
         std::os::unix::fs::symlink(&other, &target).unwrap();
-        assert!(write_in_place(&copy, &target, identity).is_err());
+        assert!(write_in_place(&copy, &target, expected, identity).is_err());
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "elsewhere\n");
         // 换成另一个普通文件。
         std::fs::remove_file(&target).unwrap();
         std::fs::write(&target, "another\n").unwrap();
-        assert!(write_in_place(&copy, &target, identity).is_err());
+        assert!(write_in_place(&copy, &target, expected, identity).is_err());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "another\n");
         // 符号链接本身不能作为目标。
         std::fs::remove_file(&target).unwrap();
@@ -537,9 +586,9 @@ mod tests {
         let fresh = dir.join("fresh");
         let identity = Identity::of(&fresh).unwrap();
         assert!(matches!(identity, Identity::Dir(..)));
-        write_in_place(&copy, &fresh, identity).unwrap();
+        write_in_place(&copy, &fresh, None, identity).unwrap();
         assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "new\n");
-        assert!(write_in_place(&copy, &fresh, identity).is_err());
+        assert!(write_in_place(&copy, &fresh, None, identity).is_err());
         assert!(Identity::parse("file:1".as_ref()).is_none());
         assert!(Identity::parse("link:1:2".as_ref()).is_none());
         std::fs::remove_dir_all(&dir).unwrap();

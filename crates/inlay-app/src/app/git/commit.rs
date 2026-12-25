@@ -683,7 +683,11 @@ enum Outcome {
     /// 提交前检查完了新增的内容：其中 TODO、FIXME 的处数，在哪个仓库里检查的。
     TodoChecked(usize, PathBuf),
     /// 提交前的修复和格式化做完了：改动了几个文件、几个没能整理，做了哪几步，在哪个仓库里进行的。
-    Reformatted(usize, usize, Vec<inlay_tools::format::Task>, PathBuf),
+    Reformatted(
+        Result<(CommitPlan, usize, usize), String>,
+        Vec<inlay_tools::format::Task>,
+        PathBuf,
+    ),
     /// 写入其他仓库暂存区的一步操作完成，或者失败的原因。
     OtherStaged(Result<(), String>),
     /// 读到了文件在暂存区中的内容：仓库、文件、发出读取时暂存区的版本、内容（不是文本时为
@@ -795,7 +799,7 @@ pub(crate) struct CommitState {
     /// 是否有写入其他仓库暂存区的操作正在后台执行。
     other_stage_running: bool,
     /// 暂存区写完之后随后提交：按下提交时暂存的操作尚未完成。
-    commit_queued: bool,
+    commit_queued: Option<CommitPlan>,
     /// 下一次提交不运行钩子；提交成功后关闭。
     pub(crate) no_verify: bool,
     /// 正在读取的状态开始于最近一次暂存的操作之前：读到后不采用。
@@ -901,7 +905,7 @@ impl CommitState {
 
     /// 是否有一次提交在进行或在等待：后台正在提交或检查、在等暂存写完，或在等用户回答。
     pub(super) fn pending(&self) -> bool {
-        self.busy || self.commit_queued || self.todo_asked
+        self.busy || self.commit_queued.is_some() || self.todo_asked
     }
 
     /// 是否这次提交成功以后继续推送；只有在真实仓库里提交的测试用到，这些测试只在 Unix 上编译。
@@ -948,7 +952,7 @@ impl Default for CommitState {
             reformat_passed: false,
             other_stage_queue: VecDeque::new(),
             other_stage_running: false,
-            commit_queued: false,
+            commit_queued: None,
             no_verify: false,
             status_outdated: false,
             index: HashMap::new(),

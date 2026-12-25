@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+sha2 = { version = "0.11.3", default-features = false }
 inlay-platform.workspace = true
 inlay-modules.workspace = true
 inlay-formats.workspace = true

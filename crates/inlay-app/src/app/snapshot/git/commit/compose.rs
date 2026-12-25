@@ -650,3 +650,152 @@ fn amend_never_includes_the_other_repository() {
     assert_eq!(revision(&b, ":src/main.rs"), other_index);
     std::fs::remove_dir_all(a.parent().unwrap()).unwrap();
 }
+
+/// 确认时用户看到的是暂存内容，不只是文件数。用本地裸仓库检查失败时不会触发推送。
+#[test]
+fn confirmed_commit_rejects_replaced_index_content_and_mode() {
+    for (case, refresh) in [("content", false), ("mode", true)] {
+        let Some((mut app, root)) = git_app(&format!("git-stale-index-{case}"), false) else {
+            return;
+        };
+        let remote = tempfile::tempdir().unwrap();
+        git_in(remote.path(), &["init", "-q", "--bare", "-b", "main"]);
+        git_in(
+            &root,
+            &["remote", "add", "origin", remote.path().to_str().unwrap()],
+        );
+        git_in(&root, &["push", "-q", "-u", "origin", "main"]);
+        app.git_refresh();
+        app.run_action(Action::ShowCommit);
+        ready_to_commit(&mut app, "reviewed");
+        let head = revision(&root, "HEAD");
+        let before = revision(&root, ":src/main.rs");
+        app.confirm_commit_and_push();
+        assert!(app.overlays.alert.is_some());
+        if case == "content" {
+            fs::write(root.join("src/main.rs"), "fn swapped_after_prompt() {}\n").unwrap();
+            git_in(&root, &["add", "src/main.rs"]);
+        } else {
+            git_in(&root, &["update-index", "--chmod=+x", "src/main.rs"]);
+        }
+        let tree = revision(&root, ":src/main.rs");
+        assert_eq!(before == tree, case == "mode");
+        if refresh {
+            app.git_refresh();
+        }
+        press_alert(&mut app, 0);
+        app.poll_commit();
+        app.poll_branch_ops();
+        assert_eq!(revision(&root, "HEAD"), head, "{case}");
+        assert_eq!(revision(remote.path(), "refs/heads/main"), head);
+        assert_eq!(app.git.commit.message.text(), "reviewed");
+        assert_eq!(revision(&root, ":src/main.rs"), tree);
+        assert!(!app.git.commit.pushes_after());
+        assert!(!root.join(".git/index.lock").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn confirmed_commit_preflights_every_index_before_the_first_commit() {
+    let Some((mut app, a, b)) = super::others::two_repositories("git-stale-cross", false) else {
+        return;
+    };
+    for repo in [&a, &b] {
+        git_in(repo, &["add", "src/main.rs"]);
+    }
+    app.git_refresh();
+    app.run_action(Action::ShowCommit);
+    app.run_commit_more_command(MenuCommand::CommitAllRepositories);
+    app.git_read_summaries();
+    app.poll_git();
+    app.git.commit.message.set_text("reviewed");
+    app.git_commit();
+    assert!(app.overlays.alert.is_some());
+    fs::write(b.join("src/main.rs"), "fn swapped() {}\n").unwrap();
+    git_in(&b, &["add", "src/main.rs"]);
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    for repo in [&a, &b] {
+        assert_eq!(last_message(repo), "first");
+        assert!(!repo.join(".git/index.lock").exists());
+    }
+    fs::remove_dir_all(a.parent().unwrap()).unwrap();
+}
+
+/// 整理程序运行期间，外部重新暂存同一路径。不能把外部内容当作本次整理的结果。
+#[cfg(unix)]
+#[test]
+fn reformatting_rejects_external_staging_during_the_tool() {
+    let Some((mut app, root)) = git_app("git-reformat-restage", false) else {
+        return;
+    };
+    let main = root.join("src/main.rs");
+    app.run_action(Action::ShowCommit);
+    ready_to_commit(&mut app, "reviewed");
+    let script = root.join("format.sh");
+    fs::write(&script, format!("cd '{}' || exit 1\necho swapped > src/main.rs\ngit add src/main.rs || exit 1\ntr a-z A-Z\n",root.display())).unwrap();
+    app.config
+        .format_commands
+        .insert("rust".into(), format!("sh '{}'", script.display()));
+    app.run_commit_button_command(MenuCommand::CommitReformat);
+    app.confirm_commit_and_sync();
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    assert_eq!(last_message(&root), "first");
+    assert_eq!(app.git.commit.message.text(), "reviewed");
+    assert_eq!(fs::read_to_string(&main).unwrap(), "swapped\n");
+    let index = Command::new(git_program())
+        .arg("-C")
+        .arg(&root)
+        .args(["show", ":src/main.rs"])
+        .output()
+        .unwrap();
+    assert_eq!(index.stdout, b"swapped\n");
+    assert!(!app.git.commit.pushes_after());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn queued_push_binds_the_index_after_staging_before_confirmation() {
+    let Some((mut app, root)) = git_app("git-queued-confirm", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    ready_to_commit(&mut app, "reviewed");
+    let head = revision(&root, "HEAD");
+    app.wait_for_staging_before_push_confirmation();
+    fs::write(root.join("src/main.rs"), "fn swapped_after_prompt() {}\n").unwrap();
+    git_in(&root, &["add", "src/main.rs"]);
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    assert_eq!(revision(&root, "HEAD"), head);
+    assert_eq!(app.git.commit.message.text(), "reviewed");
+    assert!(!app.git.commit.pushes_after());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn an_expired_confirmation_cannot_launch_a_formatter_on_the_replacement() {
+    let Some((mut app, root)) = git_app("git-preflight-format", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    let marker = root.join("ran");
+    app.config.format_commands.insert(
+        "rust".into(),
+        format!(r#"sh -c "touch '{}'; tr a-z A-Z""#, marker.display()),
+    );
+    app.run_commit_button_command(MenuCommand::CommitReformat);
+    ready_to_commit(&mut app, "reviewed");
+    app.confirm_commit_and_push();
+    fs::write(root.join("src/main.rs"), "fn swapped() {}\n").unwrap();
+    git_in(&root, &["add", "src/main.rs"]);
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    assert!(!marker.exists());
+    assert_eq!(last_message(&root), "first");
+    assert!(!app.git.commit.pushes_after());
+    fs::remove_dir_all(root).unwrap();
+}

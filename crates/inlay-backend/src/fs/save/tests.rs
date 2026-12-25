@@ -53,6 +53,70 @@ fn new_and_existing_files_are_written_and_described() {
 }
 
 #[test]
+fn check_expected_after_writing_the_temp_file() {
+    let dir = scratch("expected");
+    let path = dir.join("note.txt");
+    std::fs::write(&path, "old").unwrap();
+    let expected = crate::fs::digest(&path, None).unwrap();
+    let options = SaveOptions {
+        expected: Some(expected),
+        before_replace: Some(&|path, _| std::fs::write(path, "new")),
+        ..in_memory()
+    };
+    let result = save(&path, &options, |out| out.write_all(b"mine"));
+    assert!(matches!(result, Err(SaveError::Changed)), "{result:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"new");
+    assert_eq!(names(&dir), ["note.txt"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn guarded_recreation_respects_changes_during_save() {
+    let dir = scratch("expected-recreate");
+    let path = dir.join("note.txt");
+    let options = SaveOptions {
+        expected: Some([0; 32]),
+        ..in_memory()
+    };
+    let save_after = |effect: &dyn Fn() -> io::Result<()>| {
+        save(&path, &options, |out| {
+            effect()?;
+            out.write_all(b"mine")
+        })
+    };
+    let result = save_after(&|| std::fs::write(&path, "new"));
+    assert!(matches!(result, Err(SaveError::Changed)), "{result:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"new");
+    let result = save_after(&|| std::fs::remove_file(&path));
+    assert!(matches!(result, Err(SaveError::Changed)), "{result:?}");
+    assert!(!path.exists());
+    save_after(&|| Ok(())).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn check_expected_before_in_place_truncation() {
+    let dir = scratch("expected-in-place");
+    let path = dir.join("note.txt");
+    std::fs::write(&path, "old").unwrap();
+    let options = SaveOptions {
+        expected: Some(crate::fs::digest(&path, None).unwrap()),
+        prefer_in_place: true,
+        ..in_memory()
+    };
+    std::fs::write(&path, "new").unwrap();
+    let result = save(&path, &options, |out| out.write_all(b"mine"));
+    assert!(matches!(result, Err(SaveError::Changed)), "{result:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"new");
+    std::fs::write(&path, "old").unwrap();
+    let saved = save(&path, &options, |out| out.write_all(b"mine")).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+    assert_eq!(saved, crate::fs::metadata(&path).unwrap());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_failed_write_leaves_the_file_and_the_folder_untouched() {
     let dir = scratch("failed");
     let file = dir.join("note.txt");
@@ -66,6 +130,32 @@ fn a_failed_write_leaves_the_file_and_the_folder_untouched() {
     assert_eq!(std::fs::read(&file).unwrap(), b"old");
     assert_eq!(names(&dir), ["note.txt"]);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn guarded_in_place_save_preserves_write_permission_errors() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = scratch("guarded-permissions");
+    let path = dir.join("note.txt");
+    std::fs::write(&path, "old").unwrap();
+    let options = SaveOptions {
+        expected: Some(crate::fs::digest(&path, None).unwrap()),
+        prefer_in_place: true,
+        ..in_memory()
+    };
+    // 文件可读，仅组可写。以特权用户运行时系统仍允许写入。
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o464)).unwrap();
+    if std::fs::File::options().write(true).open(&path).is_err() {
+        let result = save(&path, &options, |out| out.write_all(b"mine"));
+        assert!(
+            matches!(&result, Err(SaveError::Io(e)) if e.kind() == io::ErrorKind::PermissionDenied),
+            "{result:?}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(unix)]

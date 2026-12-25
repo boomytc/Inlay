@@ -55,10 +55,45 @@ pub struct DiskTaken {
     changes: Option<Vec<inlay_core::Change>>,
 }
 
+/// 后台检查绑定发起时的文档和冲突状态。文件监视可能只更新磁盘版本，不改动编辑版本。
+#[derive(PartialEq, Eq)]
+struct ConflictState {
+    id: DocumentId,
+    path: Option<PathBuf>,
+    revision: u64,
+    disk: DiskVersion,
+    conflict: Option<DiskVersion>,
+}
+
+/// 后台读取的比较结果，在应用之前仍需核对文档。
+pub struct DiskComparison {
+    state: ConflictState,
+    loaded: Loaded,
+    sides: Option<(String, String)>,
+}
+
+/// 后台核对过原始文件内容的覆盖决定。
+pub struct VerifiedConflict(ConflictState);
+
 impl Document {
+    fn conflict_state(&self) -> ConflictState {
+        ConflictState {
+            id: self.id,
+            path: self.path.clone(),
+            revision: self.revision,
+            disk: self.disk,
+            conflict: self.conflict,
+        }
+    }
+
     /// 磁盘文件是否已被其他程序修改，而文档也有未保存的修改，用户还没有决定保留哪一边。
     pub fn in_conflict(&self) -> bool {
-        self.conflict
+        self.conflict.is_some()
+    }
+
+    pub(super) fn note_conflict(&mut self, found: DiskVersion) {
+        self.disk = found;
+        self.conflict.get_or_insert(found);
     }
 
     /// 是否在保存时会覆盖其他程序对磁盘文件所做的修改：已经标记为冲突，或者磁盘文件自上次读写后
@@ -72,7 +107,7 @@ impl Document {
         if !self.holds_file_text() {
             return false;
         }
-        if self.conflict {
+        if self.in_conflict() {
             return true;
         }
         let Some(path) = &self.path else {
@@ -81,11 +116,10 @@ impl Document {
         let Ok(metadata) = inlay_backend::fs::metadata(path) else {
             return false;
         };
-        if self.disk_differs(&metadata) {
-            self.disk = metadata.into();
-            self.conflict = true;
+        if let Some(found) = self.disk.mismatch(path, metadata) {
+            self.note_conflict(found);
         }
-        self.conflict
+        self.in_conflict()
     }
 
     /// 读出磁盘上的当前内容（按文档的编码解码，换行统一为 `\n`），用于和未保存的内容比较。
@@ -108,25 +142,74 @@ impl Document {
     ///
     /// 任一侧无法完整取得时保留冲突和未保存的修改。
     pub fn compare_with_disk(&mut self) -> Result<Option<(String, String)>, OpenError> {
-        let path = self
-            .path
-            .as_deref()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, t!("editor-file-no-path")))?;
-        let too_large = || io::Error::other(t!("editor-large-cannot-compare"));
-        if inlay_backend::fs::metadata(path)?.len > LARGE_FILE {
-            return Err(too_large().into());
+        let compare = self.prepare_disk_comparison();
+        self.finish_disk_comparison(compare()?)
+    }
+
+    /// 为后台比较保留编辑快照。远端文件读取和大文件的原文检查都在返回的任务中进行。
+    pub fn prepare_disk_comparison(
+        &self,
+    ) -> impl FnOnce() -> Result<DiskComparison, OpenError> + Send + use<> {
+        let state = self.conflict_state();
+        let (chosen, encoding) = (self.chosen, self.encoding);
+        let current = match &self.text {
+            Content::Rope(rope) => Ok(Content::Rope(rope.clone())),
+            Content::Large(large) => large.try_clone().map(|text| Content::Large(Box::new(text))),
+        };
+        move || {
+            let path = state.path.as_deref().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, t!("editor-file-no-path"))
+            })?;
+            let too_large = || io::Error::other(t!("editor-large-cannot-compare"));
+            if inlay_backend::fs::metadata(path)?.len > LARGE_FILE {
+                return Err(too_large().into());
+            }
+            let current = current?;
+            // 原地截断会令大文件片段引用失效，不能把缺失的原文当成拿到了完整缓冲区。
+            if let Content::Large(large) = &current
+                && large.original_changed()
+            {
+                return Err(io::Error::other(t!("editor-original-changed")).into());
+            }
+            let mine = current
+                .text_range(0, usize::MAX, COPY_LIMIT)
+                .ok_or_else(too_large)?;
+            let loaded = load_chosen(path, chosen, false, encoding, None)?;
+            let disk = loaded.text.rope().ok_or_else(too_large)?.to_string();
+            let sides = (mine != disk
+                || matches!(loaded.encoding, Encoding::Lossy | Encoding::Binary))
+            .then_some((disk, mine));
+            Ok(DiskComparison {
+                state,
+                loaded,
+                sides,
+            })
         }
-        // 原地截断会令大文件片段引用失效，不能把缺失的原文当成拿到了完整缓冲区。
-        if let Content::Large(large) = &self.text
-            && large.original_changed()
-        {
+    }
+
+    /// 在原文档上应用比较结果，见 [`Document::compare_with_disk`]。
+    ///
+    /// # Errors
+    ///
+    /// 检查期间编辑或磁盘版本有变化时拒绝过期结果。
+    pub fn finish_disk_comparison(
+        &mut self,
+        result: DiskComparison,
+    ) -> Result<Option<(String, String)>, OpenError> {
+        let DiskComparison {
+            state,
+            loaded,
+            sides,
+        } = result;
+        if self.conflict_state() != state {
             return Err(io::Error::other(t!("editor-original-changed")).into());
         }
-        let mine = self.text_range(0, usize::MAX).ok_or_else(too_large)?;
-        let loaded = load_chosen(path, self.chosen, false, self.encoding, None)?;
-        let disk = loaded.text.rope().ok_or_else(too_large)?.to_string();
-        if mine != disk || matches!(loaded.encoding, Encoding::Lossy | Encoding::Binary) {
-            return Ok(Some((disk, mine)));
+        if sides.is_some() {
+            if self.in_conflict() {
+                self.disk = loaded.disk;
+                self.conflict = Some(loaded.disk);
+            }
+            return Ok(sides);
         }
         self.accept_disk_metadata(loaded);
         Ok(None)
@@ -211,16 +294,50 @@ impl Document {
         self.line_ending = loaded.line_ending;
         self.disk = loaded.disk;
         self.history.mark_saved();
-        self.conflict = false;
+        self.conflict = None;
     }
 
-    /// 解决冲突：保留未保存的修改，下次保存时覆盖磁盘上的内容（之后自动保存也仍然进行）。
-    pub fn keep_mine(&mut self) {
-        if let Some(path) = &self.path
-            && let Ok(metadata) = inlay_backend::fs::metadata(path)
-        {
-            self.disk = metadata.into();
+    /// 保留未保存的修改。若冲突提示或比较之后磁盘又有变化，返回 `false` 并保留冲突。
+    pub fn keep_mine(&mut self) -> bool {
+        self.keep_mine_if(self.disk)
+    }
+
+    /// 确认框打开期间可能收到监视事件或发起新的比较，只接受原来那一版。
+    pub fn keep_mine_if(&mut self, expected: DiskVersion) -> bool {
+        let check = self.prepare_keep_mine(expected);
+        self.finish_keep_mine(check())
+    }
+
+    /// 准备后台核对目标文件的原始内容，失败时不授予覆盖权限。
+    pub fn prepare_keep_mine(
+        &self,
+        expected: DiskVersion,
+    ) -> impl FnOnce() -> Option<VerifiedConflict> + Send + use<> {
+        let state = self.conflict_state();
+        let source = match &self.text {
+            Content::Large(text) => Some(text.check_source()),
+            Content::Rope(_) => None,
+        };
+        move || {
+            if state.conflict != Some(expected)
+                || state.disk != expected
+                || source.is_some_and(|intact| !intact())
+            {
+                return None;
+            }
+            let path = state.path.as_deref()?;
+            let current = DiskVersion::from(inlay_backend::fs::metadata(path).ok()?);
+            (expected.same_base(current) && expected.matches_content(current.verified(path)))
+                .then_some(VerifiedConflict(state))
         }
-        self.conflict = false;
+    }
+
+    /// 只解除后台已核对、期间没有再变化的那一次冲突。
+    pub fn finish_keep_mine(&mut self, checked: Option<VerifiedConflict>) -> bool {
+        if checked.is_none_or(|result| result.0 != self.conflict_state()) {
+            return false;
+        }
+        self.conflict = None;
+        true
     }
 }

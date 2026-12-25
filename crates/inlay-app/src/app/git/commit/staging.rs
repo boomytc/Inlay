@@ -264,6 +264,9 @@ impl App {
 
     /// 把 `job` 排到写入暂存区的队列末尾并开始执行；相邻的同类文件操作合并为一步。
     fn push_staging(&mut self, job: StageJob) {
+        if let Some(status) = self.git.status.as_mut() {
+            status.index = None;
+        }
         self.git.commit.index_changed();
         self.git.commit.status_outdated = self.git.running.is_some();
         // 文件所在的组可能变化（未跟踪的文件暂存后是新增的文件），各行需要重新排列。
@@ -321,7 +324,7 @@ impl App {
         if let Err(e) = result {
             // 界面已按成功的结果显示：放弃其余的操作，按仓库的实际状态重新显示。
             self.git.commit.staging_queue.clear();
-            self.git.commit.commit_queued = false;
+            self.git.commit.commit_queued = None;
             self.git.commit.drop_plan();
             self.git.commit.index.clear();
             let message = t!("git-stage-failed", error = e);
@@ -335,9 +338,7 @@ impl App {
             return;
         }
         self.git_refresh();
-        if std::mem::take(&mut self.git.commit.commit_queued) {
-            self.git_commit_resumed();
-        }
+        self.resume_queued_commit();
     }
 
     /// 读取打开着差异、且暂存区中有内容的文件在暂存区中的内容；其余文件的记录释放。

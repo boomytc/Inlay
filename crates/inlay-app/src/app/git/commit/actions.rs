@@ -438,14 +438,14 @@ impl App {
         }
     }
 
-    /// [`App::git_commit`] 的一次尝试：返回时提交已在后台进行、在等暂存写完，或没有开始。
+    /// 已取得暂存版本后尝试提交，整理和 TODO 检查完成后沿用同一计划。
     fn commit_attempt(&mut self) {
         if self.git.commit.busy {
             return;
         }
-        // 暂存的操作尚未写完：写完后再提交，提交的才是界面上显示的内容。
+        // 确认之后又发起暂存，需重新核对。
         if self.git.commit.staging_active() || self.git.commit.other_staging_active() {
-            self.git.commit.commit_queued = true;
+            self.notify(NoticeKind::Warning, t!("git-commit-scope-changed"));
             return;
         }
         if self.missing_commit_message() {
@@ -454,7 +454,13 @@ impl App {
         let Some(plan) = self.git.commit.plan.as_ref() else {
             return;
         };
-        if self.commit_plan(plan.after).as_ref() != Some(plan) {
+        if !self.commit_plan(plan.after).is_some_and(|current| {
+            if self.git.commit.reformat_passed {
+                plan.same_scope(&current)
+            } else {
+                *plan == current
+            }
+        }) {
             self.notify(NoticeKind::Warning, t!("git-commit-scope-changed"));
             return;
         }
@@ -507,13 +513,15 @@ impl App {
         self.git.commit.busy = true;
         self.run_git_job(move |git, root| {
             let result = git.and_then(|git| {
-                plan.verify(git)?;
-                if !conflicted.is_empty() {
-                    git.stage(root, &conflicted)?;
-                }
+                let indexes = plan.lock_indexes(git)?;
                 let mut transfers = Vec::new();
-                for target in plan.targets {
-                    let result = git.commit_with(&target.root, &message, target.options);
+                for (target, index) in plan.targets.into_iter().zip(indexes) {
+                    let resolved = if target.root == root {
+                        conflicted.as_slice()
+                    } else {
+                        &[]
+                    };
+                    let result = index.commit(&message, target.options, resolved);
                     let oid =
                         result.map_err(|error| commit_failure(&transfers, &target.root, &error))?;
                     transfers.push(target.committed(oid));
@@ -865,8 +873,8 @@ impl App {
                 Outcome::OtherStaged(result) => self.other_staging_finished(result),
                 Outcome::Prompt(result) => self.finish_pending_copy(*result),
                 Outcome::TodoChecked(count, root) => self.todo_checked(count, &root),
-                Outcome::Reformatted(count, failed, tasks, root) => {
-                    self.reformatted(count, failed, &tasks, &root);
+                Outcome::Reformatted(result, tasks, root) => {
+                    self.reformatted(result, &tasks, &root);
                 }
                 Outcome::IndexText(root, path, version, text) => {
                     self.index_text_arrived(&root, path, version, text);

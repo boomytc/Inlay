@@ -38,7 +38,8 @@ pub(crate) use registry::connection;
 #[cfg(any(test, feature = "test-support"))]
 pub use registry::register;
 pub use registry::{
-    Session, acquire, connected, disconnect, disconnect_all, is_connected, is_stalled, requests,
+    Session, acquire, connected, disconnect, disconnect_all, is_connected, is_stalled,
+    received_bytes, requests,
 };
 pub use running::{Feed, Running, Stopper, spawn};
 #[cfg(feature = "test-support")]
@@ -81,6 +82,8 @@ struct Link {
     shutting: AtomicBool,
     /// 已发出的请求数（见 [`requests`]）。
     sent: AtomicU64,
+    /// 已收到的协议字节数（见 [`received_bytes`]）。
+    received: AtomicU64,
     /// 连接意外中断时调用一次的函数（见 [`Connection::on_close`]）。
     on_close: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// 最近一次收到对端的帧，或从没有请求变为有请求在等待的时刻：对端没有动静的时间由此算起。
@@ -178,6 +181,8 @@ impl Link {
     fn receive(&self, mut input: impl io::Read) {
         // 读到不合协议的帧、输入结束、读取出错：都无法继续使用该连接。
         while let Ok(Some(frame)) = wire::read_frame(&mut input) {
+            self.received
+                .fetch_add(frame.encoded_len(), Ordering::Relaxed);
             *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
             self.set_stalled(false);
             let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
@@ -382,6 +387,7 @@ impl Connection {
             child: Mutex::new(child),
             shutting: AtomicBool::new(false),
             sent: AtomicU64::new(0),
+            received: AtomicU64::new(0),
             on_close: Mutex::default(),
             heard: Mutex::new(Instant::now()),
             stalled: AtomicBool::new(false),

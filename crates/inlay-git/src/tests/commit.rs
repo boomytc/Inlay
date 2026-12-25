@@ -91,3 +91,66 @@ fn status_keeps_only_the_first_ignored_paths_past_the_limit() {
     assert_eq!(status.ignored.len(), STATUS_LIMIT);
     assert_eq!(status.entries.len(), 1);
 }
+
+/// 核对到 commit 之间，另一个普通 git 写入者不能换掉已确认的对象。
+#[test]
+fn locked_commit_keeps_the_verified_tree_and_respects_an_existing_lock() {
+    let Some(git) = real_git() else { return };
+    let root = crate::test_util::scratch("git-locked-commit");
+    let root = inlay_config::files::canonicalize(&root).unwrap();
+    init_repo(&root);
+    let file = root.join("a.txt");
+    let lock_path = root.join(".git/index.lock");
+    std::fs::write(&file, "reviewed\n").unwrap();
+    git.stage(&root, std::slice::from_ref(&file)).unwrap();
+    let tree = sh(&root, &["write-tree"]);
+    assert!(!tree.trim().is_empty());
+    let lock = git.lock_index(&root).unwrap();
+    assert_eq!(
+        git.status(&root, &Cancel::default()).unwrap().index,
+        lock.status().unwrap().index
+    );
+    assert!(git.lock_index(&root).is_err());
+    assert!(lock_path.exists());
+    std::fs::write(&file, "external\n").unwrap();
+    assert!(git.stage(&root, std::slice::from_ref(&file)).is_err());
+    lock.commit("reviewed", CommitOptions::default(), &[])
+        .unwrap();
+    assert_eq!(sh(&root, &["rev-parse", "HEAD^{tree}"]), tree);
+    assert_eq!(sh(&root, &["write-tree"]), tree);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "external\n");
+    assert!(!lock_path.exists());
+    git.stage(&root, &[file]).unwrap();
+    assert_ne!(sh(&root, &["write-tree"]), tree);
+    remove_repo(&root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn rejected_locked_commit_releases_the_lock_without_publishing_hook_edits() {
+    let Some(git) = real_git() else { return };
+    let root = crate::test_util::scratch("git-locked-hook");
+    let root = inlay_config::files::canonicalize(&root).unwrap();
+    init_repo(&root);
+    let file = root.join("a.txt");
+    std::fs::write(&file, "reviewed\n").unwrap();
+    git.stage(&root, std::slice::from_ref(&file)).unwrap();
+    let hook = root.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    inlay_backend::testing::write_script(
+        &hook,
+        "#!/bin/sh\necho other > a.txt\ngit add a.txt || exit 2\necho veto >&2\nexit 1\n",
+    );
+    let risks = git.inspect(&root).unwrap();
+    git.trust(&root, risks.fingerprint);
+    let tree = sh(&root, &["write-tree"]);
+    let locked = git.lock_index(&root).unwrap();
+    let err = locked
+        .commit("refused", CommitOptions::default(), &[])
+        .unwrap_err();
+    assert!(err.contains("veto"), "{err}");
+    assert!(!root.join(".git/index.lock").exists());
+    assert_eq!(sh(&root, &["write-tree"]), tree);
+    assert!(git.last_commit(&root).is_none());
+    remove_repo(&root).unwrap();
+}

@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod tests;
 
+use sha2::{Digest, Sha256};
 use std::io::{self, Read, Seek};
 use std::path::Path;
 
@@ -113,7 +114,85 @@ impl Read for Sequential<'_> {
 #[derive(Debug)]
 pub struct Handle(Source);
 
+/// 计算整个文件或恰好前 `prefix` 个字节的 SHA-256。远端仅返回摘要。
+///
+/// # Errors
+///
+/// 非普通文件、前缀超过文件长度、读取或连接失败时返回相应错误。
+pub fn digest(path: impl AsRef<Path>, prefix: Option<u64>) -> io::Result<[u8; 32]> {
+    Handle::open(path.as_ref())?.digest(prefix)
+}
+
+/// 不让等待另一端打开的命名管道阻塞服务端。
+pub(super) fn open_local(path: &Path, writable: bool) -> io::Result<std::fs::File> {
+    let mut options = std::fs::File::options();
+    options.read(true).write(writable);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    options.open(path)
+}
+
+fn local_read_at(file: &std::fs::File, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+    #[cfg(unix)]
+    return std::os::unix::fs::FileExt::read_at(file, buf, offset);
+    #[cfg(windows)]
+    return std::os::windows::fs::FileExt::seek_read(file, buf, offset);
+}
+
+pub(super) fn digest_file(file: &std::fs::File, prefix: Option<u64>) -> io::Result<[u8; 32]> {
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let len = prefix.unwrap_or(meta.len());
+    if len > meta.len() {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    let mut hash = Sha256::new();
+    let mut buf = vec![0; len.min(256 << 10) as usize];
+    let mut offset = 0;
+    while offset < len {
+        let want = (len - offset).min(buf.len() as u64) as usize;
+        let n = match local_read_at(file, offset, &mut buf[..want]) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        hash.update(&buf[..n]);
+        offset += n as u64;
+    }
+    Ok(hash.finalize().into())
+}
+
 impl Handle {
+    /// 打开按偏移读取的句柄，不预取文件开头。远端仅记下目标和路径，首次操作时才发请求。
+    ///
+    /// # Errors
+    ///
+    /// 本机文件无法打开时返回相应错误。远端连接和文件错误由读取或查询操作返回。
+    pub fn open(path: &Path) -> io::Result<Self> {
+        match locate(path) {
+            Some(at) => Ok(Self(Source::Remote(at.target, at.path))),
+            None => open_local(path, false).map(Self::from),
+        }
+    }
+
+    /// 同 [`digest`]，本机始终读取这个已打开的文件。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`digest`]。
+    pub fn digest(&self, prefix: Option<u64>) -> io::Result<[u8; 32]> {
+        match &self.0 {
+            Source::Local(file) => digest_file(file, prefix),
+            Source::Remote(target, path) => remote::connection(target)?.digest(path, prefix),
+        }
+    }
+
     /// 返回句柄指向的文件此刻的信息。本机的句柄不经过路径，文件改名后仍是同一个文件。
     ///
     /// # Errors
@@ -134,12 +213,7 @@ impl Handle {
     /// 远端的句柄还有连接的错误。
     pub fn read_at(&self, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
         match &self.0 {
-            Source::Local(file) => {
-                #[cfg(unix)]
-                return std::os::unix::fs::FileExt::read_at(file, buf, offset);
-                #[cfg(windows)]
-                return std::os::windows::fs::FileExt::seek_read(file, buf, offset);
-            }
+            Source::Local(file) => local_read_at(file, offset, buf),
             Source::Remote(target, path) => {
                 let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
                 let (data, _) = remote::connection(target)?.read_range(path, offset, len)?;

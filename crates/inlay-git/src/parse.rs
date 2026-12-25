@@ -506,6 +506,7 @@ pub(super) fn parse_grep_counts(
 /// 路径相对于 `root`，返回的是绝对路径。
 pub(super) fn parse_status(output: &[u8], root: &Path) -> Option<Status> {
     let mut status = Status::default();
+    let mut index = Vec::new();
     let mut fields = output.split(|b| *b == 0).filter(|f| !f.is_empty());
     let path = |bytes: &[u8]| root.join(bytes_to_path(bytes));
 
@@ -513,25 +514,36 @@ pub(super) fn parse_status(output: &[u8], root: &Path) -> Option<Status> {
         let text = field;
         match text.first()? {
             b'#' => parse_header(text, &mut status),
-            b'1' => {
-                // 1 XY sub mH mI mW hH hI path
-                let mut parts = text.splitn(9, |b| *b == b' ');
+            b'1' | b'2' => {
+                // 1 XY sub mH mI mW hH hI path；2 在路径前多一项 Xscore，后接原路径。
+                let pair = text[0] == b'2';
+                let mut parts = text.splitn(if pair { 10 } else { 9 }, |b| *b == b' ');
                 let xy = parts.nth(1)?;
-                let rest = parts.nth(6)?;
-                push_entry(&mut status, entry(path(rest), None, xy)?);
-            }
-            b'2' => {
-                // 2 XY sub mH mI mW hH hI Xscore path，后面的一个字段是原来的路径。
-                let mut parts = text.splitn(10, |b| *b == b' ');
-                let xy = parts.nth(1)?;
-                let rest = parts.nth(7)?;
-                let from = fields.next()?;
-                push_entry(&mut status, entry(path(rest), Some(path(from)), xy)?);
+                let mode = parts.nth(2)?;
+                let oid = parts.nth(2)?;
+                if pair {
+                    parts.next()?;
+                }
+                let rest = parts.next()?;
+                let from = if pair { Some(fields.next()?) } else { None };
+                let change = entry(path(rest), from.map(path), xy)?;
+                if status.entries.len() < STATUS_LIMIT && change.staged.is_some() {
+                    // NUL 分隔保留原始路径字节；不纳入仅工作区变化的 Y、mW 等字段。
+                    for field in [&xy[..1], mode, oid, rest, from.unwrap_or_default()] {
+                        index.extend_from_slice(field);
+                        index.push(0);
+                    }
+                }
+                push_entry(&mut status, change);
             }
             b'u' => {
                 // u XY sub m1 m2 m3 mW h1 h2 h3 path
                 let mut parts = text.splitn(11, |b| *b == b' ');
                 let rest = parts.nth(10)?;
+                if status.entries.len() < STATUS_LIMIT {
+                    index.extend_from_slice(text);
+                    index.push(0);
+                }
                 let conflict = Entry {
                     path: path(rest),
                     from: None,
@@ -567,6 +579,7 @@ pub(super) fn parse_status(output: &[u8], root: &Path) -> Option<Status> {
             _ => {}
         }
     }
+    status.index = Some(IndexSnapshot::from(index));
     Some(status)
 }
 

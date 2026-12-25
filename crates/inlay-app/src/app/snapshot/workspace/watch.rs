@@ -219,6 +219,34 @@ fn files_made_here_reach_quick_open_without_walking_again() {
 }
 
 #[test]
+fn saving_after_a_rewrite_and_append_preserves_both_external_changes() {
+    let dir = sample_folder("watch-rewrite-append");
+    let dir = inlay_config::files::canonicalize(&dir).unwrap();
+    let path = dir.join("report.txt");
+    let pad = "a line of text\n".repeat(90_000);
+    let old = format!("{pad}OLD\n{pad}");
+    assert_eq!(old.len(), 2_700_004);
+    std::fs::write(&path, old).unwrap();
+    let mut app = app_with(&path, false);
+
+    // 外部程序原地重写正文，同时追加尾行。文件身份、开头和原末尾都没变。
+    let new = format!("{pad}NEW\n{pad}tail\n");
+    std::fs::write(&path, &new).unwrap();
+    app.apply_changes(changes(&dir, &["report.txt"]));
+    let doc = app.editor.active().unwrap();
+    let middle = doc.text_range(pad.len(), pad.len() + 3).unwrap();
+    app.select(0, 0);
+    app.run(Command::Insert("my change\n".into()));
+    app.save_active();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(middle, "NEW");
+    assert_eq!(saved.len(), 2_700_019);
+    assert!(saved == format!("my change\n{new}"));
+    assert!(!app.editor.active().unwrap().is_dirty());
+}
+
+#[test]
 fn logs_written_by_others_are_followed_at_the_end() {
     use std::io::Write as _;
 

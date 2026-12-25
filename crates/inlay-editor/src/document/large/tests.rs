@@ -75,7 +75,7 @@ fn matches_rope_line_by_line() {
 
 #[test]
 fn segmented_index_matches_single_pass() {
-    let content = sample(5000);
+    let content = format!("\u{feff}{}", sample(5000));
     let path = write_temp("segments", content.as_bytes());
     let single = Original::open(File::open(&path).unwrap().into(), 1, None).unwrap();
     // 各段扫描过的字节都计入进度，合起来正好是整个文件。
@@ -83,6 +83,8 @@ fn segmented_index_matches_single_pass() {
     progress.begin(content.len() as u64);
     let parallel = Original::open(File::open(&path).unwrap().into(), 7, Some(&progress)).unwrap();
     assert_eq!(progress.fraction(), Some(1.0));
+    assert_eq!(parallel.digest(), single.digest());
+    assert!(parallel.prefix_intact());
 
     assert_eq!(
         (parallel.newlines, parallel.chars),
@@ -170,6 +172,111 @@ fn random_edits_match_rope() {
         })
         .collect();
     assert_eq!(visited, expected);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_same_size_in_place_rewrite_with_restored_time_invalidates_pieces() {
+    let pad = "abc中文\n".repeat(120_000);
+    let old = format!("{pad}OLD\n{pad}");
+    let (mut large, path) = open("same-time-rewrite", old.as_bytes());
+    let stamp = std::fs::metadata(&path).unwrap().modified().unwrap();
+    assert!(!large.original_changed());
+    large.replace(0, 0, "mine\n");
+    let file = File::options().write(true).open(&path).unwrap();
+    inlay_backend::local::write_at(&file, pad.len() as u64, b"NEW").unwrap();
+    file.set_modified(stamp).unwrap();
+    let metadata = file.metadata().unwrap();
+    assert_eq!(metadata.modified().unwrap(), stamp);
+    assert_eq!(metadata.len(), old.len() as u64);
+    let changed = large.original_changed();
+    let write = large.write_to(&mut std::io::sink());
+    std::fs::remove_file(path).unwrap();
+    assert!(changed);
+    assert!(write.is_err());
+}
+
+#[test]
+fn disk_sync_and_save_see_same_timestamp_changes_in_the_middle_of_a_large_file() {
+    use crate::{Command, DiskChange, Document, DocumentId, LARGE_FILE};
+
+    let line = format!("{}\n", "a".repeat(255));
+    let half = LARGE_FILE as usize / 2;
+    let pad = line.repeat(half / line.len());
+    let path = write_temp("sync-same-stamp", format!("{pad}OLD\n{pad}").as_bytes());
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    assert!(doc.is_large());
+    let file = File::options().write(true).open(&path).unwrap();
+    let stamp = file.metadata().unwrap().modified().unwrap();
+    let rewrite = |text: &[u8]| {
+        inlay_backend::local::write_at(&file, half as u64, text).unwrap();
+        file.set_modified(stamp).unwrap();
+    };
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Unchanged);
+    rewrite(b"NEW");
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Reloaded);
+    assert_eq!(doc.text_range(half, half + 3).as_deref(), Some("NEW"));
+    doc.execute(Command::Insert("mine\n".into()), 10, 4);
+    rewrite(b"NOW");
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
+    assert!(doc.save().is_err());
+    assert!(doc.is_dirty());
+    let saved = std::fs::read(&path).unwrap();
+    assert_eq!(&saved[half..half + 3], b"NOW");
+    assert_eq!(saved.len(), LARGE_FILE as usize + 4);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn touching_the_file_and_growing_it_preserves_the_raw_digest() {
+    let (mut large, path) = open("same-contents", "\u{feff}中文".as_bytes());
+    let mut file = File::options().append(true).open(&path).unwrap();
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
+    assert!(!large.original_changed());
+    // 文件系统不能报告变更时间时也要比对内容。
+    large.original.verified.lock().unwrap().1 = None;
+    assert!(!large.original_changed());
+    for suffix in ["继续\r\n", "新行\n"] {
+        file.write_all(suffix.as_bytes()).unwrap();
+        assert_eq!(large.grow(), Some(suffix.chars().count() as u64));
+        assert_eq!(
+            large.disk_digest(),
+            large.original.file.digest(None).unwrap()
+        );
+        assert!(!large.original_changed());
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn replacing_the_path_keeps_old_file_pieces_usable() {
+    // 同步保存时路径换成新文件，打开着的原句柄仍被片段表引用。最后一条硬链接
+    // 被移除可能改变原句柄的 ctime，但不该把旧字节误判为被原地改写。
+    let (mut large, path) = open("retained-handle", b"body\n");
+    large.replace(0, 0, "mine\n");
+    let replacement = write_temp("retained-replacement", b"mine\nbody\n");
+    std::fs::rename(replacement, &path).unwrap();
+    assert!(!large.original_changed());
+    large.replace(0, 0, "more\n");
+    assert_eq!(whole(&large), "more\nmine\nbody\n");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn decoded_text_uses_the_digest_before_transcoding() {
+    let raw = b"\xff\xfeH\x00i\x00";
+    let (large, path) = open("raw-utf16", raw);
+    let expected = large.original.file.digest(None).unwrap();
+    let (decoded, _) = large.decode_file(Some(Encoding::Utf16Le), None).unwrap();
+    assert!(decoded.decoded_from.is_some());
+    assert_eq!(decoded.disk_digest(), expected);
+    assert!(!decoded.original_changed());
+    let file = File::options().write(true).open(&path).unwrap();
+    let stamp = file.metadata().unwrap().modified().unwrap();
+    inlay_backend::local::write_at(&file, 2, b"X").unwrap();
+    file.set_modified(stamp).unwrap();
+    assert!(decoded.original_changed());
     std::fs::remove_file(path).unwrap();
 }
 

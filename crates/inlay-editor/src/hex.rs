@@ -15,7 +15,7 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use inlay_backend::fs::{Handle, Metadata, Stamp};
+use inlay_backend::fs::{Handle, Metadata};
 
 /// 每行的字节数。
 pub const ROW: u64 = 16;
@@ -34,7 +34,7 @@ pub struct HexView {
     /// 远端的文件：按块在后台取回，不用 `file`。本机的文件为 `None`。
     remote: Option<fetch::Fetcher>,
     size: u64,
-    mtime: Option<Stamp>,
+    metadata: Option<Metadata>,
     /// 读过的块：（块号，内容），最近用过的在后。
     blocks: RefCell<Vec<(u64, Vec<u8>)>>,
     /// 选区开始的字节；与 `head` 相同时只选中这一个字节。
@@ -63,7 +63,7 @@ impl HexView {
             file: RefCell::default(),
             remote: None,
             size: 0,
-            mtime: None,
+            metadata: None,
             blocks: RefCell::default(),
             anchor: 0,
             head: 0,
@@ -71,7 +71,8 @@ impl HexView {
         };
         match inlay_backend::fs::open(path, 0) {
             Ok(opened) => {
-                (view.size, view.mtime) = (opened.metadata.len, opened.metadata.modified);
+                view.size = opened.metadata.len;
+                view.metadata = Some(opened.metadata);
                 let handle = opened.into_handle();
                 match inlay_backend::is_remote(path) {
                     true => view.remote = Some(fetch::Fetcher::new(handle, view.size)),
@@ -91,15 +92,16 @@ impl HexView {
         if let Some(remote) = &self.remote {
             remote.reset(metadata.len);
         }
-        (self.size, self.mtime) = (metadata.len, metadata.modified);
+        self.size = metadata.len;
+        self.metadata = Some(*metadata);
         self.error = None;
         let last = self.size.saturating_sub(1);
         (self.anchor, self.head) = (self.anchor.min(last), self.head.min(last));
     }
 
-    /// 文件信息 `metadata` 是否与打开时的不同：大小或修改时间变了。
+    /// 文件信息 `metadata` 是否与打开时的不同，包括原地写入引起的变更时间变化。
     pub fn outdated(&self, metadata: &Metadata) -> bool {
-        metadata.len != self.size || metadata.modified != self.mtime
+        self.metadata.as_ref() != Some(metadata)
     }
 
     /// 文件的大小（字节）。

@@ -81,7 +81,7 @@ pub(crate) struct Section {
     stamp: Option<FileStamp>,
 }
 
-/// 文件身份、大小和修改时间：没变时磁盘上的内容不必重新比较。
+/// 仅在未收到具体文件事件时，按文件身份、大小、修改时间和变更时间复用比较。
 type FileStamp = inlay_editor::DiskVersion;
 
 /// `a` 与 `b` 两侧的内容是否都相同。
@@ -156,7 +156,7 @@ struct Compared {
     kind: DiffKind,
     /// 比较时编辑器中这个文件的版本号（见 [`Section::revision`]）。
     revision: Option<u64>,
-    /// 比较时磁盘上文件的大小和修改时间（见 [`Section::stamp`]）。
+    /// 比较前取到的磁盘版本（见 [`Section::stamp`]）。
     stamp: Option<FileStamp>,
     /// 比较结果；不能比较时为原因。
     version: Option<String>,
@@ -607,6 +607,32 @@ impl App {
             .collect()
     }
 
+    /// 收到明确的文件事件时，未在编辑器中打开的工作区文件不能仅凭元数据复用旧比较。
+    pub(in crate::app) fn invalidate_combined_paths(
+        &mut self,
+        paths: &std::collections::HashSet<&Path>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        let Some(tab) = self
+            .git
+            .combined
+            .as_mut()
+            .filter(|t| t.source == Source::Changes)
+        else {
+            return;
+        };
+        for section in &mut tab.sections {
+            if section.kind == DiffKind::Whole
+                && section.revision.is_none()
+                && paths.contains(section.path.as_path())
+            {
+                section.stale = true;
+            }
+        }
+    }
+
     /// 按现在的 Git 状态重新列出各段：新增的文件加进来，没有了的去掉，留下的保留折叠和已有的
     /// 内容，需要时在后台重新比较。视口顶边的内容不动。
     ///
@@ -628,7 +654,7 @@ impl App {
         let revisions: Vec<Option<u64>> = (entries.iter())
             .map(|(entry, _, _)| self.editor_revision(&entry.path))
             .collect();
-        // 没在编辑器里打开的文件看磁盘上的大小和修改时间：没变时不重新比较。
+        // 未在编辑器中打开的文件按磁盘版本判断是否重新比较。
         let stamps: Vec<Option<FileStamp>> = (entries.iter().zip(&revisions))
             .map(|((entry, kind, _), revision)| {
                 (*kind == DiffKind::Whole && revision.is_none())
@@ -923,7 +949,7 @@ impl App {
         let oid = tab.oid.clone();
         let links = self.editor.folder_links();
         self.spawn_git(UserEvent::GitCombined, move |tool| {
-            // 先取大小和修改时间再读：读的时候文件又变了，下次刷新时仍看得出来。
+            // 先取磁盘版本再读，读取期间发生的变化留给下次刷新核对。
             let stamp = (kind == DiffKind::Whole && revision.is_none())
                 .then(|| file_stamp(&path))
                 .flatten();

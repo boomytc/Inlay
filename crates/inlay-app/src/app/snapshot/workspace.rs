@@ -4,6 +4,7 @@
 use super::*;
 
 mod chosen;
+mod conflict_version;
 pub(super) mod folders;
 #[cfg(unix)]
 mod links;

@@ -13,7 +13,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use super::Metadata;
-use crate::local::{create_temporary, is_desktop, replace_file, sync_dir, sync_file};
+use crate::local::{create_temporary, is_desktop, replace_checked, sync_dir, sync_file};
 use crate::{locate, remote};
 
 /// UTF-8 的字节序标记。
@@ -27,6 +27,8 @@ pub type BeforeReplace<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 /// [`save`] 的选项。
 #[derive(Clone, Copy, Default)]
 pub struct SaveOptions<'a> {
+    /// 允许覆盖的原文件 SHA-256。提供时在实际替换或截断前核验。
+    pub expected: Option<[u8; 32]>,
     /// 是否先写入 UTF-8 的字节序标记。
     pub bom: bool,
     /// 是否全部内容都在内存中：为真时，改名替换不可行或会改变文件属性的情况改为原地写入；
@@ -41,6 +43,8 @@ pub struct SaveOptions<'a> {
 /// [`save`] 失败的原因。
 #[derive(Debug)]
 pub enum SaveError {
+    /// 目标文件已改变，或无法核验其内容。
+    Changed,
     /// 目标文件只读。
     ReadOnly,
     /// 改名替换会改变文件的身份（有多个硬链接，或属主不是当前用户），而内容无法原地写入。
@@ -54,6 +58,7 @@ pub enum SaveError {
 impl fmt::Display for SaveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Changed => f.write_str("the file changed before saving"),
             Self::ReadOnly => f.write_str("the file is read-only"),
             Self::IdentityWouldChange => {
                 f.write_str("replacing the file would change its identity")
@@ -98,7 +103,13 @@ pub fn save(
     // 的选项不传递。
     if let Some(at) = locate(path) {
         let connection = remote::connection(&at.target)?;
-        return connection.save(&at.path, options.bom, options.in_memory, write);
+        return connection.save(
+            &at.path,
+            options.bom,
+            options.in_memory,
+            options.expected,
+            write,
+        );
     }
     // 符号链接写入其指向的文件，不替换链接本身。调用方已把能解析的路径换成了真实路径；到这里
     // 仍是符号链接的，指向的文件尚不存在，在它指向的位置新建。
@@ -111,7 +122,13 @@ pub fn save(
     // 文件所在的目录可能已被删除（例如在文件树中删除了整个目录，而该文件的标签仍保留）：
     // 重新创建后再保存。
     std::fs::create_dir_all(dir)?;
-    let existing = std::fs::metadata(path).ok();
+    let existing = match std::fs::metadata(path) {
+        Ok(metadata) => Some(metadata),
+        Err(e) if options.expected.is_some() && e.kind() != io::ErrorKind::NotFound => {
+            return Err(SaveError::Changed);
+        }
+        Err(_) => None,
+    };
     // `rename` 只检查目录的写权限，不检查目标文件的权限；目标文件只读时必须在此拒绝，
     // 否则该文件会被替换。
     if existing
@@ -123,11 +140,11 @@ pub fn save(
     let in_place = options.in_memory && existing.is_some();
     // 桌面上图标的位置按目录项记录：改名替换删除原有的目录项，图标会移到第一个空位。
     if in_place && (options.prefer_in_place || is_desktop(dir)) {
-        return Ok(write_in_place(path, options.bom, write)?);
+        return write_in_place(path, options, write);
     }
     if existing.as_ref().is_some_and(rename_changes_identity) {
         if options.in_memory {
-            return Ok(write_in_place(path, options.bom, write)?);
+            return write_in_place(path, options, write);
         }
         return Err(SaveError::IdentityWouldChange);
     }
@@ -138,7 +155,7 @@ pub fn save(
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(SaveError::TemporaryFile),
         // 目录不可写而文件可写：无法创建临时文件，改为原地写入。
         Err(e) if in_place && e.kind() == io::ErrorKind::PermissionDenied => {
-            return Ok(write_in_place(path, options.bom, write)?);
+            return write_in_place(path, options, write);
         }
         Err(e) => return Err(e.into()),
     };
@@ -160,18 +177,65 @@ pub fn save(
                 before_replace(path, &tmp)?;
             }
         }
-        // 关闭之后再取文件信息：部分系统在关闭句柄时才更新修改时间。临时文件的名字是随机的，
-        // 其他程序不会在此期间修改它；改名不改变文件信息。
-        drop(file);
-        let written = super::local_metadata(&tmp, true)?;
-        replace_file(&tmp, path)?;
+        replace_checked(&tmp, path, || {
+            let Some(expected) = options.expected else {
+                return Ok(());
+            };
+            if existing.is_none() {
+                // 手动重建已删除的文件，不允许顺带覆盖保存期间出现的同名文件。
+                return match std::fs::symlink_metadata(path) {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                    _ => Err(SaveError::Changed),
+                };
+            }
+            verify(path, expected, false).map(drop)
+        })?;
+        let written = written_metadata(file, path);
         sync_dir(dir);
-        Ok(written)
+        written.map_err(SaveError::Io)
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
-    result.map_err(SaveError::Io)
+    result
+}
+
+/// 核验前后文件身份与时间保持一致。原地保存沿用通过核验的句柄，避免重开路径时截断另一份文件。
+fn verify(path: &Path, expected: [u8; 32], writable: bool) -> Result<std::fs::File, SaveError> {
+    let changed = |_| SaveError::Changed;
+    let file = super::open::open_local(path, writable).map_err(|error| {
+        // 原地保存需要写权限，保留系统拒绝写入的原因，供上层提供管理员重试。
+        if writable && error.kind() == io::ErrorKind::PermissionDenied {
+            SaveError::Io(error)
+        } else {
+            SaveError::Changed
+        }
+    })?;
+    let before = Metadata::from_file(&file).map_err(changed)?;
+    if super::open::digest_file(&file, None).map_err(changed)? != expected
+        || super::local_metadata(path, true).map_err(changed)? != before
+    {
+        return Err(SaveError::Changed);
+    }
+    Ok(file)
+}
+
+/// 改名会更新 ctime，必须在改名之后按原句柄取值，不能采信随后换入的另一文件的时间。
+fn written_metadata(file: std::fs::File, _path: &Path) -> io::Result<Metadata> {
+    let written = Metadata::from_file(&file)?;
+    #[cfg(windows)]
+    {
+        // Windows 可能直到关闭写句柄才更新时间。仅从同一文件取最终时间。
+        drop(file);
+        if written.identity().is_some()
+            && let Ok(closed) = super::local_metadata(_path, true)
+            && closed.identity() == written.identity()
+            && closed.len == written.len
+        {
+            return Ok(closed);
+        }
+    }
+    Ok(written)
 }
 
 /// 沿符号链接最多经过的层数（层）：与 Linux 解析路径时的上限（40）相同，超过时视为循环。
@@ -218,16 +282,24 @@ fn write_content(
 /// 或会改变文件属性时使用，见 [`save`]。
 fn write_in_place(
     path: &Path,
-    bom: bool,
+    options: &SaveOptions<'_>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> io::Result<Metadata> {
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .open(path)?;
-    // 关闭之后再取文件信息，原因见 [`save`] 中的说明。
-    drop(write_content(file, bom, write)?);
-    super::local_metadata(path, true)
+) -> Result<Metadata, SaveError> {
+    let file = if let Some(expected) = options.expected {
+        let file = verify(path, expected, true)?;
+        // Windows 的 seek_read 会移动文件位置，先移回开头。
+        #[cfg(windows)]
+        std::io::Seek::rewind(&mut &file)?;
+        file.set_len(0)?;
+        file
+    } else {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(path)?
+    };
+    let file = write_content(file, options.bom, write)?;
+    Ok(written_metadata(file, path)?)
 }
 
 /// 改名替换是否会改变已有文件 `metadata` 的身份：有多个硬链接（改名只替换一个名字，其他名字

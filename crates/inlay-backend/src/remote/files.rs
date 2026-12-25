@@ -9,6 +9,17 @@ use super::*;
 const METADATA_BATCH: usize = 4096;
 
 impl Connection {
+    pub(crate) fn digest(&self, path: &[u8], prefix: Option<u64>) -> io::Result<[u8; 32]> {
+        let payload = Writer::default()
+            .bytes(path)
+            .flag(prefix.is_some())
+            .u64(prefix.unwrap_or_default())
+            .finish();
+        self.request(kind::DIGEST, &payload)?
+            .try_into()
+            .map_err(|_| wire::invalid("invalid digest length"))
+    }
+
     /// 取若干远端路径的文件信息（跟随符号链接），结果与 `paths` 的顺序对应。
     ///
     /// 每 [`METADATA_BATCH`] 个路径一次往返：各应答合计不能超过一帧。
@@ -241,12 +252,14 @@ impl Connection {
         path: &[u8],
         bom: bool,
         in_memory: bool,
+        expected: Option<[u8; 32]>,
         write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     ) -> Result<Metadata, SaveError> {
         let begin = Writer::default()
             .bytes(path)
             .flag(bom)
             .flag(in_memory)
+            .bytes(expected.as_slice().as_flattened())
             .finish();
         let (id, replies) = self.link.send(kind::SAVE_BEGIN, &begin)?;
         let mut upload = Upload {
@@ -274,6 +287,7 @@ impl Connection {
             kind::SAVE_READ_ONLY => Err(SaveError::ReadOnly),
             kind::SAVE_IDENTITY => Err(SaveError::IdentityWouldChange),
             kind::SAVE_TEMPORARY => Err(SaveError::TemporaryFile),
+            kind::SAVE_CHANGED => Err(SaveError::Changed),
             _ => Err(wire::invalid("unknown save result").into()),
         }
     }

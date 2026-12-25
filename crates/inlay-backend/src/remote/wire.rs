@@ -16,7 +16,7 @@ use crate::fs::{Kind, Metadata, Stamp, Unix};
 /// 不一致说明远端的程序不是这一版安装包上传的。
 ///
 /// 只在已发布的版本之后帧的格式或含义有变化时加一，与本程序的版本号无关。
-pub(crate) const VERSION: u32 = 3;
+pub(crate) const VERSION: u32 = 4;
 /// 输出按需发送的命令尚未被读走的标准输出的上限（字节，2 MiB）。
 ///
 /// 对端发出该字节数之后等本机读走再发（[`kind::CREDIT`]），未读的输出不会在本机越积越多。取值
@@ -46,6 +46,8 @@ pub(crate) mod kind {
     /// 读取文件的一段：载荷是路径、`u64` 偏移和 `u32` 字节数，应答是数据和是否已到末尾（`u8`）。
     /// 较长的数据分成几段：前面各段作为 [`CHUNK`] 送回，应答带着最后一段。
     pub(crate) const READ: u8 = 5;
+    /// 计算 SHA-256：路径、是否取前缀（`u8`）、前缀长度（`u64`）。应答固定为 32 字节。
+    pub(crate) const DIGEST: u8 = 29;
     /// 运行命令：载荷是程序、工作目录（空表示不指定）、`u32` 参数个数和各参数、`u32` 环境变量
     /// 个数和各变量的名字与值、标准输入的内容、是否转回输入请求（`u8`）、输出是否按需发送
     /// （`u8`，见 [`CREDIT`]）。运行期间以若干 [`CHUNK`] 送回输出，结束时应答是否有退出码（`u8`）
@@ -77,7 +79,8 @@ pub(crate) mod kind {
     /// 删除文件：载荷是路径，应答为空。
     pub(crate) const REMOVE_FILE: u8 = 15;
     /// 开始一次保存：载荷是路径、是否写入字节序标记（`u8`）、内容是否全部在内存中（`u8`）。
-    /// 没有应答，其后是同一请求号的若干 [`SAVE_DATA`] 和一个 [`SAVE_END`]。
+    /// 随后是原文件的预期 SHA-256（未指定时为空字节串）。没有应答，其后是同一请求号的若干
+    /// [`SAVE_DATA`] 和一个 [`SAVE_END`]。
     pub(crate) const SAVE_BEGIN: u8 = 16;
     /// 保存的一段内容：载荷是数据。没有应答。
     pub(crate) const SAVE_DATA: u8 = 17;
@@ -112,6 +115,8 @@ pub(crate) mod kind {
     pub(crate) const SAVE_IDENTITY: u8 = 2;
     /// [`SAVE_END`] 的结果：无法创建临时文件。
     pub(crate) const SAVE_TEMPORARY: u8 = 3;
+    /// [`SAVE_END`] 的结果：目标内容已改变或无法核验。
+    pub(crate) const SAVE_CHANGED: u8 = 4;
     /// 请求成功，载荷是结果。
     pub(crate) const OK: u8 = 0x80;
     /// 请求尚未结束，载荷是结果的一段。运行命令时是输出的一段：来源（`u8`，见 [`STDOUT`]、
@@ -137,6 +142,12 @@ pub(crate) struct Frame {
     pub(crate) id: u32,
     /// 载荷。
     pub(crate) payload: Vec<u8>,
+}
+
+impl Frame {
+    pub(crate) fn encoded_len(&self) -> u64 {
+        (size_of::<u32>() + HEADER + self.payload.len()) as u64
+    }
 }
 
 /// 写出一帧。
@@ -296,9 +307,29 @@ impl<'a> Reader<'a> {
     }
 }
 
+fn write_stamp(out: Writer, stamp: Option<Stamp>) -> Writer {
+    match stamp {
+        Some(stamp) => out.u8(1).u64(stamp.secs.cast_unsigned()).u32(stamp.nanos),
+        None => out.u8(0),
+    }
+}
+
+fn read_stamp(input: &mut Reader<'_>) -> io::Result<Option<Stamp>> {
+    if input.u8()? == 0 {
+        return Ok(None);
+    }
+    let stamp = Stamp {
+        secs: input.u64()?.cast_signed(),
+        nanos: input.u32()?,
+    };
+    if stamp.nanos >= 1_000_000_000 {
+        return Err(invalid("nanoseconds out of range"));
+    }
+    Ok(Some(stamp))
+}
+
 /// 把文件信息写入 `out`。
 pub(crate) fn write_metadata(out: Writer, metadata: &Metadata) -> Writer {
-    let stamp = metadata.modified.unwrap_or(Stamp { secs: 0, nanos: 0 });
     let unix = metadata.unix.unwrap_or(Unix {
         mode: 0,
         uid: 0,
@@ -306,12 +337,13 @@ pub(crate) fn write_metadata(out: Writer, metadata: &Metadata) -> Writer {
         dev: 0,
         ino: 0,
     });
-    out.u8(kind_byte(metadata.kind))
-        .u64(metadata.len)
-        .u8(u8::from(metadata.modified.is_some()))
-        .u64(stamp.secs.cast_unsigned())
-        .u32(stamp.nanos)
-        .u8(u8::from(metadata.readonly))
+    let out = out.u8(kind_byte(metadata.kind)).u64(metadata.len);
+    let out = write_stamp(write_stamp(out, metadata.modified), metadata.changed);
+    let out = match metadata.windows_id {
+        Some((volume, index)) => out.u8(1).u64(volume).u64(index),
+        None => out.u8(0),
+    };
+    out.u8(u8::from(metadata.readonly))
         .u8(u8::from(metadata.unix.is_some()))
         .u32(unix.mode)
         .u32(unix.uid)
@@ -324,10 +356,12 @@ pub(crate) fn write_metadata(out: Writer, metadata: &Metadata) -> Writer {
 pub(crate) fn read_metadata(input: &mut Reader<'_>) -> io::Result<Metadata> {
     let kind = read_kind(input.u8()?)?;
     let len = input.u64()?;
-    let has_modified = input.u8()? != 0;
-    let stamp = Stamp {
-        secs: input.u64()?.cast_signed(),
-        nanos: input.u32()?,
+    let modified = read_stamp(input)?;
+    let changed = read_stamp(input)?;
+    let windows_id = if input.u8()? == 0 {
+        None
+    } else {
+        Some((input.u64()?, input.u64()?))
     };
     let readonly = input.u8()? != 0;
     let has_unix = input.u8()? != 0;
@@ -338,15 +372,12 @@ pub(crate) fn read_metadata(input: &mut Reader<'_>) -> io::Result<Metadata> {
         dev: input.u64()?,
         ino: input.u64()?,
     };
-    if stamp.nanos >= 1_000_000_000 {
-        return Err(invalid("nanoseconds out of range"));
-    }
     Ok(Metadata {
         kind,
-        #[cfg(windows)]
-        windows_id: None,
+        windows_id,
         len,
-        modified: has_modified.then_some(stamp),
+        modified,
+        changed,
         readonly,
         unix: has_unix.then_some(unix),
     })
@@ -374,7 +405,7 @@ pub(crate) fn read_kind(byte: u8) -> io::Result<Kind> {
 }
 
 /// 在协议中传递的错误种类，下标即编码；不在表中的种类按第 0 项传递。
-const ERROR_KINDS: [io::ErrorKind; 13] = [
+const ERROR_KINDS: [io::ErrorKind; 14] = [
     io::ErrorKind::Other,
     io::ErrorKind::NotFound,
     io::ErrorKind::PermissionDenied,
@@ -388,6 +419,7 @@ const ERROR_KINDS: [io::ErrorKind; 13] = [
     io::ErrorKind::ReadOnlyFilesystem,
     io::ErrorKind::StorageFull,
     io::ErrorKind::Interrupted,
+    io::ErrorKind::UnexpectedEof,
 ];
 
 /// 把错误编码为 [`kind::ERROR`] 的载荷：种类和说明。

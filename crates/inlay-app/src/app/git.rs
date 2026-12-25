@@ -1307,6 +1307,7 @@ impl App {
         self.refresh_other_diffs();
         self.git_take_added();
         self.adopt_nested_repositories();
+        self.resume_queued_commit();
     }
 
     /// 检查仓库配置是否会让 `git` 运行命令（[`Git::untrusted`]），必要时询问用户是否信任。

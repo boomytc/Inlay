@@ -47,6 +47,7 @@ impl Git {
         }
         let msys = cfg!(windows) && super::msys::linked(&program);
         Ok(Git {
+            index_file: None,
             program,
             msys,
             local,

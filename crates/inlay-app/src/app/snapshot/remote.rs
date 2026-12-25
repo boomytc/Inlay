@@ -14,6 +14,7 @@ use crate::app::terminal::python::TermPython;
 use crate::keymap::Action;
 use inlay_pty::protocol::Modes;
 
+mod conflict;
 mod diff;
 mod features;
 mod lifecycle;

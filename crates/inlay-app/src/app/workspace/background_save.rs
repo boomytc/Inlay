@@ -218,7 +218,7 @@ impl App {
         let sender = self.disk.saves.results.0.clone();
         let owner = crate::elevated::Owner::of(self.window.handle.as_deref());
         self.spawn_blocking_then(UserEvent::Saved, move || {
-            let result = crate::elevated::write(&copy, handed.target(), owner);
+            let result = crate::elevated::write(&copy, handed.target(), handed.expected(), owner);
             let _ = inlay_backend::fs::remove_all(&dir);
             let _ = sender.send((id, false, handed.finish(result)));
         });

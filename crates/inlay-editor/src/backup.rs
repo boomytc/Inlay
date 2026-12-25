@@ -1,7 +1,7 @@
 //! 未保存内容的备份：退出时无需逐个询问是否保存，下次启动时原样恢复；进程异常中止后也能找回。
 //!
 //! 每个目录（没有打开目录时为「空窗口」）的备份放在一个子目录里，每个文档一个文件：第一行是
-//! `MAGIC` 前缀加一行 JSON 头（对应的文件、磁盘文件的修改时间、选区、标签序号、保存用的编码、
+//! `MAGIC` 前缀加一行 JSON 头（对应的文件、磁盘版本、选区、标签序号、保存用的编码、
 //! 行尾和选择的语言），其后是文档的全部内容（UTF-8）。同一目录被两个 inlay 实例打开时，只有
 //! 先启动的实例读取、写入、删除该目录的备份，即同一时刻只允许一个实例处理同一目录
 //! （[`Backups::lock`]）。
@@ -23,7 +23,7 @@ use inlay_core::Selection;
 use inlay_core::text::LineEnding;
 use ropey::Rope;
 
-use crate::{Document, Editor, Encoding, LoadedFile, Opened};
+use crate::{DiskVersion, Document, Editor, Encoding, LoadedFile, Opened};
 
 /// 备份文件第一行的前缀，用于识别文件是否由 inlay 写出，以及格式版本（当前为 1）。
 const MAGIC: &str = "inlay-backup 1 ";
@@ -85,8 +85,10 @@ pub struct Backup {
     pub path: Option<PathBuf>,
     /// 正文在文件里从第几个字节开始（第一行之后）。
     body: u64,
-    /// 写备份时磁盘文件的修改时间。
+    /// 文档上次读写时的修改时间。旧备份也保留此值，用来判断文件是否已删除。
     pub mtime: Option<Stamp>,
+    /// 上次读写时的磁盘版本。旧备份或无法确认文件身份时为 `None`。
+    disk: Option<DiskVersion>,
     /// 备份时的选区，恢复后光标回到原处。
     pub selection: Selection,
     /// 备份时的标签序号（从 0 起）；备份头中缺失时为 `usize::MAX`。
@@ -241,6 +243,9 @@ impl Backups {
                 Json::Number(f64::from(stamp.nanos)),
             ];
             fields.push(("mtime".to_owned(), Json::Array(mtime)));
+            if let Some(key) = doc.disk_stamp().backup_key() {
+                fields.push(("disk".to_owned(), Json::String(key)));
+            }
         }
         if doc.in_conflict() {
             fields.push(("conflict".to_owned(), Json::Bool(true)));
@@ -465,21 +470,23 @@ impl Editor {
                 }
                 // 读好之后文件换了位置（规范化的路径变了）时标签仍未读取：就地读。
                 self.load(index);
-                Some(index)
+                Some((index, backup.disk))
             }
             (Some(path), None) => {
                 let id = self.allocate_id();
-                self.documents
-                    .push(Document::missing(id, path.clone(), backup.mtime));
-                Some(self.documents.len() - 1)
+                let doc = Document::missing(id, path.clone(), backup.mtime);
+                // 文件不存在，没有新内容会被覆盖；仍按已删除文件阻止自动保存。
+                let disk = doc.disk_stamp();
+                self.documents.push(doc);
+                Some((self.documents.len() - 1, Some(disk)))
             }
             (None, _) => None,
         };
 
-        if let Some(index) = index {
+        if let Some((index, disk)) = index {
             let doc = &mut self.documents[index];
             if let Some(conflict) =
-                doc.restore_unsaved(&text, backup.mtime, backup.selection, backup.conflict)
+                doc.restore_unsaved(&text, disk, backup.selection, backup.conflict)
             {
                 restore_format(doc, backup);
                 return (index, conflict);
@@ -531,7 +538,11 @@ fn read_header(file: &Path) -> Option<Backup> {
         let nanos = t.get(1)?.as_number()?;
         // 损坏的头（数值过大、为负或 NaN）不能引发 panic：备份在每次启动时读取，panic 会使
         // 程序一直无法启动。
-        if !(0.0..=i64::MAX as f64).contains(&secs) || !(0.0..1e9).contains(&nanos) {
+        if !(0.0..=i64::MAX as f64).contains(&secs)
+            || !(0.0..1e9).contains(&nanos)
+            || secs.fract() != 0.0
+            || nanos.fract() != 0.0
+        {
             return None;
         }
         Some(Stamp {
@@ -549,6 +560,8 @@ fn read_header(file: &Path) -> Option<Backup> {
             .map(PathBuf::from),
         body: first.len() as u64,
         mtime,
+        disk: mtime
+            .and_then(|stamp| DiskVersion::from_backup(stamp, header.get("disk")?.as_str()?)),
         selection: Selection::new(count("anchor")?, count("head")?),
         tab: count("tab").unwrap_or(usize::MAX),
         conflict: header

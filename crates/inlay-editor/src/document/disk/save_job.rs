@@ -55,6 +55,8 @@ pub struct Saved {
 /// 交给另一个进程写出的保存（以管理员身份写入），由 [`Document::begin_handed_save`] 创建：内容已
 /// 按文档的编码写进一个临时文件，那个进程把它写进 [`HandedSave::target`]。
 pub struct HandedSave {
+    expected: Option<Checksum>,
+    digest: Checksum,
     path: PathBuf,
     target: PathBuf,
     version: u64,
@@ -62,6 +64,11 @@ pub struct HandedSave {
 }
 
 impl HandedSave {
+    /// 管理员写入程序在取得权限后仍须核对的原始字节摘要。
+    pub fn expected(&self) -> Option<[u8; 32]> {
+        self.expected
+    }
+
     /// 要写入的文件：路径是符号链接时为链接指向的文件。
     pub fn target(&self) -> &Path {
         &self.target
@@ -74,7 +81,7 @@ impl HandedSave {
             let metadata = inlay_backend::fs::metadata(&self.target)?;
             Ok(Written {
                 fresh: None,
-                disk: metadata.into(),
+                disk: DiskVersion::from(metadata).with_digest(self.digest),
             })
         });
         Saved {
@@ -98,14 +105,15 @@ impl SaveJob {
     /// 写出并改名替换原文件（在后台线程上调用）。大文件随后打开写好的文件并建好行索引，耗时
     /// 和文件大小成正比。
     pub fn run(self) -> Saved {
-        let changed = inlay_backend::fs::metadata(&self.target)
+        let mut changed = inlay_backend::fs::metadata(&self.target)
             .ok()
-            .map(DiskVersion::from)
-            .filter(|found| *found != self.known);
+            .and_then(|meta| self.known.mismatch(&self.target, meta));
         let result = if changed.is_some() {
             Err(io::Error::other(t!("editor-original-changed")))
         } else {
-            self.write()
+            self.write().inspect_err(|error| {
+                changed = version::write_conflict(error, &self.target);
+            })
         };
         Saved {
             path: self.path,
@@ -120,32 +128,54 @@ impl SaveJob {
         match &self.text {
             // 片段引用原文件的字节范围，不用原地写入（会先截断原文件）。
             Snapshot::Large { text, encoding } => {
-                write_atomic(&self.target, *encoding == Encoding::Utf8Bom, false, |out| {
-                    text.write_as(out, *encoding)
-                })
+                if text.original_changed() {
+                    return Err(io::Error::other(t!("editor-original-changed")));
+                }
+                write_atomic(
+                    &self.target,
+                    *encoding == Encoding::Utf8Bom,
+                    false,
+                    self.known.digest,
+                    |out| text.write_as(out, *encoding),
+                )
                 .map(|written| Written {
-                    fresh: inlay_backend::fs::open(&self.target, 0)
-                        .and_then(|opened| read_large(&self.target, opened, Some(*encoding), None))
-                        .inspect_err(|e| {
-                            eprintln!(
-                                "inlay: 无法为保存后的文件 {} 重建索引（{e}）",
-                                self.target.display()
-                            )
-                        })
-                        .ok()
-                        .and_then(|(text, found)| (found == *encoding).then_some(text)),
-                    disk: written.into(),
+                    // 远端原文已在本地镜像中，片段表仍有效。避免每次上传后再下载整份文件。
+                    fresh: if inlay_backend::is_remote(&self.target) {
+                        None
+                    } else {
+                        inlay_backend::fs::open(&self.target, 0)
+                            .and_then(|opened| {
+                                read_large(&self.target, opened, Some(*encoding), None)
+                            })
+                            .inspect_err(|e| {
+                                eprintln!(
+                                    "inlay: 无法为保存后的文件 {} 重建索引（{e}）",
+                                    self.target.display()
+                                )
+                            })
+                            .ok()
+                            .and_then(|(text, found)| {
+                                (found == *encoding && Some(text.disk_digest()) == written.digest)
+                                    .then_some(text)
+                            })
+                    },
+                    disk: written,
                 })
             }
             Snapshot::Rope {
                 rope,
                 encoding,
                 origin,
-            } => write_rope(&self.target, rope, *encoding, origin.as_deref()).map(|written| {
-                Written {
-                    fresh: None,
-                    disk: written.into(),
-                }
+            } => write_rope(
+                &self.target,
+                rope,
+                *encoding,
+                origin.as_deref(),
+                self.known.digest,
+            )
+            .map(|written| Written {
+                fresh: None,
+                disk: written,
             }),
         }
     }
@@ -159,7 +189,7 @@ impl Document {
     ///
     /// # Errors
     ///
-    /// 与 [`Document::save`] 能发现的错误相同：没有路径、只读、原文件在打开后被其他程序修改。
+    /// 没有路径、只读、已知冲突时返回错误。原文核验放到后台执行。
     /// 复制文件句柄失败时同样返回错误。写入时的错误在 [`Document::finish_save`] 里返回。
     pub fn begin_save(&mut self) -> io::Result<Option<SaveJob>> {
         let Some(path) = &self.path else {
@@ -181,9 +211,6 @@ impl Document {
                 encoding: self.encoding,
                 origin: self.escape_origin.clone(),
             },
-            Content::Large(large) if large.original_changed() => {
-                return Err(io::Error::other(t!("editor-original-changed")));
-            }
             Content::Large(large) => Snapshot::Large {
                 text: Box::new(large.try_clone()?),
                 encoding: self.encoding,
@@ -218,8 +245,15 @@ impl Document {
         if let Some(reason) = self.unwritable_reason() {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, reason));
         }
-        self.write_copy(copy)?;
+        if self.check_overwrite() {
+            return Err(io::Error::other(t!("editor-original-changed")));
+        }
+        let written = self.write_content(copy, None)?;
         Ok(HandedSave {
+            expected: self.disk.digest,
+            digest: written
+                .digest
+                .ok_or_else(|| io::Error::other(t!("editor-original-changed")))?,
             target: inlay_config::files::canonicalize(&path).unwrap_or_else(|_| path.clone()),
             path,
             version: self.history.seal(),
@@ -238,8 +272,7 @@ impl Document {
         if let Some(found) = saved.changed
             && self.path.as_deref() == Some(saved.path.as_path())
         {
-            self.disk = found;
-            self.conflict = true;
+            self.note_conflict(found);
         }
         let written = saved.result?;
         if self.path.as_deref() != Some(saved.path.as_path()) {
@@ -255,7 +288,7 @@ impl Document {
             self.history.mark_saved_version(saved.version);
         }
         self.disk = written.disk;
-        self.conflict = false;
+        self.conflict = None;
         Ok(())
     }
 }

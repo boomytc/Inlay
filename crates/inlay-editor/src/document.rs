@@ -441,10 +441,9 @@ pub struct Document {
     pub(crate) text: Content,
     /// 最近一次读写时的磁盘版本，始终随对应的内容一起更新。
     disk: disk::DiskVersion,
-    /// 磁盘文件已被其他程序修改，而文档也有未保存的修改：任何一边的内容都不能被静默覆盖。
-    ///
-    /// 保存或重新加载后清除。
-    conflict: bool,
+    /// 初次提示冲突或最近一次成功比较的磁盘版本。后续监视事件只更新 `disk`，
+    /// 不扩大用户选择「保留当前修改」时允许覆盖的范围。
+    conflict: Option<disk::DiskVersion>,
     /// 是否为恢复会话时尚未读取的标签（见 `Document::pending`）：文本为空、只读，切换到该标签
     /// 时由 `crate::Editor::load` 替换为已读取的文档。
     pending: bool,
@@ -541,7 +540,7 @@ impl Document {
             edits: EditLog::default(),
             text,
             disk: disk::DiskVersion::default(),
-            conflict: false,
+            conflict: None,
             pending: false,
             pending_as_text: false,
             pending_hex: false,
@@ -1136,7 +1135,7 @@ impl Document {
         self.disk.modified
     }
 
-    /// 最近一次读写时磁盘文件的身份、修改时间和长度（字节）。文件每被读写一次都可能改变，按磁盘上的
+    /// 最近一次同步时的文件身份、时间、字节长度与原始内容摘要。按磁盘上的
     /// 内容算出的结果（例如与已保存版本的改动）据此判断是否过时。
     pub fn disk_stamp(&self) -> disk::DiskVersion {
         self.disk
@@ -1145,13 +1144,13 @@ impl Document {
     /// 恢复备份中上次未保存的内容，返回备份写入后磁盘文件是否被外部修改；无法恢复时返回 `None`。
     ///
     /// 调用前文档应已按磁盘上当前的内容打开。恢复时把内容替换为 `text`，记为一次修改，⌘Z 可回到
-    /// 磁盘上的内容。`mtime` 与当前修改时间不同且恢复后有未保存的修改时，说明备份之后文件被其他
-    /// 程序修改过，此时标记为冲突并返回 `Some(true)`；`conflict` 表示备份时已处于冲突中。只读或
+    /// 磁盘上的内容。具名文件的备份缺少完整磁盘版本，或与本次读入的版本不同时，恢复未保存的
+    /// 修改会标记冲突并返回 `Some(true)`；`conflict` 表示备份时已处于冲突中。只读或
     /// 大文件时不做改动并返回 `None`。
     pub fn restore_unsaved(
         &mut self,
         text: &str,
-        mtime: Option<Stamp>,
+        disk: Option<disk::DiskVersion>,
         selection: Selection,
         conflict: bool,
     ) -> Option<bool> {
@@ -1177,9 +1176,12 @@ impl Document {
         }
         self.selection = selection.clamped(self.text.end_pos());
 
-        let changed = conflict || (self.disk.modified.is_some() && mtime != self.disk.modified);
+        let changed = conflict
+            || (self.path.is_some()
+                && !disk
+                    .is_some_and(|saved| saved == self.disk || saved.matches_content(self.disk)));
         if changed && self.is_dirty() {
-            self.conflict = true;
+            self.conflict = Some(self.disk);
         }
         Some(changed && self.is_dirty())
     }

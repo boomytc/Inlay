@@ -85,7 +85,7 @@ impl Readers {
 /// 线程应答错误。
 fn reads_only(frame: &Frame) -> bool {
     match frame.kind {
-        kind::READ_DIR => true,
+        kind::READ_DIR | kind::DIGEST => true,
         kind::BATCH => (|| {
             let mut input = Reader::new(&frame.payload);
             for _ in 0..input.u32()? {
@@ -118,6 +118,7 @@ fn answer_read(frame: &Frame, output: &Output) -> io::Result<()> {
             Err(Failure::Request(error)) => reply(output, frame.id, Err(error)),
             Err(Failure::Output(error)) => Err(error),
         },
+        kind::DIGEST => reply(output, frame.id, handle(frame)),
         _ => reply(output, frame.id, batch(&frame.payload)),
     }
 }
@@ -430,6 +431,12 @@ fn handle(frame: &Frame) -> io::Result<Vec<u8>> {
             let (data, end) = read(&frame.payload)?;
             Ok(Writer::default().bytes(&data).u8(u8::from(end)).finish())
         }
+        kind::DIGEST => {
+            let path = path(&mut input)?;
+            let prefix = (input.u8()? != 0).then_some(input.u64()?);
+            input.finish()?;
+            Ok(crate::fs::digest(path, prefix)?.to_vec())
+        }
         kind::READ_LINK => {
             let path = path(&mut input)?;
             input.finish()?;
@@ -583,6 +590,7 @@ struct Upload {
     path: Vec<u8>,
     bom: bool,
     in_memory: bool,
+    expected: Option<[u8; 32]>,
     content: Vec<u8>,
     /// 超过 [`UPLOAD_MAX`] 之后存放内容的临时文件：已从目录中删除，只由这个句柄引用，关闭后
     /// 占用的空间随即释放。
@@ -597,11 +605,20 @@ impl Upload {
         let mut input = Reader::new(payload);
         let path = input.bytes()?.to_vec();
         let (bom, in_memory) = (input.u8()? != 0, input.u8()? != 0);
+        let expected = match input.bytes()? {
+            [] => None,
+            bytes => Some(
+                bytes
+                    .try_into()
+                    .map_err(|_| wire::invalid("invalid digest length"))?,
+            ),
+        };
         input.finish()?;
         Ok(Self {
             path,
             bom,
             in_memory,
+            expected,
             content: Vec::new(),
             spilled: None,
             failed: None,
@@ -669,6 +686,7 @@ fn finish_upload(upload: Option<Upload>, payload: &[u8]) -> io::Result<Vec<u8>> 
     let options = crate::fs::SaveOptions {
         bom: upload.bom,
         in_memory: upload.in_memory,
+        expected: upload.expected,
         ..Default::default()
     };
     // 符号链接写入其指向的文件，不替换链接本身；文件尚不存在时按原路径新建。
@@ -689,6 +707,7 @@ fn finish_upload(upload: Option<Upload>, payload: &[u8]) -> io::Result<Vec<u8>> 
         Err(crate::fs::SaveError::ReadOnly) => kind::SAVE_READ_ONLY,
         Err(crate::fs::SaveError::IdentityWouldChange) => kind::SAVE_IDENTITY,
         Err(crate::fs::SaveError::TemporaryFile) => kind::SAVE_TEMPORARY,
+        Err(crate::fs::SaveError::Changed) => kind::SAVE_CHANGED,
         Err(crate::fs::SaveError::Io(error)) => return Err(error),
     };
     Ok(Writer::default().u8(result).finish())
@@ -750,8 +769,8 @@ fn drives() -> Vec<(std::ffi::OsString, crate::fs::Kind)> {
 fn root_metadata() -> crate::fs::Metadata {
     crate::fs::Metadata {
         kind: crate::fs::Kind::Dir,
-        #[cfg(windows)]
         windows_id: None,
+        changed: None,
         len: 0,
         modified: None,
         readonly: true,
@@ -771,6 +790,7 @@ fn batch(payload: &[u8]) -> io::Result<Vec<u8>> {
             kind::EXEC
             | kind::CANCEL
             | kind::READ_DIR
+            | kind::DIGEST
             | kind::BATCH
             | kind::PART
             | kind::SAVE_BEGIN

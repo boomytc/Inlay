@@ -3,6 +3,7 @@
 //! 远端的原文先复制到本机（[`Mirror`]）：界面线程上按需读取的都是本机的副本。
 
 use super::*;
+use sha2::{Digest, Sha256};
 
 /// 原文件中某一行行首的位置记录。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,7 +17,7 @@ pub(super) struct Checkpoint {
 }
 
 /// 远端文件在本机的副本：[`Original::file`] 指向副本，内容都从副本读取；远端的文件只用来核对
-/// 原有的末尾、取回末尾追加的内容（见 `LargeText::grow`）。
+/// 旧内容、取回末尾追加的内容（见 `LargeText::grow`）。
 pub(super) struct Mirror {
     /// 远端的文件。
     remote: Handle,
@@ -66,10 +67,10 @@ pub(super) struct Original {
     pub(super) bom: bool,
     /// 内容在文件中的起点（字节偏移）：有 BOM 时跳过它。
     pub(super) base: u64,
-    /// 建索引时文件的大小（字节），与 `mtime` 一起用于发现外部修改。
+    /// 建索引时文件的大小（字节）。
     pub(super) size: u64,
-    /// 建索引时文件的修改时间。
-    pub(super) mtime: Option<Stamp>,
+    /// 逐字节验证过的文件时间。后台保存的副本和前台共享该记录。
+    pub(super) verified: VerifiedTimes,
     /// 扫描到的内容字节数（不含 BOM）。
     pub(super) len: u64,
     /// 扫描到的内容字符数。
@@ -89,11 +90,8 @@ pub(super) struct Original {
     pub(super) crlf: bool,
     /// 最长一行的字节数（不含 `\n`）。
     pub(super) longest_line: u64,
-    /// 建索引时内容末尾的最多 4 KiB。
-    ///
-    /// 发现外部修改时文件已经改变，`Original` 里只剩当时的行索引。`grow` 用这份记录确认
-    /// 原有的末尾没有变动；重新读取文件得到的已是修改后的内容，无法用于比较。
-    pub(super) tail: Vec<u8>,
+    /// 建索引时读到的原始字节（含 BOM）。追加时继续累计，不必重算新版本的摘要。
+    pub(super) hash: Sha256,
 }
 
 /// 一段内容的扫描结果。
@@ -127,7 +125,8 @@ impl Original {
             mirror: self.mirror.as_ref().map(Mirror::try_clone).transpose()?,
             checkpoints: self.checkpoints.clone(),
             marks: self.marks.clone(),
-            tail: self.tail.clone(),
+            hash: self.hash.clone(),
+            verified: self.verified.clone(),
             ..*self
         })
     }
@@ -139,12 +138,13 @@ impl Original {
             .map_or(&self.file, |mirror| &mirror.remote)
     }
 
-    /// 原有内容的末尾（最多 4 KiB）是否与建索引时记录的 `tail` 相同；远端的原文与远端的文件
-    /// 比较。
-    ///
-    /// 相同时认定原有内容没有变化，文件变长只是因为在末尾追加了内容。
-    pub(super) fn tail_intact(&self) -> bool {
-        tail_intact(self.source(), self.base, self.len, &self.tail)
+    /// 文件变长时检查旧内容。远端需要对照远端原文，不能只检查本机副本。
+    pub(super) fn prefix_intact(&self) -> bool {
+        self.source().digest(Some(self.size)).ok() == Some(self.digest())
+    }
+
+    pub(super) fn digest(&self) -> [u8; 32] {
+        self.hash.clone().finalize().into()
     }
 
     /// 打开 `file` 并按 `workers` 个线程分段扫描并建立索引（实际线程数见 [`LargeText::open`]）。
@@ -157,6 +157,9 @@ impl Original {
         let mut head = [0u8; 3];
         let bom = file.read_full(0, &mut head)? == 3 && head == UTF8_BOM;
         let base = if bom { 3 } else { 0 };
+        if let Some(progress) = progress {
+            progress.add(base);
+        }
 
         let mut original = Original {
             file,
@@ -164,7 +167,7 @@ impl Original {
             bom,
             base,
             size: metadata.len,
-            mtime: metadata.modified,
+            verified: Arc::new(Mutex::new((metadata.modified, metadata.changed))),
             len: metadata.len.saturating_sub(base),
             chars: 0,
             newlines: 0,
@@ -173,7 +176,7 @@ impl Original {
             utf8: true,
             crlf: false,
             longest_line: 0,
-            tail: Vec::new(),
+            hash: Sha256::new(),
         };
         original.index(workers, progress)?;
         Ok(original)
@@ -188,11 +191,46 @@ impl Original {
         let (base, parts) = (self.base, bounds.len() - 1);
         let bounds: Arc<[u64]> = bounds.into();
         let progress = progress.cloned();
-        let segments = crate::background::split(parts, parts, move |i| {
-            scan_segment(&file, base, bounds[i], bounds[i + 1], progress.as_ref())
+        // 单段文件在建索引时一并计算摘要。多段的索引仍然并行建，SHA-256 需要顺序输入，
+        // 因此让首段的线程接着读完其余段；远端文件此处读的始终是本机副本。
+        let mut results = crate::background::split(parts, parts, move |i| {
+            let mut hash = (i == 0).then(Sha256::new);
+            if let Some(hash) = &mut hash
+                && base != 0
+            {
+                hash.update(UTF8_BOM);
+            }
+            let segment = scan_segment(
+                &file,
+                base,
+                bounds[i],
+                bounds[i + 1],
+                progress.as_ref(),
+                hash.as_mut().map(|h| (h, 0)),
+            )?;
+            if let Some(hash) = &mut hash
+                && parts > 1
+            {
+                let mut at = segment.end;
+                let mut buf = vec![0; SCAN_CHUNK];
+                while at < bounds[parts] {
+                    if progress.as_ref().is_some_and(ReadProgress::is_cancelled) {
+                        return Err(crate::document::progress::cancelled());
+                    }
+                    let n = (bounds[parts] - at).min(SCAN_CHUNK as u64) as usize;
+                    if file.read_full(base + at, &mut buf[..n])? != n {
+                        return Err(io::ErrorKind::UnexpectedEof.into());
+                    }
+                    hash.update(&buf[..n]);
+                    at += n as u64;
+                }
+            }
+            Ok((segment, hash))
         })
         .into_iter()
         .collect::<io::Result<Vec<_>>>()?;
+        self.hash = results[0].1.take().expect("首段记录摘要");
+        let segments: Vec<_> = results.into_iter().map(|(segment, _)| segment).collect();
 
         let total: usize = segments.iter().map(|s| s.checkpoints.len()).sum();
         self.checkpoints = Vec::with_capacity(total);
@@ -215,16 +253,6 @@ impl Original {
 
         self.crlf = segments.iter().find_map(|s| s.first_crlf).unwrap_or(false);
         self.len = segments.last().map_or(0, |s| s.end);
-        // 记录内容末尾的最多 4 KiB，供 `grow` 与文件当前的末尾比较。
-        let check = self.len.min(4 << 10) as usize;
-        let mut tail = vec![0; check];
-        if self
-            .file
-            .read_full(self.base + self.len - check as u64, &mut tail)
-            .is_ok()
-        {
-            self.tail = tail;
-        }
         self.newlines = line;
         self.chars = char;
         Ok(())
@@ -353,14 +381,6 @@ impl Original {
     }
 }
 
-/// 检查原文末尾是否与打开时相同。转码副本的字节位置不同，要核对原文的字节。
-pub(super) fn tail_intact(file: &Handle, base: u64, len: u64, tail: &[u8]) -> bool {
-    let check = len.min(4 << 10);
-    let mut now = vec![0; check as usize];
-    file.read_full(base + len - check, &mut now)
-        .is_ok_and(|n| n == now.len() && now == tail)
-}
-
 /// 返回各段的分界字节偏移（含起点 0 和终点 `len`）。
 ///
 /// 分界点从等分点后移到下一个换行之后，使每段都从行首开始；无法后移的分界点被舍弃。
@@ -406,6 +426,7 @@ pub(super) fn scan_segment(
     from: u64,
     to: u64,
     progress: Option<&ReadProgress>,
+    mut digest: Option<(&mut Sha256, u64)>,
 ) -> io::Result<Segment> {
     // 相邻检查点至少相距 `CHECKPOINT_MIN_BYTES`，个数不超过这个上界：一次分配到位，不扩容。
     let mut checkpoints = Vec::with_capacity(((to - from) / CHECKPOINT_MIN_BYTES) as usize + 1);
@@ -437,6 +458,7 @@ pub(super) fn scan_segment(
             break;
         }
 
+        let start = segment.end;
         // 读到的内容按 `CHUNK` 一块依次处理。
         let mut done = 0;
         while done < n {
@@ -511,6 +533,13 @@ pub(super) fn scan_segment(
                     byte: segment.end,
                     char: segment.chars,
                 });
+            }
+        }
+        // 增长时从原末行行首重扫索引，已计入摘要的字节不能重复累加。
+        if let Some((hash, previous)) = &mut digest {
+            let skip = previous.saturating_sub(start);
+            if skip < done as u64 {
+                hash.update(&buf[skip as usize..done]);
             }
         }
     }

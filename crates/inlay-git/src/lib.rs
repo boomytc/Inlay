@@ -16,6 +16,8 @@ pub mod recent;
 
 mod branch;
 mod commit;
+mod index;
+pub use index::{IndexSnapshot, LockedIndex};
 mod contents;
 mod ignore_rules;
 mod output;
@@ -486,6 +488,8 @@ pub struct Status {
     pub behind: u32,
     /// 有变化的文件，按 `git` 输出的顺序（路径排序）。
     pub entries: Vec<Entry>,
+    /// 与这些条目同一次读取的暂存对象、模式与路径，乐观更新后为 None，须等后台刷新。
+    pub index: Option<IndexSnapshot>,
     /// 各已跟踪文件的文本增删行数。读取状态时不统计，由调用方在此之后用 [`Git::line_counts`]
     /// 另行填入；未统计时为空。
     pub line_counts: LineCounts,
@@ -681,6 +685,8 @@ impl std::fmt::Display for Unavailable {
 pub struct Git {
     /// `git` 可执行文件的路径。
     program: PathBuf,
+    /// 仅 `LockedIndex` 的私有副本使用，路径按 Git 所在主机表达。
+    index_file: Option<OsString>,
     /// `git` 是否依赖 MSYS2 运行时：依赖时要关掉运行时对参数的展开。
     msys: bool,
     /// 本机是否有可用的 `git`；为否时只有发行版中的仓库可用（发行版内的 `git`）。
@@ -1159,6 +1165,9 @@ impl Git {
 
     fn command(&self, root: &Path) -> Command {
         let mut command = self.at(root);
+        if let Some(index) = &self.index_file {
+            command.env("GIT_INDEX_FILE", index);
+        }
         command
             // 不获取可选的锁（例如刷新索引）：后台运行的 `git` 不能和用户在同一仓库里运行的
             // `git` 抢同一把锁。

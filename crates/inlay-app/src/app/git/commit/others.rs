@@ -848,6 +848,9 @@ impl App {
         if touched.is_empty() {
             return;
         }
+        if let Some(status) = self.git.summaries.get_mut(&root) {
+            status.index = None;
+        }
         // 后台汇总可能读到了本次暂存之前的状态，不能覆盖刚更新的勾选。
         self.git.summaries_running = None;
         (self.git.commit.other_stage_queue).push_back((root, on, touched));
@@ -881,7 +884,7 @@ impl App {
         if let Err(e) = result {
             // 界面已按成功的结果显示：放弃其余的操作，按各仓库的实际状态重新显示。
             self.git.commit.other_stage_queue.clear();
-            self.git.commit.commit_queued = false;
+            self.git.commit.commit_queued = None;
             self.git.commit.drop_plan();
             self.notify(NoticeKind::Error, t!("git-stage-failed", error = e));
         }
@@ -892,9 +895,7 @@ impl App {
         // 这期间可能已经换到了其中一个仓库：当前仓库的状态和其他仓库的一起重读。
         self.git_read_summaries();
         self.git_refresh();
-        if std::mem::take(&mut self.git.commit.commit_queued) {
-            self.git_commit_resumed();
-        }
+        self.resume_queued_commit();
     }
 }
 

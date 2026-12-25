@@ -45,8 +45,18 @@ fn handles_read_at_offsets_and_keep_the_file_they_opened() {
     let dir = scratch("handle");
     let file = dir.join("data.bin");
     std::fs::write(&file, "abcdefgh").unwrap();
-    let handle = open(&file, 0).unwrap().into_handle();
+    let handle = Handle::open(&file).unwrap();
     let copy = handle.try_clone().unwrap();
+    let expected: [u8; 32] = Sha256::digest(b"abcdefgh").into();
+    assert_eq!(digest(&file, None).unwrap(), expected);
+    assert_eq!(
+        handle.digest(Some(0)).unwrap(),
+        <[u8; 32]>::from(Sha256::digest(b""))
+    );
+    assert_eq!(
+        handle.digest(Some(3)).unwrap(),
+        <[u8; 32]>::from(Sha256::digest(b"abc"))
+    );
 
     let mut buf = [0u8; 3];
     assert_eq!(handle.read_at(2, &mut buf).unwrap(), 3);
@@ -71,6 +81,8 @@ fn handles_read_at_offsets_and_keep_the_file_they_opened() {
     assert_eq!(&buf, b"abc");
     assert_eq!(handle.metadata().unwrap().len, 8);
     assert_eq!(crate::fs::metadata(&file).unwrap().len, 16);
+    assert_eq!(handle.digest(None).unwrap(), expected);
+    assert_ne!(digest(&file, None).unwrap(), expected);
     drop((handle, copy));
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -82,6 +94,32 @@ fn virtual_paths_need_a_connection() {
         open(&file, 16).err().unwrap().kind(),
         io::ErrorKind::NotConnected
     );
+}
+
+#[test]
+fn in_place_edits_with_restored_mtime_change_metadata() {
+    let dir = scratch("change-time");
+    let path = dir.join("file");
+    std::fs::write(&path, "old").unwrap();
+    let stamp = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let opened = open(&path, 0).unwrap();
+    let before = opened.metadata;
+    let handle = opened.into_handle();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&path, "new").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    let after = crate::fs::metadata(&path).unwrap();
+    assert_eq!(before.identity(), after.identity());
+    assert_eq!((before.len, before.modified), (after.len, after.modified));
+    assert_ne!(before, after);
+    assert_eq!(handle.metadata().unwrap(), after);
+    drop(handle);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(windows)]
@@ -110,7 +148,7 @@ fn equal_timestamps_cannot_hide_a_replacement_from_any_lookup() {
     crate::local::replace_file(&temp, &path).unwrap();
     let new = crate::fs::metadata(&path).unwrap();
     assert_eq!((old.len, old.modified), (new.len, new.modified));
-    assert_eq!(old, handle.metadata().unwrap());
+    assert_eq!(old.identity(), handle.metadata().unwrap().identity());
     assert_ne!(old.identity(), new.identity());
     assert_eq!(new, open(&path, 0).unwrap().metadata);
     assert_eq!(

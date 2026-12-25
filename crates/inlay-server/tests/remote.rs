@@ -394,6 +394,9 @@ SSH_ASKPASS_PROMPT=confirm "$SSH_ASKPASS" 'Trust it?' || printf ' declined:%s' "
     remote::disconnect(&target);
 }
 
+#[path = "remote/digest.rs"]
+mod digest;
+
 #[test]
 fn documents_are_opened_and_saved_through_a_connection() {
     use std::io::Read;
@@ -1131,6 +1134,8 @@ fn special_files_and_links_are_handled_like_on_this_machine() {
     let made = Command::new("mkfifo").arg(dir.join("pipe")).status();
     if made.is_ok_and(|status| status.success()) {
         let error = fs::read(far.join("pipe")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        let error = fs::digest(far.join("pipe"), None).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         assert!(fs::is_dir(&far));
     }

@@ -5,8 +5,8 @@
 //! （算一次修改，`⌘Z` 可撤回）或「保留当前修改」；自动保存跳过冲突的文档，`⌘S` 保存时先确认。
 
 use crate::app::workspace::watch::DiskBack;
-use inlay_editor::DiskTaken;
 use inlay_editor::diff_view::{DiffSide, DiffView};
+use inlay_editor::{DiskTaken, DiskVersion};
 use inlay_i18n::t;
 
 use super::*;
@@ -45,8 +45,8 @@ impl ConflictAction {
 pub enum OverwriteChoice {
     /// 先比较两边的差异，不保存。
     Compare,
-    /// 用未保存的内容覆盖磁盘上的文件；为真时原样写出（「保存但不格式化」）。
-    Overwrite(bool),
+    /// 只覆盖提示时的磁盘版本；`as_is` 为真时原样写出（「保存但不格式化」）。
+    Overwrite { as_is: bool, version: DiskVersion },
     /// 不保存。
     Cancel,
 }
@@ -62,32 +62,86 @@ impl App {
 
     /// 对当前文档执行冲突卡片上的操作 `action`。
     pub(in crate::app) fn resolve_conflict(&mut self, action: ConflictAction) {
-        let Some(id) = self.editor.active().map(|d| d.id) else {
+        let Some(doc) = self.editor.active() else {
             return;
         };
+        let id = doc.id;
         match action {
             ConflictAction::Compare => self.compare_with_disk(id),
             ConflictAction::TakeDisk => self.take_disk_version(id),
             ConflictAction::KeepMine => {
-                if let Some(doc) = self.editor.document_mut(id) {
-                    doc.keep_mine();
-                    self.flash(t!("git-disk-conflict-kept-mine"));
-                }
+                self.keep_conflicting_edits(id, doc.disk_stamp(), |app| {
+                    app.flash(t!("git-disk-conflict-kept-mine"));
+                });
             }
         }
         self.set_hover(Hover::None);
         self.request_redraw();
     }
 
+    fn keep_conflicting_edits(
+        &mut self,
+        id: DocumentId,
+        version: DiskVersion,
+        confirmed: impl FnOnce(&mut App) + Send + 'static,
+    ) {
+        let Some(doc) = self.editor.document(id).filter(|doc| doc.in_conflict()) else {
+            return;
+        };
+        let ticket = self.disk.rereads.reencodes.issue(id);
+        self.prepare(doc.prepare_keep_mine(version), move |app, checked| {
+            if !app.disk.rereads.reencodes.redeem(&id, ticket) {
+                return;
+            }
+            let Some(doc) = app.editor.document_mut(id).filter(|doc| doc.in_conflict()) else {
+                return;
+            };
+            if doc.finish_keep_mine(checked) {
+                confirmed(app);
+            } else {
+                let name = doc.name().into_owned();
+                let message = if doc.is_large()
+                    && !doc.path.as_deref().is_some_and(inlay_backend::is_remote)
+                {
+                    t!("git-disk-conflict-large-stale", name = name)
+                } else {
+                    t!("git-disk-conflict-stale", name = name)
+                };
+                app.notify(NoticeKind::Warning, message);
+            }
+            app.request_redraw();
+        });
+    }
+
     /// 打开（或刷新）一个并排差异的标签：左边是磁盘上的版本，右边是未保存的内容。
     ///
     /// 两边内容相同时（例如别的程序写入的正是这些内容）不打开标签，直接解除冲突。
     fn compare_with_disk(&mut self, id: DocumentId) {
-        let Some(doc) = self.editor.document_mut(id) else {
+        let Some(doc) = self.editor.document(id) else {
+            return;
+        };
+        let ticket = self.disk.rereads.reencodes.issue(id);
+        self.prepare(doc.prepare_disk_comparison(), move |app, read| {
+            if !app.disk.rereads.reencodes.redeem(&id, ticket) {
+                return;
+            }
+            let Some(doc) = app.editor.active_mut().filter(|doc| doc.id == id) else {
+                return;
+            };
+            let result = read.and_then(|read| doc.finish_disk_comparison(read));
+            app.show_disk_comparison(result);
+        });
+    }
+
+    fn show_disk_comparison(
+        &mut self,
+        result: Result<Option<(String, String)>, inlay_editor::OpenError>,
+    ) {
+        let Some(doc) = self.editor.active() else {
             return;
         };
         let name = doc.name().into_owned();
-        let (disk, mine) = match doc.compare_with_disk() {
+        let (disk, mine) = match result {
             Ok(Some(sides)) => sides,
             Ok(None) => {
                 self.flash(t!("git-disk-conflict-identical", name = name.as_str()));
@@ -183,9 +237,10 @@ impl App {
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
-        if !doc.check_overwrite() {
+        if !doc.check_before_background_save() {
             return false;
         }
+        let version = doc.disk_stamp();
         let name = doc.name().into_owned();
         self.request_redraw();
 
@@ -206,10 +261,10 @@ impl App {
             self.show_alert(&message, detail, buttons, None, move |index, _| {
                 let choice = match index {
                     0 => OverwriteChoice::Compare,
-                    2 => OverwriteChoice::Overwrite(as_is),
+                    2 => OverwriteChoice::Overwrite { as_is, version },
                     _ => OverwriteChoice::Cancel,
                 };
-                Some(UserEvent::Overwrite(id, choice))
+                Some(UserEvent::Overwrite(id, Box::new(choice)))
             });
             return true;
         }
@@ -231,11 +286,8 @@ impl App {
                 }
                 self.compare_with_disk(id);
             }
-            OverwriteChoice::Overwrite(as_is) => {
-                if let Some(doc) = self.editor.document_mut(id) {
-                    doc.keep_mine();
-                }
-                self.save_with(id, as_is);
+            OverwriteChoice::Overwrite { as_is, version } => {
+                self.keep_conflicting_edits(id, version, move |app| app.save_with(id, as_is));
             }
             OverwriteChoice::Cancel => {}
         }

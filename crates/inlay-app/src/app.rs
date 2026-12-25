@@ -277,7 +277,7 @@ pub enum UserEvent {
     /// 提示框中选择切换到已打开参数所指目录的另一个窗口。
     FocusFolder(PathBuf),
     /// 保存磁盘上已被修改的文档时，提示框上选择了是否覆盖。
-    Overwrite(DocumentId, OverwriteChoice),
+    Overwrite(DocumentId, Box<OverwriteChoice>),
     /// 用户确认放弃未保存的修改，按指定编码重新打开文档。
     ReopenEncoding(DocumentId, inlay_editor::Encoding),
     /// 用户确认放弃未保存的修改，改按十六进制查看文档。

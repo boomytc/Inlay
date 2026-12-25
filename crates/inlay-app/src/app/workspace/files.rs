@@ -986,7 +986,12 @@ impl App {
         let saved_as = to.is_some();
         // 所有保存都经过这里：磁盘上的文件已被其他程序修改、用户还没选择保留哪一边时不写，
         // 切到该标签，由冲突卡片决定。关闭时选「保存」、保存时格式化期间才发现冲突，都在这里拦下。
-        if !saved_as && doc.check_overwrite() {
+        let conflict = match (saved_as, background) {
+            (true, _) => false,
+            (false, true) => doc.check_before_background_save(),
+            (false, false) => doc.check_overwrite(),
+        };
+        if conflict {
             let name = doc.name().into_owned();
             if let Some(index) = self.editor.index_of(id) {
                 self.activate_tab(index);

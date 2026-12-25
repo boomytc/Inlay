@@ -6,6 +6,7 @@
 //! 收到系统通知后立即唤醒界面，但等待 [`SETTLE`] 之后才处理：切换分支、解压、格式化整个
 //! 项目等操作产生的密集改动合并为一批，只更新一次。
 
+use std::collections::HashSet;
 use std::sync::{PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -26,7 +27,7 @@ type ReadBack = (DocumentId, u64, DiskBack);
 
 /// 后台对一个文档完成的一步磁盘检查。
 pub(crate) enum DiskBack {
-    /// 读到的文件元数据（文件不存在或无法访问时为 `None`），交给 `Document::check_disk_with`。
+    /// 读到的文件元数据（文件不存在或无法访问时为 `None`），按是否收到具体事件选择核对方式。
     Checked(Option<inlay_backend::fs::Metadata>),
     /// 读到的文件内容（末尾追加的部分或整个文件），交给 `Document::apply_reread`。
     Read(DiskRead),
@@ -45,6 +46,9 @@ pub(crate) enum DiskBack {
 pub(crate) struct Rereads {
     /// 各文档最近一次发出的检查或重读：同一个文件连续被修改时只采用最后一次。
     pub(in crate::app) tickets: Tickets<DocumentId>,
+    /// 收到明确文件事件后，直到核对完内容才清除。重新聚焦等元数据轮询可能取代在途任务，
+    /// 但不能把这次检查降级为只比较元数据。
+    file_events: HashSet<DocumentId>,
     /// 各文档最近一次由用户发起的读取：「通过编码重新打开」和「使用磁盘版本」。
     ///
     /// 与 `tickets` 分开：确认框关闭后窗口重新获得焦点，会对所有文档发出检查，共用读取代号时
@@ -58,6 +62,7 @@ impl Default for Rereads {
     fn default() -> Self {
         Self {
             tickets: Tickets::default(),
+            file_events: HashSet::new(),
             reencodes: Tickets::default(),
             results: mpsc::channel(),
         }
@@ -345,7 +350,9 @@ impl App {
         }
 
         self.run_configs_changed(changes.rescan, &changes.paths);
-        self.sync_documents(|path| changes.rescan || changes.paths.iter().any(|p| p == path));
+        let paths: HashSet<_> = changes.paths.iter().map(PathBuf::as_path).collect();
+        self.invalidate_combined_paths(&paths);
+        self.queue_document_checks(|_| changes.rescan, &paths);
         // 全局搜索只重搜变化涉及的文件：打开的目录较大（例如整个主目录）时，其他程序持续写入，
         // 每次都全部重搜的开销过大。只有系统报告丢失通知（`rescan`）时才全部重搜。
         if changes.rescan {
@@ -368,13 +375,22 @@ impl App {
     /// `conflict.rs`），其余标签在右上角提示一次。窗口重新获得焦点时，文件可能在未被监视的位置
     /// 被修改，因此对所有文档调用。
     pub(in crate::app) fn sync_documents(&mut self, touched: impl Fn(&Path) -> bool) {
+        self.queue_document_checks(touched, &HashSet::new());
+    }
+
+    fn queue_document_checks(&mut self, poll: impl Fn(&Path) -> bool, events: &HashSet<&Path>) {
         let mut checks = Vec::new();
         for doc in &self.editor.documents {
             // 正在后台保存的文档不同步：写出的文件来自本程序，保存完成后再检查
             // （见 `background_save.rs`）。
-            let Some(path) = doc.path.as_deref().filter(|p| touched(p)) else {
+            let Some(path) = doc.path.as_deref() else {
                 continue;
             };
+            if events.contains(path) {
+                self.disk.rereads.file_events.insert(doc.id);
+            } else if !poll(path) {
+                continue;
+            }
             if !self.disk.saves.running.contains(&doc.id) {
                 let ticket = self.disk.rereads.tickets.issue(doc.id);
                 checks.push((doc.id, ticket, path.to_path_buf()));
@@ -559,22 +575,22 @@ impl App {
                 continue;
             }
             let Some(doc) = self.editor.document_mut(id) else {
+                self.disk.rereads.file_events.remove(&id);
                 continue;
             };
             let read = match back {
                 DiskBack::Checked(metadata) => {
-                    match doc.check_disk_with(metadata.as_ref()) {
+                    let sync = if self.disk.rereads.file_events.contains(&id) {
+                        doc.check_disk_event_with(metadata.as_ref())
+                    } else {
+                        doc.check_disk_with(metadata.as_ref())
+                    };
+                    match sync {
                         DiskSync::Reread(reread) => rereads.push((id, reread)),
-                        DiskSync::Done(DiskChange::Reloaded) => {
-                            report.reloaded.push(doc.name().into_owned());
+                        DiskSync::Done(change) => {
+                            self.disk.rereads.file_events.remove(&id);
+                            report.record(doc, change, active);
                         }
-                        DiskSync::Done(DiskChange::Conflict) => {
-                            report.marked = true;
-                            if active != Some(id) {
-                                report.conflicts.push(doc.name().into_owned());
-                            }
-                        }
-                        DiskSync::Done(_) => {}
                     }
                     continue;
                 }
@@ -589,15 +605,19 @@ impl App {
                 }
             };
             if !read.applies_to(doc) {
-                recheck.extend(doc.path.clone());
+                if let Some(path) = &doc.path {
+                    recheck.push(path.clone());
+                } else {
+                    self.disk.rereads.file_events.remove(&id);
+                }
                 continue;
             }
+            self.disk.rereads.file_events.remove(&id);
             // 光标在最后一行且没有选区时，文件末尾追加内容后光标跟随到新的末尾（跟随日志）；
             // 光标在其他位置时不移动。
             let at_end = doc.selection.is_empty()
                 && doc.text().line_of(doc.selection.head) + 1 == doc.text().line_count();
             match doc.apply_reread(read) {
-                Ok(DiskChange::Reloaded) => report.reloaded.push(doc.name().into_owned()),
                 Ok(DiskChange::Appended) => {
                     report.changed = true;
                     if at_end {
@@ -605,7 +625,8 @@ impl App {
                         report.follow |= active == Some(id);
                     }
                 }
-                _ => {}
+                Ok(change) => report.record(doc, change, active),
+                Err(_) => {}
             }
         }
 
@@ -672,4 +693,24 @@ struct DiskReport {
     changed: bool,
     /// 当前文档的光标跟随到了新的末尾。
     follow: bool,
+}
+
+impl DiskReport {
+    fn record(
+        &mut self,
+        doc: &inlay_editor::Document,
+        change: DiskChange,
+        active: Option<DocumentId>,
+    ) {
+        match change {
+            DiskChange::Reloaded => self.reloaded.push(doc.name().into_owned()),
+            DiskChange::Conflict => {
+                self.marked = true;
+                if active != Some(doc.id) {
+                    self.conflicts.push(doc.name().into_owned());
+                }
+            }
+            _ => {}
+        }
+    }
 }

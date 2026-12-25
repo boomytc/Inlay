@@ -120,6 +120,26 @@ fn use_vscode_keys() {
     crate::keymap::install(crate::keymap::Preset::VsCode, &Default::default());
 }
 
+/// 模拟外部程序等长原地改写、恢复修改时间，确保没有换成另一份文件。
+fn rewrite_preserving_mtime(path: &Path, text: &str) {
+    use std::fs;
+
+    let before = inlay_backend::fs::metadata(path).unwrap();
+    let stamp = fs::metadata(path).unwrap().modified().unwrap();
+    assert_eq!(before.len, text.len() as u64);
+    fs::write(path, text).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    let after = inlay_backend::fs::metadata(path).unwrap();
+    assert_eq!(after.identity(), before.identity());
+    assert_eq!(after.modified, before.modified);
+    assert_eq!(after.len, before.len);
+}
+
 /// 打开 `path`（目录或文件），按给定主题准备好一个画进内存的界面。
 ///
 /// `path` 为文件时，按命令行打开文件的流程先打开其所在目录，再打开该文件。

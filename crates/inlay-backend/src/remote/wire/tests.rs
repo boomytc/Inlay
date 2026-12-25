@@ -80,8 +80,8 @@ fn fields_are_read_back_in_the_order_they_were_written() {
 fn metadata_and_errors_survive_a_round_trip() {
     let full = Metadata {
         kind: Kind::Symlink,
-        #[cfg(windows)]
         windows_id: None,
+        changed: Some(Stamp { secs: 7, nanos: 99 }),
         len: 1 << 40,
         modified: Some(Stamp {
             secs: -5,
@@ -98,14 +98,19 @@ fn metadata_and_errors_survive_a_round_trip() {
     };
     let bare = Metadata {
         kind: Kind::Dir,
-        #[cfg(windows)]
         windows_id: None,
+        changed: None,
         len: 0,
         modified: None,
         readonly: false,
         unix: None,
     };
-    for metadata in [full, bare] {
+    let windows = Metadata {
+        windows_id: Some((567, u64::MAX)),
+        unix: None,
+        ..full
+    };
+    for metadata in [full, bare, windows] {
         let payload = write_metadata(Writer::default(), &metadata).finish();
         let mut input = Reader::new(&payload);
         assert_eq!(read_metadata(&mut input).unwrap(), metadata);

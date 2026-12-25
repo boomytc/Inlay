@@ -296,6 +296,44 @@ fn files_changed_or_gone_meanwhile_are_still_restored() {
 }
 
 #[test]
+fn disk_versions_keep_all_64_bits_of_file_identity() {
+    let key = format!("123:{}:{}:{}", u64::MAX, u64::MAX - 1, "ab".repeat(32));
+    let stamp = Stamp { secs: 1, nanos: 2 };
+    let version = DiskVersion::from_backup(stamp, &key).unwrap();
+    assert_eq!(version.backup_key(), Some(key));
+}
+
+#[test]
+fn legacy_or_invalid_disk_versions_restore_the_draft_without_trusting_mtime() {
+    let dir = scratch("legacy-disk");
+    let file = dir.join("a.txt");
+    fs::write(&file, "old").unwrap();
+    let backups = Backups::new(&dir.join("backups"), None);
+    let mut editor = Editor::default();
+    editor.open(&file);
+    type_into(&mut editor.documents[0], 0, "mine ");
+    let mut snapshot = backups.snapshot(&editor.documents[0], "", 0).unwrap();
+    let Json::Object(mut header) = Json::parse(snapshot.header()).unwrap() else {
+        panic!("备份头应为对象");
+    };
+    header.remove("disk");
+    for invalid in [None, Some(Json::String("broken".into()))] {
+        if let Some(value) = invalid {
+            header.insert("disk".into(), value);
+        }
+        snapshot.header = Json::Object(header.clone()).compact();
+        snapshot.write().unwrap();
+        let backup = read_header(&snapshot.file).unwrap();
+        assert_eq!(backup.mtime, editor.documents[0].disk_mtime());
+        let mut next = Editor::default();
+        let (i, conflict) = next.restore_backup(&backup).unwrap();
+        assert_eq!(next.documents[i].text().rope().unwrap(), "mine old");
+        assert!(conflict && !next.documents[i].can_save_quietly());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn unresolved_conflicts_survive_a_restart() {
     let dir = scratch("conflict-kept");
     let file = dir.join("a.txt");

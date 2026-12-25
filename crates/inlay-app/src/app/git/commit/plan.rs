@@ -13,6 +13,7 @@ pub(crate) struct CommitPlan {
     pub(super) after: AfterCommit,
     current: PathBuf,
     pub(super) targets: Vec<Repository>,
+    pub(super) indexes: HashMap<PathBuf, inlay_git::IndexSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,23 +82,46 @@ impl CommitPlan {
             .any(|target| target.root != self.current)
     }
 
-    /// 桌面状态尚未刷新时，也拒绝把新换上的分支或其他文件带进确认过的提交。
-    pub(super) fn verify(&self, git: &Git) -> Result<(), String> {
-        if self.after != AfterCommit::Local || self.cross_repo() {
-            for repo in &self.targets {
-                let status = git.status(&repo.root, &Default::default())?;
-                if status.head != repo.head
-                    || status.oid != repo.oid
-                    || status.operation != repo.operation
-                    || (self.after != AfterCommit::Local && status.ahead != repo.ahead)
-                    || status.truncated
-                    || Repository::files(&status) != repo.files
-                {
-                    return Err(t!("git-commit-scope-changed").into());
-                }
-            }
+    /// 界面可能还没读到提交前整理产生的对象号。实际索引在锁内单独核验。
+    pub(super) fn same_scope(&self, current: &Self) -> bool {
+        self.current == current.current
+            && self.after == current.after
+            && self.targets == current.targets
+    }
+
+    fn check_status(&self, repo: &Repository, status: &Status) -> Result<(), String> {
+        if status.head != repo.head
+            || status.oid != repo.oid
+            || status.operation != repo.operation
+            || (self.after != AfterCommit::Local && status.ahead != repo.ahead)
+            || status.truncated
+            || Repository::files(status) != repo.files
+            || status.index.is_none()
+            || status.index.as_ref() != self.indexes.get(&repo.root)
+        {
+            return Err(format!("{}: {}", repo.name, t!("git-commit-scope-changed")));
         }
         Ok(())
+    }
+
+    /// 已经失效的确认不能先运行提交前工具。写回和提交仍各自在锁内检查。
+    pub(super) fn verify(&self, git: &Git) -> Result<(), String> {
+        for repo in &self.targets {
+            self.check_status(repo, &git.status(&repo.root, &Default::default())?)?;
+        }
+        Ok(())
+    }
+
+    /// 所有仓库都核对通过后才允许提交第一个。核对和真正的 commit 使用同一份受保护的索引。
+    pub(super) fn lock_indexes(&self, git: &Git) -> Result<Vec<inlay_git::LockedIndex>, String> {
+        self.targets
+            .iter()
+            .map(|repo| {
+                let lock = git.lock_index(&repo.root)?;
+                self.check_status(repo, &lock.status()?)?;
+                Ok(lock)
+            })
+            .collect()
     }
 }
 
@@ -106,7 +130,11 @@ impl App {
         let current = self.git.root.clone()?;
         let status = self.git.status.as_ref()?;
         let mut targets = Vec::new();
+        let mut indexes = HashMap::new();
         let mut include = |root: &Path, name: String, status: &Status, amend: bool| {
+            if let Some(index) = &status.index {
+                indexes.insert(root.to_owned(), index.clone());
+            }
             targets.push(Repository {
                 root: root.to_owned(),
                 name,
@@ -147,6 +175,7 @@ impl App {
             after,
             current,
             targets,
+            indexes,
         })
     }
 
@@ -167,6 +196,15 @@ impl App {
         }
         if plan.targets.is_empty() {
             self.flash(t!("git-commit-nothing-checked"));
+            return;
+        }
+        // 暂存时先更新行和勾选，真实对象号稍后才有。等它到达再显示确认框。
+        if self.git.commit.staging_active()
+            || self.git.commit.other_staging_active()
+            || plan.indexes.len() != plan.targets.len()
+        {
+            self.git.commit.commit_queued = Some(plan);
+            self.resume_queued_commit();
             return;
         }
         if after == AfterCommit::Local && !plan.cross_repo() {
@@ -217,6 +255,35 @@ impl App {
         self.show_alert(&message, &detail, buttons, None, move |choice, _| {
             (choice == 0).then(|| UserEvent::GitCommitConfirmed(plan.clone()))
         });
+    }
+
+    /// 当前仓库与其他仓库可能分批刷新。在此期间不能把先前已确定的目标换成另一版。
+    pub(in crate::app::git) fn resume_queued_commit(&mut self) {
+        if self.git.commit.staging_active()
+            || self.git.commit.other_staging_active()
+            || self.git.running.is_some()
+            || self.git.summaries_running.is_some()
+        {
+            return;
+        }
+        let Some(queued) = self.git.commit.commit_queued.take() else {
+            return;
+        };
+        if self.commit_plan(queued.after).is_some_and(|plan| {
+            queued.same_scope(&plan)
+                && plan.indexes.len() == plan.targets.len()
+                && queued
+                    .indexes
+                    .iter()
+                    .all(|(root, index)| plan.indexes.get(root) == Some(index))
+        }) {
+            self.start_commit(queued.after);
+        } else {
+            self.notify(
+                crate::app::NoticeKind::Warning,
+                t!("git-commit-scope-changed"),
+            );
+        }
     }
 
     pub(in crate::app) fn commit_confirmed(&mut self, plan: CommitPlan) {

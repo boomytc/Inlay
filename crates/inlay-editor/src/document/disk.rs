@@ -8,30 +8,10 @@ use inlay_i18n::t;
 
 use super::progress::{Counted, ReadProgress};
 
-/// 除时间和长度外，还要识别保留时间戳的整文件替换。身份取自读取内容的同一份元数据，
-/// 不重新按路径查询，避免把读取期间发生的替换当成已经读到的版本。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DiskVersion {
-    pub(super) modified: Option<Stamp>,
-    pub(super) len: u64,
-    identity: Option<(u64, u64)>,
-}
-
-impl DiskVersion {
-    fn same_file(self, other: Self) -> bool {
-        self.identity == other.identity
-    }
-}
-
-impl From<Metadata> for DiskVersion {
-    fn from(meta: Metadata) -> Self {
-        Self {
-            modified: meta.modified,
-            len: meta.len,
-            identity: meta.identity(),
-        }
-    }
-}
+mod version;
+use sha2::{Digest, Sha256};
+pub use version::DiskVersion;
+use version::{Checksum, Hashing};
 
 mod append;
 mod conflict;
@@ -44,9 +24,9 @@ pub use save_job::{HandedSave, SaveJob, Saved};
 pub enum DiskSync {
     /// 已经就地处理完。
     Done(DiskChange),
-    /// 要读文件（只读末尾追加的部分，或者整个重读）：在后台 [`Reread::read`]，读好后交给
+    /// 需要核验内容、接入追加部分或重新加载：在后台 [`Reread::read`]，读好后交给
     /// [`Document::apply_reread`]。
-    Reread(Reread),
+    Reread(Box<Reread>),
 }
 
 /// 一次要在后台执行的读取：文件路径、编码、发出时文档的版本号，以及试读追加部分时使用的内容
@@ -60,10 +40,13 @@ pub struct Reread {
     chosen: Option<Encoding>,
     revision: u64,
     append: Option<append::Append>,
+    known: DiskVersion,
+    observed: DiskVersion,
+    dirty: bool,
 }
 
 impl Reread {
-    /// 读取文件，在后台线程上调用；文件只在末尾追加了内容时只读取追加的部分，否则整个重读。
+    /// 在后台核验内容，纯追加时在文件所在主机校验前缀，只传回新增部分。
     ///
     /// 耗时与文件大小成正比，发出读取时已备好追加部分的内容副本。
     pub fn read(self) -> DiskRead {
@@ -74,14 +57,28 @@ impl Reread {
             chosen,
             revision,
             append,
+            known,
+            observed,
+            dirty,
         } = self;
-        let outcome = match append.and_then(|a| a.read(&path)) {
-            Some(appended) => Outcome::Appended(appended),
-            None => Outcome::Loaded(load_chosen(&path, chosen, allow_binary, encoding, None)),
+        // 只有可疑但元数据仍匹配的文件，或需要固定冲突版本的脏文档，才额外读取摘要。
+        // 远端在服务端完成全文件校验，没有变化就不回传正文。
+        let checked = (dirty || known.same_base(observed)).then(|| observed.verified(&path));
+        let outcome = if let Some(found) = checked.filter(|v| known.matches_content(*v)) {
+            Outcome::Unchanged(found)
+        } else if dirty {
+            Outcome::Conflict(checked.unwrap_or(observed))
+        } else {
+            match append.and_then(|a| a.read(&path, known, encoding)) {
+                Some(appended) => Outcome::Appended(appended),
+                None => Outcome::Loaded(load_chosen(&path, chosen, allow_binary, encoding, None)),
+            }
         };
         DiskRead {
             path,
             revision,
+            known,
+            dirty,
             outcome,
         }
     }
@@ -89,6 +86,8 @@ impl Reread {
 
 /// 后台读好的文件内容，交给 [`Document::apply_reread`]。
 pub struct DiskRead {
+    known: DiskVersion,
+    dirty: bool,
     path: PathBuf,
     revision: u64,
     outcome: Outcome,
@@ -176,9 +175,9 @@ impl Opened {
 /// 打开时读到了什么。
 enum OpenedContent {
     /// 专用预览器按需读取。
-    Preview(FilePreview, Option<Stamp>),
-    /// 音视频文件：只有修改时间和大小，在用户要求下载时才读取。
-    Media(Option<Stamp>, u64),
+    Preview(FilePreview, DiskVersion),
+    /// 音视频文件：只记录元数据，在用户要求下载时才读取。
+    Media(DiskVersion),
     /// 十六进制视图：打开的文件，字节按需读取。
     Hex(Box<crate::hex::HexView>),
     /// 文本，或者打不开的原因。
@@ -187,6 +186,8 @@ enum OpenedContent {
 
 /// 后台读到了什么。
 enum Outcome {
+    Unchanged(DiskVersion),
+    Conflict(DiskVersion),
     /// 整个重读的内容。
     Loaded(Result<Loaded, OpenError>),
     /// 只读了末尾追加的部分。
@@ -194,11 +195,12 @@ enum Outcome {
 }
 
 impl DiskRead {
-    /// 读的时候文档还和 `doc` 一样：版本、路径都没变，也没有未保存的修改。
+    /// 后台检查期间没有换路径、保存、编辑，或接纳另一份磁盘版本。
     pub fn applies_to(&self, doc: &Document) -> bool {
         doc.revision == self.revision
             && doc.path.as_deref() == Some(self.path.as_path())
-            && !doc.is_dirty()
+            && self.known == doc.disk
+            && self.dirty == doc.is_dirty()
     }
 }
 
@@ -215,10 +217,10 @@ impl Document {
         if !self.readonly && self.check_overwrite() {
             return Err(io::Error::other(t!("editor-original-changed")));
         }
-        self.write_current()
+        self.write_current(self.disk.digest)
     }
 
-    fn write_current(&mut self) -> io::Result<()> {
+    fn write_current(&mut self, expected: Option<Checksum>) -> io::Result<()> {
         let Some(path) = &self.path else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -232,10 +234,14 @@ impl Document {
 
         // 符号链接写入其指向的文件，不替换链接本身。
         let target = inlay_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
-        let written = self.write_content(&target)?;
+        let written = self.write_content(&target, expected).inspect_err(|error| {
+            if let Some(found) = version::write_conflict(error, &target) {
+                self.note_conflict(found);
+            }
+        })?;
         self.history.mark_saved();
-        self.disk = written.into();
-        self.conflict = false;
+        self.disk = written;
+        self.conflict = None;
         Ok(())
     }
 
@@ -247,26 +253,63 @@ impl Document {
     /// `std::io::Error`。
     pub fn write_copy(&self, path: &Path) -> io::Result<()> {
         let target = inlay_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        self.write_content(&target).map(drop)
+        self.write_content(&target, self.copy_expected(&target)?)
+            .map(drop)
+    }
+
+    /// 另存为、Vim 写副本都可能经符号链接或硬链接写回原文件。磁盘身份仅在同一台主机内有效。
+    fn copy_expected(&self, target: &Path) -> io::Result<Option<Checksum>> {
+        let Some(path) = &self.path else {
+            return Ok(None);
+        };
+        let host = |p: &Path| inlay_backend::locate(p).map(|at| at.target);
+        if host(path) != host(target) {
+            return Ok(None);
+        }
+        let same = path == target
+            || inlay_config::files::canonicalize(path).is_ok_and(|p| p == target)
+            || self.disk.identity.is_some()
+                && inlay_backend::fs::metadata(target)
+                    .is_ok_and(|meta| meta.identity() == self.disk.identity);
+        if !same {
+            return Ok(None);
+        }
+        if self.in_conflict() {
+            return Err(io::Error::other(t!("editor-original-changed")));
+        }
+        Ok(self.disk.digest)
     }
 
     /// 把文档的内容按当前的编码写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
-    fn write_content(&self, target: &Path) -> io::Result<Metadata> {
+    fn write_content(&self, target: &Path, expected: Option<Checksum>) -> io::Result<DiskVersion> {
         let bom = self.encoding == Encoding::Utf8Bom;
 
         let written = match &self.text {
-            Content::Rope(rope) => {
-                write_rope(target, rope, self.encoding, self.escape_origin.as_deref())?
-            }
+            Content::Rope(rope) => write_rope(
+                target,
+                rope,
+                self.encoding,
+                self.escape_origin.as_deref(),
+                expected,
+            )?,
             Content::Large(large) => {
                 // 改动表中的片段引用原文件的字节范围；原文件被其他程序原地修改后，按这些范围
                 // 写出的内容是错误的。
-                if large.original_changed() {
+                let intact = match expected {
+                    None => {
+                        let check = large.check_source();
+                        check()
+                    }
+                    Some(_) => !large.original_changed(),
+                };
+                if !intact {
                     return Err(io::Error::other(t!("editor-original-changed")));
                 }
 
                 // 片段引用原文件的字节范围，原地写入会在读取这些片段之前截断原文件。
-                write_atomic(target, bom, false, |out| large.write_as(out, self.encoding))?
+                write_atomic(target, bom, false, expected, |out| {
+                    large.write_as(out, self.encoding)
+                })?
                 // 继续引用被替换掉的原文件（打开着的句柄仍指向原来的内容），与新文件内容相同：
                 // 重新打开要按文件大小重建行索引，同步保存在界面线程上执行（另存为、关闭前保存），
                 // 不在这里做。原文件占的磁盘空间在文档关闭或重新载入时释放。
@@ -284,6 +327,11 @@ impl Document {
     ///
     /// 与 [`Document::save`] 相同。
     pub fn save_as(&mut self, path: PathBuf) -> io::Result<()> {
+        if self.path.as_ref() == Some(&path) {
+            return self.save();
+        }
+        let target = inlay_config::files::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let expected = self.copy_expected(&target)?;
         let before = (
             self.path.clone(),
             self.highlighter.clone(),
@@ -291,7 +339,7 @@ impl Document {
             self.editorconfig.clone(),
         );
         self.set_path(path);
-        let result = self.write_current();
+        let result = self.write_current(expected);
         if result.is_err() {
             (
                 self.path,
@@ -307,13 +355,23 @@ impl Document {
         result
     }
 
+    /// 界面线程在发起后台保存前，只处理已知冲突和本机普通文档。
+    /// 大文件和远端文档的完整核对由 [`SaveJob`] 在写出之前执行。
+    pub fn check_before_background_save(&mut self) -> bool {
+        if self.is_large() || self.path.as_deref().is_some_and(inlay_backend::is_remote) {
+            self.in_conflict()
+        } else {
+            self.check_overwrite()
+        }
+    }
+
     /// 是否能不询问用户直接保存（自动保存）：磁盘文件自上次读写后没有被其他程序修改或删除，
     /// 且文件不是只读的。
     ///
     /// 磁盘文件已被修改即为冲突，需要用户决定保留哪一边；已被删除的文件不会自动写回
     /// （[`Document::deleted_on_disk`]），用户手动保存时由 [`Document::save`] 提示。
     pub fn can_save_quietly(&self) -> bool {
-        if self.conflict || self.deleted_on_disk() {
+        if self.in_conflict() || self.deleted_on_disk() {
             return false;
         }
         let Some(path) = &self.path else {
@@ -321,7 +379,16 @@ impl Document {
         };
         inlay_backend::fs::metadata(path).map_or_else(
             |_| crate::wsl::reachable(path),
-            |metadata| !metadata.readonly && !self.disk_differs(&metadata),
+            |metadata| {
+                if self.is_large() {
+                    // 疑似变化交给后台同步；自动保存的预检不能在界面线程扫描整份原文。
+                    !metadata.readonly
+                        && self.disk.same_base(metadata.into())
+                        && self.disk.changed == metadata.changed
+                } else {
+                    !metadata.readonly && !self.disk_differs(&metadata)
+                }
+            },
         )
     }
 
@@ -339,13 +406,11 @@ impl Document {
             && crate::wsl::reachable(path)
     }
 
-    /// 磁盘文件是否与最近一次读写时不同：身份、修改时间或大小变了。
-    ///
-    /// 仅比较修改时间不足：有的文件系统时间只精确到 1～2 秒（FAT、exFAT、HFS+、一些网络文件
-    /// 系统），保存后同一秒内别的程序再写一次，修改时间可能不变，大小通常会变。最近一次读写时
-    /// 文件还不存在（`disk_mtime` 为 `None`）而现在有了，也算不同。
+    /// 调用方允许访问磁盘时使用。权限或硬链接变化也会更新 ctime，先检查正文再判冲突。
     pub(crate) fn disk_differs(&self, metadata: &Metadata) -> bool {
-        self.disk != DiskVersion::from(*metadata)
+        self.path
+            .as_deref()
+            .is_none_or(|path| self.disk.mismatch(path, *metadata).is_some())
     }
 
     /// 检查磁盘文件是否被其他程序修改；文档没有未保存的修改时直接重新加载。
@@ -366,7 +431,7 @@ impl Document {
     /// [`DiskSync::Reread`]，调用方在后台 [`Reread::read`]，读好后交给
     /// [`Document::apply_reread`]。
     ///
-    /// 其余情况（没变、冲突、图片、xlsx 工作簿、docx、PDF）只看文件的元数据，就地处理完。元数据在
+    /// 其余情况（没变、图片、xlsx 工作簿、docx、PDF）只看文件的元数据，就地处理完。元数据在
     /// 调用的线程上读；界面线程上在后台读好元数据，再调用 [`Document::check_disk_with`]。
     pub fn check_disk(&mut self) -> DiskSync {
         let metadata = (self.path.as_ref()).and_then(|p| inlay_backend::fs::metadata(p).ok());
@@ -376,13 +441,22 @@ impl Document {
     /// 和 [`Document::check_disk`] 一样，但用调用方读好的文件元数据 `metadata`（文件不存在或
     /// 无法访问时为 `None`），自身不访问磁盘。
     pub fn check_disk_with(&mut self, metadata: Option<&Metadata>) -> DiskSync {
+        self.check_observed(metadata, false)
+    }
+
+    /// 收到指向此文件的具体事件时，即使文件系统时间粒度过粗，也在后台核对原始内容。
+    pub fn check_disk_event_with(&mut self, metadata: Option<&Metadata>) -> DiskSync {
+        self.check_observed(metadata, true)
+    }
+
+    fn check_observed(&mut self, metadata: Option<&Metadata>, event: bool) -> DiskSync {
         let Some(path) = self.path.clone() else {
             return DiskSync::Done(DiskChange::Unchanged);
         };
 
         // 十六进制视图被其他程序修改：读过的字节作废，下次读取时重新打开文件。
         if let Some(view) = &mut self.hex {
-            let Some(metadata) = metadata.filter(|m| view.outdated(m)) else {
+            let Some(metadata) = metadata.filter(|m| event || view.outdated(m)) else {
                 return DiskSync::Done(DiskChange::Unchanged);
             };
             view.refresh(metadata);
@@ -397,13 +471,16 @@ impl Document {
             self.file_view,
             Some(FileView::Preview(_) | FileView::Media(_))
         ) {
-            let mtime = metadata.and_then(|m| m.modified);
-            if mtime.is_none() || mtime == self.disk.modified {
+            let Some(meta) = metadata else {
+                return DiskSync::Done(DiskChange::Unchanged);
+            };
+            let observed = DiskVersion::from(*meta);
+            if !event && self.disk == observed {
                 return DiskSync::Done(DiskChange::Unchanged);
             }
-            self.disk.modified = mtime;
+            self.disk = observed;
             self.revision += 1;
-            if let (Some(FileView::Media(size)), Some(meta)) = (&mut self.file_view, metadata) {
+            if let Some(FileView::Media(size)) = &mut self.file_view {
                 *size = meta.len;
             }
             self.presentation.reload_picture();
@@ -419,29 +496,27 @@ impl Document {
             return DiskSync::Done(DiskChange::Unchanged);
         };
 
-        if !self.disk_differs(metadata) {
+        let observed = DiskVersion::from(*metadata);
+        if !event && self.disk.fast_match(observed) {
             return DiskSync::Done(DiskChange::Unchanged);
         }
 
-        if self.is_dirty() {
-            // 记录新的修改时间和大小，使同一次外部修改只提示一次。
-            self.disk = (*metadata).into();
-            self.conflict = true;
-            return DiskSync::Done(DiskChange::Conflict);
-        }
-
-        DiskSync::Reread(Reread {
+        let dirty = self.is_dirty();
+        DiskSync::Reread(Box::new(Reread {
+            dirty,
+            known: self.disk,
+            observed,
             path,
             allow_binary: self.encoding == Encoding::Binary,
             encoding: self.encoding,
             chosen: self.chosen,
             revision: self.revision,
-            append: if self.disk.same_file((*metadata).into()) {
+            append: if !dirty && observed.len > self.disk.len && self.disk.same_file(observed) {
                 self.append_source()
             } else {
                 None
             },
-        })
+        }))
     }
 
     /// 换上后台读好的内容 `reread`（见 [`Document::check_disk`]）：整个重读的返回
@@ -457,6 +532,17 @@ impl Document {
             return Ok(DiskChange::Unchanged);
         }
         match reread.outcome {
+            Outcome::Unchanged(version) => {
+                if self.conflict == Some(self.disk) {
+                    self.conflict = Some(version);
+                }
+                self.disk = version;
+                Ok(DiskChange::Unchanged)
+            }
+            Outcome::Conflict(version) => {
+                self.note_conflict(version);
+                Ok(DiskChange::Conflict)
+            }
             Outcome::Loaded(loaded) => {
                 self.replace_content(loaded?);
                 Ok(DiskChange::Reloaded)
@@ -702,7 +788,7 @@ impl Document {
     }
 
     /// 读文件 `path`，供 [`Document::from_opened`] 建文档（耗时和文件大小成正比，在后台线程上
-    /// 调用）：图片、xlsx 工作簿、docx 和 PDF 只读修改时间（解码、读取另由界面交给后台），其余按
+    /// 调用）：图片、xlsx 工作簿、docx 和 PDF 只读元数据（解码、读取另由界面交给后台），其余按
     /// 文本读；同时读适用的 `.editorconfig`。
     pub fn read_any(path: &Path) -> Opened {
         Self::read(path, false, None, None)
@@ -725,22 +811,19 @@ impl Document {
         encoding: Option<Encoding>,
         progress: Option<&ReadProgress>,
     ) -> Opened {
-        let mtime = || {
+        let version = || {
             inlay_backend::fs::metadata(path)
-                .ok()
-                .and_then(|m| m.modified)
+                .map(DiskVersion::from)
+                .unwrap_or_default()
         };
         let content = || {
             if !as_text
                 && let Some(kind) =
                     inlay_modules::DocumentProvider::provide(&inlay_formats::FileTypes, path)
             {
-                OpenedContent::Preview(kind, mtime())
+                OpenedContent::Preview(kind, version())
             } else if !as_text && inlay_formats::media::is_media(path) {
-                let meta = inlay_backend::fs::metadata(path).ok();
-                let mtime = meta.as_ref().and_then(|m| m.modified);
-                let size = meta.map_or(0, |m| m.len);
-                OpenedContent::Media(mtime, size)
+                OpenedContent::Media(version())
             } else {
                 let loaded = load_chosen(path, encoding, as_text, Encoding::Utf8, progress);
                 OpenedContent::Text(loaded)
@@ -759,16 +842,16 @@ impl Document {
         let mut document = Document::empty(id);
         document.editorconfig = opened.config;
         match opened.content {
-            OpenedContent::Preview(kind, mtime) => {
+            OpenedContent::Preview(kind, disk) => {
                 document.readonly = true;
                 document.file_view = Some(FileView::Preview(kind));
-                document.disk.modified = mtime;
+                document.disk = disk;
                 document.presentation = Presentation::file(kind, document.revision);
             }
-            OpenedContent::Media(mtime, size) => {
+            OpenedContent::Media(disk) => {
                 document.readonly = true;
-                document.file_view = Some(FileView::Media(size));
-                document.disk.modified = mtime;
+                document.file_view = Some(FileView::Media(disk.len));
+                document.disk = disk;
             }
             OpenedContent::Hex(view) => {
                 document.readonly = true;
@@ -813,7 +896,7 @@ impl Document {
         self.escape_origin = loaded.origin;
         self.line_ending = loaded.line_ending;
         self.disk = loaded.disk;
-        self.conflict = false;
+        self.conflict = None;
         self.detected_indent = indent::detect(&self.text);
         // 尚不含换行符的文件（例如新建的空文件）使用 `.editorconfig` 指定的换行风格。
         if let Some(eol) = self.editorconfig.end_of_line
@@ -876,6 +959,7 @@ fn load_as(
         encoding: if damaged { Encoding::Lossy } else { base },
         disk: DiskVersion {
             len: bytes.len() as u64,
+            digest: Some(Sha256::digest(&bytes).into()),
             ..disk
         },
         origin: None,
@@ -1024,6 +1108,12 @@ fn open_remote_large(
     LargeText::open_mirror(remote, copy, modified)
 }
 
+fn remote_scratch() -> io::Result<std::fs::File> {
+    let dir = inlay_config::files::cache_dir()
+        .ok_or_else(|| io::Error::other(t!("editor-remote-copy-no-cache")))?;
+    inlay_backend::local::scratch_file(&dir.join("remote"))
+}
+
 /// 把打开的远端文件 `opened` 复制到本机缓存目录中关闭即删除的临时文件，返回远端文件的句柄和
 /// 该临时文件：界面线程不能等待远端的应答（`inlay_backend::remote::forbid_blocking`），按需读取的
 /// 内容要在本机。
@@ -1043,9 +1133,7 @@ fn copy_remote(
     use std::sync::atomic::{AtomicU64, Ordering};
 
     let block = u64::from(inlay_backend::fs::MAX_READ);
-    let dir = inlay_config::files::cache_dir()
-        .ok_or_else(|| io::Error::other(t!("editor-remote-copy-no-cache")))?;
-    let copy = inlay_backend::local::scratch_file(&dir.join("remote"))?;
+    let copy = remote_scratch()?;
     let size = opened.metadata.len;
     // 第一次读取给出打开时已取回的开头部分，不发请求。
     let mut buf = vec![0; size.min(block) as usize];
@@ -1144,13 +1232,14 @@ fn load_with(
     // 合法的 UTF-8 边读边建 rope，内存中不会同时存在整个文件的另一份副本；BOM 的处理与
     // `decode` 相同。只有非 UTF-8（GBK、UTF-16 等）才把整个文件读入内存，交给 `decode` 识别编码。
     // 不带 BOM 的 UTF-16 也可能是合法的 UTF-8（夹着 NUL）：直接整个读入识别编码。
+    let mut hash = Sha256::new();
     let read = match utf16_unmarked(head) {
         Some(_) => Err(io::ErrorKind::InvalidData.into()),
         None => {
             let inner = opened.reader()?;
             Rope::from_reader(BufReader::with_capacity(
                 64 << 10,
-                Counted { inner, progress },
+                Hashing(Counted { inner, progress }, &mut hash),
             ))
         }
     };
@@ -1169,6 +1258,7 @@ fn load_with(
         Err(e) if e.kind() == io::ErrorKind::InvalidData => {
             let mut bytes = Vec::with_capacity(size as usize);
             opened.reader()?.read_to_end(&mut bytes)?;
+            hash = Sha256::new_with_prefix(&bytes);
             // 二进制文件以文本方式打开：不检测编码，非法字节显示为 U+FFFD。
             if binary {
                 (
@@ -1196,7 +1286,7 @@ fn load_with(
         text: Content::Rope(rope),
         encoding,
         line_ending,
-        disk,
+        disk: disk.with_digest(hash.finalize().into()),
         origin: None,
     })
 }
@@ -1208,7 +1298,7 @@ fn load_large(
     chosen: Option<Encoding>,
     progress: Option<&ReadProgress>,
 ) -> Result<Loaded, OpenError> {
-    let disk = opened.metadata.into();
+    let disk = DiskVersion::from(opened.metadata);
     let (large, encoding) = read_large(path, opened, chosen, progress)?;
     Ok(Loaded {
         line_ending: if large.is_crlf() {
@@ -1216,9 +1306,9 @@ fn load_large(
         } else {
             LineEnding::Lf
         },
+        disk: disk.with_digest(large.disk_digest()),
         text: Content::Large(Box::new(large)),
         encoding,
-        disk,
         origin: None,
     })
 }
@@ -1266,18 +1356,25 @@ pub(super) fn write_atomic(
     path: &Path,
     bom: bool,
     in_memory: bool,
+    expected: Option<Checksum>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> io::Result<Metadata> {
+) -> io::Result<DiskVersion> {
     let in_distro = crate::wsl::locate_here(path).is_some();
     let keep_identity = |target: &Path, temp: &Path| crate::wsl::keep_identity(target, temp);
     let options = SaveOptions {
+        expected,
         bom,
         in_memory,
         prefer_in_place: in_distro,
         before_replace: in_distro.then_some(&keep_identity),
     };
-    match inlay_backend::fs::save(path, &options, write) {
-        Ok(written) => Ok(written),
+    let mut hash = Sha256::new();
+    if bom {
+        hash.update(UTF8_BOM);
+    }
+    match inlay_backend::fs::save(path, &options, |out| write(&mut Hashing(out, &mut hash))) {
+        Ok(written) => Ok(DiskVersion::from(written).with_digest(hash.finalize().into())),
+        Err(SaveError::Changed) => Err(io::Error::other(version::ContentChanged)),
         Err(SaveError::ReadOnly) => Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             t!("editor-file-read-only"),
@@ -1299,16 +1396,23 @@ fn write_rope(
     rope: &Rope,
     encoding: Encoding,
     origin: Option<&charset::EscapeOrigin>,
-) -> io::Result<Metadata> {
+    expected: Option<Checksum>,
+) -> io::Result<DiskVersion> {
     if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
-        return write_atomic(target, encoding == Encoding::Utf8Bom, true, |out| {
-            rope.chunks()
-                .try_for_each(|chunk| out.write_all(chunk.as_bytes()))
-        });
+        return write_atomic(
+            target,
+            encoding == Encoding::Utf8Bom,
+            true,
+            expected,
+            |out| {
+                rope.chunks()
+                    .try_for_each(|chunk| out.write_all(chunk.as_bytes()))
+            },
+        );
     }
     let bytes = charset::encode_with(&rope.to_string(), encoding, origin)
         .map_err(|c| unencodable(c, encoding))?;
-    write_atomic(target, false, true, |out| out.write_all(&bytes))
+    write_atomic(target, false, true, expected, |out| out.write_all(&bytes))
 }
 
 pub(super) fn unencodable(c: char, encoding: Encoding) -> io::Error {

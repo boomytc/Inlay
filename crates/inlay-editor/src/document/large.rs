@@ -85,12 +85,17 @@ struct Loc {
     offset: u64,
 }
 
-/// 本机转码前的原文件版本。UTF-8 副本用于读文本，保存前仍核对原文件。
+/// 已核实内容的修改时间和变更时间。原子替换后旧句柄的 ctime 可能变化，
+/// 首次复核通过后才更新记录，避免每次保存都重新读取未变化的原文。
+type VerifiedTimes = Arc<Mutex<(Option<Stamp>, Option<Stamp>)>>;
+
+/// 转码前的原文件版本。UTF-8 副本用于读文本，保存前仍核对原文件。
 struct EncodedOriginal {
-    file: Handle,
+    /// 原文在远端时，磁盘同步负责比较远端内容，无需保留转码前的本机副本。
+    file: Option<Handle>,
     size: u64,
-    mtime: Option<Stamp>,
-    tail: Vec<u8>,
+    verified: VerifiedTimes,
+    digest: [u8; 32],
 }
 
 /// 大文件的文本：原文留在磁盘上按需读取，内存里只保存新增的文字和片段表。
@@ -146,7 +151,7 @@ impl LargeText {
     ) -> io::Result<Self> {
         let mut text = Self::open_with(Handle::from(copy.try_clone()?), LINE_CAP, None)?;
         text.original.mirror = Some(Mirror::new(remote, copy));
-        text.original.mtime = modified;
+        text.original.verified = Arc::new(Mutex::new((modified, None)));
         Ok(text)
     }
 
@@ -214,15 +219,12 @@ impl LargeText {
             return Ok((self, decoded_file.encoding));
         };
         let mut decoded = Self::open_with(copy.into(), self.line_cap, progress)?;
-        // 远端文档的外部修改由文档的磁盘同步发现；界面线程只访问本机文件。
-        if source.mirror.is_none() {
-            decoded.decoded_from = Some(Arc::new(EncodedOriginal {
-                file: self.original.file,
-                size: self.original.size,
-                mtime: self.original.mtime,
-                tail: self.original.tail,
-            }));
-        }
+        decoded.decoded_from = Some(Arc::new(EncodedOriginal {
+            size: source.size,
+            verified: source.verified.clone(),
+            digest: source.digest(),
+            file: source.mirror.is_none().then_some(self.original.file),
+        }));
         Ok((decoded, decoded_file.encoding))
     }
 
@@ -243,6 +245,35 @@ impl LargeText {
         self.original.longest_line > self.line_cap as u64
     }
 
+    /// 磁盘上原始字节的摘要，包含 BOM。使用转码副本时返回转码前的摘要。
+    pub(super) fn disk_digest(&self) -> [u8; 32] {
+        self.decoded_from
+            .as_ref()
+            .map_or_else(|| self.original.digest(), |raw| raw.digest)
+    }
+
+    /// 只有直接依赖本机原文时才需额外核对。SSH 镜像和转码后的远端副本均由本进程独占。
+    fn local_source(&self) -> Option<(&Handle, u64, &VerifiedTimes)> {
+        if let Some(raw) = self.decoded_from.as_deref() {
+            return Some((raw.file.as_ref()?, raw.size, &raw.verified));
+        }
+        let o = &self.original;
+        o.mirror.is_none().then_some((&o.file, o.size, &o.verified))
+    }
+
+    /// 授权覆盖或写副本时，目标版本可能与片段引用的原文不同。单独核验原文，不复用时间戳。
+    /// 只复制文件句柄，检查可在后台运行，不需复制索引和编辑缓冲区。
+    pub(super) fn check_source(&self) -> impl FnOnce() -> bool + Send + use<> {
+        let source = self
+            .local_source()
+            .map(|(file, size, _)| (file.try_clone(), size, self.disk_digest()));
+        move || {
+            source.is_none_or(|(file, size, expected)| {
+                file.and_then(|f| f.digest(Some(size))).ok() == Some(expected)
+            })
+        }
+    }
+
     /// 原文件在打开之后是否被其他程序原地修改过，且不只是在末尾追加内容。
     ///
     /// 片段引用原文件中的字节，原文件变化后再保存会写出错误的内容。只在末尾追加（例如日志）
@@ -250,34 +281,40 @@ impl LargeText {
     /// 远端的原文：片段引用的是本机的副本，只有本进程能写，总是返回 `false`；远端的文件被修改
     /// 由文档的磁盘同步发现。
     pub fn original_changed(&self) -> bool {
-        if self.original.mirror.is_some() {
+        let Some((file, size, verified)) = self.local_source() else {
             return false;
-        }
-        let (file, size, mtime) = match self.decoded_from.as_deref() {
-            Some(raw) => (&raw.file, raw.size, raw.mtime),
-            None => (&self.original.file, self.original.size, self.original.mtime),
         };
         let Ok(metadata) = file.metadata() else {
             return true;
         };
-        if metadata.len == size && metadata.modified == mtime {
+        let times = (metadata.modified, metadata.changed);
+        let known = || verified.lock().unwrap_or_else(PoisonError::into_inner);
+        if metadata.len == size && metadata.changed.is_some() && *known() == times {
             return false;
         }
-        metadata.len <= size
-            || match self.decoded_from.as_deref() {
-                Some(raw) => !tail_intact(&raw.file, 0, raw.size, &raw.tail),
-                None => !self.original.tail_intact(),
-            }
+        // 原地等长写入可还原 mtime。无法确认变更时间时，核对片段引用的旧字节。
+        if metadata.len < size || file.digest(Some(size)).ok() != Some(self.disk_digest()) {
+            return true;
+        }
+        if metadata.len == size {
+            *known() = times;
+        }
+        false
     }
 
-    /// 原文件只在末尾增长（如日志持续写入）时，只扫描新增的部分并接到索引之后。
+    /// 原文件只在末尾增长（如日志持续写入）时，核对旧内容后增量扩展索引。
     ///
     /// 返回新增的字符数。
     ///
     /// 以下情况返回 `None`，由调用方重新打开整个文件：文档已被修改（片段表不止一个原文件
-    /// 片段，或新增缓冲非空）；文件没有变长；原有末尾的内容变了；新增部分不是合法 UTF-8。
+    /// 片段，或新增缓冲非空）；文件没有变长；原有内容变了；新增部分不是合法 UTF-8。
     /// 末尾尚未写完的多字节字符留到下一次再接入。
     pub fn grow(&mut self) -> Option<u64> {
+        self.grow_with_metadata().map(|(added, _)| added)
+    }
+
+    /// 同时返回这次读取依据的版本，避免把随后到达的写入记为已同步。
+    pub(super) fn grow_with_metadata(&mut self) -> Option<(u64, inlay_backend::fs::Metadata)> {
         let only_original = match self.pieces.as_slice() {
             // 没有片段：只有原文件本身为空时才视为未修改，否则说明内容已被全部删除。
             [] => self.original.len == 0,
@@ -287,15 +324,14 @@ impl LargeText {
         if !only_original || !self.added.is_empty() {
             return None;
         }
-        let metadata = self.original.source().metadata().ok()?;
+        let mut metadata = self.original.source().metadata().ok()?;
         let size = metadata.len;
         if size <= self.original.size {
             return None;
         }
-        // 原有的末尾与建索引时记录的一致，才能认定只是在末尾追加：文件也可能被整个重写，
-        // 此时行索引已不再对应，只能重新打开。
+        // 中间发生等长改写时文件末尾不变，但旧行索引和远端镜像可能已经失效。
         let o = &self.original;
-        if !o.tail_intact() {
+        if !o.prefix_intact() {
             return None;
         }
         // 远端的原文：先把追加的部分取回到副本，之后的扫描都在副本上进行。
@@ -322,23 +358,23 @@ impl LargeText {
             byte: line_byte,
             char: line_char,
         };
-        let mut segment = scan_segment(&o.file, o.base, line_byte, new_len, None).ok()?;
+        let mut hash = o.hash.clone();
+        let mut segment = scan_segment(
+            &o.file,
+            o.base,
+            line_byte,
+            new_len,
+            None,
+            Some((&mut hash, o.len)),
+        )
+        .ok()?;
         if !segment.utf8 || segment.end < new_len {
             return None;
         }
 
         let added_chars = line_char + segment.chars - o.chars;
         let original = &mut self.original;
-        // 接入新内容后内容末尾已经变化，重新记录末尾的 4 KiB。
-        let check = new_len.min(4 << 10) as usize;
-        let mut tail = vec![0; check];
-        if original
-            .file
-            .read_full(original.base + new_len - check as u64, &mut tail)
-            .is_ok()
-        {
-            original.tail = tail;
-        }
+        original.hash = hash;
         original.checkpoints.retain(|c| c.byte < line_byte);
         original.marks.retain(|m| m.byte < line_byte);
         segment.checkpoints[0] = Checkpoint {
@@ -365,7 +401,8 @@ impl LargeText {
         }
         // 记录的大小只到已接入的位置：尚未写完的字符留到下一次接入。
         original.size = original.base + segment.end;
-        original.mtime = metadata.modified;
+        original.verified = Arc::new(Mutex::new((metadata.modified, metadata.changed)));
+        metadata.len = original.size;
 
         self.pieces = vec![Piece {
             source: Source::Original,
@@ -377,7 +414,7 @@ impl LargeText {
             orig_line: 0,
         }];
         self.rebuild();
-        Some(added_chars)
+        Some((added_chars, metadata))
     }
 
     /// 内存中保存的内容占用的字节数：新增缓冲和片段表；磁盘上的原文不算。

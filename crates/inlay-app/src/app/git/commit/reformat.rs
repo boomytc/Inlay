@@ -65,6 +65,9 @@ impl App {
         if tools.is_empty() {
             return false;
         }
+        let Some(mut plan) = self.git.commit.plan.clone() else {
+            return false;
+        };
         let formatter = self.format.formatter.clone();
         let sender = self.git.commit.results.sender();
         // 选择工具要逐级检查项目中的文件，与格式化一起在后台进行。
@@ -73,80 +76,104 @@ impl App {
         let state = self.state.clone();
         self.git.commit.busy = true;
         self.run_git_job(move |git, root| {
-            let mut done = 0;
-            let mut failed = 0;
-            // 各文件共用一次查询：同一级目录中的同一个文件只检查一次。
-            let mut survey = Survey::default();
-            for (path, repo, tools) in tools {
-                // 状态可能已经过时：磁盘上的内容此刻与暂存区不同的文件照原样提交。
-                let Ok(git) = &git else { continue };
-                if !git.matches_index(&repo, &path) {
-                    continue;
-                }
-                let Ok(bytes) = inlay_backend::fs::read(&path) else {
-                    continue;
-                };
-                let Ok(text) = String::from_utf8(bytes) else {
-                    continue;
-                };
-                let mut rope = Rope::from_str(&text);
-                let line_ending = LineEnding::detect(&rope);
-                // 某一步没有成功：这个文件照原样提交，不写下其余几步的结果。
-                let (mut touched, mut broke) = (false, false);
-                for tool in tools {
-                    let Some((plan, timeout)) =
-                        tool.plan(&mut survey, &path, workspace.as_deref(), &state)
-                    else {
+            let result = git.and_then(|git| {
+                plan.verify(git)?;
+                let mut edits = Vec::new();
+                let mut batch_bytes = 0;
+                let mut done = 0;
+                let mut failed = 0;
+                // 各文件共用一次查询：同一级目录中的同一个文件只检查一次。
+                let mut survey = Survey::default();
+                for (path, repo, tools) in tools {
+                    // 状态可能已经过时：磁盘上的内容此刻与暂存区不同的文件照原样提交。
+                    if !git.matches_index(&repo, &path) {
+                        continue;
+                    }
+                    let Ok(bytes) = inlay_backend::fs::read(&path) else {
                         continue;
                     };
-                    let job = Job {
-                        plan,
-                        text: rope.clone(),
-                        line_ending,
-                        timeout,
+                    let Ok(text) = String::from_utf8(bytes) else {
+                        continue;
                     };
-                    let Ok(result) = formatter.run(job, &FormatCancel::default()) else {
-                        broke = true;
-                        break;
-                    };
-                    for change in &result.changes {
-                        change.apply(&mut rope);
+                    let mut rope = Rope::from_str(&text);
+                    let line_ending = LineEnding::detect(&rope);
+                    // 某一步没有成功：这个文件照原样提交，不写下其余几步的结果。
+                    let (mut touched, mut broke) = (false, false);
+                    for tool in tools {
+                        let Some((plan, timeout)) =
+                            tool.plan(&mut survey, &path, workspace.as_deref(), &state)
+                        else {
+                            continue;
+                        };
+                        let job = Job {
+                            plan,
+                            text: rope.clone(),
+                            line_ending,
+                            timeout,
+                        };
+                        let Ok(result) = formatter.run(job, &FormatCancel::default()) else {
+                            broke = true;
+                            break;
+                        };
+                        for change in &result.changes {
+                            change.apply(&mut rope);
+                        }
+                        touched |= !result.changes.is_empty();
                     }
-                    touched |= !result.changes.is_empty();
+                    failed += usize::from(broke);
+                    if broke || !touched {
+                        continue;
+                    }
+                    let formatted = rope.to_string();
+                    batch_bytes += text.len() + formatted.len();
+                    edits.push(Formatted {
+                        repo,
+                        path,
+                        text,
+                        formatted,
+                    });
+                    // 分批写回，避免一次常驻整个项目整理前后的两份正文。
+                    if batch_bytes >= 64 << 20 {
+                        let applied = apply_formatted(&mut plan, git, &mut edits)?;
+                        done += applied.0;
+                        failed += applied.1;
+                        batch_bytes = 0;
+                    }
                 }
-                failed += usize::from(broke);
-                if broke || !touched {
-                    continue;
-                }
-                // 工具运行期间用户可能继续编辑。只写回原文未变的文件，直接暂存本次结果，
-                // 避免等其他工具完成后再从工作区读取到无关改动。
-                let formatted = rope.to_string();
-                if !git.matches_index(&repo, &path)
-                    || !inlay_backend::fs::read(&path).is_ok_and(|bytes| bytes == text.as_bytes())
-                    || inlay_backend::fs::write(&path, formatted.as_bytes()).is_err()
-                    || git
-                        .stage_content(&repo, &path, formatted.into_bytes())
-                        .is_err()
-                {
-                    failed += 1;
-                } else {
-                    done += 1;
-                }
-            }
-            let outcome = Outcome::Reformatted(done, failed, tasks, root.to_path_buf());
+                let applied = apply_formatted(&mut plan, git, &mut edits)?;
+                done += applied.0;
+                failed += applied.1;
+                Ok((plan, done, failed))
+            });
+            let outcome = Outcome::Reformatted(result, tasks, root.to_path_buf());
             let _ = sender.send(outcome);
         });
         true
     }
 
-    /// 提交前的整理做完了：说明整理了 `count` 个文件、`failed` 个没能整理而照原样提交，随后提交；
+    /// 整理成功时用锁内读出的新索引继续提交，核对失败则保留草稿；
     /// `tasks` 是做了的几步（修复、格式化），说明中写明。
-    pub(super) fn reformatted(&mut self, count: usize, failed: usize, tasks: &[Task], root: &Path) {
+    pub(super) fn reformatted(
+        &mut self,
+        result: Result<(CommitPlan, usize, usize), String>,
+        tasks: &[Task],
+        root: &Path,
+    ) {
         self.git.commit.busy = false;
         if self.git.root.as_deref() != Some(root) {
             self.git.commit.drop_plan();
             return;
         }
+        let (plan, count, failed) = match result {
+            Ok(value) => value,
+            Err(error) => {
+                self.git.commit.drop_plan();
+                self.notify(NoticeKind::Error, t!("git-commit-failed", error = error));
+                self.git_refresh();
+                return;
+            }
+        };
+        self.git.commit.plan = Some(plan);
         // 用提示而不是状态栏：状态栏随后会换成提交完成的消息。
         let (fix, format) = (tasks.contains(&Task::Fix), tasks.contains(&Task::Format));
         if failed > 0 {
@@ -177,4 +204,54 @@ impl App {
     pub(super) fn toggle_commit_fix(&mut self) {
         self.update_state(move |state| state.commit_fix = !state.commit_fix);
     }
+}
+
+struct Formatted {
+    repo: PathBuf,
+    path: PathBuf,
+    text: String,
+    formatted: String,
+}
+
+/// 不在运行外部工具期间锁仓库。写回前先核对全部索引，只接纳这次整理产生的版本。
+fn apply_formatted(
+    plan: &mut CommitPlan,
+    git: &Git,
+    edits: &mut Vec<Formatted>,
+) -> Result<(usize, usize), String> {
+    if edits.is_empty() {
+        return Ok((0, 0));
+    }
+    let locks = plan.lock_indexes(git)?;
+    let mut done = 0;
+    let count = edits.len();
+    for edit in edits.drain(..) {
+        let Formatted {
+            repo,
+            path,
+            text,
+            formatted,
+        } = edit;
+        let Some(i) = plan.targets.iter().position(|target| target.root == repo) else {
+            return Err(t!("git-commit-scope-changed").to_owned());
+        };
+        if git.matches_index(&repo, &path)
+            && inlay_backend::fs::read(&path).is_ok_and(|bytes| bytes == text.as_bytes())
+            && inlay_backend::fs::write(&path, formatted.as_bytes()).is_ok()
+            && locks[i]
+                .stage_content(&path, formatted.into_bytes())
+                .is_ok()
+        {
+            done += 1;
+        }
+    }
+    for (target, lock) in plan.targets.iter().zip(locks) {
+        let index = lock
+            .status()?
+            .index
+            .ok_or_else(|| t!("git-status-unreadable").to_owned())?;
+        plan.indexes.insert(target.root.clone(), index);
+        lock.publish()?;
+    }
+    Ok((done, count - done))
 }

@@ -18,7 +18,7 @@ pub use change::{
     remove_file, rename, set_mode, write,
 };
 pub use dir::{Entry, ReadDir, read_dir};
-pub use open::{Handle, Opened, open};
+pub use open::{Handle, Opened, digest, open};
 pub use save::{BeforeReplace, SaveError, SaveOptions, save};
 
 /// 远端文件一次读取最多返回的字节数（1 MiB）；分块读取远端文件时每块取这一长度，往返次数最少。
@@ -142,8 +142,9 @@ pub struct Metadata {
     pub len: u64,
     /// 修改时间；文件系统不提供时为 `None`。
     pub modified: Option<Stamp>,
-    /// Windows 本机的卷序列号和文件索引。创建时间在替换前后可能完全相同。
-    #[cfg(windows)]
+    /// Unix 的 ctime 或 Windows 的 ChangeTime。权限变化或改名也可能使它改变。
+    pub changed: Option<Stamp>,
+    /// Windows 主机的卷序列号和文件索引。创建时间在替换前后可能完全相同。
     pub windows_id: Option<(u64, u64)>,
     /// 是否只读：Unix 上所有写权限位均未设置，Windows 上设置了只读属性。
     pub readonly: bool,
@@ -154,7 +155,6 @@ pub struct Metadata {
 impl Metadata {
     /// 同一文件系统内的文件身份。Windows 客户端读取 Unix 远端时沿用远端的设备号与 inode。
     pub fn identity(&self) -> Option<(u64, u64)> {
-        #[cfg(windows)]
         if self.windows_id.is_some() {
             return self.windows_id;
         }
@@ -166,6 +166,7 @@ impl Metadata {
         #[cfg(windows)]
         let info = Self {
             windows_id: windows_identity(file),
+            changed: windows_changed(file),
             ..info
         };
         Ok(info)
@@ -207,7 +208,16 @@ impl From<&std::fs::Metadata> for Metadata {
             kind,
             len: metadata.len(),
             modified: metadata.modified().ok().map(Stamp::from),
-            #[cfg(windows)]
+            #[cfg(unix)]
+            changed: {
+                use std::os::unix::fs::MetadataExt;
+                Some(Stamp {
+                    secs: metadata.ctime(),
+                    nanos: metadata.ctime_nsec() as u32,
+                })
+            },
+            #[cfg(not(unix))]
+            changed: None,
             windows_id: None,
             readonly: metadata.permissions().readonly(),
             unix,
@@ -233,6 +243,35 @@ fn windows_identity(file: &std::fs::File) -> Option<(u64, u64)> {
     };
     let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
     Some((u64::from(info.dwVolumeSerialNumber), index))
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn windows_changed(file: &std::fs::File) -> Option<Stamp> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx,
+    };
+
+    let mut info = std::mem::MaybeUninit::<FILE_BASIC_INFO>::uninit();
+    // SAFETY: 句柄借用期间有效，查询类型与输出结构及长度一致，仅在调用成功时读取。
+    let ticks = unsafe {
+        if GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            info.as_mut_ptr().cast(),
+            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+        ) == 0
+        {
+            return None;
+        }
+        info.assume_init().ChangeTime
+    };
+    // FILETIME 自 1601 年起按 100 ns 计数，0 表示没有可用时间。
+    (ticks > 0).then(|| Stamp {
+        secs: ticks / 10_000_000 - 11_644_473_600,
+        nanos: (ticks % 10_000_000) as u32 * 100,
+    })
 }
 
 fn local_metadata(path: &Path, follow: bool) -> io::Result<Metadata> {

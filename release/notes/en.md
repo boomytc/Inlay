@@ -1,3 +1,11 @@
+## 0.0.100 · 2026-12-25
+
+### Fixes
+
+- **Save conflicts**. Inlay checks the original content before saving, even when another program rewrites a file in place and preserves its size and modification time. If the file changes again after a comparison or while you confirm an overwrite, the earlier approval no longer applies. Restoring an unsaved draft also checks the version on disk.
+- **Large files and SSH**. Remote comparisons and overwrite checks now run in the background. Content checks return only a checksum, and following an append-only UTF-8 log downloads just the new text. If an external edit invalidates parts of a large local file, Inlay blocks the write and asks you to copy the edits you want to keep.
+- **Git commits**. If staged content or file modes change after confirmation or during formatting, Inlay stops the commit and asks you to review the changes. Multi-repository commits check every target before committing to the first one. The review view also rechecks review marks after in-place edits.
+
 ## 0.0.099 · 2026-12-25
 
 ### Improvements

@@ -201,6 +201,14 @@ pub fn requests(target: &Target) -> u64 {
     .unwrap_or_default()
 }
 
+/// 本次连接收到的应答字节数，含帧头，不含 SSH 和网络协议的开销。
+pub fn received_bytes(target: &Target) -> u64 {
+    inspect(target, |connection| {
+        connection.link.received.load(Ordering::Relaxed)
+    })
+    .unwrap_or_default()
+}
+
 /// 返回已连接的各个目标，按名字排序。
 pub fn connected() -> Vec<Target> {
     let mut targets: Vec<_> = connections()

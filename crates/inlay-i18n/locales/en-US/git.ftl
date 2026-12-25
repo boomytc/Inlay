@@ -401,7 +401,7 @@ git-commit-target-files = { $count ->
     [one] 1 file
    *[other] { $count } files
 }
-git-commit-scope-changed = The repositories, branches or files changed. Review them before committing again.
+git-commit-scope-changed = The repositories, branches or staged contents changed. Review them before committing again.
 git-commit-head-changed = The branch or commit changed. Review it before pushing again.
 git-commit-sync-force = Switch to this repository to confirm a force push.
 git-commit-partial = committed in { $done }; { $name }: { $error }
@@ -725,6 +725,8 @@ git-disk-conflict-compare-failed = Couldn’t compare “{ $name }” ({ $error 
 git-disk-conflict-take-disk = Use Version on Disk
 git-disk-conflict-keep-mine = Keep My Changes
 git-disk-conflict-kept-mine = Kept your changes; the next save will overwrite the version on disk
+git-disk-conflict-large-stale = Couldn’t verify the original contents of “{ $name }”. Inlay blocked the overwrite. Large files are read on demand, so some original text may be unavailable after an in-place edit. Copy the edits you want to keep first.
+git-disk-conflict-stale = The version of “{ $name }” on disk changed or couldn’t be verified. Your edits are intact. Compare again or save a copy.
 git-disk-conflict-side-disk = Version on Disk
 git-disk-conflict-side-unsaved = Unsaved Changes
 git-disk-conflict-identical = “{ $name }” matches the version on disk; the conflict is resolved
