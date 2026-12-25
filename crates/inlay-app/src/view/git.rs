@@ -11,3 +11,35 @@ pub(super) mod merge;
 pub(super) mod panel;
 pub(super) mod picker;
 pub(super) mod track;
+
+use crate::app::PickerPart;
+use crate::view::{App, Frame, Rect, center, draw_button, icons};
+
+const REMOTE_TOOLS: [PickerPart; 3] = [PickerPart::Fetch, PickerPart::Pull, PickerPart::Push];
+
+/// 提交历史和仓库日志共用图标、可用状态和悬停反馈。
+fn draw_remote_tool(
+    app: &App,
+    frame: &mut Frame<'_>,
+    part: PickerPart,
+    rect: Rect,
+    clip: Rect,
+    hovered: bool,
+) {
+    let p = &*app.palette;
+    let enabled = app.picker_action_enabled(part);
+    draw_button(frame, p, rect, clip, enabled && hovered, false);
+    let color = if !enabled {
+        p.text_dim
+    } else if hovered {
+        p.text
+    } else {
+        p.text_muted
+    };
+    match part {
+        PickerPart::Push => icons::push_small(frame, center(rect), color, clip),
+        PickerPart::Pull => icons::pull_small(frame, center(rect), color, clip),
+        PickerPart::Fetch => icons::fetch_small(frame, center(rect), color, clip),
+        _ => unreachable!(),
+    }
+}

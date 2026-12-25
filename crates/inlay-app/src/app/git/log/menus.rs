@@ -212,6 +212,17 @@ impl App {
                 | MenuCommand::LogGoToParent
                 | MenuCommand::LogCompareRevision
         );
+        if command == MenuCommand::CommitAmend {
+            let actions = self.log_commit_actions(oid, in_log);
+            if actions.enabled && actions.undo {
+                self.make_room_for_editor();
+                self.show_commit();
+                if self.commit_undoable().is_some_and(|last| last.oid == oid) {
+                    self.run_last_commit_command(command);
+                }
+            }
+            return;
+        }
         if !reads && in_log {
             self.follow_log_root();
         }

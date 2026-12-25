@@ -154,3 +154,26 @@ fn rejected_locked_commit_releases_the_lock_without_publishing_hook_edits() {
     assert!(git.last_commit(&root).is_none());
     remove_repo(&root).unwrap();
 }
+
+#[test]
+fn locked_staging_before_the_first_commit_only_publishes_on_success() {
+    let Some(git) = real_git() else { return };
+    let root = crate::test_util::scratch("git-unborn-locked-stage");
+    let root = inlay_config::files::canonicalize(&root).unwrap();
+    init_repo(&root);
+    let path = root.join("file.txt");
+    std::fs::write(&path, "new file").unwrap();
+    let index = root.join(".git/index");
+    assert!(!index.exists());
+    let locked = git.lock_index(&root).unwrap();
+    locked.stage_paths(&[path]).unwrap();
+    assert!(!index.exists());
+    assert!(locked.status().unwrap().entries[0].staged.is_some());
+    locked.publish().unwrap();
+    assert!(
+        git.status(&root, &Cancel::default()).unwrap().entries[0]
+            .staged
+            .is_some()
+    );
+    let _ = std::fs::remove_dir_all(root);
+}

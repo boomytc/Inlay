@@ -579,7 +579,7 @@ fn draw_other_file(
         .then(|| {
             let min_room = frame
                 .measure(Font::ui(app.fonts.ui), &name)
-                .min(STAT_NAME_MIN);
+                .min(STAT_NAME_MIN.max((band.right() - text_x) * 0.7));
             LineStatLayout::place(app, frame, stats, (text_x, min_room, stat_right(band, 0.0)))
         })
         .flatten();

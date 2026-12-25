@@ -755,6 +755,12 @@ impl App {
         self.layout.picker = Rect::new(x, y, w, h);
     }
 
+    pub(in crate::app) fn run_remote_action(&mut self, part: PickerPart) {
+        if self.picker_action_enabled(part) {
+            self.run_branch_command(self.picker_action_command(part));
+        }
+    }
+
     /// 点击选择面板里的 `part`。
     pub(in crate::app) fn press_picker_part(&mut self, part: PickerPart) {
         match part {

@@ -567,7 +567,12 @@ fn confirmed_commit_rejects_new_targets_and_external_branch_changes() {
     app.run_commit_more_command(MenuCommand::CommitAllRepositories);
     app.git_read_summaries();
     app.poll_git();
+    app.git.commit.message.set_text("draft");
+    app.git_commit();
     app.git.commit.message.set_text("only b");
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    assert_eq!(last_message(&b), "first");
     app.git_commit();
     git_in(&a, &["add", "src/main.rs"]);
     app.git_refresh();

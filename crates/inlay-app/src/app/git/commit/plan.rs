@@ -12,6 +12,7 @@ pub(super) enum AfterCommit {
 pub(crate) struct CommitPlan {
     pub(super) after: AfterCommit,
     current: PathBuf,
+    message: String,
     pub(super) targets: Vec<Repository>,
     pub(super) indexes: HashMap<PathBuf, inlay_git::IndexSnapshot>,
 }
@@ -86,7 +87,35 @@ impl CommitPlan {
     pub(super) fn same_scope(&self, current: &Self) -> bool {
         self.current == current.current
             && self.after == current.after
+            && self.message == current.message
             && self.targets == current.targets
+    }
+
+    /// 暂存后 Git 可能把“删除 + 新增”合成一个改名。核对两端路径后，采用索引中的分组。
+    pub(super) fn record_stage_all(
+        &mut self,
+        paths: &[PathBuf],
+        status: &Status,
+    ) -> Result<(), String> {
+        let changed = || t!("git-commit-scope-changed").to_owned();
+        let [repo] = self.targets.as_mut_slice() else {
+            return Err(changed());
+        };
+        let staged = status
+            .entries
+            .iter()
+            .filter(|e| e.staged.is_some())
+            .flat_map(|e| e.from.iter().chain([&e.path]))
+            .collect::<HashSet<_>>();
+        if repo.root != self.current || staged != paths.iter().collect() {
+            return Err(changed());
+        }
+        repo.files = Repository::files(status);
+        self.indexes.insert(
+            self.current.clone(),
+            status.index.clone().ok_or_else(changed)?,
+        );
+        self.check_status(&self.targets[0], status)
     }
 
     fn check_status(&self, repo: &Repository, status: &Status) -> Result<(), String> {
@@ -174,6 +203,7 @@ impl App {
         Some(CommitPlan {
             after,
             current,
+            message: self.git.commit.message.text().trim().to_owned(),
             targets,
             indexes,
         })
@@ -253,7 +283,7 @@ impl App {
             AlertButton::cancel(t!("common-cancel")),
         ];
         self.show_alert(&message, &detail, buttons, None, move |choice, _| {
-            (choice == 0).then(|| UserEvent::GitCommitConfirmed(plan.clone()))
+            (choice == 0).then(|| UserEvent::GitCommitConfirmed(Box::new(plan.clone())))
         });
     }
 

@@ -1,8 +1,8 @@
-//! 提交视图顶部的绘制：工具按钮、多仓库按需切换条、说明条和撤销条。
+//! 提交视图顶部的绘制：工具按钮、多仓库按需切换条、说明条。
 
 use super::*;
 
-/// 绘制第二行右端的五个按钮（左边是共用的项目栏）：「树形/列表切换」「全部折叠」「日志」
+/// 绘制第二行右端的五个按钮（左边是可折叠的更改标题）：「树形/列表切换」「全部折叠」「日志」
 /// 「刷新」「⋯」。
 ///
 /// 按钮都只有图标，做什么写在悬停提示里。
@@ -16,7 +16,48 @@ pub(super) fn draw_header(
 ) {
     let header = parts.header;
     let p = &*app.palette;
-    for (rect, target) in parts.tools {
+    let text = t!("git-commit-group-changes");
+    let need = STASH_TITLE + frame.measure(Font::ui(app.fonts.ui_small), text) + 8.0;
+    let skip = if app.git.commit.changes_closed || parts.tools[0].0.x - header.x - 12.0 < need {
+        2
+    } else {
+        0
+    };
+    let title = Rect::new(
+        header.x + 8.0,
+        header.y,
+        (parts.tools[skip].0.x - header.x - 12.0).max(0.0),
+        header.h,
+    );
+    let target = CommitTarget::ChangesTitle;
+    let closed = app.git.commit.changes_closed;
+    draw_button(
+        frame,
+        p,
+        title,
+        header,
+        app.pointer.hover == Hover::Commit(target),
+        false,
+    );
+    icons::chevron_turned(
+        frame,
+        (title.x + ARROW, center(title).1),
+        6.0,
+        if closed { 0.0 } else { FRAC_PI_2 },
+        p.text_dim,
+        title,
+    );
+    ui_text_small(
+        frame,
+        app,
+        title.x + STASH_TITLE,
+        title,
+        text,
+        p.text,
+        title,
+    );
+    hits.push((title, target));
+    for (rect, target) in parts.tools.into_iter().skip(skip) {
         let open = target == CommitTarget::More
             && app.overlays.menu_button == Some(crate::app::MenuButton::CommitMore);
         let hovered = app.pointer.hover == Hover::Commit(target);
@@ -88,10 +129,6 @@ pub(super) fn draw_context(
     icons::chevron(frame, (x + 9.0, cy), 5.5, Direction::Down, p.text_dim, clip);
 }
 
-/// 「上一次提交」一栏中提交信息离行左边的距离（逻辑像素）：前面是 13 宽的提交记号，左右各留 2
-/// 和 6。
-const LAST_COMMIT_TEXT: f32 = 21.0;
-
 /// 绘制合并、变基等暂停时提交信息上方的说明条。
 ///
 /// 说明条显示进行中的操作和仍有冲突的文件数，右端为「中止」。仍有冲突时底色和图标使用冲突色；
@@ -152,84 +189,4 @@ pub(super) fn draw_banner(
         clip,
     );
     hits.push((abort, CommitTarget::Abort));
-}
-
-/// 绘制「上一次提交」一栏：提交信息的第一行、提交时间，右端是「撤销」和「⋯」。
-///
-/// 位于视图的最底部，上沿有一条分隔线。
-///
-/// 只在上一次提交还没推送时出现（见 `App::commit_undoable`）；拉开、收起的途中按栏露出的高度
-/// 裁掉。
-pub(super) fn draw_undo(
-    app: &App,
-    frame: &mut Frame<'_>,
-    parts: &CommitParts,
-    hits: &mut Vec<(Rect, CommitTarget)>,
-) {
-    let (Some((bar, undo, more)), Some(last)) = (parts.undo, app.commit_undo_shown()) else {
-        return;
-    };
-    // 收起途中（已经推送、撤销）不能再撤销，不响应点击。
-    let mut leaving = Vec::new();
-    let hits = if app.commit_undoable().is_some() {
-        hits
-    } else {
-        &mut leaving
-    };
-    let p = &*app.palette;
-    let clip = app.layout.sidebar.intersect(bar);
-    frame.rect_clipped(Rect::new(bar.x, bar.y, bar.w, 1.0), 0.0, p.separator, clip);
-    let left = parts.inner.x;
-    let row = Rect::new(left, more.y, more.right() - left, more.h);
-    let size = app.fonts.ui_small;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    let time = display_local(&last.local, last.time, now);
-    let time_w = frame.measure(Font::ui(size), &time);
-    let time_x = (undo.x - 6.0 - time_w).max(row.x);
-    ui_text_small(frame, app, time_x, row, &time, p.text_muted, clip);
-    let room = Rect::new(row.x, row.y, (time_x - 8.0 - row.x).max(0.0), row.h);
-    // 前面一个提交的记号：这一行写的是上一次提交，不是一条普通的说明。
-    let mark = (row.x + 8.5, row.y + row.h / 2.0);
-    icons::ref_icon(
-        frame,
-        icons::RefMark::Commit,
-        mark,
-        p.text_dim,
-        clip.intersect(room),
-    );
-    let subject = fit(frame, &last.subject, size, room.w - LAST_COMMIT_TEXT, false);
-    let subject_clip = clip.intersect(room);
-    ui_text_small(
-        frame,
-        app,
-        row.x + LAST_COMMIT_TEXT,
-        row,
-        &subject,
-        p.text_muted,
-        subject_clip,
-    );
-
-    // 「撤销」写成字：最常用的一项，放进菜单里看不出能撤销。平时用次要色，不比提交按钮显眼，
-    // 悬停时才用强调色。
-    let hovered = app.pointer.hover == Hover::Commit(CommitTarget::Undo);
-    draw_button(frame, p, undo, clip, hovered, false);
-    let text = t!("git-commit-undo");
-    let w = frame.measure(Font::ui(size), text);
-    let x = (undo.x + (undo.w - w) / 2.0).round();
-    let ink = if hovered { p.accent } else { p.text_muted };
-    ui_text_small(frame, app, x, undo, text, ink, clip);
-    hits.push((undo, CommitTarget::Undo));
-
-    let hovered = app.pointer.hover == Hover::Commit(CommitTarget::LastCommit);
-    let open = app.overlays.menu_button == Some(crate::app::MenuButton::LastCommit);
-    draw_button(frame, p, more, clip, hovered, open);
-    let color = if hovered || open {
-        p.text
-    } else {
-        p.text_muted
-    };
-    icons::more(frame, center(more), color, clip);
-    hits.push((more, CommitTarget::LastCommit));
 }

@@ -538,6 +538,10 @@ fn shoot_git_panel() {
         let Some((mut app, root)) = panel_app(name, dark) else {
             return;
         };
+        git_in(&root, &["remote", "add", "origin", "."]);
+        git_in(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git_in(&root, &["branch", "-q", "--set-upstream-to=origin/main"]);
+        app.git_refresh();
         app.open_path(&root.join("src/main.rs"));
         app.git_file_history(&root.join("src/main.rs"));
         app.press_git_panel(PanelHit::Tab(0));
@@ -565,4 +569,81 @@ fn shoot_git_panel() {
         }
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+#[test]
+fn repository_log_takes_over_history_actions_until_file_history_or_hide() {
+    use crate::app::{HistoryTarget, PickerPart};
+    let Some((mut app, root)) = panel_app("git-panel-actions", false) else {
+        return;
+    };
+    app.config.git_commit_history = Some(inlay_config::CommitHistory::Auto);
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    assert!(app.history_suppressed());
+    let fetch = LogTarget::Remote(PickerPart::Fetch);
+    app.press_log(fetch);
+    assert!(app.git.branch.running.is_none());
+    git_in(&root, &["remote", "add", "origin", "."]);
+    app.git_refresh();
+    let check = |app: &mut App| {
+        app.settle_animations();
+        paint(app);
+        assert!(app.history_suppressed());
+        assert!(
+            !app.hits
+                .commit
+                .iter()
+                .any(|(_, t)| matches!(t, CommitTarget::History(_)))
+        );
+        for part in [PickerPart::Fetch, PickerPart::Pull, PickerPart::Push] {
+            let target = LogTarget::Remote(part);
+            let rect = app.hits.log.iter().find(|(_, t)| *t == target).unwrap().0;
+            let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            app.on_mouse_move(x, y);
+            assert_eq!(app.pointer.hover, Hover::Log(target));
+            assert!(crate::view::tests::tooltip(app).is_some());
+        }
+    };
+    check(&mut app);
+    let rect = app.hits.log.iter().find(|(_, t)| *t == fetch).unwrap().0;
+    click(&mut app, (rect.x + 10.0, rect.y + 10.0));
+    app.poll_branch_ops();
+    assert!(root.join(".git/refs/remotes/origin/main").exists());
+    app.press_git_panel(PanelHit::Maximize);
+    check(&mut app);
+    app.press_git_panel(PanelHit::ToEditor);
+    check(&mut app);
+    app.press_git_panel(PanelHit::ToPanel);
+    app.press_log(LogTarget::DetailsToggle);
+    check(&mut app);
+    app.git_file_history(&root.join("src/main.rs"));
+    app.settle_animations();
+    paint(&mut app);
+    assert!(!app.history_suppressed());
+    assert!(
+        !app.hits
+            .log
+            .iter()
+            .any(|(_, t)| matches!(t, LogTarget::Remote(_)))
+    );
+    assert!(
+        app.hits
+            .commit
+            .iter()
+            .any(|(_, t)| matches!(t, CommitTarget::History(HistoryTarget::Remote(_))))
+    );
+    app.press_git_panel(PanelHit::Tab(0));
+    check(&mut app);
+    app.press_git_panel(PanelHit::Hide);
+    app.settle_animations();
+    paint(&mut app);
+    assert!(!app.history_suppressed());
+    assert!(
+        app.hits
+            .commit
+            .iter()
+            .any(|(_, t)| matches!(t, CommitTarget::History(HistoryTarget::Remote(_))))
+    );
+    let _ = std::fs::remove_dir_all(root);
 }

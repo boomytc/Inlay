@@ -1,6 +1,7 @@
 //! 提交视图中同步、横幅、撤销与修改上一次提交的测试。
 
 use super::*;
+use crate::app::HistoryTarget;
 
 #[test]
 fn the_commit_button_menu_pushes_after_committing_or_amends() {
@@ -75,29 +76,48 @@ fn the_last_local_commit_can_be_undone() {
     assert_ne!(second, first);
     assert_eq!(app.commit_undoable().unwrap().subject, "加上改动");
     paint(&mut app);
-    // 「上一次提交」在视图的最底部，提交区在改动列表上方，改动列表在「上一次提交」之上。
     let parts = app.commit_parts();
-    let (bar, undo, button) = parts.undo.unwrap();
-    assert_eq!(bar.bottom(), app.layout.sidebar.bottom());
-    let card = parts.card.unwrap();
-    assert!(card.bottom() < parts.list.y && parts.list.bottom() <= bar.y);
-    assert!(undo.right() <= button.x);
-    for (rect, target) in [
-        (undo, CommitTarget::Undo),
-        (button, CommitTarget::LastCommit),
+    assert_eq!(parts.history.unwrap().bottom(), app.layout.sidebar.bottom());
+    assert!(
+        !app.hits
+            .commit
+            .iter()
+            .any(|(_, t)| *t == CommitTarget::History(HistoryTarget::Undo))
+    );
+    let i = app.history_head_index().unwrap();
+    let target = CommitTarget::History(HistoryTarget::Commit(i));
+    let row = app
+        .hits
+        .commit
+        .iter()
+        .find(|(_, t)| *t == target)
+        .unwrap()
+        .0;
+    app.on_mouse_move(row.x + 40.0, row.y + row.h / 2.0);
+    paint(&mut app);
+    for target in [
+        CommitTarget::History(HistoryTarget::Undo),
+        CommitTarget::History(HistoryTarget::LastCommit),
     ] {
-        assert!(
-            (app.hits.commit.iter()).any(|(r, t)| *t == target && *r == rect),
-            "{target:?}"
+        let rect = app
+            .hits
+            .commit
+            .iter()
+            .find(|(_, t)| *t == target)
+            .unwrap()
+            .0;
+        assert_eq!(
+            crate::layout::hit(&app.hits.commit, rect.x + 1.0, rect.y + 1.0),
+            Some(target)
         );
     }
 
     // 撤销：分支退回上一个提交，改动回到列表里，提交信息填回输入框。
-    app.press_commit(CommitTarget::LastCommit);
+    app.press_commit(CommitTarget::History(HistoryTarget::LastCommit));
     app.run_menu_command(MenuCommand::CommitCopyOid);
     let oid = app.commit_undoable().unwrap().oid.clone();
     assert_eq!(app.clipboard.copied.as_deref(), Some(oid.as_str()));
-    app.press_commit(CommitTarget::LastCommit);
+    app.press_commit(CommitTarget::History(HistoryTarget::LastCommit));
     let commands: Vec<_> = menu_commands(&app).into_iter().map(|(c, _)| c).collect();
     assert_eq!(
         commands,
@@ -107,8 +127,8 @@ fn the_last_local_commit_can_be_undone() {
             MenuCommand::CommitCopyOid
         ]
     );
-    // 「撤销」写在栏上，和菜单里的「撤销提交」是同一件事。
-    app.press_commit(CommitTarget::Undo);
+    // 「撤销」显示在当前提交行上，和菜单里的「撤销提交」是同一件事。
+    app.press_commit(CommitTarget::History(HistoryTarget::Undo));
     // 先用提示框询问，确认按钮不标记为危险操作；确认后才撤销。
     assert_eq!(
         app.git.status.as_ref().unwrap().oid.as_deref(),
@@ -135,7 +155,13 @@ fn the_last_local_commit_can_be_undone() {
     git_in(&root, &["branch", "-q", "--set-upstream-to=origin/main"]);
     app.git_refresh();
     assert!(app.commit_undoable().is_none());
-    assert!(app.commit_parts().undo.is_none());
+    paint(&mut app);
+    assert!(
+        !app.hits
+            .commit
+            .iter()
+            .any(|(_, t)| *t == CommitTarget::History(HistoryTarget::Undo))
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -317,7 +343,40 @@ fn the_sync_control_pushes_directly_when_only_ahead() {
     app.run_action(Action::ShowCommit);
     paint(&mut app);
     assert_eq!(app.git_sync_state(), SyncState::Push(1));
+    assert_eq!(
+        app.commit_primary(),
+        CommitTarget::NextStep(SyncState::Push(1))
+    );
+    for action in [
+        crate::app::PickerPart::Fetch,
+        crate::app::PickerPart::Pull,
+        crate::app::PickerPart::Push,
+    ] {
+        let target = CommitTarget::History(HistoryTarget::Remote(action));
+        let rect = app
+            .hits
+            .commit
+            .iter()
+            .find(|(_, t)| *t == target)
+            .unwrap()
+            .0;
+        assert_eq!(
+            crate::layout::hit(&app.hits.commit, rect.x + 3.0, rect.y + 3.0),
+            Some(target)
+        );
+    }
 
+    let menu = app.primary_action_menu();
+    assert!(
+        menu.contains(&crate::app::input::context_menu::MenuEntry::Item(
+            MenuCommand::GitPush,
+            true
+        ))
+    );
+    assert!(!menu.iter().any(|entry| matches!(
+        entry,
+        crate::app::input::context_menu::MenuEntry::Item(MenuCommand::CommitPush, _)
+    )));
     // 打开推送对话框（PushIntent::Push），而非同步确认提示框。
     app.open_status_menu(crate::app::StatusItem::GitSync);
     assert!(app.overlays.alert.is_none());
@@ -335,4 +394,23 @@ fn the_sync_control_pushes_directly_when_only_ahead() {
 
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&remote);
+}
+
+#[test]
+fn undo_from_history_cannot_undo_a_different_head() {
+    let Some((mut app, root)) = git_app("undo-stale-head", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    let last = app.commit_undoable().unwrap().clone();
+    app.confirm_undo_commit(&last);
+    git_in(&root, &["commit", "--allow-empty", "-qm", "replacement"]);
+    app.git_refresh();
+    let replacement = app.commit_undoable().unwrap().oid.clone();
+    assert_ne!(replacement, last.oid);
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    app.git_refresh();
+    assert_eq!(app.commit_undoable().unwrap().oid, replacement);
+    let _ = std::fs::remove_dir_all(root);
 }

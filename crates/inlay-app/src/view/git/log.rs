@@ -438,6 +438,20 @@ fn draw_header(
         details_clip,
     );
     hits.push((details_toggle, LogTarget::DetailsToggle));
+    if let Some(tools) = parts.remote {
+        for (part, rect) in super::REMOTE_TOOLS.into_iter().zip(tools) {
+            let target = LogTarget::Remote(part);
+            super::draw_remote_tool(
+                app,
+                frame,
+                part,
+                rect,
+                header,
+                app.pointer.hover == Hover::Log(target),
+            );
+            hits.push((rect, target));
+        }
+    }
     let refresh = parts.refresh_button();
     let hovered = app.pointer.hover == Hover::Log(LogTarget::Refresh);
     draw_button(frame, p, refresh, parts.list_header, hovered, false);
@@ -467,7 +481,7 @@ fn draw_header(
         t!("git-log-commit-count", count = count, more = more)
     };
     let note_w = frame.measure(Font::ui(app.fonts.ui_small), &note);
-    let note_x = options.x - 10.0 - note_w;
+    let note_x = parts.header_limit() - 2.0 - note_w;
     // 提交数与左边的各项（含「清除筛选」）挤在一起时自动让出，不压盖筛选控件。
     if x + 8.0 <= note_x {
         ui_text_small(frame, app, note_x, header, &note, p.text_dim, header);

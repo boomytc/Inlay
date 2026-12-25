@@ -11,6 +11,45 @@ use crate::app::NoticeKind;
 use crate::app::git::DiffKind;
 use crate::app::input::context_menu::MenuEntry;
 
+/// 确认期间路径不一定变化，另存磁盘版本；符号链接按链接自身核对。
+#[derive(Debug, Clone)]
+pub(crate) struct StageConfirmation {
+    root: PathBuf,
+    status: Status,
+    message: String,
+    versions: Vec<Option<inlay_editor::DiskVersion>>,
+}
+
+impl StageConfirmation {
+    fn versions(status: &Status) -> Result<Vec<Option<inlay_editor::DiskVersion>>, String> {
+        status
+            .entries
+            .iter()
+            .map(|e| match inlay_backend::fs::symlink_metadata(&e.path) {
+                Ok(meta) => Ok(Some(meta.into())),
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::NotFound
+                        && e.unstaged == Some(Change::Deleted) =>
+                {
+                    Ok(None)
+                }
+                Err(err) => Err(format!("{}: {err}", e.path.display())),
+            })
+            .collect()
+    }
+
+    fn current(&self, app: &App) -> bool {
+        app.can_stage_and_commit()
+            && app.git.root.as_ref() == Some(&self.root)
+            && app.git.commit.message.text() == self.message
+            && app
+                .git
+                .status
+                .as_ref()
+                .is_some_and(|s| same_changes(s, &self.status))
+    }
+}
+
 /// 写入暂存区的一步操作。
 pub(super) enum StageJob {
     /// 把这些文件的当前状态加入暂存区。
@@ -206,6 +245,116 @@ impl App {
         });
     }
 
+    pub(super) fn confirm_stage_and_commit(&mut self) {
+        if !self.can_stage_and_commit() || self.missing_commit_message() {
+            return;
+        }
+        let (Some(root), Some(status)) = (self.git.root.clone(), self.git.status.as_ref()) else {
+            return;
+        };
+        let message = self.git.commit.message.text().to_owned();
+        let status = status.clone();
+        self.git.commit.preparing_stage = true;
+        self.prepare(
+            move || {
+                StageConfirmation::versions(&status).map(|versions| {
+                    Box::new(StageConfirmation {
+                        root,
+                        status,
+                        message,
+                        versions,
+                    })
+                })
+            },
+            |app, result| {
+                app.git.commit.preparing_stage = false;
+                match result {
+                    Ok(request) if request.current(app) => app.ask_stage_all(request),
+                    Ok(_) => app.notify(NoticeKind::Warning, t!("git-commit-scope-changed")),
+                    Err(error) => {
+                        app.notify(NoticeKind::Error, t!("git-stage-failed", error = error))
+                    }
+                }
+                app.request_redraw();
+            },
+        );
+    }
+
+    fn ask_stage_all(&mut self, request: Box<StageConfirmation>) {
+        let status = &request.status;
+        let title = t!(
+            "git-stage-commit-confirm",
+            repo = self.git_current_repository_name(),
+            count = status.entries.len()
+        );
+        let mut files = status
+            .entries
+            .iter()
+            .take(6)
+            .map(|e| {
+                e.path
+                    .strip_prefix(&request.root)
+                    .unwrap_or(&e.path)
+                    .display()
+                    .to_string()
+            })
+            .collect::<Vec<_>>();
+        if status.entries.len() > files.len() {
+            files.push("…".into());
+        }
+        let detail = format!("{}\n{}", t!("git-stage-commit-detail"), files.join("\n"));
+        let buttons = vec![
+            AlertButton::new(t!("git-stage-commit")),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        self.show_alert(&title, &detail, buttons, None, move |choice, _| {
+            (choice == 0).then(|| UserEvent::GitStageAndCommit(request.clone()))
+        });
+    }
+
+    /// 在锁内核对用户确认的仓库和文件，随后沿用现有提交队列、格式化与 TODO 检查。
+    pub(in crate::app) fn stage_and_commit_confirmed(&mut self, request: Box<StageConfirmation>) {
+        if !request.current(self) {
+            self.notify(NoticeKind::Warning, t!("git-commit-scope-changed"));
+            return;
+        }
+        let mut paths = Vec::new();
+        if let Some(status) = self.git.status.as_mut() {
+            for entry in &mut status.entries {
+                flip_staged(entry, true, &mut paths);
+            }
+            status.index = None;
+        }
+        self.git.commit.index_changed();
+        self.git.commit.status_outdated = self.git.running.is_some();
+        self.git.generation += 1;
+        self.git.commit.staging_running = true;
+        let mut plan = self
+            .commit_plan(AfterCommit::Local)
+            .expect("confirmed repository");
+        self.git.commit.commit_queued = Some(plan.clone());
+        let sender = self.git.commit.results.sender();
+        self.run_git_job(move |git, root| {
+            let result = git.and_then(|git| {
+                let lock = git.lock_index(root)?;
+                if !same_changes(&lock.status()?, &request.status)
+                    || StageConfirmation::versions(&request.status)? != request.versions
+                {
+                    return Err(t!("git-commit-scope-changed").to_owned());
+                }
+                lock.stage_paths(&paths)?;
+                let staged = lock.status()?;
+                if StageConfirmation::versions(&request.status)? != request.versions {
+                    return Err(t!("git-commit-scope-changed").to_owned());
+                }
+                plan.record_stage_all(&paths, &staged)?;
+                lock.publish()?;
+                Ok(plan)
+            });
+            let _ = sender.send(Outcome::StagedForCommit(result, root.to_path_buf()));
+        });
+    }
+
     /// 暂存（`on` 为真）或取消暂存全部更改。
     ///
     pub(in crate::app) fn stage_all(&mut self, on: bool) {
@@ -392,6 +541,15 @@ impl App {
             self.git.commit.set_index_text(path, text);
         }
     }
+}
+
+fn same_changes(s: &Status, expected: &Status) -> bool {
+    !s.truncated
+        && s.operation.is_none()
+        && s.head == expected.head
+        && s.oid == expected.oid
+        && s.index == expected.index
+        && s.entries == expected.entries
 }
 
 /// 把 `entry` 改写为暂存（`on` 为真）或取消暂存之后的状态，要写入暂存区的路径加到 `touched`。

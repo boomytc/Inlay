@@ -395,6 +395,11 @@ pub fn log_commit_menu(
         ),
         Item(LogRevert, enabled),
         Item(LogUndoCommit, enabled && actions.undo),
+    ]);
+    if actions.undo {
+        menu.push(Item(CommitAmend, enabled));
+    }
+    menu.extend([
         Separator,
         Item(LogReword, enabled && history),
         Item(LogFixup, enabled && history && actions.changes),

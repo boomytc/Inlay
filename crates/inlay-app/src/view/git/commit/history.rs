@@ -132,13 +132,52 @@ pub(super) fn draw_history(
         match line {
             HistoryLine::Commit(i) => {
                 let target = CommitTarget::History(HistoryTarget::Commit(i));
-                let hovered = app.pointer.hover == Hover::Commit(target);
+                let head_actions = app
+                    .commit_undoable()
+                    .is_some_and(|last| last.oid == recent.commits[i].oid)
+                    && (matches!(
+                        app.pointer.hover,
+                        Hover::Commit(
+                            CommitTarget::History(HistoryTarget::Undo)
+                                | CommitTarget::History(HistoryTarget::LastCommit)
+                        )
+                    ) || app.pointer.hover == Hover::Commit(target)
+                        || app.overlays.menu_button == Some(crate::app::MenuButton::LastCommit));
+                let hovered = head_actions || app.pointer.hover == Hover::Commit(target);
                 let selected = viewing == Some(recent.commits[i].oid.as_str());
                 let fill = row_color(p, selected, false, hovered);
                 if let Some(color) = fill {
                     frame.rect_clipped(shade(row), RADIUS_ROW, color, rows_clip);
                 }
                 let lanes = recent.graph.get(i).map_or(1, |g| g.width);
+                let mut row = row;
+                if head_actions {
+                    let more = end_slot(row);
+                    let w = frame.measure(Font::ui(size), t!("git-commit-undo")) + 12.0;
+                    let undo = Rect::new(more.x - w - 2.0, more.y, w, more.h);
+                    for (button, action) in [
+                        (undo, CommitTarget::History(HistoryTarget::Undo)),
+                        (more, CommitTarget::History(HistoryTarget::LastCommit)),
+                    ] {
+                        let on = app.pointer.hover == Hover::Commit(action);
+                        draw_button(frame, p, button, rows_clip, on, false);
+                        if action == CommitTarget::History(HistoryTarget::Undo) {
+                            ui_text_small(
+                                frame,
+                                app,
+                                button.x + 6.0,
+                                button,
+                                t!("git-commit-undo"),
+                                p.accent,
+                                rows_clip,
+                            );
+                        } else {
+                            icons::more(frame, center(button), p.text_muted, rows_clip);
+                        }
+                        hits.push((button.intersect(rows_clip), action));
+                    }
+                    row.w = (undo.x - row.x).max(0.0);
+                }
                 let cells = (graph_x, text_x(lanes), marks, now);
                 draw_commit_row(
                     app,
@@ -183,7 +222,7 @@ fn history_scope_label(app: &App) -> Cow<'_, str> {
     }
 }
 
-/// 绘制提交历史标题行右端的工具栏：`[⑂ 范围] [◎ 定位 HEAD]`（展开时显示）。
+/// 绘制提交历史标题行右端的筛选、定位和远程操作。
 ///
 /// 侧栏较窄时优先收起筛选文字仅留图标，仍放不下时隐藏定位 HEAD 按钮，避免与左侧标题重叠。
 fn draw_history_tools(
@@ -202,6 +241,31 @@ fn draw_history_tools(
         return;
     }
 
+    let step = ACTION + HISTORY_TOOL_GAP;
+    let mut right_edge = right_edge;
+    // 宽度不足时保留筛选和定位，远程命令也可从更改菜单触发。
+    if !app.git.remotes.is_empty() && avail >= 5.0 * step - HISTORY_TOOL_GAP {
+        for part in crate::view::git::REMOTE_TOOLS.into_iter().rev() {
+            let rect = Rect::new(
+                right_edge - ACTION,
+                head.y + (head.h - ACTION) / 2.0,
+                ACTION,
+                ACTION,
+            );
+            right_edge -= step;
+            let target = CommitTarget::History(HistoryTarget::Remote(part));
+            crate::view::git::draw_remote_tool(
+                app,
+                frame,
+                part,
+                rect,
+                clip,
+                app.pointer.hover == Hover::Commit(target),
+            );
+            hits.push((rect.intersect(clip), target));
+        }
+    }
+    let avail = right_edge - left_limit;
     let raw_label = history_scope_label(app);
     let scope_room = avail - HISTORY_TOOL_GAP - ACTION;
     let max_label_w = SCOPE_TEXT_MAX.min((scope_room - SCOPE_TEXT_X - SCOPE_TEXT_PAD).floor());

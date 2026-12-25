@@ -337,9 +337,10 @@ pub enum UserEvent {
     /// 正在进行的克隆报告了新的进度。
     GitProgress,
     /// 提交确认框中选定的仓库、分支和后续操作。
-    GitCommitConfirmed(git::commit::CommitPlan),
+    GitCommitConfirmed(Box<git::commit::CommitPlan>),
+    GitStageAndCommit(Box<git::commit::StageConfirmation>),
     /// 提示框中确认撤销上一次提交。
-    GitUndoCommit,
+    GitUndoCommit(std::path::PathBuf, String),
     /// 后台已取得某个文件在 `HEAD` 中的内容（行号栏改动标记的基准）。
     GitBase,
     /// 后台的分支操作（获取、拉取、推送、签出等）已完成。

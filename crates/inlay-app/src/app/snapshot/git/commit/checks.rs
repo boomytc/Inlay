@@ -149,9 +149,9 @@ fn the_commit_menu_signs_off_and_skips_hooks_once() {
 }
 
 /// 提交卡片底部的激活态修饰胶囊（修改上次提交、Sign-off、跳过钩子）仅在对应模式开启时显现、
-/// 点击可直接关闭；存在未暂存更改但暂存区为空时在提交按钮下方给出就地提示，暂存或开启 amend 后消失。
+/// 点击可直接关闭；存在未暂存更改但暂存区为空时主按钮提供暂存全部并提交，暂存或开启 amend 后消失。
 #[test]
-fn commit_card_modifier_pills_and_empty_staging_hint() {
+fn commit_card_modifier_pills_and_stage_all_action() {
     use crate::app::input::context_menu::MenuCommand::{
         CommitAmend, CommitNoVerify, CommitSignOff,
     };
@@ -162,23 +162,22 @@ fn commit_card_modifier_pills_and_empty_staging_hint() {
     app.run_action(Action::ShowCommit);
     paint(&mut app);
 
-    // 存在未暂存更改且暂存区为空时，显示就地引导提示；无修饰模式开启时不显示任何胶囊。
+    // 存在未暂存更改且暂存区为空时，提供整组提交；无修饰模式开启时不显示任何胶囊。
     let parts = app.commit_parts();
-    assert!(app.commit_stage_hint());
+    assert!(app.can_stage_and_commit());
     assert!(parts.amend.is_none());
     assert!(parts.sign_off.is_none());
     assert!(parts.no_verify.is_none());
-    let stage_hint = parts.stage_hint.expect("missing empty staging hint");
-    assert!(stage_hint.y >= parts.commit.bottom());
+    assert_eq!(app.commit_primary(), CommitTarget::StageAndCommit);
 
-    // 开启「修改上次提交」后：空暂存区允许修改提交信息，引导提示消失，同时显现修改上次提交胶囊。
+    // 开启「修改上次提交」后：空暂存区允许修改提交信息，整组提交消失，同时显现修改上次提交胶囊。
     app.run_commit_button_command(CommitAmend);
     app.run_commit_button_command(CommitSignOff);
     app.run_commit_button_command(CommitNoVerify);
     paint(&mut app);
     let parts = app.commit_parts();
-    assert!(!app.commit_stage_hint());
-    assert!(parts.stage_hint.is_none());
+    assert!(!app.can_stage_and_commit());
+    assert_eq!(app.commit_primary(), CommitTarget::Commit);
     let amend_rect = parts.amend.expect("missing amend pill");
     let sign_off_rect = parts.sign_off.expect("missing sign-off pill");
     let no_verify_rect = parts.no_verify.expect("missing no-verify pill");
@@ -224,14 +223,14 @@ fn commit_card_modifier_pills_and_empty_staging_hint() {
     assert!(after_clear.amend.is_none());
     assert!(after_clear.sign_off.is_none());
     assert!(after_clear.no_verify.is_none());
-    assert!(after_clear.stage_hint.is_some());
+    assert_eq!(app.commit_primary(), CommitTarget::StageAndCommit);
 
-    // 暂存更改后，空暂存区就地引导提示随之消失。
+    // 暂存更改后，恢复普通提交。
     app.stage_paths(&[root.join("src/main.rs")], true);
     app.poll_commit();
     paint(&mut app);
-    assert!(!app.commit_stage_hint());
-    assert!(app.commit_parts().stage_hint.is_none());
+    assert!(!app.can_stage_and_commit());
+    assert_eq!(app.commit_primary(), CommitTarget::Commit);
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -399,4 +398,103 @@ fn deletions_staged_in_the_terminal_commit() {
     );
     assert!(git(&["status", "--porcelain"]).contains("?? Cargo.toml"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stage_and_commit_confirms_scope_and_respects_partial_staging() {
+    let Some((mut app, root)) = git_app("stage-confirm", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    app.git.commit.message.set_text("first changes");
+    paint(&mut app);
+    let first = app.git.status.as_ref().unwrap().oid.clone();
+    app.press_commit(CommitTarget::ChangesTitle);
+    paint(&mut app);
+    assert!(app.commit_parts().card.is_none());
+    assert_eq!(app.commit_parts().list.h, 0.0);
+    assert!(app.commit_parts().history.is_some());
+    app.press_commit(CommitTarget::ChangesTitle);
+    paint(&mut app);
+    assert_eq!(app.git.commit.message.text(), "first changes");
+    assert_eq!(app.commit_primary(), CommitTarget::StageAndCommit);
+    app.press_commit(CommitTarget::StageAndCommit);
+    assert!(!app.overlays.alert.as_ref().unwrap().buttons[0].destructive);
+    press_alert(&mut app, 1);
+    assert_eq!(app.git.status.as_ref().unwrap().oid, first);
+    assert!(app.can_stage_and_commit());
+    app.press_commit(CommitTarget::StageAndCommit);
+    git_in(&root, &["add", "src/main.rs"]);
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    app.git_refresh();
+    assert_eq!(app.git.status.as_ref().unwrap().oid, first);
+    assert_eq!(app.commit_primary(), CommitTarget::Commit);
+    paint(&mut app);
+    app.press_commit(CommitTarget::Commit);
+    app.poll_commit();
+    assert_ne!(app.git.status.as_ref().unwrap().oid, first);
+    assert_eq!(app.git.status.as_ref().unwrap().entries.len(), 1);
+    assert!(
+        app.git.status.as_ref().unwrap().entries[0]
+            .path
+            .ends_with("new.rs")
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn confirmed_stage_and_commit_runs_the_local_commit_pipeline() {
+    let Some((mut app, root)) = git_app("stage-confirm-success", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    app.git.commit.message.set_text("all changes");
+    paint(&mut app);
+    assert!(app.commit_message_key(&Key::Named(NamedKey::Enter), true, false));
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    assert!(app.git.status.as_ref().unwrap().entries.is_empty());
+    assert_eq!(app.commit_undoable().unwrap().subject, "all changes");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn confirmed_stage_all_handles_a_rename_discovered_by_git_add() {
+    let Some((mut app, root)) = git_app("stage-all-rename", false) else {
+        return;
+    };
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-qm", "base"]);
+    std::fs::rename(root.join("src/main.rs"), root.join("src/renamed.rs")).unwrap();
+    app.run_action(Action::ShowCommit);
+    app.git.commit.message.set_text("rename entry");
+    paint(&mut app);
+    assert_eq!(app.commit_primary(), CommitTarget::StageAndCommit);
+    app.press_commit(CommitTarget::StageAndCommit);
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    assert!(app.git.status.as_ref().unwrap().entries.is_empty());
+    assert_eq!(app.commit_undoable().unwrap().subject, "rename entry");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn stage_all_declines_a_file_replaced_while_confirming() {
+    let Some((mut app, root)) = git_app("stage-all-replaced", false) else {
+        return;
+    };
+    app.run_action(Action::ShowCommit);
+    app.git.commit.message.set_text("original changes");
+    paint(&mut app);
+    let before = app.git.status.as_ref().unwrap().oid.clone();
+    app.press_commit(CommitTarget::StageAndCommit);
+    std::fs::write(root.join("src/main.rs"), "fn replacement() {}\n").unwrap();
+    press_alert(&mut app, 0);
+    app.poll_commit();
+    app.git_refresh();
+    let status = app.git.status.as_ref().unwrap();
+    assert_eq!(status.oid, before);
+    assert!(status.entries.iter().all(|e| e.staged.is_none()));
+    let _ = std::fs::remove_dir_all(&root);
 }

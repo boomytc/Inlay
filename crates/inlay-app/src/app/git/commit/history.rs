@@ -36,6 +36,11 @@ pub(crate) const HISTORY_MIN: f32 = 3.0 * COMMIT_ROW;
 /// 提交历史一组中可点击的位置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HistoryTarget {
+    /// 历史中当前提交行的「撤销」。
+    Undo,
+    /// 历史中当前提交行的「⋯」。
+    LastCommit,
+    Remote(crate::app::PickerPart),
     /// 标题：收起或展开。
     Title,
     /// 标题栏的分支范围筛选器（「自动」「全部分支」等）：展开分支筛选浮层。
@@ -615,7 +620,11 @@ impl App {
 
     /// 拖动调整提交历史高度的一条：上沿分隔线上下各 3 逻辑像素；未显示、收起或内容区放不下时为空。
     pub(crate) fn history_divider(&self) -> Rect {
-        if !self.commit_shown() || self.history_hidden() || !self.git.commit.history.drawer.open {
+        if self.git.commit.changes_closed
+            || !self.commit_shown()
+            || self.history_hidden()
+            || !self.git.commit.history.drawer.open
+        {
             return Rect::default();
         }
         let Some(area) = self.commit_parts().history else {
@@ -773,6 +782,27 @@ impl App {
             return;
         }
         match target {
+            HistoryTarget::Undo => {
+                if let Some(last) = self.commit_undoable().cloned() {
+                    self.confirm_undo_commit(&last);
+                }
+            }
+            HistoryTarget::LastCommit => {
+                let Some(&(button, _)) = self
+                    .hits
+                    .commit
+                    .iter()
+                    .find(|(_, t)| *t == CommitTarget::History(target))
+                else {
+                    return;
+                };
+                self.open_button_menu(
+                    MenuButton::LastCommit,
+                    MenuTarget::LastCommit,
+                    menu_below(button),
+                );
+            }
+            HistoryTarget::Remote(part) => self.run_remote_action(part),
             HistoryTarget::Title => self.toggle_history(),
             HistoryTarget::Scope => {
                 if self.picker_filters_history() {

@@ -56,7 +56,13 @@ impl Git {
             path,
             published: false,
         };
-        fs::copy(dir.join("index"), &lock.path).map_err(|e| format!("index: {e}"))?;
+        if let Err(e) = fs::copy(dir.join("index"), &lock.path) {
+            // 新仓库首次暂存前还没有 index。在锁文件内创建符合仓库格式的空索引。
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Err(format!("index: {e}"));
+            }
+            lock.git.operate(root, &["read-tree", "--empty"])?;
+        }
         Ok(lock)
     }
 }
@@ -69,6 +75,15 @@ impl LockedIndex {
     /// 同 [`Git::status`]。
     pub fn status(&self) -> Result<Status, String> {
         self.git.status(&self.root, &Cancel::default())
+    }
+
+    /// 在独占索引上暂存已确认的文件，发布前仍可检查结果。
+    ///
+    /// # Errors
+    ///
+    /// 同 [`Git::stage`]。
+    pub fn stage_paths(&self, paths: &[PathBuf]) -> Result<(), String> {
+        self.git.stage(&self.root, paths).map(drop)
     }
 
     /// 仅把提交前整理的已知结果写入受保护的索引。

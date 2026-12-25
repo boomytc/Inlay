@@ -84,6 +84,7 @@ pub(crate) type AuthorFitKey = (DocumentId, u64, bool, usize, u32);
 /// 日志标签中可点击的区域。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogTarget {
+    Remote(crate::app::PickerPart),
     /// 一个提交（`commits` 的下标）。
     Row(usize),
     /// 提交行中的作者头像：悬停时提示作者的名字和邮箱（列表较窄、只绘制头像时用于辨认作者），
@@ -1060,6 +1061,11 @@ impl App {
                     self.set_clipboard(oid, false);
                 }
             }
+            LogTarget::Remote(part) => {
+                if self.log_is_current_repo() && self.log_parts().remote.is_some() {
+                    self.run_remote_action(part);
+                }
+            }
             LogTarget::Refresh => {
                 if let Some(id) = self.log_doc().map(|d| d.id) {
                     self.git.log.refreshing = Some(id);
@@ -1266,13 +1272,25 @@ impl App {
         true
     }
 
+    pub(in crate::app) fn log_is_current_repo(&self) -> bool {
+        self.git.root.is_some()
+            && self
+                .log_view()
+                .is_some_and(|v| v.query.path.is_none() && v.root == self.git.root)
+    }
+
     /// 返回当前日志标签的几何。
     pub(crate) fn log_parts(&self) -> LogParts {
-        log_parts(
+        let parts = log_parts(
             self.log_area(),
             (self.git.log.details_w, self.log_details_shown()),
             (self.git.log.branches_w, self.log_branches_shown()),
-        )
+        );
+        if self.log_is_current_repo() {
+            parts.with_remote_tools()
+        } else {
+            parts
+        }
     }
 
     /// 等待详情超过 `LOADING_DELAY` 仍未返回时重绘，显示「正在读取…」；选中停下

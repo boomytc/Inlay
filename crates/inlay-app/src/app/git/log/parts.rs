@@ -56,6 +56,7 @@ const BRANCHES_RANGE: (f32, f32) = (140.0, 480.0);
 /// 日志标签的几何。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct LogParts {
+    pub remote: Option<[Rect; 3]>,
     /// 顶部标题栏的垂直范围：与编辑区同宽、高 [`LOG_HEADER`]，三段标题共用这一高度。
     pub header: Rect,
     /// 分支面板上方的标题；面板关闭或放不下时宽度为 0。
@@ -114,9 +115,25 @@ impl LogParts {
         self.list_tool(if self.details_header.w > 0.0 { 1 } else { 2 })
     }
 
-    /// 列表标题栏左侧各项最远画到的位置：「⋯」按钮左边留 8（逻辑像素）。
+    /// 优先利用详情标题栏空位。窄布局和收起详情时在列表工具栏留位，筛选框与提交数共用同一边界。
+    pub(super) fn with_remote_tools(mut self) -> Self {
+        if tool_in(self.details_header, 3, true).x >= self.details_header.x + 8.0 {
+            self.remote = Some(std::array::from_fn(|i| {
+                tool_in(self.details_header, 3 - i, true)
+            }));
+        } else {
+            let first = if self.details_header.w > 0.0 { 4 } else { 5 };
+            if self.list_tool(first).x >= self.search().x + SEARCH_MIN + 8.0 {
+                self.remote = Some(std::array::from_fn(|i| self.list_tool(first - i)));
+            }
+        }
+        self
+    }
+
+    /// 列表标题栏左侧内容与最左工具按钮之间留出 8 个逻辑像素。
     pub(crate) fn header_limit(&self) -> f32 {
-        self.columns_button().x - 8.0
+        let x = self.columns_button().x;
+        self.remote.map_or(x, |tools| x.min(tools[0].x)) - 8.0
     }
 
     /// 列表标题栏左侧的提交筛选输入框。
@@ -175,6 +192,7 @@ fn with_headers(
     let (y, h) = (header.y, header.h);
     let details_w = if stacked { 0.0 } else { details.w };
     LogParts {
+        remote: None,
         header,
         branches_header: Rect::new(branches.x, y, branches.w, h),
         list_header: Rect::new(list.x, y, list.w, h),

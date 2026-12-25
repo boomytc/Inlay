@@ -460,7 +460,6 @@ impl App {
         {
             self.preview.markdown.anchor_flash = None;
         }
-        settle_spring(&mut self.git.commit.undo.motion, |m| *m);
         settle_spring(&mut self.panels.global.field_motion, |m| m.2);
         settle_spring(&mut self.panels.global.motion, |m| m.spring);
         settle_spring(&mut self.motion.fold_motion, |m| m.spring);
@@ -606,7 +605,6 @@ impl App {
             || self.git.commit.history.card_slide.is_some()
             || self.preview.markdown.catch_up.pending
             || self.preview.markdown.toc_pin.is_some()
-            || self.git.commit.undo.motion.is_some()
             || self.panels.global.field_motion.is_some()
             || self.panels.global.motion.is_some()
             || self.drag_autoscrolling()

@@ -337,7 +337,7 @@ git-commit-failed = 无法提交：{ $error }
 git-commit-done-in = 已在「{ $name }」中提交 { $oid }
 git-commit-failed-in = 无法在「{ $name }」中提交：{ $error }
 git-commit-target-files = { $count } 个文件
-git-commit-scope-changed = 仓库、分支或暂存内容已变化，请重新检查后再提交。
+git-commit-scope-changed = 仓库、分支、提交信息或文件内容已变化，请重新检查后再提交。
 git-commit-head-changed = 分支或提交已变化，已停止推送。请检查后再推送。
 git-commit-sync-force = 需要强制推送，请切换到该仓库单独确认。
 git-commit-partial = 已提交到 { $done }；{ $name }：{ $error }
@@ -728,7 +728,7 @@ git-change-popup-more-lines = 另有 { $count } 行未显示
 ## 提交视图的文件列表
 
 git-commit-group-changes = 更改
-git-commit-group-staged = 暂存的更改
+git-commit-group-staged = 已暂存
 git-commit-group-conflicts = 冲突
 git-commit-revert-group = 回滚全部未暂存的更改
 git-commit-revert-folder = 回滚此目录中的更改
@@ -974,3 +974,9 @@ git-review-complete = 已全部审阅
 git-find-label = 查找
 git-find-old = 旧版
 git-find-new = 新版
+
+git-stage-commit = 暂存全部并提交
+git-stage-commit-confirm = 暂存并提交「{ $repo }」中的全部 { $count } 个更改？
+git-stage-commit-detail = 包含未跟踪文件，以磁盘上保存的内容为准。仅在本地提交。
+git-commit-staged-only = 提交已暂存的 { $count } 个文件
+git-commit-unstaged = 未暂存

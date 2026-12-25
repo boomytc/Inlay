@@ -1021,15 +1021,19 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((rect, with_key(t!("cmd-settings"), Some(Action::Settings))))
         }
-        // 分支选择器的拉取、推送、获取：写明会做什么（和谁差几个提交、推到哪里）；不能用时写原因。
         Hover::PickerPart(
             part @ (crate::app::PickerPart::Pull
             | crate::app::PickerPart::Push
             | crate::app::PickerPart::Fetch),
-        ) => {
-            let rect = app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0;
-            let command = app.picker_action_command(part);
-            let label = app.menu_label(command);
+        )
+        | Hover::Commit(CommitTarget::History(crate::app::HistoryTarget::Remote(part)))
+        | Hover::Log(crate::app::git::log::LogTarget::Remote(part)) => {
+            let rect = match app.pointer.hover {
+                Hover::Commit(t) => app.hits.commit.iter().find(|(_, x)| *x == t)?.0,
+                Hover::Log(t) => app.hits.log.iter().find(|(_, x)| *x == t)?.0,
+                _ => app.hits.picker_parts.iter().find(|(_, p)| *p == part)?.0,
+            };
+            let label = app.menu_label(app.picker_action_command(part));
             let tip = if app.git.remotes.is_empty() {
                 t!("git-push-no-remote").to_owned()
             } else {
@@ -1037,7 +1041,15 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             };
             Some((rect, tip))
         }
-        // 提交按钮：无法提交时显示原因，可以提交时显示提交目标和快捷键；按住 ⌥ 时是提交并推送。
+        // 提交按钮在无法提交时提示原因。
+        Hover::Commit(CommitTarget::StageAndCommit) => {
+            let tip = if app.git.commit.message.text().trim().is_empty() {
+                t!("git-commit-message-required")
+            } else {
+                t!("git-stage-commit-detail")
+            };
+            Some((app.commit_parts().commit, tip.to_owned()))
+        }
         Hover::Commit(CommitTarget::Commit) => {
             use inlay_git::{Head, Operation};
             let parts = app.commit_parts();
@@ -1160,7 +1172,12 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Commit(CommitTarget::Location) => None,
         Hover::Commit(CommitTarget::CommitMenu) => Some((
             app.commit_parts().commit_menu,
-            t!("workspace-tip-commit-menu").to_owned(),
+            if matches!(app.commit_primary(), CommitTarget::NextStep(_)) {
+                t!("git-remotes-menu")
+            } else {
+                t!("workspace-tip-commit-menu")
+            }
+            .to_owned(),
         )),
         Hover::Combined(hit) => crate::view::diff::combined::tooltip(app, hit),
         Hover::Commit(target) => {

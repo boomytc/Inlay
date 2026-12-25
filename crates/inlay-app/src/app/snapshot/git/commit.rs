@@ -138,6 +138,29 @@ fn shoot_commit_view() {
         paint(&mut app);
         app.press_commit(CommitTarget::File(index.unwrap()));
         app.focus = Focus::CommitMessage;
+        shoot(
+            &mut app,
+            if dark {
+                "stage-all-dark"
+            } else {
+                "stage-all-light"
+            },
+        );
+        git_in(
+            &dir,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://example.invalid/demo.git",
+            ],
+        );
+        git_in(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git_in(&dir, &["branch", "-q", "--set-upstream-to=origin/main"]);
+        git_in(&dir, &["add", "src/config.rs"]);
+        app.git_refresh();
+        paint(&mut app);
+        shoot(&mut app, if dark { "staged-dark" } else { "staged-light" });
         // 鼠标停在标题行的「Git 日志」按钮上，提示已显示。
         let log = app
             .commit_parts()

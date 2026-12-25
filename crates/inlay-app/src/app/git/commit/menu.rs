@@ -43,28 +43,10 @@ impl App {
             self.git.root.is_some(),
         );
         // 与远程交换提交的三项排在最前（进行中的操作之后）：不用先展开分支选择面板。
-        let sync = [
-            MenuCommand::GitPull,
-            MenuCommand::GitPush,
-            MenuCommand::GitFetch,
-        ];
         let at = (entries.iter())
             .position(|entry| *entry == MenuEntry::Item(MenuCommand::GitStash, !busy))
             .unwrap_or(0);
-        let enabled = |command| match command {
-            MenuCommand::GitPull => self.picker_action_enabled(PickerPart::Pull),
-            MenuCommand::GitPush => self.picker_action_enabled(PickerPart::Push),
-            _ => self.picker_action_enabled(PickerPart::Fetch),
-        };
-        let mut quick: Vec<MenuEntry> = (sync.into_iter())
-            .map(|command| MenuEntry::Item(command, enabled(command)))
-            .collect();
-        // 按住 ⌥ 时拉取换成另一种方式，与分支选择器相同。
-        let other = self.picker_action_command_with_alt(PickerPart::Pull);
-        quick.insert(
-            1,
-            MenuEntry::Alternate(other, enabled(MenuCommand::GitPull)),
-        );
+        let quick = self.remote_actions();
         entries.splice(at..at, quick.into_iter().chain([MenuEntry::Separator]));
         // 分支、工作树、仓库各一个子菜单，里面是命令面板中已有的命令。
         let item = |action: Action| MenuEntry::Item(MenuCommand::GitAction(action), true);
@@ -138,6 +120,39 @@ impl App {
         entries
     }
 
+    fn remote_actions(&self) -> Vec<crate::app::input::context_menu::MenuEntry> {
+        use crate::app::input::context_menu::MenuEntry;
+        let pull = self.picker_action_enabled(PickerPart::Pull);
+        vec![
+            MenuEntry::Item(MenuCommand::GitPull, pull),
+            MenuEntry::Alternate(self.picker_action_command_with_alt(PickerPart::Pull), pull),
+            MenuEntry::Item(
+                MenuCommand::GitPush,
+                self.picker_action_enabled(PickerPart::Push),
+            ),
+            MenuEntry::Item(
+                MenuCommand::GitFetch,
+                self.picker_action_enabled(PickerPart::Fetch),
+            ),
+        ]
+    }
+
+    pub(in crate::app) fn primary_action_menu(
+        &self,
+    ) -> Vec<crate::app::input::context_menu::MenuEntry> {
+        use crate::app::input::context_menu::MenuEntry;
+        if matches!(self.commit_primary(), CommitTarget::NextStep(_)) {
+            let mut items = self.remote_actions();
+            items.extend([
+                MenuEntry::Separator,
+                MenuEntry::Item(MenuCommand::CommitAmend, self.commit_amendable()),
+            ]);
+            items
+        } else {
+            self.commit_button_menu()
+        }
+    }
+
     /// 「提交 ⌄」拆分按钮右边箭头的菜单：提交并推送、提交并同步、修改上次提交、签署、
     /// 本次跳过钩子以及提交前检查和历史信息/共同作者。
     pub(in crate::app) fn commit_button_menu(
@@ -190,6 +205,11 @@ impl App {
     /// 「提交 ⌄」的菜单选了 `command`。
     pub(in crate::app) fn run_commit_button_command(&mut self, command: MenuCommand) {
         match command {
+            MenuCommand::GitPull
+            | MenuCommand::GitPullMerge
+            | MenuCommand::GitPullRebase
+            | MenuCommand::GitFetch
+            | MenuCommand::GitPush => self.run_branch_command(command),
             MenuCommand::CommitPush => self.confirm_commit_and_push(),
             MenuCommand::CommitSync => self.confirm_commit_and_sync(),
             MenuCommand::CommitAmend => self.toggle_amend(),

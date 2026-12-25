@@ -34,7 +34,7 @@ impl OtherGroup {
     pub(crate) fn title(self) -> &'static str {
         match self {
             OtherGroup::Staged => t!("git-commit-group-staged"),
-            OtherGroup::Changes => t!("git-commit-group-changes"),
+            OtherGroup::Changes => t!("git-commit-unstaged"),
         }
     }
 

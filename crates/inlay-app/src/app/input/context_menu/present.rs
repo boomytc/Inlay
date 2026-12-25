@@ -979,7 +979,7 @@ impl App {
                 let busy = self.git.branch.running.is_some();
                 crate::app::git::branch::stash_menu(&self.git.stashes, busy)
             }
-            MenuTarget::CommitButton => self.commit_button_menu(),
+            MenuTarget::CommitButton => self.primary_action_menu(),
             MenuTarget::LastCommit => self.last_commit_menu(),
             MenuTarget::TreeTools => self.tree_tools_menu(),
             MenuTarget::TabList => (0..self.editor.tab_count())

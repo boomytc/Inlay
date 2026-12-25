@@ -1,6 +1,6 @@
 //! 侧栏的提交视图：标题行与工具按钮、多仓库按需切换条、说明条（合并、变基暂停时）、
 //! 置顶的提交区（多行提交信息、全宽「✓ 提交 | ⌄」拆分按钮及按需显示的辅助行）、
-//! 分组并按目录排成树的改动列表、提交历史、工作树、储藏，以及底部的上一次提交（未推送时可撤销）。
+//! 分组并按目录排成树的改动列表、提交历史、工作树、储藏。
 //!
 //! 每个文件占一行：文件图标、文件名（平铺时其后以淡色显示所在目录）、右端着色的
 //! 状态字母及其左侧的文本增删行数（`+N −M`）；悬停时增删行数替换为操作按钮。分组标题行常态
@@ -86,7 +86,7 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
     let wrap = wrap_area_field(app, frame, width, &mut field, focused);
     app.git.commit.message = field;
     app.set_commit_message_lines(wrap.lines());
-    // 提交按钮下方胶囊和「撤销」按文字宽度排：先量好，排版时就用上了。
+    // 提交按钮下方胶囊按文字宽度排：先量好，排版时就用上了。
     let size = app.fonts.ui_small;
     let pill_w = |frame: &mut Frame<'_>, text: &str| {
         (frame.measure(Font::ui(size), text) + PILL_CHROME).ceil()
@@ -104,7 +104,6 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
         pushed_hint: pushed_hint
             .as_deref()
             .map_or(0.0, |text| frame.measure(Font::ui(size), text).ceil()),
-        undo: frame.measure(Font::ui(size), t!("git-commit-undo")),
     });
     let parts = app.commit_parts();
     // 改动变少（提交、外部的 `git` 操作）或列表变高后，滚动位置可能超出内容，所有行都画不出来。
@@ -115,50 +114,56 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
     }
     let mut hits = Vec::new();
     draw_header(app, frame, &parts, &mut hits);
-    let animate = app.animate_commit_names();
-    app.git.commit.names.begin_frame(animate);
-    match (&app.git.status, &app.git.problem) {
-        (Some(status), _) if app.git.commit.shift.is_some() && !app.current_section_folded() => {
-            draw_shift(app, frame, &parts, status, &mut hits);
-            // 其他仓库的各行直接画在过渡结束后的位置。
-            let block = app.commit_block_len() as f32 * COMMIT_ROW;
-            draw_sections(app, frame, parts.list, block);
-            draw_other_rows(app, frame, parts.list, block, &mut hits);
+    if !app.git.commit.changes_closed {
+        let animate = app.animate_commit_names();
+        app.git.commit.names.begin_frame(animate);
+        match (&app.git.status, &app.git.problem) {
+            (Some(status), _)
+                if app.git.commit.shift.is_some() && !app.current_section_folded() =>
+            {
+                draw_shift(app, frame, &parts, status, &mut hits);
+                // 其他仓库的各行直接画在过渡结束后的位置。
+                let block = app.commit_block_len() as f32 * COMMIT_ROW;
+                draw_sections(app, frame, parts.list, block);
+                draw_other_rows(app, frame, parts.list, block, &mut hits);
+            }
+            (Some(status), _) if !status.entries.is_empty() => {
+                draw_list(app, frame, &parts, status, &mut hits);
+            }
+            // 当前仓库没有更改而其他仓库有内容可列：不画空状态，列出其他仓库。
+            (Some(_), _) if !app.commit_other_rows().is_empty() => {
+                draw_sections(app, frame, parts.list, 0.0);
+                draw_other_rows(app, frame, parts.list, 0.0, &mut hits);
+            }
+            (Some(_), _) => draw_empty(app, frame, &parts, &mut hits),
+            // 没有可用的 `git` 时原因里已经写明处理办法，刷新不能解决。
+            (None, Some(problem)) if app.git.missing => {
+                draw_note(app, frame, &parts, problem, true)
+            }
+            (None, Some(problem)) => {
+                let text = t!("git-commit-view-problem", problem = problem.as_str());
+                draw_note(app, frame, &parts, &text, true);
+            }
+            (None, None) if app.git_no_repository() => {
+                draw_no_repository(app, frame, &parts, &mut hits)
+            }
+            (None, None) => draw_note(app, frame, &parts, t!("git-commit-view-loading"), false),
         }
-        (Some(status), _) if !status.entries.is_empty() => {
-            draw_list(app, frame, &parts, status, &mut hits);
-        }
-        // 当前仓库没有更改而其他仓库有内容可列：不画空状态，列出其他仓库。
-        (Some(_), _) if !app.commit_other_rows().is_empty() => {
-            draw_sections(app, frame, parts.list, 0.0);
-            draw_other_rows(app, frame, parts.list, 0.0, &mut hits);
-        }
-        (Some(_), _) => draw_empty(app, frame, &parts, &mut hits),
-        // 没有可用的 `git` 时原因里已经写明处理办法，刷新不能解决。
-        (None, Some(problem)) if app.git.missing => draw_note(app, frame, &parts, problem, true),
-        (None, Some(problem)) => {
-            let text = t!("git-commit-view-problem", problem = problem.as_str());
-            draw_note(app, frame, &parts, &text, true);
-        }
-        (None, None) if app.git_no_repository() => {
-            draw_no_repository(app, frame, &parts, &mut hits)
-        }
-        (None, None) => draw_note(app, frame, &parts, t!("git-commit-view-loading"), false),
+        app.git.commit.names.end_frame();
+        // 列表的滚动条贴在列表右边，盖在固定的行上面；放得下时没有。
+        let content = app.commit_max_scroll() + parts.list.h;
+        let scroll = drawn_scroll(app.git.commit.scroll);
+        draw_list_fade(app, frame, parts.list, content - parts.list.h - scroll);
+        draw_scrollbar(
+            app,
+            frame,
+            ScrollArea::Commit,
+            0,
+            parts.list,
+            scroll,
+            content,
+        );
     }
-    app.git.commit.names.end_frame();
-    // 列表的滚动条贴在列表右边，盖在固定的行上面；放得下时没有。
-    let content = app.commit_max_scroll() + parts.list.h;
-    let scroll = drawn_scroll(app.git.commit.scroll);
-    draw_list_fade(app, frame, parts.list, content - parts.list.h - scroll);
-    draw_scrollbar(
-        app,
-        frame,
-        ScrollArea::Commit,
-        0,
-        parts.list,
-        scroll,
-        content,
-    );
     draw_context(app, frame, &parts, &mut hits);
     draw_banner(app, frame, &parts, &mut hits);
     draw_history(app, frame, &parts, &mut hits);
@@ -181,7 +186,6 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
     }
     draw_worktrees(app, frame, &parts, &mut hits);
     draw_stashes(app, frame, &parts, &mut hits);
-    draw_undo(app, frame, &parts, &mut hits);
     let caret = draw_compose(app, frame, &parts, wrap, &mut hits);
     app.hits.commit = hits;
     app.git.commit.hits_generation = app.git.generation;
@@ -195,12 +199,12 @@ pub(in crate::view) fn draw_commit(app: &mut App, frame: &mut Frame<'_>) -> Opti
 const STASH_TITLE: f32 = ARROW + 10.0;
 /// 正在查看的储藏下面各个文件的图标离行左边的距离（逻辑像素）：比储藏名再缩进一级。
 const STASH_FILE: f32 = STASH_TITLE + 12.0;
-/// 储藏那一行悬停时「应用」文字两侧的留白（逻辑像素），和「上一次提交」那一栏的「撤销」相同。
+/// 储藏那一行悬停时「应用」文字两侧的留白（逻辑像素）。
 const STASH_APPLY_PAD: f32 = 6.0;
 
 /// 没有改动时列表区的空状态：「暂无待提交的更改」，下面是当前分支与上游的
 /// 关系（已同步、领先、落后、还没发布），有上游时再一行淡色写上游的名字（很长时截短，不和关系
-/// 挤在一行里折断）；有事可做时最下面是一个强调色的按钮（推送、拉取、同步或发布），只写动作。
+/// 挤在一行里折断）；主按钮按分支状态显示推送、拉取、同步或发布。
 ///
 /// 正在获取、拉取、推送时按钮灰掉，进度在状态栏的同步按钮上。
 fn draw_empty(
@@ -244,7 +248,7 @@ fn draw_empty(
         }
         return;
     }
-    let (label, detail, upstream) = next_step(app);
+    let (_, detail, upstream) = next_step(app);
     let bottom = draw_empty_state(
         app,
         frame,
@@ -252,7 +256,6 @@ fn draw_empty(
         t!("git-commit-view-empty"),
         detail.as_deref(),
     );
-    let mut bottom = bottom;
     if let Some(upstream) = upstream {
         let size = app.fonts.ui_small;
         let row = Rect::new(list.x, bottom, list.w, 22.0);
@@ -261,27 +264,6 @@ fn draw_empty(
         let w = frame.measure(Font::ui(size), &shown);
         let x = list.x + ((list.w - w) / 2.0).max(16.0);
         ui_text_small(frame, app, x, row, &shown, p.text_dim, list);
-        bottom = row.bottom();
-    }
-    let Some(label) = label else {
-        return;
-    };
-    let Some(rect) = empty_action_rect(app, frame, list, bottom, &label) else {
-        return;
-    };
-    let enabled = app.git.branch.running.is_none();
-    let hovered = app.pointer.hover == Hover::Commit(CommitTarget::NextStep);
-    draw_action_button(
-        app,
-        frame,
-        rect,
-        &label,
-        ButtonRole::Primary,
-        enabled,
-        hovered,
-    );
-    if enabled {
-        hits.push((rect, CommitTarget::NextStep));
     }
 }
 
@@ -1042,12 +1024,19 @@ fn draw_card(
     let (main, menu) = (parts.commit, parts.commit_menu);
     let whole = Rect::new(main.x, main.y, menu.right() - main.x, main.h);
     let busy = app.git.commit.busy;
-    let ready = !busy
-        && app
-            .git
-            .status
-            .as_ref()
-            .is_some_and(|s| app.commit_blocker(s).is_none());
+    let primary = app.commit_primary();
+    let ready = match primary {
+        CommitTarget::StageAndCommit => !app.git.commit.message.text().trim().is_empty(),
+        CommitTarget::NextStep(_) => app.git.branch.running.is_none(),
+        _ => {
+            !busy
+                && app
+                    .git
+                    .status
+                    .as_ref()
+                    .is_some_and(|s| app.commit_blocker(s).is_none())
+        }
+    };
     // 刚提交成功时提交信息已清空，按钮本应变淡；显示「已提交」期间仍使用强调色。
     let done = app.git.commit.committed.as_ref().filter(|_| !busy);
     let (fill, ink, shade) = if ready || busy || done.is_some() {
@@ -1062,10 +1051,10 @@ fn draw_card(
     frame.rounded(whole, RADIUS_ROW, fill);
     let open = app.overlays.menu_button == Some(crate::app::MenuButton::CommitButton);
     let hover = |target: CommitTarget| !busy && app.pointer.hover == Hover::Commit(target);
-    if hover(CommitTarget::Commit) && ready {
+    if hover(primary) && ready {
         frame.rect_clipped(main, RADIUS_ROW, shade, whole);
     }
-    hits.push((main, CommitTarget::Commit));
+    hits.push((main, primary));
     let menu_lit = hover(CommitTarget::CommitMenu) || open;
     if menu_lit {
         frame.rect_clipped(menu, RADIUS_ROW, shade, whole);
@@ -1076,10 +1065,13 @@ fn draw_card(
     hits.push((menu, CommitTarget::CommitMenu));
 
     let size = app.fonts.ui_small;
-    let text = commit_button_text(app);
+    let text = commit_button_text(app, primary);
     let text_w = frame.measure(Font::ui(size), &text);
     let main_clip = panel.intersect(main);
-    let show_check = !busy && done.is_none() && main.w >= text_w + 15.0 + 12.0;
+    let show_check = !matches!(primary, CommitTarget::NextStep(_))
+        && !busy
+        && done.is_none()
+        && main.w >= text_w + 15.0 + 12.0;
     if show_check {
         let total_w = 10.0 + 5.0 + text_w;
         let start_x = (main.x + (main.w - total_w) / 2.0).round();
@@ -1154,26 +1146,6 @@ fn draw_card(
         ui_text_small(frame, app, hint_rect.x, hint_rect, &shown, p.warning, clip);
     }
 
-    // 存在未暂存更改但暂存区为空时，在提交按钮下方给出就地淡色引导提示。
-    if let Some(stage_hint) = parts.stage_hint {
-        let shown = fit(
-            frame,
-            t!("git-commit-nothing-checked"),
-            size,
-            stage_hint.w,
-            false,
-        );
-        ui_text_small(
-            frame,
-            app,
-            stage_hint.x,
-            stage_hint,
-            &shown,
-            p.text_dim,
-            clip,
-        );
-    }
-
     caret
 }
 
@@ -1225,7 +1197,20 @@ fn draw_modifier_pill(
 ///
 /// 合并、变基暂停时按钮用于完成当前操作；刚提交成功时短暂显示新提交的提交号；平时写明提交几个
 /// 文件，当前分支写在输入框占位提示与底部状态栏里。
-fn commit_button_text(app: &App) -> String {
+fn commit_button_text(app: &App, primary: CommitTarget) -> String {
+    match primary {
+        CommitTarget::StageAndCommit => return t!("git-stage-commit").to_owned(),
+        CommitTarget::NextStep(sync) => {
+            let label = next_step(app).0.unwrap_or_default();
+            return match sync {
+                SyncState::Push(n) => format!("{label} ↑{n}"),
+                SyncState::Pull(n) => format!("{label} ↓{n}"),
+                SyncState::Both { ahead, behind } => format!("{label} ↓{behind} ↑{ahead}"),
+                _ => label,
+            };
+        }
+        _ => {}
+    }
     let busy = app.git.commit.busy;
     let done = app.git.commit.committed.as_ref().filter(|_| !busy);
     let operation = app.git.status.as_ref().and_then(|s| s.operation);
@@ -1254,6 +1239,13 @@ fn commit_button_text(app: &App) -> String {
                     count = count,
                     repos = repos.len()
                 )
+            } else if app
+                .git
+                .status
+                .as_ref()
+                .is_some_and(|s| s.entries.iter().any(|e| e.unstaged.is_some()))
+            {
+                t!("git-commit-staged-only", count = count)
             } else {
                 t!("git-commit-button-files", count = count)
             }
@@ -1279,7 +1271,7 @@ pub(crate) fn multi_repo_text(app: &App) -> Option<String> {
 /// 供测试读取提交按钮当前显示的文案。
 #[cfg(all(test, unix))]
 pub(crate) fn commit_button_label(app: &App) -> String {
-    commit_button_text(app)
+    commit_button_text(app, app.commit_primary())
 }
 
 /// 提交按钮下方辅助行勾选项的文字：「修改上次提交」，修正、压缩到历史提交时写明到哪个提交。

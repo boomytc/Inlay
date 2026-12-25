@@ -605,8 +605,9 @@ impl App {
             UserEvent::GitShowLog => self.git_show_log(),
             UserEvent::GitOutput => self.refresh_git_output(),
             UserEvent::GitProgress => self.clone_progressed(),
-            UserEvent::GitCommitConfirmed(plan) => self.commit_confirmed(plan),
-            UserEvent::GitUndoCommit => self.undo_last_commit(),
+            UserEvent::GitCommitConfirmed(plan) => self.commit_confirmed(*plan),
+            UserEvent::GitStageAndCommit(request) => self.stage_and_commit_confirmed(request),
+            UserEvent::GitUndoCommit(root, oid) => self.undo_last_commit(&root, &oid),
             UserEvent::ReviewReplacements(plan) => self.review_replacements(plan),
             UserEvent::ReplaceAllConfirmed(plan) => self.replace_all_confirmed(plan),
             UserEvent::RunApproved(config, id) => {

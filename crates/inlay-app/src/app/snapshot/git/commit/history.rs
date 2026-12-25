@@ -202,7 +202,7 @@ fn history_lists_the_branch_and_its_upstream_below_the_changes() {
     paint(&mut app);
     assert_eq!(app.history_card(i), Some(&CardState::Failed));
 
-    // 提交历史标题行展开时仅显示分支范围筛选与定位 HEAD 两个按钮；
+    // 提交历史标题行展开时保留分支范围筛选与定位 HEAD 两个按钮；
     // 完整日志仍可从顶部按钮打开，且自动模式下打开仓库日志时自动隐藏提交历史。
     let tools = [HistoryTarget::Scope, HistoryTarget::LocateHead];
     for tool in tools {
@@ -300,6 +300,8 @@ fn history_commits_offer_the_commit_menu() {
 
     // 完整的说明在后台读取后复制。
     right_click_on(&mut app, "Tidy up");
+    assert!(menu_commands(&app).contains(&(MenuCommand::LogUndoCommit, true)));
+    assert!(menu_commands(&app).contains(&(MenuCommand::CommitAmend, true)));
     app.run_menu_command(MenuCommand::LogCopyMessage);
     assert_eq!(
         app.clipboard.copied.as_deref(),
@@ -903,6 +905,25 @@ fn history_scope_disambiguates_refs_reopens_nested_groups_and_survives_narrow_wi
             "scope button vanished at sidebar width {width}"
         );
         let scope = scope.unwrap();
+        let mut toolbar = app
+            .hits
+            .commit
+            .iter()
+            .filter_map(|(r, t)| {
+                matches!(
+                    t,
+                    CommitTarget::History(HistoryTarget::Remote(_))
+                        | CommitTarget::History(HistoryTarget::Scope | HistoryTarget::LocateHead)
+                )
+                .then_some(*r)
+            })
+            .collect::<Vec<_>>();
+        toolbar.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert!(
+            toolbar
+                .windows(2)
+                .all(|pair| pair[0].right() <= pair[1].x + 0.5)
+        );
         if let Some((rect, _)) = app
             .hits
             .commit

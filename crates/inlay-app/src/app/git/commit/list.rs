@@ -654,6 +654,9 @@ impl App {
 
     /// [`App::on_key_commit_list`] 按下的是 `key` 时做的事。
     pub(in crate::app) fn commit_list_key(&mut self, key: &Key) {
+        if self.git.commit.changes_closed {
+            return;
+        }
         // 选中的是其他仓库的文件：回车、`⌫`、空格作用于该文件，方向键回到当前仓库的列表。
         if self.git.commit.other_selected.is_some() && self.other_selection_key(key) {
             return;

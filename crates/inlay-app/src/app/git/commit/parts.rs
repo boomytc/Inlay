@@ -1,11 +1,11 @@
-//! 提交视图的布局：标题行、多仓库按需切换条、提交区、更改列表、提交历史、工作树、储藏与上一次提交。
+//! 提交视图的布局：标题行、多仓库按需切换条、提交区、更改列表、提交历史、工作树、储藏。
 
 use super::*;
 
 /// 提交区的按钮：提交和下拉箭头。
 type CardButtons = (Rect, Rect);
 
-/// 提交按钮下方辅助区（激活态修饰胶囊、强制推送提醒与空暂存区引导）的排版结果。
+/// 提交按钮下方辅助区（激活态修饰胶囊、强制推送提醒）的排版结果。
 #[derive(Default)]
 struct AuxParts {
     amend: Option<Rect>,
@@ -13,7 +13,6 @@ struct AuxParts {
     no_verify: Option<Rect>,
     multi_repo: Option<Rect>,
     pushed_hint: Option<Rect>,
-    stage_hint: Option<Rect>,
     /// 辅助区整体占用的高度（含与提交按钮之间的 [`AMEND_TOP`] 间距）；无内容时为 0。
     height: f32,
 }
@@ -22,8 +21,7 @@ impl App {
     /// 计算提交视图的布局。
     ///
     /// 自上而下依次为标题行、多仓库按需切换条（仅多仓库且未展开全部仓库时）、说明条（有进行中的操作时）、置顶的提交区（输入框、全宽
-    /// 「✓ 提交 | ⌄」按钮及按需显示的辅助区）、改动列表、提交历史、工作树、储藏和尚未推送的
-    /// 上一次提交。
+    /// 「✓ 提交 | ⌄」按钮及按需显示的辅助区）、改动列表、提交历史、工作树、储藏。
     pub(crate) fn commit_parts(&self) -> CommitParts {
         let s = self.layout.sidebar;
         let panel = Rect::new(s.x, TOP_BAR_END, s.w, (s.bottom() - TOP_BAR_END).max(0.0));
@@ -59,19 +57,7 @@ impl App {
         });
         let compose_top = banner.map_or(top_after_header, |(rect, _)| rect.bottom() + SIDEBAR_GAP);
 
-        // 「上一次提交」在视图的最底部，栏内上下各留 4；显示、隐藏的过渡中按露出的高度计算。
-        let undo_share = self.git.commit.undo.share(self.commit_undoable().is_some());
-        let undo = (undo_share > 0.0).then(|| {
-            let h = UNDO_H * undo_share;
-            let bar = Rect::new(panel.x, panel.bottom() - h, panel.w, h);
-            // 「⋯」比标题行的工具按钮小，中心和它们对齐，从上到下是一列。
-            let h = UNDO_H - 8.0;
-            let more = Rect::new(inner_x + inner_w - (TOOL + h) / 2.0, bar.y + 4.0, h, h);
-            let w = self.git.commit.labels.undo + 2.0 * UNDO_PAD;
-            let undo = Rect::new(more.x - BUTTON_GAP - w, more.y, w, h);
-            (bar, undo, more)
-        });
-        let bottom_edge = undo.map_or(panel.bottom(), |(bar, ..)| bar.y);
+        let bottom_edge = panel.bottom();
 
         // 提交区置顶：紧接在标题行（或按需出现的多仓库切换条、说明条）下方。
         let (card, message, message_settled, aux, buttons) = if self.commit_compose_shown() {
@@ -91,7 +77,7 @@ impl App {
             ),
             |c| c.bottom() + SIDEBAR_GAP,
         );
-        // 储藏、工作树、提交历史依次贴在底边（或「上一次提交」栏）上方，中间没有间隔。
+        // 储藏、工作树、提交历史依次贴在底边上方，中间没有间隔。
         let h = self.stash_section_height();
         let stashes = (h > 0.0).then(|| Rect::new(panel.x, bottom_edge - h, panel.w, h));
         let h = self.worktree_section_height();
@@ -100,12 +86,28 @@ impl App {
         // 侧栏较矮时提交历史先让出高度：给改动列表留足 `HISTORY_LIST_KEEP`，组内露出的行变少
         // （可以滚动）；连标题都放不下时不显示。
         let bottom = worktrees.or(stashes).map_or(bottom_edge, |rect| rect.y);
-        let room = bottom - list_y - HISTORY_LIST_KEEP;
+        let closed = self.git.commit.changes_closed;
+        let room = bottom - list_y - if closed { 0.0 } else { HISTORY_LIST_KEEP };
         let h = self.history_section_height().min(room);
+        let h =
+            if closed && h > 0.0 && self.git.commit.history.drawer.open && !self.history_hidden() {
+                room
+            } else {
+                h
+            };
         let history =
             (h > 0.0 && room >= DRAWER_CLOSED).then(|| Rect::new(panel.x, bottom - h, panel.w, h));
         let list_end = (history.or(worktrees).or(stashes)).map_or(bottom_edge, |rect| rect.y);
-        let list = Rect::new(panel.x, list_y, panel.w, (list_end - list_y).max(0.0));
+        let list = Rect::new(
+            panel.x,
+            list_y,
+            panel.w,
+            if closed {
+                0.0
+            } else {
+                (list_end - list_y).max(0.0)
+            },
+        );
         CommitParts {
             header,
             tools,
@@ -120,10 +122,8 @@ impl App {
             no_verify: aux.no_verify,
             multi_repo: aux.multi_repo,
             pushed_hint: aux.pushed_hint,
-            stage_hint: aux.stage_hint,
             commit,
             commit_menu,
-            undo,
             stashes,
             worktrees,
             history,
@@ -137,7 +137,7 @@ impl App {
     }
 
     /// 排布提交按钮下方的激活态修饰胶囊（修改上次提交/修正/压缩、Sign-off、跳过钩子）、
-    /// 强制推送提醒以及空暂存区就地引导提示；胶囊超宽时自动折行，确保不溢出也不遮挡输入框。
+    /// 强制推送提醒；胶囊超宽时自动折行，确保不溢出也不遮挡输入框。
     fn commit_aux_parts(&self, inner_x: f32, inner_w: f32, btn_bottom: f32) -> AuxParts {
         let labels = self.git.commit.labels;
         let aux_y = btn_bottom + AMEND_TOP;
@@ -175,24 +175,13 @@ impl App {
             }
         });
 
-        let mut bottom = if has_pills { y + AMEND_H } else { btn_bottom };
-        let stage_hint = self.commit_stage_hint().then(|| {
-            let hint_y = if has_pills {
-                bottom + STAGE_HINT_GAP
-            } else {
-                aux_y
-            };
-            bottom = hint_y + STAGE_HINT_H;
-            Rect::new(inner_x, hint_y, inner_w, STAGE_HINT_H)
-        });
-
+        let bottom = if has_pills { y + AMEND_H } else { btn_bottom };
         AuxParts {
             amend,
             sign_off,
             no_verify,
             multi_repo,
             pushed_hint,
-            stage_hint,
             height: (bottom - btn_bottom).max(0.0),
         }
     }
@@ -200,7 +189,7 @@ impl App {
     /// 置顶提交区的各部分：包围框、提交信息框（当前的和过渡结束后的）、辅助区和按钮。
     ///
     /// 自上而下是提交信息框（1 至 10 行）、全宽「✓ 提交 | ⌄」拆分按钮，
-    /// 以及按需出现的激活态修饰胶囊和空暂存区就地引导提示。
+    /// 以及按需出现的激活态修饰胶囊。
     fn commit_card_parts(
         &self,
         compose_top: f32,

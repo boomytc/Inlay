@@ -8,7 +8,12 @@ impl App {
         // 按下标找文件的目标，状态在绘制以后变过就不处理：下标可能已经指向别的文件。
         let indexed = matches!(
             target,
-            CommitTarget::File(_)
+            CommitTarget::NextStep(_)
+                | CommitTarget::History(HistoryTarget::Remote(_))
+                | CommitTarget::StageAndCommit
+                | CommitTarget::Commit
+                | CommitTarget::History(HistoryTarget::Undo | HistoryTarget::LastCommit)
+                | CommitTarget::File(_)
                 | CommitTarget::OpenFile(_)
                 | CommitTarget::RevertFile(_)
                 | CommitTarget::StageFile(..)
@@ -119,27 +124,22 @@ impl App {
                     self.toggle_all_repositories();
                 }
             }
-            CommitTarget::NextStep => self.git_sync(),
+            CommitTarget::ChangesTitle => {
+                self.git.commit.changes_closed = !self.git.commit.changes_closed;
+                self.settle_commit_focus();
+                self.request_redraw();
+            }
+            CommitTarget::StageAndCommit => self.confirm_stage_and_commit(),
+            CommitTarget::NextStep(_)
+                if target == self.commit_primary() && self.git.branch.running.is_none() =>
+            {
+                self.git_sync()
+            }
             CommitTarget::InitRepository => self.git_init(),
             CommitTarget::PublishGitHub => self.open_publish_github_dialog(),
             CommitTarget::CloneRepository => self.open_clone_dialog(),
             CommitTarget::AddRemote => self.open_remote_dialog(None),
             CommitTarget::Abort => self.confirm_abort(),
-            CommitTarget::Undo => {
-                if let Some(last) = self.commit_undoable().cloned() {
-                    self.confirm_undo_commit(&last);
-                }
-            }
-            CommitTarget::LastCommit => {
-                let Some((_, _, button)) = self.commit_parts().undo else {
-                    return;
-                };
-                self.open_button_menu(
-                    MenuButton::LastCommit,
-                    MenuTarget::LastCommit,
-                    menu_below(button),
-                );
-            }
             CommitTarget::CommitMenu => {
                 // 菜单挂在「⌄」那一段下方，右端与按钮右端对齐、向左展开，不从整个按钮的左端弹出，
                 // 避免菜单看起来与「⌄」无关。

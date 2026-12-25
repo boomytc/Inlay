@@ -14,6 +14,7 @@ impl App {
             self.settle_commit_focus();
             return;
         }
+        self.git.commit.changes_closed = false;
         self.git.commit.draft = Some(self.git.commit.message.text().to_owned());
         let sender = self.git.commit.results.sender();
         self.run_git_job(move |git, root| {
@@ -45,7 +46,7 @@ impl App {
         });
     }
 
-    /// 「上一次提交」那一栏的「⋯」菜单：撤销提交、修改上一次提交（打开提交卡片，填上它的信息）、
+    /// 历史中当前提交行的「⋯」菜单：撤销提交、修改上一次提交（打开提交卡片，填上它的信息）、
     /// 复制提交号。
     pub(in crate::app) fn last_commit_menu(
         &self,
@@ -94,18 +95,30 @@ impl App {
             AlertButton::new(t!("git-undo-commit-confirm-button")),
             AlertButton::cancel(t!("common-cancel")),
         ];
-        self.show_alert(message, &detail, buttons, None, |choice, _| {
-            (choice == 0).then_some(UserEvent::GitUndoCommit)
+        let Some(root) = self.git.root.clone() else {
+            return;
+        };
+        let oid = last.oid.clone();
+        self.show_alert(message, &detail, buttons, None, move |choice, _| {
+            (choice == 0).then(|| UserEvent::GitUndoCommit(root.clone(), oid.clone()))
         });
     }
 
     /// 撤销上一次提交：分支退回上一个提交，改动留在暂存区并保持勾选，提交信息填回输入框（输入框里
     /// 已经写了别的时不覆盖）。
-    pub(in crate::app) fn undo_last_commit(&mut self) {
-        let Some(last) = self.commit_undoable().cloned() else {
+    pub(in crate::app) fn undo_last_commit(&mut self, root: &Path, oid: &str) {
+        let Some(last) = self
+            .commit_undoable()
+            .filter(|last| self.git.root.as_deref() == Some(root) && last.oid == oid)
+            .cloned()
+        else {
+            self.notify(
+                crate::app::NoticeKind::Warning,
+                t!("git-commit-scope-changed"),
+            );
             return;
         };
-        // 那一行先收起，不会再按一次；失败时重新取。
+        // 先撤下操作入口，失败时重新读取。
         self.git.commit.last = None;
         self.git.commit.committed = None;
         let sender = self.git.commit.results.sender();

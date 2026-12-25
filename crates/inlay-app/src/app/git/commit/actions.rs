@@ -869,6 +869,16 @@ impl App {
                     }
                     self.git_refresh();
                 }
+                Outcome::StagedForCommit(result, root) => {
+                    if self.git.root.as_ref() == Some(&root) {
+                        let result = result.map(|plan| {
+                            if self.git.commit.commit_queued.is_some() {
+                                self.git.commit.commit_queued = Some(plan);
+                            }
+                        });
+                        self.staging_finished(result, &root);
+                    }
+                }
                 Outcome::Staged(result, root) => self.staging_finished(result, &root),
                 Outcome::OtherStaged(result) => self.other_staging_finished(result),
                 Outcome::Prompt(result) => self.finish_pending_copy(*result),
@@ -959,7 +969,7 @@ impl App {
         self.git.commit.other_stage_running = old.other_stage_running;
         self.git.commit.collapsed = old.collapsed;
         self.git.commit.drafts = old.drafts;
-        // 保留底部各组的展开状态和高度、「上一次提交」的显示比例：切换仓库后从原状态过渡。
+        // 保留底部各组的展开状态和高度：切换仓库后从原状态过渡。
         self.git.commit.quiet_open = old.quiet_open;
         self.git.commit.stashes = Drawer {
             motion: None,
@@ -972,8 +982,6 @@ impl App {
         let fallback =
             inlay_git::recent::RecentScope::from_persist_key(&self.state.commit_history_scope);
         self.git.commit.history = old.history.switched(fallback);
-        self.git.commit.undo = old.undo;
-        self.git.commit.undo_drawn = old.undo_drawn;
         self.git.commit.sections_known = old.sections_known;
     }
 

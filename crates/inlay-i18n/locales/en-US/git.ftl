@@ -401,7 +401,7 @@ git-commit-target-files = { $count ->
     [one] 1 file
    *[other] { $count } files
 }
-git-commit-scope-changed = The repositories, branches or staged contents changed. Review them before committing again.
+git-commit-scope-changed = The repository, branch, commit message or file contents changed. Review them before committing again.
 git-commit-head-changed = The branch or commit changed. Review it before pushing again.
 git-commit-sync-force = Switch to this repository to confirm a force push.
 git-commit-partial = committed in { $done }; { $name }: { $error }
@@ -915,7 +915,7 @@ git-change-popup-more-lines = { $count ->
 ## Commit view file list
 
 git-commit-group-changes = Changes
-git-commit-group-staged = Staged Changes
+git-commit-group-staged = Staged
 git-commit-group-conflicts = Conflicts
 git-commit-revert-group = Roll Back All Unstaged Changes
 git-commit-revert-folder = Roll Back Changes in This Folder
@@ -1176,3 +1176,9 @@ git-review-complete = All changes reviewed
 git-find-label = Find
 git-find-old = Old
 git-find-new = New
+
+git-stage-commit = Stage All & Commit
+git-stage-commit-confirm = Stage and commit all { $count } changes in { $repo }?
+git-stage-commit-detail = Includes untracked files. Uses saved contents on disk and commits locally only.
+git-commit-staged-only = Commit Staged ({ $count })
+git-commit-unstaged = Unstaged

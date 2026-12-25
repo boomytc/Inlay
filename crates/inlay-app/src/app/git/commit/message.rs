@@ -26,6 +26,9 @@ impl App {
             Key::Named(NamedKey::Enter) if cmd && self.commit_pushes() => {
                 self.confirm_commit_and_push();
             }
+            Key::Named(NamedKey::Enter) if cmd && self.can_stage_and_commit() => {
+                self.confirm_stage_and_commit()
+            }
             Key::Named(NamedKey::Enter) if cmd => self.git_commit(),
             Key::Named(NamedKey::Enter) => self.edit_field(|f| f.insert("\n")),
             // 提交信息不接受制表符，因此 `Tab` 移到改动列表；列表中按 `Tab` 返回提交信息。
