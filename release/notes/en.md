@@ -1,3 +1,9 @@
+## 0.0.101 · 2026-12-25
+
+### Fixes
+
+- **Terminal history**. Reopening a project now leaves a single separator after the restored output. Inlay removes duplicate separators even when they wrapped in a narrow window and keeps matching text in ordinary command output.
+
 ## 0.0.100 · 2026-12-25
 
 ### Fixes

@@ -74,8 +74,7 @@ pub(super) fn start_output(dir: &Path, saved: Option<&str>) -> OutputStart {
         let read = std::fs::File::open(&path)
             .and_then(|file| file.take(REPLAY_BYTES).read_to_end(&mut bytes));
         if read.is_ok_and(|n| n > 0) {
-            let note = inlay_i18n::t!("terminal-output-restored");
-            bytes.extend_from_slice(format!("\x1b[0;2m{note}\x1b[0m\r\n").as_bytes());
+            bytes = replay_output(&bytes);
         } else {
             bytes.clear();
         }
@@ -85,6 +84,33 @@ pub(super) fn start_output(dir: &Path, saved: Option<&str>) -> OutputStart {
         replay: bytes,
         record: os_bytes(path.as_os_str()),
     }
+}
+
+/// 保存的是整个终端画面，含上次恢复时写入的分隔行。只识别整行带相同样式的提示，
+/// 普通输出中的同名文字保留。窄屏软换行在保存时会重置再恢复样式。
+fn replay_output(saved: &[u8]) -> Vec<u8> {
+    const DIM: &str = "\x1b[0;2m";
+    const RESET: &str = "\x1b[0m";
+    let note = inlay_i18n::t!("terminal-output-restored");
+    let mut replay = Vec::with_capacity(saved.len() + note.len() + 16);
+    for line in saved.split_inclusive(|&b| b == b'\n') {
+        if let Some(text) = line
+            .strip_prefix(DIM.as_bytes())
+            .and_then(|line| line.strip_suffix(b"\x1b[0m\r\n"))
+            .and_then(|text| std::str::from_utf8(text).ok())
+            && text
+                .split("\x1b[0m\x1b[0;2m")
+                .flat_map(str::bytes)
+                .eq(note.bytes())
+        {
+            continue;
+        }
+        replay.extend_from_slice(line);
+    }
+    if !replay.is_empty() {
+        replay.extend_from_slice(format!("{DIM}{note}{RESET}\r\n").as_bytes());
+    }
+    replay
 }
 
 /// 在后台删掉 `dir` 中不在 `keep` 里的文件：现场不再记着的输出，以及没写完的临时文件。
@@ -120,4 +146,32 @@ fn new_name() -> String {
         .as_nanos();
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     format!("{now:x}-{:x}-{n:x}", std::process::id())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restoring_and_saving_keeps_one_separator_after_real_output() {
+        let note = inlay_i18n::t!("terminal-output-restored");
+        let marker = format!("\x1b[0;2m{note}\x1b[0m\r\n");
+        let old = format!(
+            "first\r\n{}{note}\r\n{}",
+            marker.repeat(8),
+            marker.repeat(3)
+        );
+        let mut replay = replay_output(old.as_bytes());
+        let mut output = format!("first\r\n{note}\r\n");
+        for cols in [80, 9, 11, 80] {
+            assert_eq!(replay, format!("{output}{marker}").as_bytes());
+            let mut term = inlay_pty::Terminal::new(cols, 4, 100);
+            term.feed(&replay);
+            term.feed(b"next\r\n\x1b]133;A\x07$ ");
+            output.push_str("next\r\n");
+            replay = replay_output(&term.recent_output());
+        }
+        assert_eq!(replay, format!("{output}{marker}").as_bytes());
+        assert!(replay_output(marker.repeat(2).as_bytes()).is_empty());
+    }
 }
