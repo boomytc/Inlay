@@ -1,3 +1,11 @@
+## 0.0.103 · 2026-12-25
+
+### Improvements
+
+- **Git sidebar**. Collapse Changes and Commit History independently. Fetch, pull, and push from the repository log in the bottom panel or an editor tab. You can undo or amend the latest unpushed commit directly from its history row.
+- **Commit scope**. The main button shows how many staged files you’ll commit. With an empty index, choose **Stage All & Commit** and confirm to include all saved changes in the current repository, including untracked files. With a clean working tree, the button offers to push, pull, sync, or publish the branch as needed.
+- **Confirmation checks**. If a file version or the commit message changes while you’re confirming, Inlay stops and asks you to review the changes. Undo also checks the repository and commit ID so it won’t undo a newer commit.
+
 ## 0.0.102 · 2026-12-25
 
 ### Improvements
