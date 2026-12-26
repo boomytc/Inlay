@@ -296,14 +296,18 @@ fn checks_panel_rechecks_unsaved_changes_at_confirmation() {
 #[ignore = "requires network access to the public Inlay repository"]
 fn github_delivery_live_public_repository() {
     use crate::app::git::forge::{delivery::Action as Request, picker::ForgeRowAction};
-    let Some((mut app, root)) = super::git::git_app("github-delivery", false) else {
-        return;
-    };
+    let root = sample_folder("github-delivery");
+    let mut app = app_with(&root, false);
+    app.config.git_enabled = Some(true);
+    app.git.root = app.editor.root().map(Path::to_path_buf);
+    app.git.status = Some(inlay_git::Status {
+        oid: Some("6b09cb0e5f3af7c79480058f44aee4c11f8fd1a0".into()),
+        ..Default::default()
+    });
     app.git.remote_list = vec![inlay_git::Remote {
         name: "origin".into(),
         url: "https://github.com/boomytc/Inlay.git".into(),
     }];
-    app.git.status.as_mut().unwrap().oid = Some("6b09cb0e5f3af7c79480058f44aee4c11f8fd1a0".into());
     assert!(app.run_action(Action::GitHubDelivery));
     shoot_if_asked(&mut app, "github-delivery");
     let rows = &app.overlays.picker.git_forge.as_ref().unwrap().rows;
