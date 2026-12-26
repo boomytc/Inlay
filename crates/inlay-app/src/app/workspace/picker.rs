@@ -194,6 +194,7 @@ impl App {
     ///
     /// 位置浮窗关闭后淡出：按关闭时的状态再绘制 100 ms（见 [`PlacesGhost`]）。
     pub(in crate::app) fn close_picker(&mut self) {
+        self.overlays.picker.workspace_symbols = None;
         let form = self.picker_chooses_form_base();
         self.drop_symbols();
         self.end_goto_preview(false);
@@ -317,6 +318,7 @@ impl App {
         let chrome = BAR_HEIGHT + 2.0 * PICKER_PAD + PLACES_FOOTER;
         let fit = |space: f32| ((space - chrome) / PICKER_ROW).floor().max(0.0) as usize;
         let wanted = self.overlays.picker.hits.len().clamp(1, PICKER_MAX_ROWS);
+        let context_rows = if places.kind.previews() { 5 } else { 0 };
         let line_h = self.fonts.line_height;
 
         let (x, top) = self
@@ -328,8 +330,10 @@ impl App {
             ));
         let below = editor.bottom() - 8.0 - (top + line_h + PLACES_GAP);
         let above = top - PLACES_GAP - (editor.y + 8.0);
-        let up = fit(below) < wanted && above > below;
-        let rows = wanted.min(fit(if up { above } else { below })).max(1);
+        let up = fit(below) < wanted + context_rows && above > below;
+        let rows = (wanted + context_rows)
+            .min(fit(if up { above } else { below }))
+            .max(1);
         let h = chrome + rows as f32 * PICKER_ROW;
         let right = editor.right() - SCROLLBAR_HIT - 8.0;
         let x = (x - 12.0).min(right - w).max(editor.x + 8.0).round();
@@ -440,6 +444,9 @@ impl App {
 
     /// 按输入框中的文字重新生成结果列表，每次键入都调用。
     pub(in crate::app) fn picker_refresh(&mut self) {
+        if self.overlays.picker.open {
+            self.cancel_navigation();
+        }
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
         self.overlays.picker.select_run = None;
@@ -447,6 +454,13 @@ impl App {
         self.overlays.picker.pill_snap = true;
         self.overlays.picker.recent = 0;
         self.overlays.picker.goto = None;
+        if self.picker_lists_workspace_symbols() {
+            self.drop_symbols();
+            self.end_goto_preview(false);
+            self.workspace_symbols_refresh();
+            return;
+        }
+        self.overlays.picker.workspace_symbols = None;
         if self.overlays.picker.places.is_some() {
             self.places_refresh();
             return;
@@ -665,10 +679,20 @@ impl App {
         let changed = self.overlays.picker.index.poll();
         let missing = self.overlays.picker.index.take_missing();
         self.forget_recent(&missing);
+        if self.overlays.picker.open && self.picker_lists_workspace_symbols() {
+            // 更新只确认原文件仍存在时 poll 返回 false，等待中的 # 查询仍需启动。
+            if !changed && self.overlays.picker.workspace_symbols.is_some() {
+                return;
+            }
+            self.overlays.picker.workspace_symbols = None;
+            self.picker_refresh();
+            self.relayout();
+            self.request_redraw();
+            return;
+        }
         if !changed {
             return;
         }
-
         let files = !self.picker_lists_commands()
             && !self.picker_lists_symbols()
             && !self.picker_lists_branches()
@@ -753,6 +777,8 @@ impl App {
         self.picker_reveal();
         if self.picker_lists_symbols() {
             self.symbols_preview();
+        } else if self.overlays.picker.places.is_some() {
+            self.refresh_peek();
         }
         // 浏览远端目录时提前读取选中的子目录。
         self.prefetch_remote_listing();
@@ -825,6 +851,10 @@ impl App {
         }
         if self.picker_lists_commands() {
             self.palette_accept();
+            return;
+        }
+        if self.picker_lists_workspace_symbols() {
+            self.accept_workspace_symbol();
             return;
         }
         if self.picker_lists_symbols() {
@@ -948,7 +978,13 @@ pub(crate) fn picker_span(app: &App) -> f32 {
 /// 绘制、点击和滚动都用这里的几何。
 pub(crate) fn picker_parts(app: &App, card: Rect) -> PickerParts {
     if app.overlays.picker.places.is_some() {
-        PickerParts::places(card)
+        PickerParts::places(card).with_peek(
+            app.overlays
+                .picker
+                .places
+                .as_ref()
+                .is_some_and(|p| p.kind.previews()),
+        )
     } else if app.picker_is_git() {
         use crate::app::git::branch::picker::GIT_PICKER_ACTIONS;
         let actions = if app.picker_has_actions() {
@@ -995,6 +1031,8 @@ pub struct Picker {
     pub(crate) scroll: f32,
     /// 在快速打开中输入 `@` 时列出的当前文件的符号。
     pub(crate) symbols: Option<crate::app::editor::symbols::SymbolList>,
+    /// # 模式下的快照和正在进行的符号查询。
+    pub(crate) workspace_symbols: Option<crate::app::editor::workspace_symbols::Session>,
     /// 转到定义找到多个位置时，卡片中列出的位置。
     pub(crate) places: Option<crate::app::editor::definition::Places>,
     /// 面板列出分支（分支选择器）时的各行。
@@ -1064,6 +1102,7 @@ impl Default for Picker {
             stale: false,
             scroll: 0.0,
             symbols: None,
+            workspace_symbols: None,
             places: None,
             branch_rows: None,
             form_branch_folders: Default::default(),

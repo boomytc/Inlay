@@ -124,6 +124,7 @@ impl TerminalPanel {
         self.pending_input = None;
         self.want_runs.clear();
         self.run_queue.clear();
+        self.workflows.clear();
         self.deferred = None;
     }
 }

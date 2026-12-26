@@ -341,6 +341,7 @@ impl App {
             Target::PdfTool(tool) => Hover::PdfTool(tool),
             Target::LatexStatus => Hover::LatexStatus,
             Target::LatexProblem(line) => Hover::LatexProblem(line),
+            Target::RunTest(line) => Hover::RunTest(line),
             Target::LatexSource => Hover::None,
             Target::Tab(index, on_close) => Hover::Tab(index, on_close),
             Target::RulerChange(hunk) => Hover::RulerChange(hunk),
@@ -772,6 +773,9 @@ impl App {
         {
             return Target::InlineBlame(line);
         }
+        if let Some(button) = self.test_button_at(x, y) {
+            return Target::RunTest(button.line);
+        }
         if let Some(line) = self.latex_problem_at(x, y) {
             return Target::LatexProblem(line);
         }
@@ -1179,6 +1183,8 @@ pub(super) enum Target {
     LatexStatus,
     /// 行号栏里 LaTeX 编译出错的红点：悬停说明错误，点击把光标移到这一行。
     LatexProblem(usize),
+    /// 行号栏中当前测试的运行按钮。
+    RunTest(usize),
     /// 按住 ⌘ 点击编译出的 PDF：回到源码。
     LatexSource,
     /// 跳转条，或正在输入名称的行。

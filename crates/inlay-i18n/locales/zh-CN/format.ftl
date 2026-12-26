@@ -7,7 +7,7 @@ format-cancelled = 已取消
 ## 设置中的格式化工具行。
 
 format-tool-custom = 自定义
-format-tool-from-project = 由项目设置（.inlay/config.json）指定
+format-tool-from-project = 由工作区或文件夹设置指定
 format-tool-auto = 自动
 format-tool-auto-reason = 自动 · 根据 { $reason }
 format-tool-auto-installed = 自动 · 已安装
@@ -161,3 +161,6 @@ format-install-note-eslint = ESLint 通常安装在项目中；此命令将安�
 format-install-note-clang-format = macOS 上的 Xcode 和命令行开发者工具已包含 clang-format。
 format-install-note-swift-format = Xcode 16 及以上版本和命令行开发者工具已包含 swift-format。
 format-install-note-xmllint = macOS 已预装 xmllint。
+format-scope-enabled = 开启
+format-scope-disabled = 关闭
+format-scope-value = 实际{ $value } · { $path }

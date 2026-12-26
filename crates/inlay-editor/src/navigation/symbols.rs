@@ -276,7 +276,19 @@ struct CContext {
 ///
 /// `language` 决定按哪种语言的写法识别。
 pub fn symbols(text: &Rope, language: &Language) -> Vec<Symbol> {
+    symbols_with_limits(text, language, usize::MAX, usize::MAX).0
+}
+
+/// 按名称字节数和符号数限制提取，返回结果及是否省略了符号。
+/// 复制上级名称前检查长度，避免大纲中一个超长标题被每个子标题重复复制。
+pub fn symbols_with_limits(
+    text: &Rope,
+    language: &Language,
+    name_bytes: usize,
+    count: usize,
+) -> (Vec<Symbol>, bool) {
     let mut found = Vec::new();
+    let mut limited = false;
     // 上级栈，元素为（层级，名字，种类）；层级是缩进列数或 Markdown 标题级别。
     let mut parents: Vec<(usize, String, SymbolKind)> = Vec::new();
     let mut skip = Skip::default();
@@ -352,6 +364,19 @@ pub fn symbols(text: &Rope, language: &Language) -> Vec<Symbol> {
             }
             _ => kind,
         };
+        let owner = container
+            .as_ref()
+            .or_else(|| parent.map(|(_, name, _)| name));
+        if name.len() > name_bytes || owner.is_some_and(|s| s.len() > name_bytes) {
+            limited = true;
+            if kind.contains() {
+                parents.push((level, name, kind));
+            }
+            continue;
+        }
+        if found.len() == count {
+            return (found, true);
+        }
         let container = container.or_else(|| parent.map(|(_, name, _)| name.clone()));
         let depth = parents.len();
         if kind.contains() {
@@ -371,7 +396,7 @@ pub fn symbols(text: &Rope, language: &Language) -> Vec<Symbol> {
             },
         });
     }
-    found
+    (found, limited)
 }
 
 /// 逐行跟踪注释和多行字符串的状态，用于跳过其中的行：块注释、长括号（Lua 的 `[[…]]`、

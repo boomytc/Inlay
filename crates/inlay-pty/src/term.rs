@@ -305,6 +305,22 @@ impl Terminal {
         self.emu.history.get(start, end)
     }
 
+    /// 按命令块使用的绝对行号取回滚缓冲和主屏的连续快照。后台终端没有绘制额度，
+    /// 命令结束时主程序缓存的最后一帧可能还没收到任何输出。
+    pub fn primary_lines(&self, start: u64, end: u64) -> (u64, Vec<Line>) {
+        let (first, screen) = self.emu.history.range();
+        let rows = &self.emu.primary.rows;
+        let bottom = screen + rows.len() as u64;
+        let start = start.clamp(first, bottom);
+        let end = end.clamp(start, bottom);
+        let (_, mut lines) = self.history(start, end);
+        if end > screen {
+            let range = start.saturating_sub(screen) as usize..(end - screen) as usize;
+            lines.extend(rows[range].iter().map(|row| row.to_line()));
+        }
+        (start, lines)
+    }
+
     /// 返回屏幕上第 `row` 行的内容。
     ///
     /// # Panics

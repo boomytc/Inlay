@@ -127,6 +127,14 @@ impl PickerParts {
         Self::with_footer(card, PLACES_FOOTER)
     }
 
+    /// 内嵌预览显示至多五行，极窄空间仍保留至少一个可点击的结果。
+    pub fn with_peek(mut self, enabled: bool) -> Self {
+        if enabled && self.list.h >= PICKER_ROW * 4.0 {
+            self.list.h -= (self.list.h - PICKER_ROW).min(PICKER_ROW * 5.0);
+        }
+        self
+    }
+
     /// 根据分支、位置选择器的矩形 `card` 计算各部件的位置：顶部是内嵌搜索框的一行，下面是高
     /// `actions` 的一行操作（没有时为 0），列表紧接在下面，再往下是高 `footer` 的底栏。
     pub fn menu(card: Rect, actions: f32, footer: f32) -> PickerParts {

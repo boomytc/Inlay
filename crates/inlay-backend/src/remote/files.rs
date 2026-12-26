@@ -8,6 +8,26 @@ use super::*;
 /// 在一帧的上限（`wire::MAX_FRAME`，约 1 MiB）以内。
 const METADATA_BATCH: usize = 4096;
 
+/// 只在给定代的连接上新建文件及其上级目录，两次写入始终共用同一个连接。
+///
+/// # Errors
+///
+/// 路径不属于该连接、已断线、文件已存在或远端操作失败时返回错误。
+pub fn create_new_with_parents(path: &Path, generation: u64, contents: &[u8]) -> io::Result<()> {
+    if !may_block() {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
+    let at = crate::locate(path).ok_or(io::ErrorKind::InvalidInput)?;
+    let parent = path
+        .parent()
+        .and_then(crate::locate)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let connection = registry::current(&at.target, generation, Arc::clone)
+        .ok_or_else(|| unavailable(Unavailable::NotConnected))?;
+    connection.create_dir(&parent.path, true)?;
+    connection.create_new(&at.path, contents)
+}
+
 impl Connection {
     pub(crate) fn digest(&self, path: &[u8], prefix: Option<u64>) -> io::Result<[u8; 32]> {
         let payload = Writer::default()

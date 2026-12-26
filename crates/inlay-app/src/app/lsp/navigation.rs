@@ -1,8 +1,7 @@
 //! 在诊断之间跳转，以及转到定义、查找引用的协议结果。
 
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 use inlay_core::Lines;
 use inlay_editor::LARGE_FILE;
@@ -51,7 +50,17 @@ impl App {
 
 /// 协议导航的目的。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Goal {
+pub(in crate::app) enum Goal {
+    /// 预览，不自动跳转到唯一的结果。
+    PeekDefinition,
+    /// 预览此符号的使用位置。
+    PeekReferences,
+    /// 实现或重写此符号的声明。
+    Implementation,
+    /// 此符号的类型声明。
+    TypeDefinition,
+    /// 从服务器解析调用或类型关系。
+    Hierarchy(inlay_lsp::Relation),
     /// 转到定义。
     Definition,
     /// 查找引用（`⇧F12`）。
@@ -62,6 +71,8 @@ pub(super) enum Goal {
 
 /// 等待后台读取预览行的协议导航结果，读完后列出。
 pub(super) struct PlacePreviews {
+    /// 撤销后使后台读取在下一份文件前停止。
+    _alive: Arc<()>,
     /// 读好预览行的各处位置。
     receiver: mpsc::Receiver<Vec<Place>>,
     /// 列出的内容种类。
@@ -69,10 +80,46 @@ pub(super) struct PlacePreviews {
     /// 被查找的名字。
     name: String,
     /// 发起时的文档和光标位置；读完时用户已换了标签或挪了光标就不再列出。
-    origin: Option<(DocumentId, usize)>,
+    origin: Option<(DocumentId, u64, inlay_core::Selection)>,
 }
 
 impl App {
+    /// 新导航或选择器取代旧查询，连同已脱离服务器请求队列的预览和词法搜索一起撤销。
+    pub(in crate::app) fn cancel_navigation(&mut self) {
+        self.jumps.definitions = None;
+        self.lsp.previews = None;
+        let lane = features::Lane::Navigation;
+        if self
+            .lsp
+            .sessions
+            .values()
+            .any(|s| s.requests.contains_key(&lane))
+        {
+            self.cancel_lsp(lane);
+        }
+    }
+
+    /// 查询需要语言服务器语义信息的目标。
+    pub(in crate::app) fn related_symbol(&mut self, goal: Goal) {
+        if self.name_span().is_none() {
+            self.flash(t!("editor-navigation-empty"));
+        } else if !self.lsp_request_places(goal) {
+            self.hint_at_name(t!("editor-navigation-unavailable"));
+        }
+    }
+
+    /// 预览在名称旁展开，只有回车或点击结果才打开文件。
+    pub(in crate::app) fn peek_symbol(&mut self, references: bool) {
+        let goal = if references {
+            Goal::PeekReferences
+        } else {
+            Goal::PeekDefinition
+        };
+        if !self.lsp_request_places(goal) {
+            self.text_peek(references);
+        }
+    }
+
     /// 查询光标处的协议定义或引用。
     pub(in crate::app) fn lsp_navigate(&mut self, references: bool) -> bool {
         self.lsp_request_places(if references {
@@ -86,27 +133,45 @@ impl App {
     fn lsp_request_places(&mut self, goal: Goal) -> bool {
         use features::Feature;
 
+        self.cancel_navigation();
         if !self.editor.active().is_some_and(Document::lsp_attached) {
             return false;
         }
+        let Some((start, end)) = self.name_span() else {
+            return false;
+        };
         let Some(name) = self
-            .name_span()
-            .and_then(|(start, end)| self.editor.active()?.text_range(start, end))
+            .editor
+            .active()
+            .and_then(|doc| doc.text_range(start, end))
         else {
             return false;
         };
         self.request_lsp(Feature::Navigate { goal, name }, move |doc, caps| {
-            let position = caps
-                .encoding
-                .position(doc.text().rope()?, doc.selection.head)?;
+            // 跳入层次项后选区的 head 常在右括号或下一个标记上，再次查询应落在名字内。
+            let at = if doc.selection.is_empty() && doc.selection.head < end {
+                doc.selection.head
+            } else {
+                start
+            };
+            let position = caps.encoding.position(doc.text().rope()?, at)?;
             match goal {
-                Goal::References | Goal::Usages if caps.references => {
+                Goal::References | Goal::Usages | Goal::PeekReferences if caps.references => {
                     Some(inlay_lsp::Request::References {
                         position,
                         include_declaration: false,
                     })
                 }
-                Goal::Definition if caps.definition => {
+                Goal::Implementation if caps.interactive.implementation => {
+                    Some(inlay_lsp::Request::Implementation(position))
+                }
+                Goal::TypeDefinition if caps.interactive.type_definition => {
+                    Some(inlay_lsp::Request::TypeDefinition(position))
+                }
+                Goal::Hierarchy(relation) if relation.supported(&caps.interactive) => {
+                    Some(inlay_lsp::Request::PrepareHierarchy(relation, position))
+                }
+                Goal::Definition | Goal::PeekDefinition if caps.definition => {
                     Some(inlay_lsp::Request::Definition(position))
                 }
                 _ => None,
@@ -154,11 +219,26 @@ impl App {
             (Goal::Usages, []) => {
                 return self.hint_at_name(t!("editor-usages-not-found", name = name.as_str()));
             }
-            (_, [only]) => return self.open_place(only, &name),
+            (Goal::PeekDefinition, []) => return self.text_peek(false),
+            (Goal::PeekReferences, []) => return self.text_peek(true),
+            (_, []) => return self.hint_at_name(t!("editor-navigation-empty")),
+            (
+                Goal::Definition
+                | Goal::References
+                | Goal::Usages
+                | Goal::Implementation
+                | Goal::TypeDefinition,
+                [only],
+            ) => return self.open_place(only, &name),
             _ => {}
         }
         let kind = match goal {
-            Goal::Definition => PlacesKind::Definitions,
+            Goal::Definition | Goal::Implementation | Goal::TypeDefinition => {
+                PlacesKind::Definitions
+            }
+            Goal::PeekDefinition => PlacesKind::PeekDefinition,
+            Goal::PeekReferences => PlacesKind::PeekReferences,
+            Goal::Hierarchy(direction) => PlacesKind::Related(direction),
             Goal::References | Goal::Usages => PlacesKind::Usages,
         };
         if items.iter().all(|place| place.col.is_some()) {
@@ -167,14 +247,22 @@ impl App {
         let origin = self.navigation_here();
         let Some(proxy) = self.link.proxy.clone() else {
             // 测试中没有事件循环，同步读取。
-            return self.list_lsp_places(kind, name, read_previews(items));
+            return self.list_lsp_places(kind, name, read_previews(items, read_text));
         };
         let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = sender.send(read_previews(items));
-            let _ = proxy.send_event(UserEvent::Definitions);
+        let alive = Arc::new(());
+        let token = Arc::downgrade(&alive);
+        inlay_editor::background::spawn_blocking(move || {
+            let items = read_previews(items, |path| {
+                token.upgrade()?;
+                read_text(path)
+            });
+            if sender.send(items).is_ok() {
+                let _ = proxy.send_event(UserEvent::Definitions);
+            }
         });
         self.lsp.previews = Some(PlacePreviews {
+            _alive: alive,
             receiver,
             kind,
             name,
@@ -212,7 +300,7 @@ impl App {
     /// 用法按当前文件在前、其余按路径和行号排列，同一行的几处合并成一项；合并后只剩一处时直接
     /// 跳转。定义保持服务器给出的顺序。
     fn list_lsp_places(&mut self, kind: PlacesKind, name: String, mut items: Vec<Place>) {
-        if kind == PlacesKind::Usages {
+        if matches!(kind, PlacesKind::Usages | PlacesKind::PeekReferences) {
             let from = self.editor.active().and_then(|doc| doc.path.clone());
             let key = |p: &Place| {
                 let range = p.protocol_range.map(|(_, range)| range.start);
@@ -227,7 +315,7 @@ impl App {
             merge_lines(&mut items);
         }
         match items.as_slice() {
-            [only] => self.open_place(only, &name),
+            [only] if !kind.previews() => self.open_place(only, &name),
             _ => self.show_places(kind, name, items),
         }
     }
@@ -264,7 +352,10 @@ impl App {
     ) -> Option<Place> {
         let path = self.lsp_uri_path(&location.uri)?;
         let range = location.selection;
-        let relative = inlay_editor::display_path(&path, self.editor.root());
+        let relative = self.editor.workspace.as_ref().map_or_else(
+            || inlay_editor::display_path(&path, self.editor.root()),
+            |workspace| workspace.labelled_path(&path),
+        );
         // 待加载标签也有空的占位 Rope，预览和行号校验需要文件的实际内容。
         if let Some(rope) = self
             .editor
@@ -308,35 +399,40 @@ fn place_in(
     Some(place)
 }
 
-/// 为尚未打开的文档读取预览行，每个文件只读一次。
+/// 按路径对结果的借用分组。每个文件只读一次，提取预览行后立即释放正文，保持服务器的原顺序。
 ///
 /// 超过 [`LARGE_FILE`]、读取失败或不是 UTF-8 的文件仍以名字作预览，大小上限同项目搜索。
-fn read_previews(items: Vec<Place>) -> Vec<Place> {
-    let mut texts: HashMap<PathBuf, Option<Rope>> = HashMap::new();
+fn read_previews(mut items: Vec<Place>, mut read: impl FnMut(&Path) -> Option<Rope>) -> Vec<Place> {
+    let mut pending: Vec<_> = items
+        .iter_mut()
+        .filter(|p| p.col.is_none() && p.protocol_range.is_some())
+        .collect();
+    pending.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    for group in pending.chunk_by_mut(|a, b| a.path == b.path) {
+        let Some(text) = read(&group[0].path) else {
+            continue;
+        };
+        for place in group {
+            if let Some((encoding, range)) = place.protocol_range
+                && let Some(found) = place_in(&place.path, &place.relative, &text, encoding, range)
+            {
+                **place = found;
+            }
+        }
+    }
     items
-        .into_iter()
-        .map(|place| {
-            let Some((encoding, range)) = place.protocol_range.filter(|_| place.col.is_none())
-            else {
-                return place;
-            };
-            let text = texts
-                .entry(place.path.clone())
-                .or_insert_with(|| read_text(&place.path));
-            text.as_ref()
-                .and_then(|text| place_in(&place.path, &place.relative, text, encoding, range))
-                .unwrap_or(place)
-        })
-        .collect()
 }
 
 /// 读取文件 `path` 的文字；超过 [`LARGE_FILE`] 或不是 UTF-8 时返回 `None`。
 fn read_text(path: &Path) -> Option<Rope> {
-    if inlay_backend::fs::metadata(path).ok()?.len > LARGE_FILE {
+    let meta = inlay_backend::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len > LARGE_FILE {
         return None;
     }
     let text = inlay_backend::fs::read_to_string(path).ok()?;
-    Some(Rope::from_str(&text))
+    Some(Rope::from_str(
+        text.strip_prefix('\u{feff}').unwrap_or(&text),
+    ))
 }
 
 #[cfg(test)]

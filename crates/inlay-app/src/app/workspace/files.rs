@@ -1004,7 +1004,10 @@ impl App {
         }
         // 项目配置（`.inlay/config.json`）写了的以它为准，其次是用户设置；原样写出时不整理。
         let defaults = (!as_is).then(|| {
-            let project = self.project_format();
+            let path = to
+                .as_deref()
+                .or_else(|| self.editor.document(id)?.path.as_deref());
+            let project = self.format_scope(self.format_root(path)).config;
             let pick = |get: fn(&inlay_config::Config) -> Option<bool>| {
                 project.as_ref().and_then(get).or(get(&self.config)) == Some(true)
             };

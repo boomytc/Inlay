@@ -129,11 +129,7 @@ fn the_system_console_keeps_the_scrollback_across_resizes() {
             history = lines;
         }
     }
-    let text: Vec<&str> = history
-        .iter()
-        .chain(&c.screen)
-        .map(|l| l.trimmed())
-        .collect();
+    let text: Vec<&str> = history.iter().map(|l| l.trimmed()).collect();
     for i in 1..=20 {
         let item = format!("item-{i:02}");
         assert!(text.contains(&item.as_str()), "{item} 不见了：{text:?}");

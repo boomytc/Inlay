@@ -178,8 +178,10 @@ impl App {
         self.dismiss_lsp_tooltip();
         // 在文件中查找的对话框（或辅助栏的「搜索」）在鼠标下、上面没有盖着别的东西时才交给它：
         // 设置、对话框、提示框、菜单和命令面板都在它上面。
-        let search =
-            self.search_dialog_part_at(x, y).is_some() || self.docked_part_at(x, y).is_some();
+        let checks = self.checks.area.contains(x, y);
+        let search = checks
+            || self.search_dialog_part_at(x, y).is_some()
+            || self.docked_part_at(x, y).is_some();
         if search && !self.covered_by_overlay(x, y) {
             let (dx, dy) = match delta {
                 MouseScrollDelta::LineDelta(cols, lines) => {
@@ -192,6 +194,10 @@ impl App {
                     (p.x as f32 / scale, -(p.y as f32) / scale)
                 }
             };
+            if checks && self.search_dialog_part_at(x, y).is_none() {
+                self.scroll_checks(dy);
+                return;
+            }
             // 预览的代码上横向滚动（鼠标滚轮按住 `Shift`）滚动代码，其余滚动结果列表。
             let on_code = (self.hits.search_preview).is_some_and(|p| p.area.contains(x, y));
             let line = matches!(delta, MouseScrollDelta::LineDelta(..));

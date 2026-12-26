@@ -96,6 +96,8 @@ pub struct Hits {
     pub(crate) folded: Vec<(Rect, usize)>,
     /// 超长行截断说明中「显示整行」的可点击区域和行号，绘制时记录。
     pub(crate) long_lines: Vec<(Rect, usize)>,
+    /// 行号栏中的测试按钮，仅在文档版本不变时响应。
+    pub(crate) tests: Vec<crate::app::editor::test_gutter::TestHit>,
     /// 光标所在行末尾的当前行追溯标注的可点击区域和行号，绘制时记录。
     pub(crate) inline_blame: Option<(Rect, usize)>,
     /// 提交视图中的可点击区域，绘制时更新。
@@ -247,6 +249,7 @@ impl Hits {
             placeholder,
             folded,
             long_lines,
+            tests,
             inline_blame,
             commit,
             search_open_folder,
@@ -327,6 +330,7 @@ impl Hits {
         placeholder.clear();
         folded.clear();
         long_lines.clear();
+        tests.clear();
         *inline_blame = None;
         commit.clear();
         *search_open_folder = None;

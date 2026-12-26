@@ -57,7 +57,8 @@ impl App {
         let lang = doc.highlighter.language().id;
         if self.config.format_commands.contains_key(lang)
             || self
-                .project_format()
+                .document_format(doc.id)
+                .config
                 .is_some_and(|config| config.format_commands.contains_key(lang))
         {
             return false;

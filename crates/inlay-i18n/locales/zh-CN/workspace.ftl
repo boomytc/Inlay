@@ -609,3 +609,7 @@ writing-stats = 全文 { $words } 字 · { $chars } 个字符 · { $lines } 行 
 writing-selected = 选中 { $words } 字 · { $chars } 个字符
 writing-time = 约 { $minutes } 分钟
 writing-rate = 按每分钟 250 字估算，中文按字、英文按词计
+
+writing-move-busy = 另有待审阅的批量修改，本次移动未更新引用
+writing-move-partial = 部分文件过大或无法读取，审阅后请检查其余链接
+writing-move-review = 审阅引用更新

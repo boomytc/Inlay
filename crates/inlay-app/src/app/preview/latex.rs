@@ -359,6 +359,27 @@ impl App {
     }
 
     /// 收下后台完成的编译。
+    pub(in crate::app) fn collect_latex_problems(&self) -> Vec<crate::app::lsp::commands::Problem> {
+        self.preview
+            .latex
+            .builds
+            .iter()
+            .flat_map(|(id, build)| {
+                build.problems.iter().filter_map(move |p| {
+                    let doc = self.editor.document(*id)?;
+                    let file = p.file.clone().or_else(|| doc.path.clone())?;
+                    Some(crate::app::checks::issue(
+                        file,
+                        p.line.unwrap_or(1).saturating_sub(1),
+                        0,
+                        p.message.clone(),
+                        inlay_lsp::Severity::Error,
+                    ))
+                })
+            })
+            .collect()
+    }
+
     pub(crate) fn poll_latex(&mut self) {
         let latex = &mut self.preview.latex;
         let mut changed = false;
@@ -400,6 +421,7 @@ impl App {
             build.running = None;
             build.progress = None;
             build.done = true;
+            self.checks.dirty |= !self.checks.tests;
             changed = true;
             build.skipped_rc = built.unread_rc;
             if let Some(rc) = &build.skipped_rc

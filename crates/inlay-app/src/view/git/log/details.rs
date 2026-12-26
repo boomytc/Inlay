@@ -468,7 +468,37 @@ fn draw_compare(
     match &compare.branches {
         Some(sides) => {
             let title = t!("git-compare-branches-title");
-            ui_text(frame, app, x, row, title, p.text, area);
+            let mut right = x + width;
+            for since in [true, false] {
+                if since && app.review_checkpoint(compare).is_none() {
+                    continue;
+                }
+                let label = if since {
+                    t!("git-branch-since")
+                } else {
+                    t!("git-branch-full")
+                };
+                let w = frame.measure(Font::ui(app.fonts.ui_small), label) + 14.0;
+                let button = Rect::new(right - w, y, w, 22.0);
+                if button.x < x {
+                    continue;
+                }
+                let hit = LogTarget::BranchReview(since);
+                draw_button(
+                    frame,
+                    p,
+                    button,
+                    area,
+                    app.pointer.hover == Hover::Log(hit),
+                    false,
+                );
+                ui_text_small(frame, app, button.x + 7.0, button, label, p.accent, area);
+                hits.push((button.intersect(area), hit));
+                right = button.x - 4.0;
+            }
+            if right - x >= frame.measure(Font::ui(app.fonts.ui), title) {
+                ui_text(frame, app, x, row, title, p.text, area);
+            }
             y += 30.0;
             y = draw_branch_sides(app, frame, sides, (x, y, width), area, hits);
             let row = Rect::new(x, y, width, 22.0);

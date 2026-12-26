@@ -219,6 +219,12 @@ fn decode(value: Value<'_>, kind: ResponseKind, resolve: bool) -> Option<Respons
     Some(match kind {
         ResponseKind::Hover if value.is_null() => Response::Hover(None),
         ResponseKind::Hover => Response::Hover(Some(protocol::hover(value)?)),
+        ResponseKind::Hierarchy(relation) => {
+            Response::Hierarchy(protocol::hierarchy_roots(value, relation)?)
+        }
+        ResponseKind::Related(relation) => {
+            Response::Definition(protocol::related(value, relation)?)
+        }
         ResponseKind::Definition => Response::Definition(protocol::locations(value)?),
         ResponseKind::References => Response::References(protocol::locations(value)?),
         ResponseKind::Completion if value.is_null() => Response::Completion(None),

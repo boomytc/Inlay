@@ -28,7 +28,9 @@ pub(crate) enum Source {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CommitSource {
     /// 提交所在的仓库：之后换了仓库，该标签仍在此仓库中读取和比较。
-    pub(super) root: PathBuf,
+    pub(crate) root: PathBuf,
+    /// 其他工作树的只读快照，不可使用当前仓库的暂存和编辑命令。
+    pub(crate) external: bool,
     /// 提交号。
     pub(crate) oid: String,
     /// 比较的父提交；根提交为 `None`。
@@ -48,6 +50,7 @@ pub(crate) struct CommitSource {
 pub(super) enum Arrival {
     /// 比较完的一段。
     Compared(Compared),
+    External(Result<Box<Status>, String>),
     /// 读到了提交（提交号）改动的文件，或者失败的原因。
     Files(String, Result<Vec<CommitFile>, String>),
     /// 准备好了要在单独的差异标签中打开的一个文件（标签的标题），或者失败的原因。
@@ -84,27 +87,39 @@ impl App {
         let Some(root) = self.git.root.clone() else {
             return;
         };
-        if self.combined_commit().is_some_and(|c| c.oid == oid) {
+        self.open_range_changes(root, oid, parent, subject, None);
+    }
+
+    pub(super) fn open_range_changes(
+        &mut self,
+        root: PathBuf,
+        oid: &str,
+        parent: Option<&str>,
+        subject: &str,
+        branch: Option<(review::Branch, inlay_config::GitReview)>,
+    ) {
+        if branch.is_none()
+            && self.combined_tab().is_some_and(|t| t.branch.is_none())
+            && self.combined_commit().is_some_and(|c| {
+                !c.external && c.oid == oid && c.root == root && c.parent.as_deref() == parent
+            })
+        {
             if let Some(index) = self.combined_index() {
                 self.activate_tab(index);
             }
             return;
         }
-        let index = match self.combined_index() {
-            Some(index) => index,
-            None => {
-                let preview = (self.git.commit.preview)
-                    .and_then(|id| self.editor.documents.iter().position(|d| d.id == id));
-                preview.unwrap_or_else(|| self.editor.show_output(subject, ""))
-            }
-        };
-        self.activate_tab(index);
-        self.start_combined_in(index);
+        self.start_readonly_combined(subject);
         let source = CommitSource {
             root: root.clone(),
+            external: false,
             oid: oid.to_owned(),
             parent: parent.map(str::to_owned),
-            title: format!("{} - {subject}", crate::app::git::log::short(oid)),
+            title: if branch.is_some() {
+                subject.to_owned()
+            } else {
+                format!("{} - {subject}", crate::app::git::log::short(oid))
+            },
             loading: true,
             lines: (0, 0),
             batches: 0,
@@ -113,6 +128,12 @@ impl App {
             return;
         };
         tab.review = inlay_config::GitReview::default();
+        if let Some((scope, mut progress)) = branch {
+            progress.root.clone_from(&root);
+            tab.resume = !progress.anchor.is_empty();
+            tab.review = progress;
+            tab.branch = Some(scope);
+        }
         tab.source = Source::Commit(source);
         let sender = tab.results.0.clone();
         let (oid, parent) = (oid.to_owned(), parent.map(str::to_owned));
@@ -133,6 +154,7 @@ impl App {
     pub(super) fn commit_arrived(&mut self, arrivals: Vec<Arrival>) {
         for arrival in arrivals {
             match arrival {
+                Arrival::External(status) => self.external_files_arrived(status),
                 Arrival::Files(oid, files) => self.commit_files_arrived(&oid, files),
                 Arrival::Opened(title, view) => self.commit_section_opened(&title, view),
                 Arrival::Batched(oid) => self.commit_batch_done(&oid),
@@ -208,6 +230,11 @@ impl App {
         let Source::Commit(source) = &mut tab.source else {
             return;
         };
+        let version = if tab.branch.is_some() {
+            review::branch_version
+        } else {
+            review::version
+        };
         source.batches += 1;
         let source = source.clone();
         let mut files = Vec::with_capacity(batch.len());
@@ -232,7 +259,7 @@ impl App {
                     kind: DiffKind::Whole,
                     revision: None,
                     stamp: None,
-                    version: view.as_ref().ok().and_then(review::version),
+                    version: view.as_ref().ok().and_then(version),
                     view,
                 }));
             };
@@ -316,5 +343,117 @@ impl App {
     /// 合并差异标签的标题：显示提交时是短提交号和说明的首行。
     pub(super) fn commit_title(&self) -> Option<String> {
         Some(self.combined_tab()?.source.commit()?.title.clone())
+    }
+}
+
+impl App {
+    fn start_readonly_combined(&mut self, subject: &str) {
+        let index = match self.combined_index() {
+            Some(index) => index,
+            None => {
+                let preview = (self.git.commit.preview)
+                    .and_then(|id| self.editor.documents.iter().position(|d| d.id == id));
+                preview.unwrap_or_else(|| self.editor.show_output(subject, ""))
+            }
+        };
+        self.activate_tab(index);
+        self.start_combined_in(index);
+    }
+
+    pub(in crate::app::git) fn open_external_changes(&mut self, root: PathBuf, title: String) {
+        self.make_room_for_editor();
+        self.start_readonly_combined(&title);
+        let Some(tab) = self.git.combined.as_mut() else {
+            return;
+        };
+        tab.review = Default::default();
+        tab.source = Source::Commit(CommitSource {
+            root: root.clone(),
+            oid: String::new(),
+            parent: None,
+            title,
+            external: true,
+            loading: true,
+            lines: (0, 0),
+            batches: 0,
+        });
+        let sender = tab.results.0.clone();
+        self.spawn_git(UserEvent::GitCombined, move |tool| {
+            let status = match tool {
+                Ok(git) => git.status(&root, &Cancel::default()).map(Box::new),
+                Err(e) => Err(unusable(&e)),
+            };
+            let _ = sender.send(Arrival::External(status));
+        });
+        self.focus = Focus::Editor;
+        self.sync_combined_title();
+        self.relayout();
+        self.request_redraw();
+    }
+
+    fn external_files_arrived(&mut self, result: Result<Box<Status>, String>) {
+        let Some(tab) = self.git.combined.as_mut() else {
+            return;
+        };
+        let Source::Commit(source) = &mut tab.source else {
+            return;
+        };
+        if !source.external {
+            return;
+        }
+        source.loading = false;
+        let status = match result {
+            Ok(s) => s,
+            Err(e) => {
+                self.flash(e);
+                return;
+            }
+        };
+        source.oid = status.oid.clone().unwrap_or_default();
+        tab.oid = status.oid;
+        tab.counts.take();
+        if status.entries.is_empty() {
+            self.flash(t!("git-combined-empty"));
+            return;
+        }
+        for entry in status.entries {
+            for (group, exists) in [
+                (CommitGroup::Conflicts, entry.conflicted()),
+                (
+                    CommitGroup::Staged,
+                    !entry.conflicted() && entry.staged.is_some(),
+                ),
+                (
+                    CommitGroup::Changes,
+                    !entry.conflicted() && entry.unstaged.is_some(),
+                ),
+            ] {
+                if !exists {
+                    continue;
+                }
+                let kind = group_kind(&entry, group);
+                tab.next_id += 1;
+                tab.sections.push(Section {
+                    id: tab.next_id,
+                    path: entry.path.clone(),
+                    from: kind.renamed_from(&entry),
+                    kind,
+                    change: group_change(&entry, group),
+                    body: Body::Waiting,
+                    version: None,
+                    folded: false,
+                    stale: true,
+                    running: false,
+                    revision: None,
+                    stamp: None,
+                });
+            }
+        }
+        tab.generation += 1;
+        if status.truncated {
+            self.flash(t!("git-status-truncated", count = inlay_git::STATUS_LIMIT));
+        }
+        self.pump_combined();
+        self.request_redraw();
     }
 }

@@ -216,7 +216,7 @@ impl SearchDialog {
 
 /// 选中行、首行、预览文字与着色范围。
 type SearchContext = (usize, usize, Vec<String>, Vec<Vec<Token>>);
-type ContextLines = (Vec<String>, Vec<Vec<Token>>, bool);
+pub(in crate::app) type ContextLines = (Vec<String>, Vec<Vec<Token>>, bool);
 
 /// 缓存的预览内容。
 struct Context {
@@ -1446,7 +1446,11 @@ impl App {
 }
 
 /// 从文档中读取预览所需的文字与着色范围。
-fn context_lines(doc: &mut inlay_editor::Document, first: usize, count: usize) -> ContextLines {
+pub(in crate::app) fn context_lines(
+    doc: &mut inlay_editor::Document,
+    first: usize,
+    count: usize,
+) -> ContextLines {
     let total = doc.text().line_count();
     let last_is_empty = doc.text().line_prefix(total - 1, 1).slice().len_chars() == 0;
     let end = (first + count).min(total - usize::from(last_is_empty));

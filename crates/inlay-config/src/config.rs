@@ -1183,6 +1183,43 @@ impl Config {
         Some(Config::parse_project(&text))
     }
 
+    /// 只从本地 Inlay 项目文件的 settings 中读目录配置允许的字段。
+    pub fn workspace_settings(file: &Path) -> Option<Config> {
+        if inlay_backend::is_remote(file) || !crate::is_project_file(file) {
+            return None;
+        }
+        let text = std::fs::read_to_string(file).ok()?;
+        let (doc, _) = Json::parse_jsonc(&text)?;
+        let settings = doc.get("settings")?.as_object()?;
+        let mut config = Config::default();
+        let mut problems = Vec::new();
+        for (key, fields) in [("format", FORMAT), ("files", FILES)] {
+            if let Some(value) = settings.get(key) {
+                read_section(&mut config, key, fields, value, &mut problems);
+            }
+        }
+        Some(config)
+    }
+
+    /// 文件夹显式指定的开关和各语言命令优先。排除规则始终取并集。
+    pub fn apply_folder(&mut self, folder: Config) {
+        self.files_trim_trailing_whitespace = folder
+            .files_trim_trailing_whitespace
+            .or(self.files_trim_trailing_whitespace);
+        self.files_insert_final_newline = folder
+            .files_insert_final_newline
+            .or(self.files_insert_final_newline);
+        self.format_on_save = folder.format_on_save.or(self.format_on_save);
+        self.fix_on_save = folder.fix_on_save.or(self.fix_on_save);
+        self.format_commands.extend(folder.format_commands);
+        self.fix_commands.extend(folder.fix_commands);
+        self.format_on_save_exclude
+            .extend(folder.format_on_save_exclude);
+        if let Some(patterns) = folder.files_exclude {
+            self.files_exclude.get_or_insert_default().extend(patterns);
+        }
+    }
+
     /// 解析项目配置的内容，规则见 [`Config::load_project`]。
     pub(crate) fn parse_project(text: &str) -> (Config, Vec<String>) {
         let mut config = Config::default();

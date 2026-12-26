@@ -1,4 +1,6 @@
 //! 全局替换与语言服务共用的批量修改。先校验全部目标，再逐文档提交一个撤销单元。
+mod references;
+
 use super::*;
 use cpui_render::Rect;
 use inlay_core::{EditKind, Selection, Transaction};
@@ -99,11 +101,22 @@ pub(in crate::app) struct Batches {
     review: Option<Review>,
     ticket: u64,
     applying: bool,
+    moves: Vec<(PathBuf, PathBuf)>,
+    move_scan: Option<std::sync::Arc<()>>,
     undo: Vec<Checkpoint>,
     pub(in crate::app) scroll: f32,
 }
 
 impl Batches {
+    pub(super) fn leave_workspace(&mut self) {
+        self.move_scan = None;
+        if !self.moves.is_empty() {
+            self.moves.clear();
+            self.ticket += 1;
+            self.review = None;
+        }
+    }
+
     pub(in crate::app) fn busy(&self) -> bool {
         self.applying
     }
@@ -257,10 +270,15 @@ impl App {
         );
     }
 
-    pub(in crate::app) fn begin_review(
+    pub(in crate::app) fn begin_review(&mut self, edit: Prepared, search: Option<Confirmation>) {
+        self.start_review(edit, search, Vec::new());
+    }
+
+    fn start_review(
         &mut self,
         mut edit: Prepared,
         search: Option<Confirmation>,
+        moves: Vec<(PathBuf, PathBuf)>,
     ) {
         if self.panels.batch.applying {
             self.flash(t!("workspace-replace-all-busy"));
@@ -312,6 +330,7 @@ impl App {
         }
         self.panels.batch.ticket += 1;
         self.dismiss_batch();
+        self.panels.batch.moves = moves;
         self.panels.batch.scroll = 0.0;
         self.panels.batch.review = Some(Review {
             tab: None,
@@ -358,6 +377,8 @@ impl App {
     }
 
     fn dismiss_batch(&mut self) {
+        self.panels.batch.move_scan = None;
+        self.panels.batch.moves.clear();
         let Some(review) = self.panels.batch.review.take() else {
             return;
         };
@@ -447,7 +468,12 @@ impl App {
                     return;
                 }
                 review.selected = index;
-                let tab = app.show_compare(t!("cmd-review-batch"), view);
+                let title = if batch.moves.is_empty() {
+                    t!("cmd-review-batch")
+                } else {
+                    t!("writing-move-review")
+                };
+                let tab = app.show_compare(title, view);
                 let id = app.editor.documents[tab].id;
                 if let Some(review) = app.panels.batch.review.as_mut() {
                     review.tab = Some(id);
@@ -484,6 +510,7 @@ impl App {
         let Some(review) = self.panels.batch.review.take() else {
             return;
         };
+        self.panels.batch.moves.clear();
         self.close_review_tab(&review);
         let Review {
             mut edit,

@@ -586,6 +586,16 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                     let text = ellipsize(frame, &summary, app.fonts.ui_small, room);
                     ui_text_small(frame, app, x, bottom, &text, p.text_muted, clip);
                 }
+                setting
+                    if let Some((_, detail)) = app
+                        .settings
+                        .project_values
+                        .iter()
+                        .find(|(s, _)| *s == setting) =>
+                {
+                    let text = ellipsize(frame, detail, app.fonts.ui_small, room);
+                    ui_text_small(frame, app, x, bottom, &text, p.accent, clip);
+                }
                 // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
                 setting => {
                     let text = setting.description().unwrap_or_default();

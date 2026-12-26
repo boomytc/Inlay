@@ -12,6 +12,8 @@ use super::*;
 pub(super) enum AfterEdit {
     /// 重命名修改本身就是全部操作。
     Rename,
+    /// 暂存文件移动前的建议，移动成功后进入批量审阅。
+    FileMove(inlay_lsp::RequestId, move_files::Targets),
     /// 修改完成后可执行一个服务器命令。
     Action(Option<ServerCommand>),
     /// 将成功或失败发回服务器，附带中心分配的编辑请求编号。
@@ -74,7 +76,10 @@ impl App {
             let loaded = unopened
                 .into_iter()
                 .map(|item| {
-                    let opened = Document::read_any(&item.path);
+                    let opened = match &after {
+                        AfterEdit::FileMove(_, targets) => targets.read(&item.path)?,
+                        _ => Document::read_any(&item.path),
+                    };
                     let changes = edits::changes(opened.editable_rope()?, encoding, item.edits)?;
                     Some(LoadedEdit {
                         id: item.id,
@@ -180,6 +185,9 @@ impl App {
     /// 确认从发起读取到现在目标未变，再按文档提交事务。
     pub(super) fn finish_lsp_workspace(&mut self, result: WorkspaceResult) {
         let WorkspaceResult { wake, after, edit } = result;
+        if let AfterEdit::FileMove(id, _) = after {
+            return self.finish_reference_move(wake, id, edit);
+        }
         let hub = self.lsp_hub();
         let Some(key) = hub.borrow().find(wake).map(|(key, _)| key.clone()) else {
             return;

@@ -34,7 +34,10 @@ impl App {
             sent: doc.format_source().unwrap(),
             line_ending: doc.line_ending,
             remote: false,
-            root: None,
+            origin: FormatOrigin {
+                path: doc.path.clone(),
+                root: self.format_root(doc.path.as_deref()),
+            },
             project: None,
         };
         self.format.planning.push((id, false));

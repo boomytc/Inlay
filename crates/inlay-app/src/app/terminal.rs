@@ -9,6 +9,7 @@
 mod area;
 mod blocks;
 mod cursor;
+mod diagnostics;
 mod docks;
 mod editor;
 mod find;
@@ -114,6 +115,8 @@ enum Request {
     Find,
     /// F8：失败命令的输出。
     Errors,
+    /// 按完成时的块边界取输出，独立于 F8 和剪贴板。
+    Diagnostics(u32),
 }
 
 /// 标签栏上可以点的东西，画的时候记下位置（[`TerminalPanel::hits`]）。
@@ -236,6 +239,7 @@ pub(crate) struct TerminalPanel {
     want_active: Option<usize>,
     /// 等着启动的运行配置。
     run_queue: Vec<run::RunStart>,
+    workflows: Vec<run::Workflow>,
     /// 与 want 同下标，新 shell 首次执行的配置。
     want_runs: Vec<Option<run::RunEntry>>,
     /// 新建的标签起来以后先写给它的输入（⌃⇧↩ 发代码时还没有终端）。
@@ -258,6 +262,7 @@ pub(crate) struct TerminalPanel {
     ///
     /// 同时只有几个，用列表。
     requests: Vec<(u32, u16, Request)>,
+    reports: Vec<diagnostics::Report>,
     /// 上一次告诉终端里的程序的焦点状态（焦点上报，模式 1004）。
     focus_sent: bool,
     /// 查找条。
@@ -977,6 +982,16 @@ impl App {
         let Some(index) = self.terminal.index_of(id) else {
             return;
         };
+        if let Some(batch) = self
+            .terminal
+            .by_id(id)
+            .and_then(|tab| tab.run.as_ref()?.tests.clone())
+        {
+            self.test_batch_exited(&batch, true);
+        }
+        self.terminal.reports.retain(|r| r.tab != id);
+        self.terminal.requests.retain(|(_, tab, _)| *tab != id);
+        self.workflow_closed(id);
         let editor = self.terminal.editor_document();
         if self.terminal.tabs[index].pane_count() == 1 {
             self.animate_terminal_close(index);

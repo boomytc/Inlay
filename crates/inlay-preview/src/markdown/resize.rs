@@ -94,11 +94,14 @@ fn alt_source(image: &str) -> Option<Range<usize>> {
 
 /// 读取图片标签（不含尖括号）的 src。按属性切分，以免误取 alt 中的 src= 或截断子目录。
 pub(super) fn image_src(tag: &str) -> Option<String> {
-    let src = attributes(tag.get(3..)?.trim_end().trim_end_matches('/'))
+    Some(super::html::decode_entities(image_src_slice(tag)?))
+}
+
+pub(super) fn image_src_slice(tag: &str) -> Option<&str> {
+    attributes(tag.get(3..)?.trim_end().trim_end_matches('/'))
         .into_iter()
         .find(|attr| attr.name.eq_ignore_ascii_case("src"))?
-        .value?;
-    Some(super::html::decode_entities(&src))
+        .value
 }
 
 /// 改写 `<img>` 标签 `text[tag]`：去掉 `width`、`height` 属性和 `style` 中的大小，写宽度时
@@ -120,16 +123,16 @@ fn html(
         match name.as_str() {
             "width" | "height" => continue,
             "style" => {
-                let style = without_size(attr.value.as_deref().unwrap_or_default());
+                let style = without_size(attr.value.unwrap_or_default());
                 if !style.is_empty() {
                     kept.push_str(&format!(" style=\"{}\"", html_attr(&style)));
                     plain = false;
                 }
                 continue;
             }
-            "src" => src = attr.value.clone(),
-            "alt" => alt = attr.value.clone().unwrap_or_default(),
-            "title" => title = attr.value.clone(),
+            "src" => src = attr.value.map(str::to_owned),
+            "alt" => alt = attr.value.map(str::to_owned).unwrap_or_default(),
+            "title" => title = attr.value.map(str::to_owned),
             _ => plain = false,
         }
         kept.push(' ');
@@ -156,7 +159,7 @@ fn html(
 struct Attribute<'a> {
     raw: &'a str,
     name: &'a str,
-    value: Option<String>,
+    value: Option<&'a str>,
 }
 
 /// 依次读出 `<img` 与 `>` 之间 `inner` 中的各个属性。
@@ -198,7 +201,7 @@ fn attributes(inner: &str) -> Vec<Attribute<'_>> {
                     (&inner[j..end], end)
                 }
             };
-            value = Some(v.to_owned());
+            value = Some(v);
             i = end;
         }
         if name.is_empty() {

@@ -115,11 +115,41 @@ Opening an `.ipynb` file shows a read-only preview by default. Choose JSON in th
 
 In Settings → Modules → Extensions, select the local folder containing `manifest.json`. Review contributions and conflicts before enabling the extension. Themes, file icons, syntax rules and keymaps work offline. See [the specification and four installable examples](extensions/README.md) and [the module development guide](docs/modules.md).
 
+### Navigate a project and investigate problems
+
+Type `#` in Quick Open to find symbols across the workspace. Try `#compare git` to narrow a name by path or container. Use the arrow keys to preview the declaration, Enter to jump, and Esc to cancel. Use `@` for the current file. The index follows the file list and outline rules, preferring unsaved text. It includes up to 200,000 symbols from UTF-8 files of at most 1 MiB each and shows the top 200 matches.
+
+Right-click in the editor and choose **Code Navigation** to peek at definitions and references. With a compatible language server you can also jump to implementations or type definitions and explore callers, callees, supertypes and subtypes one level at a time.
+
+Run **Show Problems** to see diagnostics from language servers, terminal commands, Markdown link checks and LaTeX builds. Filter by path, keyword, severity or source. The arrows navigate across files. Rerunning a task in the same folder replaces its results. Terminal diagnostics require command blocks and recognizable locations. Inlay inspects up to 20,000 lines and 2 MiB of output per command.
+
+### Project settings, tasks and tests
+
+A local `.inlay-project` can define `"settings": {"files": {"insertFinalNewline": true}, "format": {"onSave": false}}` alongside `folders`. Switches and language commands in the file’s own folder (`.inlay/config.json`) take precedence over project settings, followed by user settings. Exclusions accumulate. Save cleanup still respects EditorConfig. Settings shows the source of project overrides for save options.
+
+Enable Terminal and run **Show Test Explorer**. The gutter triangle runs one test. You can also run a file, a module, a filtered list or just the failed cases. Save the test files and confirm the selection to run. Local discovery reads source files and follows standard Cargo layouts, Go test functions and pytest conventions. Use a project command for generated tests or custom layouts.
+
+The terminal run menu works in local and SSH projects. Save this example as `.inlay/run.json` and choose `verify`. It checks formatting, runs lint and unit tests in parallel, then builds. A failure stops the other tasks in that stage and cancels later stages. Steps refer to ordinary commands in the same file. Review the host, directory and command for every SSH run. Start the task again manually after a disconnect.
+
+```json
+{
+  "configurations": [
+    {"name": "verify", "steps": ["format", ["lint", "unit"], "build"]},
+    {"name": "format", "command": "cargo fmt --all --check"},
+    {"name": "lint", "command": "cargo clippy", "args": ["--workspace"]},
+    {"name": "unit", "command": "cargo test", "env": {"RUST_BACKTRACE": "1"}},
+    {"name": "build", "command": "cargo build", "cwd": "."}
+  ]
+}
+```
+
 ### Reviewing Git changes
 
 When you first open a local repository, choose **Enable Git and Review Changes** in the empty editor. The setting applies to all projects. Inlay opens the combined diff when there are changes. You can also run **Git: Show Uncommitted Changes** from the command palette. Find searches added and removed lines by default. Click the scope in the toolbar to cycle through Before, After and Both sides.
 
 Use **Mark reviewed** in a file header and **Next unread** to continue. Progress counts reviewable sections and lists unavailable sections separately. Review both sections of a partially staged file. Staging or unstaging a whole file preserves its review mark when both sides of the diff stay identical. Review marks leave the index untouched. If the combined view of uncommitted changes is active on exit, reopening the workspace attempts to restore your position. Changed sections show **Recheck**. Stage or unstage a rename as a whole.
+
+After choosing a base for the current branch, select **Review all**. When you finish reviewing and the branch advances, choose **Since review** to inspect the new changes. Add one note per file or clear it and press Enter to remove it. The last 16 sets of branch progress and to-dos are stored locally in plain text. The worktree menu offers separate read-only reviews of commits and uncommitted changes.
 
 ### Working with external tools
 
@@ -142,6 +172,8 @@ Markdown previews show alt text for remote images by default. Turn on **Remote I
 Run **Check Workspace Markdown Links** in the command palette to check files, images, wiki links and heading anchors. Select a result to jump to the reference. Checks respect workspace ignore rules and unsaved text. External URLs are skipped and anchors are checked within indexed documents. Incomplete results are flagged.
 
 **Markdown Go to Heading** lists headings by level. **Markdown Move Section Up** and **Markdown Move Section Down** move a section with its children in one undo step. The status bar shows reading time. **Markdown Writing Statistics and Reading Time** includes selection statistics. Estimates use 250 words per minute, counting CJK characters individually.
+
+After a local move or rename in the file tree, preview suggested changes to Markdown links, images and unambiguous single-line static JavaScript or TypeScript imports. When a connected language server registers a matching file rename handler, Inlay requests reference edits before moving files and offers them for review after a successful move. Accepted edits stay in the editor until you save them. Undoing the batch reverses reference edits. The file move is a separate operation.
 
 ### Batch edits
 

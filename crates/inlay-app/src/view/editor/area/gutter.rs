@@ -111,6 +111,27 @@ impl Screen<'_> {
         );
     }
 
+    pub(super) fn draw_test_button(
+        &self,
+        frame: &mut Frame<'_>,
+        row: &Row<'_>,
+        x: f32,
+        hits: &mut LineHits,
+    ) {
+        let cell = self.gutter_cell(row, x, GutterMarks::MARK_WIDTH);
+        let clip = cell.intersect(self.gutter);
+        if clip.h <= 0.0 || clip.w <= 0.0 {
+            return;
+        }
+        let color = if self.app.pointer.hover == Hover::RunTest(row.line) {
+            self.app.palette.accent
+        } else {
+            self.app.palette.git_added
+        };
+        icons::play(frame, center(cell), color, clip);
+        hits.push((clip, row.line));
+    }
+
     /// 在独立的列绘制书签。
     pub(super) fn draw_bookmark(&self, frame: &mut Frame<'_>, row: &Row<'_>) {
         if self.doc.bookmarks().contains(row.line) {

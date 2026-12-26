@@ -99,6 +99,16 @@ impl App {
             return;
         }
 
+        if self.checks.area.contains(x, y)
+            && !self.covered_by_overlay(x, y)
+            && !self.overlays.picker.open
+            && !self.search_dialog.open
+        {
+            if button == MouseButton::Left {
+                self.click_check(x, y);
+            }
+            return;
+        }
         // 「未提交的更改」中点在某一段的差异上：交给那一段，按差异标签处理。
         if self.combined_takes_pointer(x, y) && self.combined_mouse_down(button) {
             return;
@@ -420,6 +430,7 @@ impl App {
             Target::PdfTool(tool) => self.press_pdf_tool(tool),
             Target::LatexStatus => self.open_latex_problems(),
             Target::LatexProblem(line) => self.go_to_latex_problem_line(line),
+            Target::RunTest(line) => self.run_test_at_line(line),
             Target::LatexSource => {
                 self.latex_source_at(x, y);
             }

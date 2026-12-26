@@ -67,14 +67,11 @@ impl App {
                 let entry = self.run.list.get(i);
                 // 名字就是命令时不重复显示。
                 let subtitle = entry.and_then(|e| {
-                    let c = &e.config;
+                    let summary = e.summary();
                     if self.config_running(e) {
-                        Some(t!(
-                            "terminal-run-menu-running",
-                            command = c.command.as_str()
-                        ))
+                        Some(t!("terminal-run-menu-running", command = summary.as_str()))
                     } else {
-                        (c.command != c.name).then(|| c.command.clone())
+                        (summary != e.config.name).then_some(summary)
                     }
                 });
                 MenuLabel {

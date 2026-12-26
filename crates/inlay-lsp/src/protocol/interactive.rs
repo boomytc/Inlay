@@ -9,6 +9,14 @@ pub struct InteractiveOptions {
     pub formatting: bool,
     /// 是否支持部分范围格式化。
     pub range_formatting: bool,
+    /// 查找实现、类型及调用和继承关系。
+    pub implementation: bool,
+    /// 支持类型定义跳转。
+    pub type_definition: bool,
+    /// 支持调用层次。
+    pub call_hierarchy: bool,
+    /// 支持类型层次。
+    pub type_hierarchy: bool,
     /// 是否支持文档符号。
     pub symbols: bool,
     /// 是否支持重命名。
@@ -208,6 +216,10 @@ pub(super) fn options(caps: Value<'_>, provider: impl Fn(&str) -> bool) -> Inter
     InteractiveOptions {
         formatting: provider("documentFormattingProvider"),
         range_formatting: provider("documentRangeFormattingProvider"),
+        implementation: provider("implementationProvider"),
+        type_definition: provider("typeDefinitionProvider"),
+        call_hierarchy: provider("callHierarchyProvider"),
+        type_hierarchy: provider("typeHierarchyProvider"),
         symbols: provider("documentSymbolProvider"),
         rename: provider("renameProvider"),
         prepare_rename: caps

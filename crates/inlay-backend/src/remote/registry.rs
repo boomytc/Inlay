@@ -161,7 +161,8 @@ pub(super) fn inspect<R>(target: &Target, read: impl FnOnce(&Arc<Connection>) ->
     connections().get(target).map(|e| read(&e.connection))
 }
 
-pub(super) fn generation(target: &Target) -> Option<u64> {
+/// 当前已连接的目标代号。任务在启动前据此丢弃断线重连之前的请求。
+pub fn generation(target: &Target) -> Option<u64> {
     connections()
         .get(target)
         .filter(|e| !e.connection.link.closed())

@@ -89,12 +89,76 @@ pub struct Capabilities {
     pub hover: bool,
     /// 是否支持定义跳转。
     pub definition: bool,
+    /// 文件移动前希望收到通知的本地路径过滤器。无有效过滤器时不发送。
+    pub will_rename: Vec<RenameFilter>,
     /// 是否支持查找引用。
     pub references: bool,
     /// 补全能力。
     pub completion: Option<CompletionOptions>,
     /// 格式化、重命名、语义标记及其他交互功能。
     pub interactive: InteractiveOptions,
+}
+
+/// 本地文件操作的静态注册规则。
+#[derive(Clone, Debug)]
+pub struct RenameFilter {
+    pattern: globset::Glob,
+    matcher: globset::GlobSet,
+    folder: Option<bool>,
+}
+
+impl PartialEq for RenameFilter {
+    fn eq(&self, other: &Self) -> bool {
+        self.folder == other.folder && self.pattern == other.pattern
+    }
+}
+
+impl Eq for RenameFilter {}
+
+impl RenameFilter {
+    fn parse(value: Value<'_>) -> Option<Self> {
+        if let Some(scheme) = value.field("scheme")
+            && scheme.string()?.as_ref() != "file"
+        {
+            return None;
+        }
+        let pattern = value.field("pattern")?;
+        let folder = match pattern.field("matches") {
+            None => None,
+            Some(v) => match v.string()?.as_ref() {
+                "file" => Some(false),
+                "folder" => Some(true),
+                _ => return None,
+            },
+        };
+        let glob = pattern.field("glob")?.text()?;
+        if glob.is_empty() || glob.len() > 4096 {
+            return None;
+        }
+        let ignore_case = pattern
+            .field("options")
+            .and_then(|v| v.field("ignoreCase"))
+            .is_some_and(Value::is_true);
+        let pattern = globset::GlobBuilder::new(&glob)
+            .literal_separator(true)
+            .case_insensitive(ignore_case)
+            .build()
+            .ok()?;
+        let matcher = globset::GlobSetBuilder::new()
+            .add(pattern.clone())
+            .build()
+            .ok()?;
+        Some(Self {
+            pattern,
+            matcher,
+            folder,
+        })
+    }
+
+    /// 文件类型和 glob 均匹配时才将旧、新 URI 交给服务器。
+    pub fn matches(&self, path: &std::path::Path, folder: bool) -> bool {
+        self.folder.is_none_or(|expected| expected == folder) && self.matcher.is_match(path)
+    }
 }
 
 /// 服务器支持的补全操作。
@@ -385,6 +449,17 @@ pub(crate) fn capabilities(value: Value<'_>) -> Option<Capabilities> {
             }),
         },
         interactive: interactive::options(caps, provider),
+        will_rename: caps
+            .field("workspace")
+            .and_then(|v| v.field("fileOperations"))
+            .and_then(|v| v.field("willRename"))
+            .and_then(|v| v.field("filters"))
+            .and_then(Value::array)
+            .into_iter()
+            .flatten()
+            .take(128)
+            .filter_map(RenameFilter::parse)
+            .collect(),
         hover: provider("hoverProvider"),
         definition: provider("definitionProvider"),
         references: provider("referencesProvider"),
@@ -453,6 +528,75 @@ pub(crate) fn locations(value: Value<'_>) -> Option<Vec<Location>> {
     } else {
         Some(vec![location(value)?])
     }
+}
+
+/// 单次查询的层次方向。调用和类型的两阶段请求都由它决定。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relation {
+    /// 哪些函数调用此函数。
+    Callers,
+    /// 此函数调用了哪些函数。
+    Callees,
+    /// 父类型。
+    Supertypes,
+    /// 子类型。
+    Subtypes,
+}
+
+impl Relation {
+    /// 服务器是否声明了这个方向的层次查询。
+    pub fn supported(self, caps: &InteractiveOptions) -> bool {
+        match self {
+            Self::Callers | Self::Callees => caps.call_hierarchy,
+            Self::Supertypes | Self::Subtypes => caps.type_hierarchy,
+        }
+    }
+}
+
+/// 层次查询的起点。保留服务器提供的原始 JSON 和私有 data，仅回传给同一个服务器。
+#[derive(Clone, Debug)]
+pub struct HierarchyItem {
+    /// 发起查询的方向。
+    pub relation: Relation,
+    /// 符号名。
+    pub name: String,
+    pub(crate) raw: Arc<str>,
+}
+
+pub(crate) fn hierarchy_roots(value: Value<'_>, relation: Relation) -> Option<Vec<HierarchyItem>> {
+    if value.is_null() {
+        return Some(Vec::new());
+    }
+    list(value, |item| {
+        hierarchy_location(item)?;
+        Some(HierarchyItem {
+            relation,
+            name: item.field("name")?.text()?,
+            raw: Arc::from(item.0),
+        })
+    })
+}
+
+fn hierarchy_location(item: Value<'_>) -> Option<Location> {
+    Some(Location {
+        uri: item.field("uri")?.text()?,
+        selection: range(item.field("selectionRange")?)?,
+        range: range(item.field("range")?)?,
+        origin: None,
+    })
+}
+
+pub(crate) fn related(value: Value<'_>, relation: Relation) -> Option<Vec<Location>> {
+    if value.is_null() {
+        return Some(Vec::new());
+    }
+    list(value, |entry| {
+        hierarchy_location(match relation {
+            Relation::Callers => entry.field("from")?,
+            Relation::Callees => entry.field("to")?,
+            Relation::Supertypes | Relation::Subtypes => entry,
+        })
+    })
 }
 
 /// 解码普通位置或定义链接。普通位置使用同一范围作为目标范围和选区。

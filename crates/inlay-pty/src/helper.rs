@@ -448,7 +448,7 @@ impl Helper {
                 end,
             } => {
                 if let Some(tab) = self.tabs.get(&id) {
-                    let (start, lines) = tab.term.history(start, end);
+                    let (start, lines) = tab.term.primary_lines(start, end);
                     for (start, lines, more) in history_chunks(start, lines) {
                         self.send(&FromHelper::History {
                             tab: id,
@@ -569,7 +569,11 @@ impl Helper {
             None
         };
         // 远端主机上的 shell：脚本已在那台主机上，这里只生成随机数。
-        let nonce = nonce.or_else(|| integration::inject_remote(&path, &mut args));
+        let nonce = if banner.is_empty() {
+            nonce.or_else(|| integration::inject_remote(&path, &mut args))
+        } else {
+            nonce
+        };
         #[cfg(windows)]
         if integration::is_wsl(&path) {
             integration::forward_to_wsl(&mut env);
@@ -592,6 +596,8 @@ impl Helper {
             argv0: &argv0,
             args: &args,
             cwd,
+            #[cfg(unix)]
+            require_cwd: !banner.is_empty(),
             env: &env,
             size,
         };
@@ -653,6 +659,10 @@ impl Helper {
                 // 先把剩下的输出读完再报退出。
                 read_output(tab, buf);
                 if tab.banner {
+                    // D 所在行是块的开区间终点。没有换行的末行也应包含在输出中。
+                    if tab.term.cursor().1 != 0 {
+                        tab.term.feed(b"\r\n");
+                    }
                     tab.term.feed(format!("\x1b]133;D;{code}\x07").as_bytes());
                 }
                 tab.term.process_exited();

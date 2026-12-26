@@ -44,10 +44,20 @@ pub type RequestId = i32;
 /// 应用可发起的文档请求。
 #[derive(Debug)]
 pub enum Request {
+    /// 文件树即将改名或移动的本地文件，依次为旧、新 URI。
+    WillRename(Vec<(String, String)>),
     /// 查询位置处的悬停说明。
     Hover(Position),
     /// 查找位置处符号的定义。
     Definition(Position),
+    /// 查询实现位置。
+    Implementation(Position),
+    /// 查询变量的类型定义。
+    TypeDefinition(Position),
+    /// 解析调用或类型层次的起点。
+    PrepareHierarchy(crate::Relation, Position),
+    /// 按层次方向查找相邻符号。
+    Related(crate::HierarchyItem),
     /// 查找位置处符号的引用。
     References {
         /// 查询位置。
@@ -75,6 +85,8 @@ pub enum Response {
     Hover(Option<Hover>),
     /// 定义位置。
     Definition(Vec<Location>),
+    /// 层次查询准备完成，可将起点传回同一服务器。
+    Hierarchy(Vec<crate::HierarchyItem>),
     /// 引用位置。
     References(Vec<Location>),
     /// 补全候选，服务器没有候选时为空。
@@ -367,6 +379,10 @@ enum ResponseKind {
     Hover,
     /// 定义位置。
     Definition,
+    /// 层次查询的起点。
+    Hierarchy(crate::Relation),
+    /// 层次中相邻符号的位置。
+    Related(crate::Relation),
     /// 引用位置。
     References,
     /// 补全列表。
@@ -381,8 +397,15 @@ impl Request {
     /// 返回解码这类请求的响应所需的类型。
     fn kind(&self) -> ResponseKind {
         match self {
+            Self::WillRename(_) => {
+                ResponseKind::Interactive(crate::protocol::InteractiveKind::Rename)
+            }
             Self::Hover(_) => ResponseKind::Hover,
-            Self::Definition(_) => ResponseKind::Definition,
+            Self::Definition(_) | Self::Implementation(_) | Self::TypeDefinition(_) => {
+                ResponseKind::Definition
+            }
+            Self::PrepareHierarchy(relation, _) => ResponseKind::Hierarchy(*relation),
+            Self::Related(item) => ResponseKind::Related(item.relation),
             Self::References { .. } => ResponseKind::References,
             Self::Completion { .. } => ResponseKind::Completion,
             Self::Resolve(_) => ResponseKind::Resolved,

@@ -109,13 +109,13 @@ impl App {
         (self.editor.documents.iter()).find(|doc| doc.path.as_deref() == Some(path))
     }
 
-    /// 导航的结果到达时核对的当前位置：（文档，光标）。差异的光标在右侧文件中时取该文件的文档，
+    /// 导航的结果到达时核对文档、版本和选区。差异的光标在右侧文件中时取该文件的文档，
     /// 与从差异中发起时记下的一致（见 [`App::in_diff_navigation`]）。
-    pub(in crate::app) fn navigation_here(&self) -> Option<(DocumentId, usize)> {
+    pub(in crate::app) fn navigation_here(&self) -> Option<(DocumentId, u64, Selection)> {
         let doc = self
             .diff_navigation_doc()
             .or_else(|| self.editor.active())?;
-        Some((doc.id, doc.selection.head))
+        Some((doc.id, doc.revision, doc.selection))
     }
 
     /// 差异中光标在窗口中的位置：横坐标和所在显示行的顶边（逻辑像素），行的位置算法同差异的

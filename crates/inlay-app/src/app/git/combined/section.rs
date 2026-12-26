@@ -362,6 +362,8 @@ impl App {
                     }
                 });
             }
+            CombinedHit::Note(i) => self.open_review_note(i),
+            CombinedHit::Notes => self.review_notes(),
             CombinedHit::Review(i) => self.toggle_reviewed(i),
             CombinedHit::NextUnread => self.next_unread(),
             CombinedHit::Previous => self.step_combined_change(false),

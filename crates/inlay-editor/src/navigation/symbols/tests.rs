@@ -18,6 +18,17 @@ fn names(language: &str, text: &str) -> Vec<String> {
 }
 
 #[test]
+fn bounded_symbols_skip_oversized_parents_and_respect_the_remaining_budget() {
+    let text = Rope::from_str("# too long\n## child\n### leaf\n# next\n# last\n");
+    let language = inlay_syntax::detect("index.md");
+    let (found, limited) = symbols_with_limits(&text, language, 5, 2);
+    assert!(limited);
+    assert_eq!(found, symbols(&text, language)[2..4]);
+    assert_eq!(found[0].container.as_deref(), Some("child"));
+    assert_eq!(found[1].container, None);
+}
+
+#[test]
 fn jai_declarations_skip_local_bindings_comments_and_here_strings() {
     let source = "Point :: struct {}\nusing B :: #import \"Basic\";\nLIMIT :: (2 + 3);\n\
                   msg :: #string END\nfake :: () {}\nEND;\n\

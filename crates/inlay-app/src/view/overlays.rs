@@ -54,10 +54,20 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
                     t!("hex-goto-total", size = size),
                 )
             }
+            crate::app::PromptKind::CheckFilter => (
+                t!("checks-filter"),
+                t!("checks-placeholder"),
+                t!("checks-clear").to_owned(),
+            ),
             crate::app::PromptKind::Stash | crate::app::PromptKind::StashFiles(_) => (
                 t!("workspace-stash-title"),
                 t!("workspace-stash-placeholder"),
                 t!("workspace-stash-hint").to_owned(),
+            ),
+            crate::app::PromptKind::ReviewNote { path, .. } => (
+                t!("git-review-note"),
+                t!("git-review-note-placeholder"),
+                inlay_editor::display_name(path).into_owned(),
             ),
             crate::app::PromptKind::WorktreePath { repair, .. } => (
                 if *repair {
@@ -198,6 +208,17 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
                 "workspace-picker-commands",
                 count = app_mut.overlays.picker.hits.len()
             )
+        } else if app_mut.picker_lists_workspace_symbols() {
+            match &app_mut.overlays.picker.workspace_symbols {
+                None if app_mut.editor.root().is_none() => String::new(),
+                Some(session) if session.done && session.limited => {
+                    t!("editor-workspace-symbols-limited").to_owned()
+                }
+                Some(session) if session.done => {
+                    t!("workspace-picker-symbols", count = session.total)
+                }
+                _ => t!("editor-workspace-symbols-busy").to_owned(),
+            }
         } else if app_mut.picker_lists_symbols() {
             t!(
                 "workspace-picker-symbols",
@@ -329,7 +350,7 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         draw_palette_rows(app, frame, &parts);
         return;
     }
-    if app.picker_lists_symbols() {
+    if app.picker_lists_symbols() || app.picker_lists_workspace_symbols() {
         draw_symbol_rows(app, frame, &parts);
         return;
     }
@@ -920,7 +941,18 @@ pub(super) fn draw_kind_icon(
 fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let p = &*app.palette;
     let list = parts.list;
+    let workspace = app.picker_lists_workspace_symbols();
+    let project = app.overlays.picker.workspace_symbols.as_ref();
     let empty = match &app.overlays.picker.symbols {
+        _ if workspace && app.editor.root().is_none() => Some(t!("editor-open-folder-first")),
+        _ if workspace && app.overlays.picker.hits.is_empty() => {
+            Some(if project.is_some_and(|s| s.done) {
+                t!("workspace-picker-no-matching-symbols")
+            } else {
+                t!("editor-workspace-symbols-busy")
+            })
+        }
+        _ if workspace => None,
         None => Some(t!("workspace-no-open-file")),
         Some(s) if s.too_large => Some(t!("workspace-picker-symbols-too-large")),
         Some(s) if s.items.is_empty() => Some(t!("workspace-picker-no-symbols")),
@@ -942,13 +974,16 @@ fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         );
         return;
     }
-    let Some(symbols) = app.overlays.picker.symbols.as_ref() else {
-        return;
-    };
-
+    let symbols = app.overlays.picker.symbols.as_ref();
+    let indented = symbols.is_some_and(|list| list.indented);
     let scroll = drawn_scroll(app.overlays.picker.scroll);
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
-        let Some(symbol) = symbols.items.get(app.overlays.picker.hits[i]) else {
+        let index = app.overlays.picker.hits[i];
+        let item = project.and_then(|s| s.hits.get(index));
+        let Some(symbol) = item
+            .map(|item| &item.symbol)
+            .or_else(|| symbols?.items.get(index))
+        else {
             continue;
         };
         let row = parts.row(i, scroll);
@@ -957,7 +992,7 @@ fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
 
         // 查询为空时列表按文件顺序排列，是完整的符号树，图标和名字一起按层级缩进；有查询时按
         // 匹配度重排，缩进会浮空，改由行尾的上级符号表示归属。
-        let indent = if symbols.indented {
+        let indent = if indented {
             symbol_indent(symbol.depth, row.w)
         } else {
             0.0
@@ -977,7 +1012,11 @@ fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         let name = ellipsize(frame, &symbol.name, app.fonts.ui, room);
         let x = ui_text(frame, app, name_x, row, &name, p.text, clip);
         let room = (right - x - 8.0 - 16.0).max(0.0);
-        if !symbols.indented
+        if let Some(item) = item {
+            let label = item.location_label();
+            let label = ellipsize(frame, &label, app.fonts.ui_small, room);
+            ui_text_small(frame, app, x + 8.0, row, &label, p.text_muted, clip);
+        } else if !indented
             && let Some(container) = &symbol.container
             && room > 20.0
         {

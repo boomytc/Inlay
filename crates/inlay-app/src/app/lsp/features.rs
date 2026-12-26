@@ -473,6 +473,12 @@ impl App {
         pending: Pending,
         result: Result<Response, RequestError>,
     ) {
+        if matches!(pending.feature, Feature::Navigate { .. })
+            && self.navigation_here() != Some((pending.doc, pending.revision, pending.selection))
+        {
+            // 旧请求在另一个服务器上重试时不能借用用户已经移动后的选区。
+            return;
+        }
         if let Some(id) = pending.group {
             let Some(group) = self.lsp.groups.get_mut(&id) else {
                 return;
@@ -743,6 +749,24 @@ impl App {
             }
 
             Feature::Navigate { goal, name } => {
+                // 层次项包含服务器私有 data，第二步只能发回提供它的原会话。
+                if let Ok(Response::Hierarchy(items)) = result {
+                    let item = items.into_iter().min_by_key(|item| item.name != name);
+                    if let Some(item) = item
+                        && self.request_lsp_to(
+                            pending.doc,
+                            key,
+                            Feature::Navigate {
+                                goal,
+                                name: item.name.clone(),
+                            },
+                            move |_, _| Some(Request::Related(item.clone())),
+                        )
+                    {
+                        return;
+                    }
+                    return self.hint_at_name(t!("editor-navigation-empty"));
+                }
                 self.lsp_navigation_result(goal, name, encoding, result);
             }
         }
@@ -757,6 +781,7 @@ fn unanswered(result: &Result<Response, RequestError>) -> bool {
         Err(RequestError::Timeout) => false,
         Err(_) => true,
         Ok(Response::Hover(hover)) => hover.is_none(),
+        Ok(Response::Hierarchy(items)) => items.is_empty(),
         Ok(Response::Definition(places) | Response::References(places)) => places.is_empty(),
         Ok(Response::Interactive(InteractiveResponse::Signature(signature))) => signature.is_none(),
         Ok(Response::Interactive(InteractiveResponse::Symbols(symbols))) => symbols.is_empty(),

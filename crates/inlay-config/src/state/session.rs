@@ -27,21 +27,29 @@ pub(super) fn session_json(session: &Session) -> Json {
         items.push(("active", Json::Number(active as f64)));
     }
     if let Some(review) = &session.review {
-        let marks = review
-            .reviewed
-            .iter()
-            .map(|(key, digest)| (key.clone(), Json::String(digest.clone())))
-            .collect();
-        items.push((
-            "gitReview",
-            Json::object(vec![
-                ("root", path(&review.root)),
-                ("active", Json::Bool(review.active)),
-                ("anchor", Json::String(review.anchor.clone())),
-                ("offset", Json::Number(review.offset)),
-                ("reviewed", Json::Object(marks)),
-            ]),
-        ));
+        items.push(("gitReview", review_json(review)));
+    }
+    if !session.branch_reviews.is_empty() {
+        let records = session.branch_reviews.iter().map(|r| {
+            let mut fields = vec![
+                ("scope", Json::String(r.scope.clone())),
+                ("progress", review_json(&r.progress)),
+                (
+                    "notes",
+                    Json::Object(
+                        r.notes
+                            .iter()
+                            .map(|(path, note)| (path.clone(), Json::String(note.clone())))
+                            .collect(),
+                    ),
+                ),
+            ];
+            if let Some(oid) = &r.checkpoint {
+                fields.push(("checkpoint", Json::String(oid.clone())));
+            }
+            Json::object(fields)
+        });
+        items.push(("branchReviews", Json::Array(records.collect())));
     }
     if !session.bookmarks.is_empty() {
         let files = session.bookmarks.iter().map(|(file, lines)| {
@@ -337,33 +345,37 @@ pub(super) fn read_session(
         window: (s.get("window").and_then(Json::as_object)).and_then(window_frame),
         panes: s.get("panes").and_then(read_panes),
         repositories: read_repositories(s),
-        review: s.get("gitReview").and_then(|v| {
-            let r = v.as_object()?;
-            let root = PathBuf::from(r.get("root")?.as_str()?);
-            if root.as_os_str().is_empty() {
-                return None;
-            }
-            Some(super::GitReview {
-                root,
-                active: r.get("active").and_then(Json::as_bool).unwrap_or(false),
-                anchor: r.get("anchor")?.as_str()?.to_owned(),
-                offset: r
-                    .get("offset")
-                    .and_then(Json::as_number)
-                    .filter(|n| n.is_finite() && *n >= 0.0)
-                    .unwrap_or_default(),
-                reviewed: r
-                    .get("reviewed")?
-                    .as_object()?
-                    .iter()
-                    .filter_map(|(k, v)| {
-                        let digest = v.as_str()?;
-                        (digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()))
-                            .then(|| (k.clone(), digest.to_owned()))
+        review: s.get("gitReview").and_then(read_review),
+        branch_reviews: s
+            .get("branchReviews")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .take(super::MAX_BRANCH_REVIEWS)
+            .filter_map(|item| {
+                let r = item.as_object()?;
+                let checkpoint = r
+                    .get("checkpoint")
+                    .and_then(Json::as_str)
+                    .filter(|v| {
+                        matches!(v.len(), 40 | 64) && v.bytes().all(|b| b.is_ascii_hexdigit())
                     })
-                    .collect(),
+                    .map(str::to_owned);
+                let notes = r
+                    .get("notes")
+                    .and_then(Json::as_object)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(path, note)| Some((path.clone(), note.as_str()?.to_owned())))
+                    .collect();
+                Some(super::BranchReview {
+                    scope: r.get("scope")?.as_str()?.to_owned(),
+                    checkpoint,
+                    progress: read_review(r.get("progress")?)?,
+                    notes,
+                })
             })
-        }),
+            .collect(),
         aux: read_aux(s),
     })
 }
@@ -376,4 +388,50 @@ fn read_tab(value: &Json) -> Option<Tab> {
     }
     let name = value.as_object()?.get("untitled")?.as_str()?;
     (!name.is_empty()).then(|| Tab::Untitled(name.to_owned()))
+}
+
+fn review_json(review: &super::GitReview) -> Json {
+    let marks = review
+        .reviewed
+        .iter()
+        .map(|(key, digest)| (key.clone(), Json::String(digest.clone())))
+        .collect();
+    Json::object(vec![
+        (
+            "root",
+            Json::String(review.root.to_string_lossy().into_owned()),
+        ),
+        ("active", Json::Bool(review.active)),
+        ("anchor", Json::String(review.anchor.clone())),
+        ("offset", Json::Number(review.offset)),
+        ("reviewed", Json::Object(marks)),
+    ])
+}
+
+fn read_review(v: &Json) -> Option<super::GitReview> {
+    let r = v.as_object()?;
+    let root = PathBuf::from(r.get("root")?.as_str()?);
+    if root.as_os_str().is_empty() {
+        return None;
+    }
+    Some(super::GitReview {
+        root,
+        active: r.get("active").and_then(Json::as_bool).unwrap_or(false),
+        anchor: r.get("anchor")?.as_str()?.to_owned(),
+        offset: r
+            .get("offset")
+            .and_then(Json::as_number)
+            .filter(|n| n.is_finite() && *n >= 0.0)
+            .unwrap_or_default(),
+        reviewed: r
+            .get("reviewed")?
+            .as_object()?
+            .iter()
+            .filter_map(|(k, v)| {
+                let digest = v.as_str()?;
+                (digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .then(|| (k.clone(), digest.to_owned()))
+            })
+            .collect(),
+    })
 }

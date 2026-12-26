@@ -81,6 +81,31 @@ fn a_tab_closed_while_its_tool_is_chosen_is_not_formatted() {
 }
 
 #[test]
+fn formatting_rejects_a_move_before_launch_or_before_applying_edits() {
+    let dir = format_folder("format-moved");
+    let mut app = app_with(&dir, false);
+    let file = dir.join("src/main.rs");
+    app.open_path(&file);
+    let id = app.editor.active().unwrap().id;
+    let rust = inlay_syntax::find("rust").unwrap();
+    let plan = inlay_tools::format::Plan::new(rust, &file, None, Some("cat")).unwrap();
+    app.plan_formatting(id, plan);
+    app.editor.document_mut(id).unwrap().path = Some(dir.join("other.rs"));
+    app.poll_formatting();
+    assert!(!app.is_formatting(id));
+
+    app.editor.document_mut(id).unwrap().path = Some(file);
+    use_reindent(&mut app, &dir);
+    let before = text(&app);
+    app.format_active();
+    assert!(app.is_formatting(id));
+    app.editor.document_mut(id).unwrap().path = Some(dir.join("moved.rs"));
+    app.wait_formatting();
+    assert_eq!(text(&app), before);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn formatting_replaces_the_text_as_one_undo_step() {
     let dir = format_folder("format-apply");
     let mut app = app_with(&dir, false);

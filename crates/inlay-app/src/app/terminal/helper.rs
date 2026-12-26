@@ -213,6 +213,8 @@ impl App {
     }
 
     fn fail_terminal(&mut self, message: &str) {
+        self.checks.suite.cancel_queue();
+        self.terminal.reports.clear();
         self.remote.drop_shells();
         let t = &mut self.terminal;
         if let Some(client) = t.client.take() {
@@ -334,7 +336,7 @@ impl App {
             return;
         };
         if let Some(config) = tab.run.clone() {
-            self.start_run(config);
+            self.restart_run_tab(config);
             return;
         }
         let (cwd, name, old, shell) =
@@ -364,6 +366,13 @@ impl App {
     ///
     /// 保留面板高度。停用时同时释放探测任务与候选，下一次显式进入后再检测。
     pub(crate) fn stop_terminal(&mut self) {
+        self.checks.suite = Default::default();
+        self.checks.builds.clear();
+        self.checks.dirty = true;
+        if self.checks.tests {
+            self.checks.open = false;
+            self.checks.tests = false;
+        }
         for module in [
             inlay_modules::Builtin::Terminal,
             inlay_modules::Builtin::TerminalShells,
@@ -555,6 +564,9 @@ impl App {
         let scrollback = self.config.terminal_scrollback.unwrap_or(SCROLLBACK);
         let prompt = self.config.terminal_prompt != Some(false);
         let outputs_dir = self.terminal_outputs_dir();
+        if !self.terminal.run_queue.is_empty() {
+            self.cancel_disconnected_runs();
+        }
         let t = &mut self.terminal;
         // 先拿出来：建标签时要改各栏，最后放回去。
         let Some(owned) = t.client.take() else {
@@ -717,6 +729,9 @@ impl App {
             for start in std::mem::take(&mut t.run_queue) {
                 t.next_id = t.next_id.wrapping_add(1);
                 let id = t.next_id;
+                if !t.register_workflow_tab(&start.entry, id) {
+                    continue;
+                }
                 client.send(&ToHelper::Spawn {
                     tab: id,
                     program: start.launch.program,
@@ -734,17 +749,23 @@ impl App {
                 let mut tab = TermTab::new(id, size);
                 tab.slack = slack;
                 tab.name = start.label;
+                tab.cwd = os_bytes(start.directory.as_os_str());
+                tab.remote_target = inlay_backend::locate(&start.directory).map(|at| at.target);
                 tab.run = Some(start.entry);
-                t.place_tab(group, tab, None);
+                if let Some(old) = t.place_run_tab(group, tab, start.replaces) {
+                    client.send(&ToHelper::Close { tab: old });
+                    replaced.push(old);
+                }
                 t.focus_sent = false;
-                replaced.extend(start.replaces.map(|old| (id, old)));
             }
         }
         t.client = Some(owned);
         for (id, drop) in to_editor {
             self.move_terminal_tab_to_editor(id, drop);
         }
-        self.retire_run_tabs(replaced);
+        for old in replaced {
+            self.forget_terminal_tab(old);
+        }
         self.drop_other_tab_state();
         if waiting {
             self.sync_run_directory();
@@ -905,6 +926,10 @@ impl App {
                     t.requests.remove(at).2
                 };
                 match purpose {
+                    Request::Diagnostics(block) => {
+                        let done = !t.waiting(id, purpose);
+                        self.collect_command_lines(id, block, lines, done);
+                    }
                     Request::Find => {
                         let done = !t.waiting(id, Request::Find);
                         self.terminal_find_loaded(id, start, lines, done);
@@ -1019,6 +1044,13 @@ impl App {
                         again.clone_from(&tab.run);
                     }
                 }
+                if let Some(tab) = t.by_id(id)
+                    && let Some(batch) = tab.run.as_ref().and_then(|r| r.tests.clone())
+                {
+                    let stopped = tab.stopped || again.is_some();
+                    self.test_batch_exited(&batch, stopped);
+                }
+                self.workflow_exit(id, code == 0);
                 if let Some(config) = again {
                     self.start_run(config);
                     return;
@@ -1042,6 +1074,7 @@ impl App {
                     }
                 }
                 let message = (!seen).then(|| inlay_i18n::t!("terminal-disconnected").to_string());
+                // ConPTY 可能在正常退出前先报告输出断开，编排只以退出码为准。
                 self.terminal_alert(id, message);
             }
             FromHelper::Failed {
@@ -1058,6 +1091,15 @@ impl App {
                         inlay_i18n::t!("terminal-start-failed", program = program, error = error)
                     }
                 };
+                if let Some(batch) = self
+                    .terminal
+                    .by_id(id)
+                    .and_then(|tab| tab.run.as_ref()?.tests.clone())
+                {
+                    self.test_batch_exited(&batch, true);
+                }
+                self.workflow_exit(id, false);
+                let t = &mut self.terminal;
                 // 只是这个终端起不来（shell 不存在等）：说一声，其他标签和新开的终端不受影响。
                 if let Some((index, gone)) = t.remove_terminal(id) {
                     self.forget_terminal_tab(id);
@@ -1333,7 +1375,7 @@ fn windows_launch(
 ///
 /// 编辑器的连接可以复用时经它开会话；为该主机指定了密钥文件时用同一个；`RemoteCommand=none` 使
 /// 配置中的登录命令不与这里的命令冲突。
-fn terminal_ssh_args(at: &inlay_backend::Location) -> Vec<String> {
+pub(super) fn terminal_ssh_args(at: &inlay_backend::Location) -> Vec<String> {
     let mut args: Vec<String> = ["-t", "-o", "RemoteCommand=none"].map(str::to_owned).into();
     // 编辑器的连接可以复用时经它开会话，不再握手和认证；用不上时 `ssh` 自行单独登录。
     if let Some(options) = inlay_backend::remote::shared(&at.target) {

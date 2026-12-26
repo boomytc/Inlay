@@ -241,3 +241,65 @@ fn an_unsaved_project_is_marked_until_saved() {
     let _ = std::fs::remove_dir_all(&main);
     let _ = std::fs::remove_dir_all(&other);
 }
+
+#[test]
+fn folder_settings_follow_the_saved_file_even_when_another_tab_is_active() {
+    let main = canonical(sample_folder("scope-main"));
+    let docs = canonical(sample_folder("scope-docs"));
+    let file = main.join("team.inlay-project");
+    std::fs::write(&file, r#"{"folders":[{"path":"."},{"path":"../scope-docs"}],"settings":{"files":{"insertFinalNewline":true},"format":{"commands":{"rust":"shared"}}}}"#).unwrap();
+    for (folder, trim) in [(&main, true), (&docs, false)] {
+        std::fs::create_dir_all(folder.join(".inlay")).unwrap();
+        std::fs::write(
+            folder.join(".inlay/config.json"),
+            format!(
+                r#"{{"files":{{"trimTrailingWhitespace":{trim}}},"format":{{"onSave":{trim}}}}}"#
+            ),
+        )
+        .unwrap();
+    }
+    let mut app = blank_app(false);
+    app.open_from_outside(&file);
+    let mut change = |folder: &Path| {
+        app.open_path(&folder.join("short.rs"));
+        app.run_action(crate::keymap::Action::SelectAll);
+        app.run(inlay_editor::Command::Insert("fn sample() {}  ".to_owned()));
+        app.editor.active().unwrap().id
+    };
+    let a = change(&main);
+    let b = change(&docs);
+    assert!(app.prepares_on_save(a));
+    assert!(!app.prepares_on_save(b));
+    let scope = app.document_format(b);
+    assert_eq!(scope.root.as_deref(), Some(docs.as_path()));
+    assert_eq!(scope.config.unwrap().format_commands["rust"], "shared");
+    assert!(app.save_document(a, None));
+    assert!(app.save_document(b, None));
+    assert_eq!(
+        std::fs::read_to_string(main.join("short.rs")).unwrap(),
+        "fn sample() {}\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(docs.join("short.rs")).unwrap(),
+        "fn sample() {}  \n"
+    );
+    app.open_settings();
+    assert!(
+        app.settings
+            .project_values
+            .iter()
+            .any(|(_, text)| text.contains("scope-docs"))
+    );
+    assert!(
+        app.settings
+            .project_values
+            .iter()
+            .any(|(_, text)| text.contains("team.inlay-project"))
+    );
+    app.new_file();
+    let scope = app.document_format(app.editor.active().unwrap().id);
+    assert!(scope.root.is_none() && scope.config.is_none());
+    for dir in [main, docs] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

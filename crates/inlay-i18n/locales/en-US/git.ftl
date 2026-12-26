@@ -1185,3 +1185,12 @@ git-worktree-repair-hint = Enter the existing folder where this worktree was mov
 git-worktree-stale = Worktree state changed. Refresh and try again.
 git-worktree-destination-exists = The destination already exists. Choose a new path.
 git-worktree-wrong-folder = The folder does not match the selected worktree.
+
+git-branch-full = Review all
+git-branch-since = Since review
+git-review-note = Note
+git-review-note-placeholder = Add a to-do, or clear and press Enter to remove
+git-review-todo = To-do
+git-review-other-branch = Review commits in this worktree
+git-review-other-changes = Review uncommitted changes in this worktree
+git-review-symlink = Skipped symbolic link in another worktree

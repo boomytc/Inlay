@@ -15,21 +15,22 @@ use super::*;
 const MENU_PROBLEMS: usize = 200;
 
 /// 打开问题菜单时保存的一条诊断位置。
-pub(super) struct Problem {
+#[derive(Clone)]
+pub(in crate::app) struct Problem {
     /// 本机文件路径。
-    path: PathBuf,
+    pub path: PathBuf,
     /// 协议位置。
-    position: Position,
+    pub position: Position,
     /// 当前文档中的字符偏移，文档未打开时为空。
-    offset: Option<usize>,
+    pub offset: Option<usize>,
     /// 字符偏移所对应的文档版本。
-    revision: Option<u64>,
+    pub revision: Option<u64>,
     /// 服务器协商的位置编码。
-    encoding: PositionEncoding,
+    pub encoding: PositionEncoding,
     /// 诊断说明。
-    message: String,
+    pub message: String,
     /// 诊断级别；条数超过上限时先舍去级别低的。
-    severity: Severity,
+    pub severity: Severity,
 }
 
 impl App {
@@ -231,7 +232,11 @@ impl App {
                     logged.first() == Some(&true),
                 )),
             }
-            entries.extend([problems, MenuEntry::Separator]);
+            entries.extend([
+                problems,
+                MenuEntry::Item(MenuCommand::ShowProblems, true),
+                MenuEntry::Separator,
+            ]);
             // 已启用的项目不会再询问：此时提供停用，未启用时提供不再询问。
             if running || self.lsp_approved(id) {
                 entries.push(MenuEntry::Item(MenuCommand::LspRevoke, true));
@@ -276,6 +281,7 @@ impl App {
                 }
             }
             MenuCommand::LspProblems => self.open_lsp_problems(),
+            MenuCommand::ShowProblems => self.toggle_checks(false),
             MenuCommand::LspRevoke => self.revoke_lsp(id),
             MenuCommand::LspSilence => {
                 let own = self.lsp.own_keys(id).next().cloned();
@@ -334,7 +340,7 @@ impl App {
     ///
     /// 列出本窗口使用的服务器报告的问题：本窗口关联的文档按当前文本定位，未在任何窗口中打开的
     /// 文件按缓存的诊断列出；其他窗口关联的文件不列出。
-    fn open_lsp_problems(&mut self) {
+    pub(in crate::app) fn collect_lsp_problems(&self) -> Vec<Problem> {
         let mut problems = Vec::new();
         let mut listed = std::collections::HashSet::new();
         let hub = self.lsp_hub();
@@ -399,7 +405,11 @@ impl App {
                 }
             }
         }
-        drop(hub);
+        problems
+    }
+
+    fn open_lsp_problems(&mut self) {
+        let mut problems = self.collect_lsp_problems();
         if problems.len() > MENU_PROBLEMS {
             problems.sort_by_key(|problem| problem.severity);
         }
@@ -433,6 +443,7 @@ impl App {
 
     /// 关闭依据服务器诊断打开的问题菜单和诊断说明；服务器停止或退出后诊断不再有效。
     pub(super) fn close_lsp_problems(&mut self) {
+        self.checks.dirty = true;
         let problems = (self.overlays.context_menu.as_ref())
             .is_some_and(|menu| matches!(menu.target, MenuTarget::LspProblems));
         if problems {
@@ -459,14 +470,18 @@ impl App {
         }
         if self.lsp.problems_hidden > 0 {
             menu.push(MenuEntry::Separator);
-            menu.push(MenuEntry::Item(MenuCommand::LspProblemsHidden, false));
+            menu.push(MenuEntry::Item(MenuCommand::LspProblemsHidden, true));
         }
         menu
     }
 
     /// 返回问题菜单末尾说明未列出条数的文字。
     pub(in crate::app) fn lsp_problems_hidden_label(&self) -> MenuLabel {
-        MenuLabel::plain(&t!("lsp-problems-hidden", count = self.lsp.problems_hidden))
+        MenuLabel {
+            title: t!("lsp-problems-hidden", count = self.lsp.problems_hidden),
+            subtitle: Some(t!("checks-show-all").into()),
+            tooltip: None,
+        }
     }
 
     /// 返回一组诊断所属的文件名和路径。
@@ -507,7 +522,11 @@ impl App {
         let Some(problem) = self.lsp.problems.get(i) else {
             return;
         };
-        let path = problem.path.clone();
+        self.goto_diagnostic(problem.clone());
+    }
+
+    pub(in crate::app) fn goto_diagnostic(&mut self, problem: Problem) {
+        let path = problem.path;
         let (position, encoding, offset, revision) = (
             problem.position,
             problem.encoding,

@@ -4,7 +4,7 @@
 
 mod actions;
 pub(crate) mod card;
-mod commands;
+pub(in crate::app) mod commands;
 mod completion;
 mod configured;
 mod edits;
@@ -12,7 +12,8 @@ mod features;
 pub(crate) mod hover;
 mod hub;
 mod inlays;
-mod navigation;
+mod move_files;
+pub(in crate::app) mod navigation;
 mod prompt;
 mod rename;
 mod semantic;
@@ -136,6 +137,7 @@ struct Session {
 /// 当前窗口的文档查找记录、与各服务器的会话及语言功能的界面状态。
 #[derive(Default)]
 pub(crate) struct Manager {
+    file_move: Option<Box<move_files::Pending>>,
     /// 本窗口与各服务器之间的文档关联和查询。
     sessions: HashMap<ServerKey, Session>,
     /// 交给多个服务器、等待全部应答后合并的查询，按组号索引。
@@ -587,6 +589,7 @@ impl App {
 
     /// 处理文件更名、关闭等结构变化。只在有进程时遍历已打开的文档。
     pub(in crate::app) fn lsp_documents_changed(&mut self) {
+        self.checks.dirty = true;
         self.lsp
             .probes
             .retain(|id, _| self.editor.index_of(*id).is_some());
@@ -763,6 +766,11 @@ impl App {
         // 已停止的父项目服务不再出现在文档自己的候选列表，但其重启通知仍需送达。
         hub.retain_users(owner, |key, server| {
             wanted.contains(key)
+                || self
+                    .lsp
+                    .file_move
+                    .as_ref()
+                    .is_some_and(|p| &p.key == key && p.wake == server.wake)
                 || (!server.live()
                     && self.editor.documents.iter().filter_map(valid).any(|probe| {
                         probe.keys().any(|own| {
@@ -823,6 +831,7 @@ impl App {
         }
         let mut redraw = false;
         let mut responses = Vec::new();
+        let mut move_reply = None;
         let mut edits = Vec::new();
         let mut detached = Vec::new();
         let mut exited = false;
@@ -841,6 +850,9 @@ impl App {
                     redraw |= active.is_some_and(|id| self.lsp.uses(id, &key));
                 }
                 Delivery::Detached(key) => {
+                    if let Some(m) = self.lsp.file_move.as_ref().filter(|m| m.key == key) {
+                        move_reply = Some((m.wake, m.id, Err(RequestError::Closed)));
+                    }
                     exited = true;
                     redraw |= active.is_some_and(|id| self.lsp.uses(id, &key));
                     self.unlink_lsp_probes(&key);
@@ -861,6 +873,11 @@ impl App {
                     }
                 }
                 Delivery::Diagnostics(key, diagnostics) => {
+                    // 共享服务器由任意窗口轮询，收到投递的窗口才知道自己的问题列表何时变化。
+                    if self.checks.open && !self.checks.tests {
+                        self.checks.dirty = true;
+                        redraw = true;
+                    }
                     let session = self.lsp.sessions.entry(key.clone()).or_default();
                     let (id, keep) = take_diagnostics(session, &mut self.editor, &diagnostics);
                     redraw |= id.is_some_and(|id| visible.contains(&id));
@@ -878,6 +895,15 @@ impl App {
                     revision,
                     result,
                 } => {
+                    if self
+                        .lsp
+                        .file_move
+                        .as_ref()
+                        .is_some_and(|m| m.wake == wake && m.id == id)
+                    {
+                        move_reply = Some((wake, id, result));
+                        continue;
+                    }
                     let Some(session) = self.lsp.sessions.get_mut(&key) else {
                         continue;
                     };
@@ -931,6 +957,9 @@ impl App {
         self.sync_lsp_documents();
         for (key, wake, pending, result) in responses {
             self.lsp_answered(key, wake, pending, result);
+        }
+        if let Some((wake, id, result)) = move_reply {
+            self.move_answered(wake, id, result);
         }
         if redraw {
             self.request_redraw();

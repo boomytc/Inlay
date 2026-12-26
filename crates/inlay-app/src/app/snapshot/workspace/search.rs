@@ -921,3 +921,99 @@ fn large_file_matches_progressively_disclose_while_navigation_and_replace_use_fu
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn moved_references_review_updates_moved_source_and_unopened_inbound_links() {
+    let dir = sample_folder("moved-reference-preview");
+    let old = dir.join("guide.md");
+    let moved = dir.join("docs");
+    let readme = dir.join("README.md");
+    std::fs::create_dir_all(&moved).unwrap();
+    std::fs::write(dir.join("icon.png"), "png").unwrap();
+    std::fs::write(&old, "# Guide\n![icon](icon.png)\n").unwrap();
+    let original = "[guide](guide.md#Guide) [extra][ref]\n\n[ref]: guide.md?view=1#Guide\n\n`[code](guide.md)`";
+    std::fs::write(&readme, original).unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&old);
+    app.run(Command::Insert("开头\n".into()));
+    app.move_entries(&[old], &moved);
+    shoot_if_asked(&mut app, "moved-references");
+    assert_eq!(app.batch_review().unwrap().rows.len(), 2);
+    click_batch(&mut app, BatchAction::Apply);
+    let current = |app: &App, p: &std::path::Path| {
+        app.editor
+            .documents
+            .iter()
+            .find(|doc| doc.path.as_deref() == Some(p))
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(
+        current(&app, &moved.join("guide.md")),
+        "开头\n# Guide\n![icon](../icon.png)\n"
+    );
+    assert_eq!(
+        current(&app, &readme),
+        "[guide](docs/guide.md#Guide) [extra][ref]\n\n[ref]: docs/guide.md?view=1#Guide\n\n`[code](guide.md)`"
+    );
+    assert_eq!(std::fs::read_to_string(&readme).unwrap(), original);
+    app.run_action(Action::UndoBatch);
+    assert_eq!(current(&app, &readme), original);
+    assert_eq!(
+        current(&app, &moved.join("guide.md")),
+        "开头\n# Guide\n![icon](icon.png)\n"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn moved_references_include_explicit_asset_imports() {
+    let dir = sample_folder("moved-reference-asset");
+    let asset = dir.join("theme.css");
+    let dest = dir.join("src");
+    std::fs::write(&asset, "body {}").unwrap();
+    std::fs::write(dir.join("main.ts"), "import './theme.css';\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.move_entries(&[asset], &dest);
+    assert_eq!(app.batch_review().unwrap().rows.len(), 1);
+    let diff = app.editor.active().unwrap().diff_view().unwrap();
+    assert_eq!(diff.new.text, "import './src/theme.css';\n");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn moved_references_rename_previews_relative_script_imports_and_rejects_late_disk_edits() {
+    let dir = sample_folder("moved-reference-script");
+    let file = dir.join("lib.ts");
+    let script = dir.join("consumer.ts");
+    std::fs::write(&file, "export const x=0;").unwrap();
+    std::fs::write(
+        &script,
+        "import {x} from './lib';\n/*\nimport {y} from './lib';\n*/\nconst n='./lib';\n",
+    )
+    .unwrap();
+    let mut app = app_with(&dir, false);
+    app.start_rename(&file);
+    app.panels
+        .name_input
+        .as_mut()
+        .unwrap()
+        .field
+        .set_text("renamed.ts");
+    app.submit_prompt();
+    assert!(dir.join("renamed.ts").exists());
+    assert_eq!(app.batch_review().unwrap().rows.len(), 1);
+    let diff = app.editor.active().unwrap().diff_view().unwrap();
+    assert_eq!(
+        diff.new.text,
+        "import {x} from './renamed';\n/*\nimport {y} from './lib';\n*/\nconst n='./lib';\n"
+    );
+    std::fs::write(&script, "external").unwrap();
+    click_batch(&mut app, BatchAction::Apply);
+    assert!(!app.editor.documents.iter().any(|d| d.is_dirty()));
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), "external");
+    let _ = std::fs::remove_dir_all(dir);
+}

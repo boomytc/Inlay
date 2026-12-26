@@ -51,12 +51,16 @@ impl App {
                 .collect();
             targets.retain(|(p, _)| !dirty.contains(&self.editor.document_path(p).as_path()));
         }
-        let project = self.project_format();
+        let mut scopes = std::collections::HashMap::new();
         // 每个文件依次修复、格式化，与保存时的先后相同。
         let tools: Vec<(PathBuf, PathBuf, Vec<CommitTool>)> = (targets.into_iter())
             .map(|(path, repo)| {
+                let folder = self.format_root(Some(&self.editor.document_path(&path)));
+                let scope = scopes
+                    .entry(folder.clone())
+                    .or_insert_with(|| self.format_scope(folder));
                 let tools: Vec<CommitTool> = (tasks.iter())
-                    .filter_map(|&task| self.commit_tool(&path, project.as_ref(), task))
+                    .filter_map(|&task| self.commit_tool(&path, scope, task))
                     .collect();
                 (path, repo, tools)
             })
@@ -72,7 +76,6 @@ impl App {
         let sender = self.git.commit.results.sender();
         // 选择工具要逐级检查项目中的文件，与格式化一起在后台进行。
         // 后台核对用户对项目工具的选择时，使用开始整理时状态的副本。
-        let workspace = self.editor.root().map(Path::to_path_buf);
         let state = self.state.clone();
         self.git.commit.busy = true;
         self.run_git_job(move |git, root| {
@@ -100,9 +103,7 @@ impl App {
                     // 某一步没有成功：这个文件照原样提交，不写下其余几步的结果。
                     let (mut touched, mut broke) = (false, false);
                     for tool in tools {
-                        let Some((plan, timeout)) =
-                            tool.plan(&mut survey, &path, workspace.as_deref(), &state)
-                        else {
+                        let Some((plan, timeout)) = tool.plan(&mut survey, &path, &state) else {
                             continue;
                         };
                         let job = Job {

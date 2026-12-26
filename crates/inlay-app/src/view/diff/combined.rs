@@ -249,6 +249,7 @@ fn draw_section_header(
     let hovered = |hit| app.pointer.hover == Hover::Combined(hit);
     let active = hovered(CombinedHit::Header(i))
         || hovered(CombinedHit::Review(i))
+        || hovered(CombinedHit::Note(i))
         || hovered(CombinedHit::OpenFile(i))
         || hovered(CombinedHit::OpenDiff(i))
         || hovered(CombinedHit::ToggleVisual(i));
@@ -282,7 +283,8 @@ fn draw_section_header(
         .unwrap_or_default();
     let mut x = draw_file_icon(frame, p, (rect.x + ICON_X, cy), &name, clip) + 8.0;
     // 同一个文件可能同时有两段。先确定比较范围占用的位置，避免后面的增删行数挤掉它。
-    if app.combined_commit().is_none() {
+    let external = app.combined_commit().is_some_and(|c| c.external);
+    if app.combined_commit().is_none() || external {
         let (label, color) = match section.kind {
             DiffKind::Staged => (t!("git-review-staged"), p.git_added),
             DiffKind::Unstaged => (t!("git-review-unstaged"), p.git_modified),
@@ -412,6 +414,31 @@ fn draw_section_header(
             hits.push((button.intersect(clip), hit));
         }
     }
+    if let Some(tab) = app.combined_tab().filter(|t| t.branch_notes().is_some()) {
+        let marked = tab.review_note(section).is_some();
+        let hit = CombinedHit::Note(i);
+        let label = if marked {
+            t!("git-review-todo")
+        } else {
+            t!("git-review-note")
+        };
+        let w = frame.measure(Font::ui(small), label) + 14.0;
+        let button = Rect::new(right - w, y, w, BUTTON);
+        if button.x > x + NAME_MIN {
+            right = button.x - 4.0;
+            draw_button(frame, p, button, clip, hovered(hit), marked);
+            ui_text_small(
+                frame,
+                app,
+                button.x + 7.0,
+                button,
+                label,
+                if marked { p.warning } else { p.text_muted },
+                clip,
+            );
+            hits.push((button.intersect(clip), hit));
+        }
+    }
     if is_svg {
         let hit = CombinedHit::ToggleVisual(i);
         let label = if svg_visual {
@@ -435,7 +462,7 @@ fn draw_section_header(
             hits.push((button.intersect(clip), hit));
         }
     }
-    if active || is_media_section {
+    if !external && (active || is_media_section) {
         let show: &[CombinedHit] = if active {
             &[CombinedHit::OpenDiff(i), CombinedHit::OpenFile(i)]
         } else {
@@ -473,9 +500,9 @@ fn draw_section_header(
         };
         Some(format!("{} → {}", relative(from), relative(&section.path)))
     } else {
-        app.git
-            .root
-            .as_deref()
+        app.combined_commit()
+            .map(|c| c.root.as_path())
+            .or(app.git.root.as_deref())
             .and_then(|root| section.path.parent()?.strip_prefix(root).ok())
             .filter(|d| !d.as_os_str().is_empty())
             .map(|d| d.display().to_string())
@@ -496,6 +523,13 @@ pub(in crate::view) fn tooltip(app: &App, hit: CombinedHit) -> Option<(Rect, Str
         CombinedHit::Scope => t!("git-find-switch").to_owned(),
         CombinedHit::More => t!("workspace-tip-more-actions").to_owned(),
         CombinedHit::NextUnread => t!("git-review-next").to_owned(),
+        CombinedHit::Notes => t!("git-review-todo").to_owned(),
+        CombinedHit::Note(i) => {
+            let tab = app.combined_tab()?;
+            tab.review_note(tab.sections.get(i)?)
+                .unwrap_or(t!("git-review-note"))
+                .to_owned()
+        }
         CombinedHit::Review(i) => {
             let tab = app.combined_tab()?;
             if tab.reviewed(tab.sections.get(i)?) {
@@ -586,6 +620,13 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rec
             });
         }
         actions.push((CombinedHit::Scope, label, true));
+    }
+    if let Some(notes) = tab.branch_notes().filter(|n| !n.is_empty()) {
+        actions.push((
+            CombinedHit::Notes,
+            format!("{} {}", t!("git-review-todo"), notes.len()),
+            true,
+        ));
     }
     if done < count {
         actions.push((
@@ -678,7 +719,7 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rec
         p.text,
         clip,
     ) + 12.0;
-    let (added, removed) = match commit {
+    let (added, removed) = match commit.filter(|c| !c.external) {
         Some(commit) => commit.lines,
         None => tab
             .sections

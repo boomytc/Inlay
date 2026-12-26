@@ -13,6 +13,23 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["workbench.action.gotoSymbol"],
     ),
     (GoToLine, &["GotoLine"], &["workbench.action.gotoLine"]),
+    (WorkspaceSymbols, &[], &["workbench.action.showAllSymbols"]),
+    (PeekDefinition, &[], &["editor.action.peekDefinition"]),
+    (
+        PeekReferences,
+        &[],
+        &["editor.action.referenceSearch.trigger"],
+    ),
+    (
+        GoToImplementation,
+        &[],
+        &["editor.action.goToImplementation"],
+    ),
+    (
+        GoToTypeDefinition,
+        &[],
+        &["editor.action.goToTypeDefinition"],
+    ),
     (
         GoToDefinition,
         &["GotoDeclaration"],

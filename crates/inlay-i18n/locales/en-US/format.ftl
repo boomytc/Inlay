@@ -7,7 +7,7 @@ format-cancelled = Cancelled
 ## Formatter rows in Settings.
 
 format-tool-custom = Custom
-format-tool-from-project = Specified by project settings (.inlay/config.json)
+format-tool-from-project = Set by workspace or folder
 format-tool-auto = Auto
 format-tool-auto-reason = Auto · based on { $reason }
 format-tool-auto-installed = Auto · installed
@@ -177,3 +177,6 @@ format-install-note-eslint = ESLint is usually installed in the project; this co
 format-install-note-clang-format = Xcode and the Command Line Developer Tools on macOS include clang-format.
 format-install-note-swift-format = Xcode 16 or later and the Command Line Developer Tools include swift-format.
 format-install-note-xmllint = xmllint comes preinstalled on macOS.
+format-scope-enabled = on
+format-scope-disabled = off
+format-scope-value = Effective setting is { $value } · { $path }

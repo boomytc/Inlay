@@ -118,6 +118,26 @@ fn file_stamp(path: &Path) -> Option<FileStamp> {
     Some(meta.into())
 }
 
+/// Git 会把被符号链接替换的目录下的原文件列为已删除。只检查末级会读到链接外的同名文件。
+fn external_path_safe(root: &Path, path: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(root) else {
+        return false;
+    };
+    let mut current = root.to_owned();
+    for part in relative.components() {
+        let std::path::Component::Normal(name) = part else {
+            return false;
+        };
+        current.push(name);
+        match inlay_backend::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.is_symlink() => return false,
+            Err(error) => return error.kind() == std::io::ErrorKind::NotFound,
+            _ => {}
+        }
+    }
+    true
+}
+
 impl Section {
     /// 段头以下的显示行数：折叠、不显示内容时为 0，还没比较完时留一行写「正在比较」；
     /// 图片段按固定限高折算为显示行数。
@@ -198,6 +218,7 @@ pub(crate) struct CombinedTab {
     generation: u64,
     pub(crate) scope: find::FindScope,
     review: inlay_config::GitReview,
+    branch: Option<review::Branch>,
     resume: bool,
     counts: std::cell::OnceCell<review::Progress>,
     /// 查找用的快照（见 [`App::update_combined_find`]）。
@@ -245,6 +266,8 @@ pub(crate) enum CombinedHit {
     Scope,
     More,
     Review(usize),
+    Note(usize),
+    Notes,
     NextUnread,
     /// 段头上的「打开文件」。
     OpenFile(usize),
@@ -361,7 +384,7 @@ impl App {
 
     /// 窄栏把比较两端放到文件名下面，段头吸顶和查找定位也用这个高度。
     pub(crate) fn combined_section_height(&self) -> f32 {
-        if self.layout.editor.w < 545.0 && self.combined_commit().is_none() {
+        if self.layout.editor.w < 545.0 && self.combined_commit().is_none_or(|c| c.external) {
             SECTION_ROW + 20.0
         } else {
             SECTION_ROW
@@ -563,6 +586,7 @@ impl App {
             generation: 0,
             scope: find::FindScope::default(),
             review,
+            branch: None,
             resume: false,
             counts: Default::default(),
             find: None,
@@ -891,7 +915,9 @@ impl App {
         }
         // 提交的段按批比较，限制同时比较的批数；未提交的更改逐段比较。
         let running = tab.sections.iter().filter(|s| s.running).count();
-        if self.commit_batches_full() || tab.source.commit().is_none() && running >= RUNNING {
+        if self.commit_batches_full()
+            || tab.source.commit().is_none_or(|c| c.external) && running >= RUNNING
+        {
             return None;
         }
         let scroll = self.combined_scroll();
@@ -905,14 +931,18 @@ impl App {
 
     /// 在后台比较第 `i` 段；结果由 [`Self::poll_combined`] 收下。
     fn compare_section(&mut self, i: usize) {
-        if self
-            .combined_tab()
-            .is_some_and(|t| t.source.commit().is_some())
-        {
-            return self.compare_commit_batch(i);
-        }
-        let (Some(root), Some(tab)) = (self.git.root.clone(), self.combined_tab()) else {
+        let Some(tab) = self.combined_tab() else {
             return;
+        };
+        let (root, external) = match tab.source.commit() {
+            Some(c) if c.external => (c.root.clone(), true),
+            Some(_) => return self.compare_commit_batch(i),
+            None => {
+                let Some(root) = self.git.root.clone() else {
+                    return;
+                };
+                (root, false)
+            }
         };
         let Some(section) = tab.sections.get(i) else {
             return;
@@ -920,7 +950,11 @@ impl App {
         let (path, kind) = (section.path.clone(), section.kind);
         let from = section.from.clone();
         let sender = tab.results.0.clone();
-        let snapshot = self.editor_snapshot(&path);
+        let snapshot = if external {
+            Ok(None)
+        } else {
+            self.editor_snapshot(&path)
+        };
         let Some(tab) = self.git.combined.as_mut() else {
             return;
         };
@@ -950,10 +984,13 @@ impl App {
         let links = self.editor.folder_links();
         self.spawn_git(UserEvent::GitCombined, move |tool| {
             // 先取磁盘版本再读，读取期间发生的变化留给下次刷新核对。
-            let stamp = (kind == DiffKind::Whole && revision.is_none())
+            let stamp = (!external && kind == DiffKind::Whole && revision.is_none())
                 .then(|| file_stamp(&path))
                 .flatten();
-            let view = match &tool {
+            let mut view = match &tool {
+                Ok(_) if external && !external_path_safe(&root, &path) => {
+                    Err(t!("git-review-symlink").to_owned())
+                }
                 Ok(git) => prepare(
                     git,
                     &root,
@@ -967,6 +1004,10 @@ impl App {
                 ),
                 Err(e) => Err(unusable(e)),
             };
+            if external && let Ok(view) = &mut view {
+                view.new.path = None;
+                view.repo_path = None;
+            }
             let _ = sender.send(Arrival::Compared(Compared {
                 root,
                 path,
@@ -1013,6 +1054,9 @@ impl App {
             let Some(section) = found else {
                 continue;
             };
+            if let Some(branch) = &mut tab.branch {
+                branch.compared += 1;
+            }
             section.running = false;
             section.version = compared.version;
             tab.counts.take();
@@ -1062,6 +1106,14 @@ impl App {
         }
         self.pump_combined();
         self.resume_review_position();
+        if self
+            .git
+            .combined
+            .as_mut()
+            .is_some_and(CombinedTab::complete_branch_review)
+        {
+            self.remember_session();
+        }
         self.request_redraw();
     }
 
@@ -1382,7 +1434,10 @@ impl App {
 
     /// 在单独的差异标签中打开第 `i` 段（段头上的按钮）：可以在那里编辑、按块暂存和逐行追溯。
     pub(in crate::app) fn open_combined_diff(&mut self, i: usize) {
-        if self.combined_commit().is_some() {
+        if let Some(source) = self.combined_commit() {
+            if source.external {
+                return;
+            }
             return self.open_commit_section(i);
         }
         let Some(section) = self.combined_tab().and_then(|t| t.sections.get(i)) else {

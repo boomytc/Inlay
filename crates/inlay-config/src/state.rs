@@ -45,6 +45,19 @@ impl State {
     }
 }
 
+/// 每个工作区保留的最近分支复审数。
+pub const MAX_BRANCH_REVIEWS: usize = 16;
+
+impl Session {
+    /// 保存新的进度，并限制每个工作区的记录总数。
+    pub fn save_branch_review(&mut self, review: BranchReview) {
+        self.branch_reviews
+            .retain(|r| r.scope != review.scope || r.progress.root != review.progress.root);
+        self.branch_reviews.insert(0, review);
+        self.branch_reviews.truncate(MAX_BRANCH_REVIEWS);
+    }
+}
+
 /// 由程序维护的运行状态：最近目录、各目录的现场和项目工具选择。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct State {
@@ -215,6 +228,19 @@ pub struct GitReview {
     pub reviewed: BTreeMap<String, String>,
 }
 
+/// 分支的本地审阅记录。分叉点和方向也参与分组，避免将另一比较的进度套用到这里。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BranchReview {
+    /// 比较双方、方向和分叉点。
+    pub scope: String,
+    /// 上次全部标为已阅时的目标提交。
+    pub checkpoint: Option<String>,
+    /// 已阅内容摘要及阅读位置。
+    pub progress: GitReview,
+    /// 每个文件的本地待办，空白表示已清除。
+    pub notes: BTreeMap<String, String>,
+}
+
 /// 一个目录的现场：按顺序排列的标签、活动标签的下标，以及各文件的书签。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Session {
@@ -264,6 +290,8 @@ pub struct Session {
     pub repositories: SessionRepositories,
     /// 最近一次 Git 审阅。
     pub review: Option<GitReview>,
+    /// 最近审阅的分支在前，和未提交更改的进度分开。
+    pub branch_reviews: Vec<BranchReview>,
     /// 辅助栏；没有辅助标签时为 `None`。
     pub aux: Option<AuxSession>,
 }

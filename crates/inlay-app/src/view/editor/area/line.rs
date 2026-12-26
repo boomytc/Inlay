@@ -54,6 +54,7 @@ impl Screen<'_> {
             horizontal_guides,
             folded_hits,
             long_hits,
+            test_hits,
             inline_blame_hit,
             latex_hits,
             lsp_hits,
@@ -167,6 +168,20 @@ impl Screen<'_> {
         };
 
         self.draw_gutter(frame, &row, number, (lsp_actions, latex_hits));
+        if let Some(x) = self.gutter_marks.test_x
+            && self.app.line_numbers_shown()
+            && !long
+            && !lexical.first().is_some_and(|t| {
+                t.start == content.len() - content.trim_start().len()
+                    && matches!(
+                        t.kind,
+                        inlay_syntax::TokenKind::Comment | inlay_syntax::TokenKind::String
+                    )
+            })
+            && crate::app::editor::test_gutter::is_test(self.doc, line, content)
+        {
+            self.draw_test_button(frame, &row, x, test_hits);
+        }
         self.draw_guides(
             frame,
             &row,

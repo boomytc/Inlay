@@ -479,6 +479,56 @@ pub fn source_links(text: &str) -> Vec<(Range<usize>, String)> {
     links
 }
 
+/// 可安全单独替换的地址在原文中的字节范围，保留链接标题、标签和图片尺寸。
+/// 已解码的实体、反斜杠转义等无法一一映射回原文，跳过这些地址。
+pub fn destination_ranges(text: &str) -> Vec<Range<usize>> {
+    use pulldown_cmark::{CowStr, LinkType, Parser};
+    let mut ranges = Vec::new();
+    let mut add = |dest: &str| {
+        let Some(start) = dest.as_ptr().addr().checked_sub(text.as_ptr().addr()) else {
+            return;
+        };
+        let range = start..start.saturating_add(dest.len());
+        if !dest.is_empty() && text.get(range.clone()) == Some(dest) {
+            ranges.push(range);
+        }
+    };
+    let parser = Parser::new_ext(text, options());
+    for (_, definition) in parser.reference_definitions().iter() {
+        if let CowStr::Borrowed(dest) = &definition.dest {
+            add(dest);
+        }
+    }
+    for (event, range) in parser.into_offset_iter() {
+        match event {
+            Event::Start(
+                Tag::Link {
+                    link_type: LinkType::Inline,
+                    dest_url: CowStr::Borrowed(url),
+                    ..
+                }
+                | Tag::Image {
+                    link_type: LinkType::Inline,
+                    dest_url: CowStr::Borrowed(url),
+                    ..
+                },
+            ) => add(url),
+            Event::Start(Tag::HtmlBlock) | Event::InlineHtml(_) => {
+                let raw = &text[range];
+                for tag in html::image_tags(raw) {
+                    if let Some(url) = resize::image_src_slice(&raw[tag.start + 1..tag.end - 1]) {
+                        add(url);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    ranges.sort_unstable_by_key(|r| r.start);
+    ranges.dedup();
+    ranges
+}
+
 /// 解析 `text`，软换行显示为换行。
 pub fn parse(text: &str) -> Markdown {
     parse_with(text, SoftBreaks::Lines)

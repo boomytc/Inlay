@@ -62,6 +62,8 @@ pub enum Hover {
     LatexStatus,
     /// 行号栏里 LaTeX 编译出错的红点，参数是行（从 0 起）。
     LatexProblem(usize),
+    /// 行号栏中当前测试的运行按钮。
+    RunTest(usize),
     /// 悬停在诊断的波浪线或行号标记上。
     LspDiagnostic(usize),
     /// 悬停在内联提示的一部分上。
@@ -238,6 +240,7 @@ impl Hover {
                     git::log::LogTarget::CopyOid
                         | git::log::LogTarget::CompareTarget
                         | git::log::LogTarget::CompareSwap
+                        | git::log::LogTarget::BranchReview(_)
                         | git::log::LogTarget::Filters
                         | git::log::LogTarget::ClearFilters
                         | git::log::LogTarget::Worktrees
@@ -263,6 +266,8 @@ impl Hover {
                     git::combined::CombinedHit::Scope
                         | git::combined::CombinedHit::More
                         | git::combined::CombinedHit::Review(_)
+                        | git::combined::CombinedHit::Note(_)
+                        | git::combined::CombinedHit::Notes
                         | git::combined::CombinedHit::NextUnread
                         | git::combined::CombinedHit::OpenFile(_)
                         | git::combined::CombinedHit::OpenDiff(_)
@@ -341,6 +346,7 @@ impl Hover {
                 )
                 | Hover::LatexStatus
                 | Hover::LatexProblem(_)
+                | Hover::RunTest(_)
                 | Hover::LspDiagnostic(_)
         )
     }

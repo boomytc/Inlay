@@ -1353,3 +1353,24 @@ fn prop_flush_plain_matches_row_reflow() {
         );
     }
 }
+
+#[test]
+fn primary_lines_clips_and_reads_only_the_primary_screen() {
+    let mut t = Terminal::new(20, 2, 2);
+    feed(&mut t, "one\r\ntwo\r\nthree\r\nfour\r\nfive");
+    let lines = |t: &Terminal, a, b| {
+        let (start, rows) = t.primary_lines(a, b);
+        (
+            start,
+            rows.iter()
+                .map(|line| line.trimmed().to_owned())
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(lines(&t, 0, 3), (1, vec!["two".into(), "three".into()]));
+    assert_eq!(lines(&t, 2, 4), (2, vec!["three".into(), "four".into()]));
+    assert_eq!(lines(&t, 4, u64::MAX), (4, vec!["five".into()]));
+    assert_eq!(lines(&t, 4, 2), (4, vec![]));
+    feed(&mut t, "\x1b[?1049h\x1b[Halternate");
+    assert_eq!(lines(&t, 3, 5), (3, vec!["four".into(), "five".into()]));
+}

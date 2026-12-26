@@ -245,7 +245,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             blame_hover,
             line_blame,
             problems: app.latex_problem_lines(id),
-            gutter_marks: crate::app::editor::GutterMarks::new(Some(doc)),
+            gutter_marks: app.gutter_marks(Some(doc)),
             lsp_action: app
                 .lsp_action_line()
                 .filter(|(doc, _)| *doc == id)
@@ -331,6 +331,16 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     app.hits.long_lines = scratch.long_hits;
     app.hits.inline_blame = scratch.inline_blame_hit;
     let revision = app.editor.documents[index].revision;
+    app.hits
+        .tests
+        .extend(scratch.test_hits.into_iter().map(|(rect, line)| {
+            crate::app::editor::test_gutter::TestHit {
+                doc: id,
+                revision,
+                rect,
+                line,
+            }
+        }));
     app.hits
         .latex_problems
         .extend(scratch.latex_hits.into_iter().map(|(rect, line)| {
@@ -480,6 +490,7 @@ struct Scratch {
     folded_hits: LineHits,
     /// 截断说明中「显示整行」的位置及其所在的行。
     long_hits: LineHits,
+    test_hits: LineHits,
     /// 行尾当前行追溯标注的位置及其所在的行。
     inline_blame_hit: Option<(Rect, usize)>,
     latex_hits: LineHits,
@@ -523,6 +534,7 @@ impl Scratch {
             horizontal_guides: Vec::new(),
             folded_hits: Vec::new(),
             long_hits: Vec::new(),
+            test_hits: Vec::new(),
             inline_blame_hit: None,
             latex_hits: Vec::new(),
             lsp_hits: Vec::new(),

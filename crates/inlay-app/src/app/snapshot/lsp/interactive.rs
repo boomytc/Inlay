@@ -726,3 +726,94 @@ fn inlay_hints_take_width_show_tips_and_insert_on_double_click() {
     );
     finish_server_fixture(app, dir);
 }
+
+#[test]
+fn navigation_actions_use_one_server_for_both_hierarchy_steps_and_preview_in_place() {
+    use crate::keymap::Action;
+    use inlay_lsp::Relation;
+    let (app, dir, key, trace) = server_app("lsp-related", false);
+    let server = SERVER.replace(
+        r#""definitionProvider":true"#,
+        r#""definitionProvider":true,"implementationProvider":true,"typeDefinitionProvider":true,"callHierarchyProvider":true,"typeHierarchyProvider":true"#,
+    ).replace(
+        r#"        *'"method":"textDocument/definition"'*|"#,
+        r#"        *'"method":"textDocument/implementation"'*|*'"method":"textDocument/typeDefinition"'*)
+            reply "[{\"uri\":\"$uri\",\"range\":{\"start\":{\"line\":1,\"character\":4},\"end\":{\"line\":1,\"character\":11}}}]"
+            ;;
+        *'"method":"textDocument/prepareCallHierarchy"'*|*'"method":"textDocument/prepareTypeHierarchy"'*|*'"method":"typeHierarchy/'*|*'"method":"callHierarchy/'*)
+            span='{"start":{"line":1,"character":4},"end":{"line":1,"character":11}}'
+            node="{\"name\":\"main\",\"uri\":\"$uri\",\"range\":$span,\"selectionRange\":$span,\"kind\":12,\"data\":123}"
+            case "$body" in
+                *'"method":"callHierarchy/incomingCalls"'*) reply "[{\"from\":$node,\"fromRanges\":[]}]" ;;
+                *'"method":"callHierarchy/outgoingCalls"'*) reply "[{\"to\":$node,\"fromRanges\":[]}]" ;;
+                *) reply "[$node]" ;;
+            esac
+            ;;
+        *'"method":"textDocument/definition"'*|"#,
+    );
+    inlay_backend::testing::write_script(&key.program, &server);
+    let mut app = attach(app, key);
+    for (action, direction, request) in [
+        (
+            Action::ShowCallers,
+            Relation::Callers,
+            "callHierarchy/incomingCalls",
+        ),
+        (
+            Action::ShowCallees,
+            Relation::Callees,
+            "callHierarchy/outgoingCalls",
+        ),
+        (
+            Action::ShowSubtypes,
+            Relation::Subtypes,
+            "typeHierarchy/subtypes",
+        ),
+        (
+            Action::ShowSupertypes,
+            Relation::Supertypes,
+            "typeHierarchy/supertypes",
+        ),
+    ] {
+        assert!(app.run_action(action));
+        wait_for(&mut app, |app| app.overlays.picker.places.is_some());
+        let places = app.overlays.picker.places.as_ref().unwrap();
+        assert_eq!(places.kind, PlacesKind::Related(direction));
+        assert_eq!(places.items.len(), 1);
+        assert!(places.peek.as_ref().unwrap().lines[1].contains("println"));
+        assert!(methods(&trace).iter().any(|method| method == request));
+        paint(&mut app);
+        app.close_picker();
+        assert_eq!(app.editor.active().unwrap().selection.head, 7);
+    }
+    app.run_action(Action::ShowCallers);
+    wait_for(&mut app, |app| app.overlays.picker.places.is_some());
+    app.picker_accept();
+    app.run_action(Action::ShowCallees);
+    wait_for(&mut app, |app| app.overlays.picker.places.is_some());
+    let messages = std::fs::read_to_string(&trace).unwrap();
+    let next = messages
+        .lines()
+        .rev()
+        .find(|line| line.contains("textDocument/prepareCallHierarchy"))
+        .unwrap();
+    assert!(
+        next.contains(r#""position":{"line":1,"character":4}"#),
+        "{next}"
+    );
+    app.close_picker();
+    for action in [Action::GoToImplementation, Action::GoToTypeDefinition] {
+        app.jump_to(0, 7, 0);
+        assert!(app.run_action(action));
+        wait_for(&mut app, |app| {
+            app.editor.active().unwrap().selection.to() > 7
+        });
+        let doc = app.editor.active().unwrap();
+        assert_eq!(
+            doc.text_range(doc.selection.from(), doc.selection.to())
+                .as_deref(),
+            Some("println")
+        );
+    }
+    finish_server_fixture(app, dir);
+}

@@ -206,6 +206,7 @@ pub enum MenuCommand {
     LspLogOf(usize),
     /// 列出所有运行中服务器的诊断。
     LspProblems,
+    ShowProblems,
     /// 停用此项目的语言服务器：停止服务器并清除启用记录，再次打开时重新询问。
     LspRevoke,
     /// 不再为此项目显示语言服务器启动提示。
@@ -270,6 +271,8 @@ pub enum MenuCommand {
     /// 位置选择器的操作菜单：把这个工作树的分支合并到当前分支。
     LocationMerge,
     LocationCompare,
+    LocationReviewCommits,
+    LocationReviewChanges,
     LocationLock(bool),
     LocationMove,
     LocationRepair,
@@ -285,6 +288,8 @@ pub enum MenuCommand {
     /// 远端的文件树：把这一项（多选时选中的各项）下载到本机的一个目录。
     Download,
     GoToDefinition,
+    /// 通过命令路由发起预览和关系查询。
+    Navigate(Action),
     /// 打开光标处的链接。
     OpenLink,
     FindReferences,
@@ -774,6 +779,7 @@ impl MenuCommand {
             MenuCommand::LspLog => t!("lsp-log"),
             MenuCommand::LspLogOf(_) => "",
             MenuCommand::LspProblems => t!("lsp-problems"),
+            MenuCommand::ShowProblems => t!("cmd-show-problems"),
             MenuCommand::LspRevoke => t!("lsp-revoke"),
             MenuCommand::LspSilence => t!("lsp-silence"),
             MenuCommand::LspProblem(_)
@@ -826,6 +832,8 @@ impl MenuCommand {
                 .map_or("", |&choice| crate::layout::right_click_label(choice)),
             MenuCommand::LocationThisWindow => t!("git-location-this-window"),
             MenuCommand::LocationNewWindow => t!("git-location-new-window"),
+            MenuCommand::LocationReviewCommits => t!("git-review-other-branch"),
+            MenuCommand::LocationReviewChanges => t!("git-review-other-changes"),
             MenuCommand::LocationCompare => t!("git-branch-compare-with-current"),
             MenuCommand::LocationLock(true) => t!("git-worktree-lock"),
             MenuCommand::LocationLock(false) => t!("git-worktree-unlock"),
@@ -1054,6 +1062,7 @@ impl MenuCommand {
             MenuCommand::Copy => t!("cmd-copy"),
             MenuCommand::Paste => t!("cmd-paste"),
             MenuCommand::GoToDefinition => t!("cmd-go-to-definition"),
+            MenuCommand::Navigate(action) => action.title(),
             MenuCommand::OpenLink => t!("cmd-open-link"),
             MenuCommand::FindReferences => t!("cmd-find-references"),
             MenuCommand::AddBookmark => t!("menu-add-bookmark"),
@@ -1159,6 +1168,7 @@ impl MenuCommand {
             MenuCommand::GitOpenFile => Action::ChangesOpenSource,
             MenuCommand::GitRollbackFile => Action::ChangesRollback,
             MenuCommand::GoToDefinition => Action::GoToDefinition,
+            MenuCommand::Navigate(action) => action,
             MenuCommand::OpenLink => Action::OpenLink,
             MenuCommand::FindReferences => Action::FindReferences,
             MenuCommand::LspCodeActions => Action::LspCodeActions,

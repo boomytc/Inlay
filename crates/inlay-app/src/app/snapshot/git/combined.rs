@@ -1312,3 +1312,139 @@ fn review_toolbar_english_snapshots() {
     inlay_i18n::set_locale(inlay_i18n::Locale::EnUs);
     check_review_widths();
 }
+
+#[test]
+fn branch_review_shares_progress_after_a_rename_and_invalidates_reopened_files() {
+    let Some((mut app, root)) = git_app("branch-review-renames", false) else {
+        return;
+    };
+    let text = "line 1\nline 2\nline 3\nline 4\n";
+    std::fs::write(root.join("original.txt"), text).unwrap();
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-q", "-m", "base"]);
+    git_in(&root, &["switch", "-q", "-c", "topic"]);
+    git_in(&root, &["mv", "original.txt", "renamed.txt"]);
+    git_in(&root, &["commit", "-qm", "rename"]);
+    let compare = |app: &mut App, since| {
+        app.git_refresh();
+        app.git_compare_branch("refs/heads/main".into(), "main".into(), false);
+        app.open_branch_review(since);
+        assert!(app.combined_active());
+    };
+    compare(&mut app, false);
+    assert!(app.combined_tab().unwrap().sections[0].from.is_some());
+    app.press_combined(CombinedHit::Review(0));
+    std::fs::write(root.join("renamed.txt"), format!("{text}line 5\n")).unwrap();
+    git_in(&root, &["commit", "-qam", "edit"]);
+    compare(&mut app, true);
+    assert!(app.combined_tab().unwrap().sections[0].from.is_none());
+    app.press_combined(CombinedHit::Review(0));
+    compare(&mut app, false);
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (1, 1));
+
+    let previous = app.branch_review_session().unwrap().checkpoint.unwrap();
+    git_in(
+        &root,
+        &["commit", "--allow-empty", "-qm", "no text changes"],
+    );
+    compare(&mut app, false);
+    assert_ne!(
+        app.branch_review_session().unwrap().checkpoint.unwrap(),
+        previous
+    );
+
+    std::fs::write(root.join("second.txt"), "next").unwrap();
+    git_in(&root, &["add", "second.txt"]);
+    git_in(&root, &["commit", "-qm", "next"]);
+    compare(&mut app, false);
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (1, 2));
+    app.press_combined(CombinedHit::Review(0));
+    assert!(app.branch_review_session().unwrap().checkpoint.is_none());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn branch_review_retains_progress_notes_and_only_shows_later_edits() {
+    use crate::app::git::log::LogTarget;
+    let Some((mut app, root)) = git_app("branch-review-session", false) else {
+        return;
+    };
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-q", "-m", "base"]);
+    git_in(&root, &["switch", "-q", "-c", "topic"]);
+    for name in ["a.txt", "b.txt"] {
+        std::fs::write(root.join(name), "first\n").unwrap();
+    }
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-q", "-m", "one"]);
+    let compare = |app: &mut App, since| {
+        app.git_refresh();
+        app.git_compare_branch("refs/heads/main".to_owned(), "main".to_owned(), false);
+        paint(app);
+        if since {
+            shoot_if_asked(app, "branch-review-log");
+        }
+        let target = LogTarget::BranchReview(since);
+        assert!(
+            app.hits.log.iter().any(|(r, t)| *t == target && r.w > 0.0),
+            "{:?}",
+            app.hits.log
+        );
+        app.press_log(target);
+        paint(app);
+        assert!(app.combined_active());
+    };
+    compare(&mut app, false);
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (0, 2));
+    press_review_button(&mut app, CombinedHit::Note(1));
+    app.bars.goto_input.as_mut().unwrap().set_text("核对接口");
+    app.submit_prompt();
+    press_review_button(&mut app, CombinedHit::Review(0));
+    press_review_button(&mut app, CombinedHit::Review(1));
+    app.save_session();
+    let state = inlay_config::State::parse(&app.state.to_json());
+    assert!(
+        state.session_for(&root).unwrap().branch_reviews[0]
+            .checkpoint
+            .is_some()
+    );
+    drop(app);
+    std::fs::write(root.join("b.txt"), "first\nsecond\n").unwrap();
+    git_in(&root, &["commit", "-qam", "two"]);
+    std::fs::write(root.join("b.txt"), "uncommitted\n").unwrap();
+    let mut app = blank_app(false);
+    app.config.git_enabled = Some(true);
+    app.state = state;
+    app.open_folder_now(&root);
+    compare(&mut app, false);
+    let tab = app.combined_tab().unwrap();
+    assert_eq!(tab.review_counts(), (1, 2));
+    assert!(tab.needs_review(&tab.sections[1]));
+    assert_eq!(tab.review_note(&tab.sections[1]), Some("核对接口"));
+    compare(&mut app, true);
+    shoot_if_asked(&mut app, "branch-review-incremental");
+    let tab = app.combined_tab().unwrap();
+    assert_eq!(tab.sections.len(), 1);
+    assert_eq!(tab.sections[0].path, root.join("b.txt"));
+    assert_eq!(view(&app, 0).old.text, "first\n");
+    assert_eq!(view(&app, 0).new.text, "first\nsecond\n");
+    assert_eq!(tab.review_counts(), (0, 1));
+    press_review_button(&mut app, CombinedHit::Note(0));
+    app.bars.goto_input.as_mut().unwrap().set_text("");
+    app.submit_prompt();
+    press_review_button(&mut app, CombinedHit::Review(0));
+    compare(&mut app, false);
+    assert_eq!(app.combined_tab().unwrap().review_counts(), (2, 2));
+    assert!(
+        app.combined_tab()
+            .unwrap()
+            .branch_notes()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("b.txt")).unwrap(),
+        "uncommitted\n"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}

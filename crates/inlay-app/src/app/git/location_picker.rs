@@ -665,6 +665,8 @@ impl App {
         if other.is_some_and(|w| w.oid.is_some()) {
             menu.push(MenuEntry::Separator);
             menu.push(MenuEntry::Item(MenuCommand::LocationCompare, idle));
+            menu.push(MenuEntry::Item(MenuCommand::LocationReviewCommits, idle));
+            menu.push(MenuEntry::Item(MenuCommand::LocationReviewChanges, idle));
         }
         // 其他工作树有提交不在当前分支上时可以合并。
         if let Some(other) = other.filter(|w| w.branch().is_some()) {
@@ -720,7 +722,14 @@ impl App {
                 self.prune_worktrees();
             }
             MenuCommand::LocationForget => self.remove_repository(&path),
-            MenuCommand::LocationCompare => {
+            MenuCommand::LocationReviewChanges => {
+                if let Some(w) = worktree.and_then(|i| self.git.worktrees.get(i)) {
+                    let title = format!("{} · {}", worktree_name(w), t!("git-combined-title"));
+                    self.close_picker();
+                    self.open_external_changes(path, title);
+                }
+            }
+            MenuCommand::LocationCompare | MenuCommand::LocationReviewCommits => {
                 if let Some(w) = worktree.and_then(|i| self.git.worktrees.get(i))
                     && let Some(oid) = w.oid.clone()
                 {
@@ -728,8 +737,16 @@ impl App {
                         .branch()
                         .map(str::to_owned)
                         .unwrap_or_else(|| worktree_name(w));
+                    let review = command == MenuCommand::LocationReviewCommits;
+                    let target = if review {
+                        w.branch()
+                            .map(|name| format!("refs/heads/{name}"))
+                            .unwrap_or(oid)
+                    } else {
+                        oid
+                    };
                     self.close_picker();
-                    self.git_compare_branch(oid, label, false);
+                    self.git_compare_branch(target, label, review);
                 }
             }
             MenuCommand::LocationLock(lock) => {

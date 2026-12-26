@@ -416,6 +416,31 @@ fn a_file_open_in_two_windows_is_served_in_one_and_handed_over_on_close() {
 }
 
 #[test]
+fn problems_panel_refreshes_when_a_shared_server_delivers_diagnostics() {
+    let ws = workspace("lsp-window-checks");
+    let mut inlay = Inlay::new(None, None);
+    let a = window(&mut inlay, &ws, &ws.dir, &ws.dir.join("short.rs"));
+    inlay.app(a).enable_lsp(ws.key.clone());
+    wait(&mut inlay, |inlay| diagnosed(inlay.app(a)));
+    let member = ws.dir.join("crates/core");
+    let b = window(&mut inlay, &ws, &member, &member.join("src/lib.rs"));
+    inlay.app(b).toggle_checks(false);
+    inlay.app(b).refresh_checks();
+    wait(&mut inlay, |inlay| diagnosed(inlay.app(b)));
+    inlay.app(b).refresh_checks();
+    assert!(
+        inlay
+            .app(b)
+            .checks
+            .rows
+            .iter()
+            .any(|row| row.path.contains("lib.rs"))
+    );
+    inlay.app(b).toggle_checks(false);
+    finish(inlay, ws);
+}
+
+#[test]
 fn problems_list_this_window_s_files_and_edits_to_other_windows_files_are_refused() {
     let (mut inlay, ws, a, b) = shared_windows("lsp-windows-problems");
     // 每个窗口只列出自己关联的文件；另一个窗口关联的文件由该窗口列出。

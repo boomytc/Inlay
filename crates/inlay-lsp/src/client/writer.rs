@@ -413,7 +413,12 @@ pub(super) fn run(
                     pending.sent = true;
                     let uri = pending.uri.clone();
                     drop(state);
-                    if let Some(change) = full.remove(&uri) {
+                    if matches!(request, Request::WillRename(_)) {
+                        for (path, change) in full.drain() {
+                            write_full(&mut output, &mut out, &path, change)?;
+                            out.clear();
+                        }
+                    } else if let Some(change) = full.remove(&uri) {
                         write_full(&mut output, &mut out, &uri, change)?;
                         out.clear();
                     }
@@ -454,8 +459,13 @@ fn configuration(out: &mut String, shared: &Shared) {
 fn supports(caps: &Capabilities, request: &Request) -> bool {
     match request {
         Request::Interactive(request) => request.supported(&caps.interactive),
+        Request::WillRename(files) => !caps.will_rename.is_empty() && !files.is_empty(),
         Request::Hover(_) => caps.hover,
         Request::Definition(_) => caps.definition,
+        Request::Implementation(_) => caps.interactive.implementation,
+        Request::TypeDefinition(_) => caps.interactive.type_definition,
+        Request::PrepareHierarchy(relation, _) => relation.supported(&caps.interactive),
+        Request::Related(item) => item.relation.supported(&caps.interactive),
         Request::References { .. } => caps.references,
         Request::Completion { .. } => caps.completion.is_some(),
         Request::Resolve(item) => {
@@ -608,8 +618,53 @@ fn encode_request(out: &mut String, id: RequestId, uri: &str, request: Request) 
             interactive::encode(out, id, uri, request);
             return;
         }
+        Request::WillRename(files) => {
+            let _ = write!(
+                out,
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"workspace/willRenameFiles","params":{{"files":["#
+            );
+            for (i, (old, new)) in files.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(r#"{"oldUri":"#);
+                json::string(out, old);
+                out.push_str(r#","newUri":"#);
+                json::string(out, new);
+                out.push('}');
+            }
+            out.push_str("]}}");
+            return;
+        }
         Request::Hover(pos) => ("textDocument/hover", *pos),
         Request::Definition(pos) => ("textDocument/definition", *pos),
+        Request::Implementation(pos) => ("textDocument/implementation", *pos),
+        Request::TypeDefinition(pos) => ("textDocument/typeDefinition", *pos),
+        Request::PrepareHierarchy(relation, pos) => {
+            let method = match relation {
+                crate::Relation::Callers | crate::Relation::Callees => {
+                    "textDocument/prepareCallHierarchy"
+                }
+                crate::Relation::Supertypes | crate::Relation::Subtypes => {
+                    "textDocument/prepareTypeHierarchy"
+                }
+            };
+            (method, *pos)
+        }
+        Request::Related(item) => {
+            let method = match item.relation {
+                crate::Relation::Callers => "callHierarchy/incomingCalls",
+                crate::Relation::Callees => "callHierarchy/outgoingCalls",
+                crate::Relation::Supertypes => "typeHierarchy/supertypes",
+                crate::Relation::Subtypes => "typeHierarchy/subtypes",
+            };
+            let _ = write!(
+                out,
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{{"item":{}}}}}"#,
+                item.raw
+            );
+            return;
+        }
         Request::References { position, .. } => ("textDocument/references", *position),
         Request::Completion { position, .. } => ("textDocument/completion", *position),
         Request::Resolve(item) => {
@@ -704,6 +759,7 @@ pub(super) fn initialize(uri: &str, folder: &str, options: Option<&str>, watch: 
     out.push_str(concat!(
         r#","capabilities":{"general":{"positionEncodings":["utf-32","utf-16"]},"#,
         r#""workspace":{"workspaceFolders":true,"configuration":true,"applyEdit":true,"workspaceEdit":{"documentChanges":true},"#,
+        r#""fileOperations":{"willRename":true},"#,
         r#""didChangeWatchedFiles":{"dynamicRegistration":"#,
     ));
     out.push_str(if watch { "true" } else { "false" });
@@ -713,6 +769,9 @@ pub(super) fn initialize(uri: &str, folder: &str, options: Option<&str>, watch: 
         r#""window":{"workDoneProgress":true},"#,
         r#""textDocument":{"publishDiagnostics":{"versionSupport":true,"tagSupport":{"valueSet":[1,2]}},"#,
         r#""definition":{"linkSupport":true},"#,
+        r#""implementation":{"linkSupport":true},"#,
+        r#""typeDefinition":{"linkSupport":true},"#,
+        r#""callHierarchy":{},"typeHierarchy":{},"#,
         r#""documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"#,
         r#""rename":{"prepareSupport":true},"documentHighlight":{},"#,
         r#""signatureHelp":{"contextSupport":true,"signatureInformation":{"documentationFormat":["plaintext","markdown"],"parameterInformation":{"labelOffsetSupport":true},"activeParameterSupport":true}},"#,

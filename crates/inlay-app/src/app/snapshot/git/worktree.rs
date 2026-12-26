@@ -739,3 +739,86 @@ fn worktree_menu_protects_and_relinks_the_selected_folder() {
     let _ = std::fs::remove_dir_all(linked);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+#[cfg(unix)]
+fn branch_review_other_worktree_never_reads_through_a_replaced_parent_directory() {
+    use crate::app::git::combined::Body;
+    use crate::app::input::context_menu::MenuCommand;
+    let Some((mut app, root)) = git_app("worktree-symlink", false) else {
+        return;
+    };
+    std::fs::create_dir(root.join("nested")).unwrap();
+    std::fs::write(root.join("nested/version.txt"), "base").unwrap();
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-qm", "base"]);
+    let linked = add_worktree(&root);
+    std::fs::write(root.join("nested/version.txt"), "outside").unwrap();
+    std::fs::remove_dir_all(linked.join("nested")).unwrap();
+    std::os::unix::fs::symlink(root.join("nested"), linked.join("nested")).unwrap();
+    app.git_refresh();
+    let i = app
+        .git
+        .worktrees
+        .iter()
+        .position(|w| w.path == linked)
+        .unwrap();
+    app.run_location_command(linked.clone(), Some(i), MenuCommand::LocationReviewChanges);
+    let tab = app.combined_tab().unwrap();
+    let deleted = tab
+        .sections
+        .iter()
+        .find(|s| s.path == linked.join("nested/version.txt"))
+        .unwrap();
+    assert!(
+        matches!(&deleted.body, Body::Skipped(reason) if reason == inlay_i18n::t!("git-review-symlink"))
+    );
+    let _ = std::fs::remove_dir_all(linked);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn branch_review_other_worktree_separates_commits_index_and_disk() {
+    use crate::app::git::combined::Body;
+    use crate::app::input::context_menu::MenuCommand;
+    let Some((mut app, root)) = git_app("worktree-readonly", false) else {
+        return;
+    };
+    git_in(&root, &["add", "-A"]);
+    git_in(&root, &["commit", "-qm", "base"]);
+    let linked = add_worktree(&root);
+    let path = linked.join("feat.txt");
+    std::fs::write(&path, "one").unwrap();
+    git_in(&linked, &["add", "feat.txt"]);
+    git_in(&linked, &["commit", "-qm", "first"]);
+    std::fs::write(&path, "two").unwrap();
+    git_in(&linked, &["add", "feat.txt"]);
+    std::fs::write(&path, "three").unwrap();
+    app.git_refresh();
+    let i = app
+        .git
+        .worktrees
+        .iter()
+        .position(|w| w.path == linked)
+        .unwrap();
+    app.run_location_command(linked.clone(), Some(i), MenuCommand::LocationReviewCommits);
+    let compare = app.log_view().unwrap().compare.as_ref().unwrap();
+    assert!(compare.branches.as_ref().unwrap().reversed);
+    assert_eq!(compare.files.as_ref().unwrap().len(), 1);
+    app.run_location_command(linked.clone(), Some(i), MenuCommand::LocationReviewChanges);
+    paint(&mut app);
+    let tab = app.combined_tab().unwrap();
+    assert_eq!(tab.sections.len(), 2);
+    for (section, (left, right)) in tab.sections.iter().zip([("one", "two"), ("two", "three")]) {
+        let Body::Ready(view) = &section.body else {
+            panic!("工作树差异缺失")
+        };
+        assert_eq!(view.old.text, left);
+        assert_eq!(view.new.text, right);
+        assert!(view.repo_path.is_none() && view.new.path.is_none());
+    }
+    assert_eq!(app.git.root.as_deref(), Some(root.as_path()));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "three");
+    let _ = std::fs::remove_dir_all(linked);
+    let _ = std::fs::remove_dir_all(root);
+}

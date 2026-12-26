@@ -1221,6 +1221,11 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::InlineBlame(line) => app.inline_blame_tip(line),
         Hover::LatexStatus => Some((app.hits.latex_status, app.latex_status_tip()?)),
         Hover::LatexProblem(line) => app.latex_problem_tip(line),
+        Hover::RunTest(line) => {
+            let (x, y) = app.mouse_position();
+            let button = app.test_button_at(x, y).filter(|b| b.line == line)?;
+            Some((button.rect, t!("editor-run-test").to_owned()))
+        }
         Hover::Change(target) => {
             use crate::app::ChangeTarget;
             let rect = app.hits.changes.iter().find(|(_, t)| *t == target)?.0;

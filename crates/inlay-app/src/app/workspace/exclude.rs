@@ -12,11 +12,25 @@ impl App {
     /// 规则。无法理解的写法在角落提示；返回规则是否与之前不同。
     ///
     /// 读取 `root` 下的一个小文件；远端的目录不读项目配置。
-    pub(in crate::app) fn register_exclude(&mut self, root: &Path) -> bool {
-        let project = (!inlay_backend::is_remote(root))
-            .then(|| Config::load_project(root))
-            .flatten()
-            .and_then(|(config, _)| config.files_exclude);
+    pub(in crate::app) fn register_exclude(
+        &mut self,
+        root: &Path,
+        shared: Option<&Config>,
+    ) -> bool {
+        let local = Config::load_project(root).and_then(|(c, _)| c.files_exclude);
+        let common = shared
+            .and_then(|c| c.files_exclude.as_ref())
+            .filter(|_| !inlay_backend::is_remote(root));
+        let project = match common {
+            Some(patterns) => Some(
+                patterns
+                    .iter()
+                    .cloned()
+                    .chain(local.into_iter().flatten())
+                    .collect(),
+            ),
+            None => local,
+        };
         let patterns = match (&self.config.files_exclude, project) {
             (None, None) => None,
             (user, project) => {
@@ -45,9 +59,15 @@ impl App {
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             return;
         };
-        let mut changed = self.register_exclude(&root);
+        let shared = self
+            .editor
+            .workspace
+            .as_ref()
+            .and_then(|w| w.project())
+            .and_then(Config::workspace_settings);
+        let mut changed = self.register_exclude(&root, shared.as_ref());
         for folder in self.extra_folders() {
-            changed |= self.register_exclude(&folder);
+            changed |= self.register_exclude(&folder, shared.as_ref());
         }
         if !changed {
             return;
@@ -69,7 +89,9 @@ impl App {
         };
         let roots = self.editor.root().map(Path::to_path_buf).into_iter();
         let mut roots = roots.chain(self.extra_folders());
-        if roots.any(|root| project_config_path(&root) == path) {
+        if self.editor.workspace.as_ref().and_then(|w| w.project()) == Some(path.as_path())
+            || roots.any(|root| project_config_path(&root) == path)
+        {
             self.refresh_exclude();
         }
     }

@@ -107,6 +107,8 @@ pub enum LogTarget {
     CompareTarget,
     /// 分支比较中的「交换两方」。
     CompareSwap,
+    /// 分支的完整审阅，或只看上轮之后的更改。
+    BranchReview(bool),
     /// 列表标题栏右端的「刷新」。
     Refresh,
     /// 列表标题栏的提交筛选输入框。
@@ -1054,6 +1056,7 @@ impl App {
             }
             LogTarget::Child(i) => self.press_log_child(i),
             LogTarget::CompareTarget => self.open_compare_target_picker(),
+            LogTarget::BranchReview(since) => self.open_branch_review(since),
             LogTarget::CompareSwap => self.swap_compared_branches(),
             LogTarget::CopyOid => {
                 let oid = self

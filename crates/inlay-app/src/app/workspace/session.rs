@@ -222,7 +222,16 @@ impl App {
             self.discard_tab(self.editor.documents[index].id);
         }
         // 规则先登记好，目录读出的第一层就不列出这些条目。
-        self.register_exclude(path);
+        let shared = project
+            .as_ref()
+            .filter(|p| p.native)
+            .and_then(|p| Config::workspace_settings(&p.file));
+        self.register_exclude(path, shared.as_ref());
+        if let Some(group) = &project {
+            for folder in &group.extra {
+                self.register_exclude(folder, shared.as_ref());
+            }
+        }
         // 有事件循环时目录交给后台读：它可能在很慢的磁盘或网络盘上。测试中就地读。
         let opened = match self.link.proxy {
             Some(_) => self.editor.open_folder_later(path),
@@ -422,6 +431,9 @@ impl App {
     /// 包括输入框和浮层、全局搜索结果、`⌘P` 面板的文件表、文件树的滚动位置和动画、
     /// 已关闭标签的记录（`⇧⌘T`）以及后退前进历史。
     fn reset_folder_views(&mut self) {
+        self.abandon_reference_move();
+        self.panels.batch.leave_workspace();
+        self.checks = Default::default();
         // 等文件树读好后要做的事（选中某一行等）属于旧目录。
         self.panels.tree.scans.forget_follow_ups();
         // 输入框和浮层中保存的行号、路径属于旧目录，在新目录中无效。
@@ -634,6 +646,7 @@ impl App {
         let terminal = self.terminal_session_with_tabs(&slots);
         let aux = self.aux_session();
         let review = self.review_session();
+        let branch_review = self.branch_review_session();
         let (run, run_folder) = self.session_run();
         let mut folders = self.extra_folders();
         let workspace = self.editor.workspace.as_ref();
@@ -674,7 +687,10 @@ impl App {
             // 文件时不再是组名。
             let grouped = project.is_none() && !folders.is_empty();
             let name = previous.and_then(|s| s.name.clone()).filter(|_| grouped);
-            state.set_session(Session {
+            let branch_reviews = previous
+                .map(|s| s.branch_reviews.clone())
+                .unwrap_or_default();
+            let mut session = Session {
                 folder,
                 tabs,
                 active,
@@ -697,8 +713,13 @@ impl App {
                 panes,
                 repositories,
                 review,
+                branch_reviews,
                 aux,
-            });
+            };
+            if let Some(record) = branch_review {
+                session.save_branch_review(record);
+            }
+            state.set_session(session);
         });
     }
 

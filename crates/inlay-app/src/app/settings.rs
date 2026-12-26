@@ -89,6 +89,7 @@ pub struct SettingsState {
     pub listed: Listed,
     /// 格式化页每一行（格式化工具、修复工具）与语言服务器页每种语言一行上显示的内容。
     pub tool_rows: Vec<(Setting, FormatRow)>,
+    pub(crate) project_values: Vec<(Setting, String)>,
     /// 格式化页各行所用的工具选择，在后台计算。
     pub tool_plans: formatters::ToolPlans,
     discovered: discovery::Discovery,
@@ -225,6 +226,7 @@ impl App {
         self.finish_name_input();
 
         self.settings.open = true;
+        self.refresh_project_values();
         self.settings.motion = self
             .clock(super::animation::DIALOG_IN)
             .map(|clock| super::animation::CardMotion::new(true, clock));

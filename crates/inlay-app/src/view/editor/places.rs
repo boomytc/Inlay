@@ -127,7 +127,7 @@ fn slid(rect: Rect, above: bool, away: f32) -> Rect {
 /// 绘制位置浮窗的内容（标题行、分隔线、结果列表和底栏），返回筛选文字的光标矩形。
 fn draw_places(app: &App, frame: &mut Frame<'_>, rect: Rect, view: &PlacesView) -> Option<Rect> {
     let p = &*app.palette;
-    let parts = PickerParts::places(rect);
+    let parts = PickerParts::places(rect).with_peek(view.places.kind.previews());
     draw_card(frame, p, rect, RADIUS_BAR, p.popup_bg);
 
     let caret = draw_header(app, frame, &parts, view);
@@ -154,6 +154,29 @@ fn draw_places(app: &App, frame: &mut Frame<'_>, rect: Rect, view: &PlacesView) 
             .get(view.selected)
             .and_then(|&i| view.places.items.get(i));
         if let Some(place) = selected {
+            let space = parts.footer.y - parts.list.bottom();
+            if space >= PICKER_ROW
+                && let Some(peek) = view.places.peek.as_ref()
+                && view.hits.get(view.selected) == Some(&peek.index)
+                && !peek.lines.is_empty()
+            {
+                let area = Rect::new(
+                    rect.x + 1.0,
+                    parts.list.bottom() + 2.0,
+                    rect.w - 2.0,
+                    space - 2.0,
+                );
+                frame.rect_clipped(line(area.y), 0.0, p.separator, rect);
+                crate::view::workspace::search_dialog::draw_context(
+                    app,
+                    frame,
+                    area,
+                    (place.line, peek.first),
+                    (&peek.lines, &peek.tokens),
+                    (place, None),
+                    None,
+                );
+            }
             let path = format!("{}:{}", place.relative, place.line + 1);
             let room = parts.footer.w - 2.0 * PICKER_ICON_X;
             let path = ellipsize(frame, &path, app.fonts.ui_small, room);
@@ -260,6 +283,9 @@ pub(in crate::view) fn draw_title(
     let p = &*app.palette;
     let mut x = bar.x + PICKER_ICON_X;
     let (title, kind) = match places.kind {
+        PlacesKind::Related(_) | PlacesKind::PeekDefinition | PlacesKind::PeekReferences => {
+            (places.kind.title(), places.name.as_str())
+        }
         PlacesKind::Usages => (places.name.as_str(), t!("editor-places-usages-suffix")),
         PlacesKind::Definitions => (places.name.as_str(), t!("editor-places-definitions-suffix")),
         PlacesKind::Bookmarks => (t!("editor-places-bookmarks"), ""),
@@ -267,6 +293,9 @@ pub(in crate::view) fn draw_title(
     };
     let title = ellipsize(frame, title, app.fonts.ui, (clip.right() - x) * 0.5);
     x = ui_text(frame, app, x, bar, &title, p.text, clip);
+    if places.kind.previews() {
+        x += 8.0;
+    }
     x = ui_text(frame, app, x, bar, kind, p.text_muted, clip);
     let left = (clip.right() - x - 10.0).max(0.0);
     if left > 24.0 {

@@ -107,6 +107,7 @@ fn has_foldable_output(block: &Block) -> bool {
 impl App {
     /// 辅助进程发来了新的块：刚结束的命令按需要提醒。
     pub(in crate::app) fn terminal_blocks(&mut self, id: u16, blocks: Vec<Block>, early: bool) {
+        self.collect_finished_commands(id, &blocks);
         let t = &mut self.terminal;
         let Some(index) = t.index_of(id) else {
             return;
@@ -498,7 +499,11 @@ impl App {
         // 打开的目录在远端主机上或位于 WSL 发行版中时，命令报告的绝对路径属于那里。
         let local = |path| super::helper::reported_path(root.as_deref(), path);
         let cwd = if block.cwd.is_empty() {
-            root.clone()
+            if tab.run.is_some() && !tab.cwd.is_empty() {
+                Some(path_from_bytes(&tab.cwd))
+            } else {
+                root.clone()
+            }
         } else {
             local(path_from_bytes(&block.cwd))
         };

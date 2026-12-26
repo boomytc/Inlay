@@ -83,6 +83,7 @@ pub struct FormatState {
 
 /// 一个正在后台格式化（修复）的文档。
 struct Running {
+    origin: FormatOrigin,
     /// 正在处理的文档。
     id: DocumentId,
     /// 任务种类：格式化或修复。
@@ -118,8 +119,15 @@ impl FormatState {
     }
 }
 
+/// 项目命令和授权目录必须一起传递，不能在执行时改用当前窗口的主目录。
+pub(in crate::app) struct FormatScope {
+    pub root: Option<PathBuf>,
+    pub config: Option<Config>,
+}
+
 /// 提交前修复或格式化一个文件所用工具的设置（见 [`App::commit_tool`]）。
 pub(in crate::app) struct CommitTool {
+    root: Option<PathBuf>,
     /// 要做的事：修复或格式化。
     task: Task,
     /// 文件的语言。
@@ -135,14 +143,14 @@ impl CommitTool {
     /// `None`，该文件不做这一步。
     ///
     /// 尚未允许运行的项目工具或项目命令跳过，提交途中不弹出询问；用户此前的选择取自 `state`。
-    /// `root` 是打开的目录。逐级检查项目中的文件，应在后台线程调用。
+    /// 逐级检查项目中的文件，应在后台线程调用。
     pub(in crate::app) fn plan(
         &self,
         survey: &mut Survey,
         path: &Path,
-        root: Option<&Path>,
         state: &inlay_config::State,
     ) -> Option<(Plan, Duration)> {
+        let root = self.root.as_deref();
         let configured = self.configured.as_deref();
         let mut plan = survey
             .plan(self.task, self.language, path, root, configured)
@@ -155,6 +163,20 @@ impl CommitTool {
             }
         }
         Some((plan, TIMEOUT))
+    }
+}
+
+/// 移动、另存为和更换工作区都可能改变命令的适用范围，即使文档内容没有变。
+struct FormatOrigin {
+    path: Option<PathBuf>,
+    root: Option<PathBuf>,
+}
+
+impl FormatOrigin {
+    fn current(&self, app: &App, id: DocumentId) -> bool {
+        app.editor
+            .document(id)
+            .is_some_and(|d| d.path == self.path && app.format_root(d.path.as_deref()) == self.root)
     }
 }
 
@@ -171,7 +193,7 @@ struct Launch {
     line_ending: inlay_core::LineEnding,
     /// 文件是否在远端主机上。
     remote: bool,
-    root: Option<PathBuf>,
+    origin: FormatOrigin,
     /// 项目设置中为这种语言写的命令。
     project: Option<String>,
 }
@@ -286,12 +308,13 @@ impl App {
     pub(in crate::app) fn commit_tool(
         &self,
         path: &Path,
-        project: Option<&Config>,
+        scope: &FormatScope,
         task: Task,
     ) -> Option<CommitTool> {
         if inlay_backend::is_remote(path) {
             return None;
         }
+        let project = scope.config.as_ref();
         let name = path.file_name()?.to_string_lossy();
         let language = inlay_syntax::detect(&name);
         let excluded =
@@ -303,6 +326,7 @@ impl App {
         let project = project.and_then(command);
         let configured = project.clone().or_else(|| command(&self.config));
         Some(CommitTool {
+            root: scope.root.clone(),
             task,
             language,
             configured,
@@ -312,14 +336,14 @@ impl App {
 
     /// 是否需要在保存（`⌘S`）前先修复或格式化文档 `id`。
     pub(in crate::app) fn prepares_on_save(&self, id: DocumentId) -> bool {
-        let project = self.project_format();
+        let project = self.document_format(id).config;
         self.on_save_with(project.as_ref(), Task::Fix, id)
             || self.on_save_with(project.as_ref(), Task::Format, id)
     }
 
     /// 是否需要在保存（`⌘S`）前对文档 `id` 先执行 `task`（见 [`App::on_save_with`]）。
     fn on_save(&self, task: Task, id: DocumentId) -> bool {
-        self.on_save_with(self.project_format().as_ref(), task, id)
+        self.on_save_with(self.document_format(id).config.as_ref(), task, id)
     }
 
     /// 是否需要在保存（`⌘S`）前对文档 `id` 先执行 `task`；`project` 是项目设置。
@@ -343,30 +367,63 @@ impl App {
     ///
     /// 打开陌生的仓库后按 `⌘S` 不能自动运行用户不知情的工具：工具会加载项目中的配置，
     /// ESLint、Prettier 的配置本身是可执行的 JS。
-    fn project_on_save(&self, project: Option<&Config>, task: Task) -> Option<PathBuf> {
-        let on = save_switch(project?, task) == Some(true);
+    fn project_on_save(&self, scope: &FormatScope, task: Task) -> Option<PathBuf> {
+        let root = scope.root.as_ref()?;
+        let on = save_switch(scope.config.as_ref()?, task) == Some(true);
         (on && save_switch(&self.config, task) != Some(true)).then(|| {
             let key = match task {
                 Task::Format => "formatOnSave",
                 Task::Fix => "fixOnSave",
             };
-            self.editor
-                .root()
-                .unwrap_or(Path::new(""))
-                .join(".inlay")
-                .join(key)
+            root.join(".inlay").join(key)
         })
     }
 
-    /// 返回已打开目录中的格式化设置（`.inlay/config.json` 的 `format` 一节）。
-    ///
-    /// 未打开目录或没有该文件时返回 `None`；无法识别的内容在标准错误输出中提示。
-    pub(in crate::app) fn project_format(&self) -> Option<Config> {
-        let (config, problems) = Config::load_project(self.editor.root()?)?;
-        for problem in problems {
-            eprintln!("inlay: .inlay/config.json：{problem}");
+    pub(in crate::app) fn format_root(&self, path: Option<&Path>) -> Option<PathBuf> {
+        let ws = self.editor.workspace.as_ref()?;
+        match path {
+            Some(path) => ws.folder_of(path).map(Path::to_path_buf),
+            // 未命名文档在多根工作区尚无归属，不能套用第一个目录的项目命令。
+            None if ws.folders().nth(1).is_none() => self.editor.root().map(Path::to_path_buf),
+            None => None,
         }
-        Some(config)
+    }
+
+    pub(in crate::app) fn document_format(&self, id: DocumentId) -> FormatScope {
+        let path = self.editor.document(id).and_then(|doc| doc.path.as_deref());
+        self.format_scope(self.format_root(path))
+    }
+
+    pub(in crate::app) fn format_scope(&self, root: Option<PathBuf>) -> FormatScope {
+        let config = root.as_deref().and_then(|root| self.folder_settings(root));
+        FormatScope { root, config }
+    }
+
+    pub(in crate::app) fn folder_settings(&self, root: &Path) -> Option<Config> {
+        if inlay_backend::is_remote(root) {
+            return None;
+        }
+        let shared = self
+            .editor
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.project())
+            .and_then(Config::workspace_settings);
+        let Some((folder, problems)) = Config::load_project(root) else {
+            return shared;
+        };
+        for problem in problems {
+            eprintln!(
+                "inlay: {}: {problem}",
+                inlay_config::project_config_path(root).display()
+            );
+        }
+        if let Some(mut shared) = shared {
+            shared.apply_folder(folder);
+            Some(shared)
+        } else {
+            Some(folder)
+        }
     }
 
     /// 执行保存时的修复和格式化，之后保存。
@@ -427,8 +484,8 @@ impl App {
             return Ok(());
         }
 
-        let project = self.project_format();
-        if save && let Some(folder) = self.project_on_save(project.as_ref(), task) {
+        let scope = self.document_format(id);
+        if save && let Some(folder) = self.project_on_save(&scope, task) {
             match self.state.tool_choice(&folder) {
                 Some(true) => {}
                 // 不允许：本次保存仍正常进行，但不修复、不格式化，也不提示。
@@ -453,7 +510,10 @@ impl App {
         let sent = doc.format_source().map_err(FormatError::Unavailable)?;
         let language = doc.highlighter.language();
         let line_ending = doc.line_ending;
-        let root = self.editor.root().map(Path::to_path_buf);
+        let FormatScope {
+            root,
+            config: project,
+        } = scope;
         let command = |config: &Config| task_commands(config, task).get(language.id).cloned();
         let project = project.as_ref().and_then(command);
         let configured = project.clone().or_else(|| command(&self.config));
@@ -487,7 +547,10 @@ impl App {
             sent,
             line_ending,
             remote: inlay_backend::is_remote(&path),
-            root,
+            origin: FormatOrigin {
+                path: doc.path.clone(),
+                root,
+            },
             project,
         };
         // 选择工具要逐级检查项目中的文件，在后台进行，选好后由 [`App::poll_formatting`] 继续处理。
@@ -495,7 +558,7 @@ impl App {
         let sender = self.format.planned.sender();
         let formatter = self.format.formatter.clone();
         self.spawn_blocking_then(UserEvent::FormatPlanned, move || {
-            let root = launch.root.as_deref();
+            let root = launch.origin.root.as_deref();
             let plan = Plan::for_task(task, language, &path, root, configured.as_deref())
                 .and_then(|plan| fit(plan, &launch, &formatter));
             let _ = sender.send((launch, plan));
@@ -516,10 +579,14 @@ impl App {
             range,
             sent,
             line_ending,
-            root,
+            origin,
             project,
             ..
         } = launch;
+        if !origin.current(self, id) {
+            return Err(FormatError::Cancelled);
+        }
+        let root = &origin.root;
         if let Some(approval) = approval(&plan, root.as_deref(), project.as_deref()) {
             match approval.choice(&self.state) {
                 Some(true) => {}
@@ -555,6 +622,7 @@ impl App {
             .on_release(move || signal.cancel())
             .map_err(|e| FormatError::Unavailable(format!("{e:?}")))?;
         self.format.running.push(Running {
+            origin,
             id,
             task,
             sent: sent.clone(),
@@ -739,6 +807,7 @@ impl App {
             .editor
             .document(id)
             .is_some_and(|d| running.job.owner().accepts(ticket, d.revision))
+            && running.origin.current(self, id)
             && self.apply_formatted(id, &running.sent, formatted.changes);
         let (key, count) = (task.key(), lines);
 

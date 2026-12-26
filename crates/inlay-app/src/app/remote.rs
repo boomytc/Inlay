@@ -1086,7 +1086,9 @@ impl App {
                 self.stage_remote_session(session);
                 self.remote.lost = false;
                 if self.editor.root() == Some(folder.as_path()) {
-                    // 重新连接到已打开的目录：按窗口重新获得焦点处理，重读文件树和文档。
+                    // 重连只更新目录与命令列表，丢弃上次连接上的待办运行。
+                    self.cancel_disconnected_runs();
+                    self.reload_run_configs();
                     self.check_disk();
                 } else {
                     self.open_folder(&folder);
@@ -1146,6 +1148,7 @@ impl App {
     /// 没有定时的重试：连接中断时、之后窗口每次重新获得焦点时各试一次（见
     /// [`App::check_remote`]），电脑从睡眠中醒来、网络恢复后回到窗口即可接上。
     pub(in crate::app) fn remote_closed(&mut self, target: &Target) {
+        self.cancel_disconnected_runs();
         let root = self.editor.root().map(Path::to_path_buf);
         let Some(root) = root.filter(|root| {
             inlay_backend::locate(root).is_some_and(|location| location.target == *target)
@@ -1231,6 +1234,10 @@ impl App {
     pub(in crate::app) fn stop_remote(&mut self) {
         self.shutdown_remote_window();
         remote::disconnect_all();
+        self.cancel_disconnected_runs();
+        if self.editor.root().is_some_and(inlay_backend::is_remote) {
+            self.reload_run_configs();
+        }
     }
 
     /// 只撤销本窗口的使用权，共享连接由最后一个使用者释放。

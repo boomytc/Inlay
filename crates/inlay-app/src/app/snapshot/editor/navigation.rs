@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::editor::definition::PlacesKind;
+use crate::keymap::Action;
 
 /// 创建一个小型 Python 项目并返回其目录。
 ///
@@ -933,4 +934,150 @@ fn numbered_palette_entries_expand_and_direct_queries_still_work() {
         .set_text(">Open Editor at Index 7");
     app.picker_refresh();
     assert_eq!(actions(&app)[0], Action::FocusTab7);
+}
+
+#[test]
+fn workspace_symbols_find_unopened_files_in_each_root_and_leave_the_editor_alone_until_enter() {
+    let main = navigation_folder("symbols-main");
+    let vendor = inlay_config::files::canonicalize(sample_folder("symbols-vendor")).unwrap();
+    std::fs::write(
+        vendor.join("main.py"),
+        "class Orders:\n    def load_price(self):\n        pass\n",
+    )
+    .unwrap();
+    let mut app = app_with(&main, false);
+    app.add_folder(&vendor);
+    app.open_path(&main.join("main.py"));
+    caret_on(&mut app, "total", 0);
+    let before = where_am_i(&app);
+    assert!(app.run_action(Action::WorkspaceSymbols));
+    assert_eq!(app.overlays.picker.input.text(), "#");
+    app.overlays.picker.input.set_text("#ldpr vendor");
+    app.picker_refresh();
+    shoot_if_asked(&mut app, "workspace-symbol-results");
+    let hit = app.selected_workspace_symbol().unwrap();
+    assert_eq!(hit.symbol.name, "load_price");
+    assert!(hit.preview.contains("def load_price(self)"));
+    assert!(hit.location_label().contains("symbols-vendor/main.py:2"));
+    assert_eq!(where_am_i(&app), before);
+    app.close_picker();
+    assert_eq!(where_am_i(&app), before);
+    assert!(app.overlays.picker.workspace_symbols.is_none());
+
+    app.open_picker();
+    app.overlays.picker.input.set_text("#load_price Orders");
+    app.picker_refresh();
+    app.picker_accept();
+    assert_eq!(
+        app.editor.active().unwrap().path,
+        Some(vendor.join("main.py"))
+    );
+    assert_eq!(selected_text(&app), "load_price");
+    std::fs::remove_dir_all(main).unwrap();
+    std::fs::remove_dir_all(vendor).unwrap();
+}
+
+#[test]
+fn workspace_symbols_use_unsaved_buffers_and_drop_results_when_switching_picker_modes() {
+    let root = navigation_folder("symbols-unsaved");
+    let mut app = app_with(&root, false);
+    app.open_path(&root.join("main.py"));
+    app.select(0, 0);
+    app.run(Command::Insert("def read_buffer():\n    pass\n".into()));
+    app.open_picker();
+    app.overlays.picker.input.set_text("#read_buffer");
+    app.picker_refresh();
+    assert_eq!(app.selected_workspace_symbol().unwrap().symbol.line, 0);
+    app.switch_picker_prefix('@');
+    assert!(app.overlays.picker.workspace_symbols.is_none());
+    assert!(app.picker_lists_symbols());
+    assert!(symbol_names(&app).contains(&"read_buffer".to_owned()));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn peek_single_definition_and_references_never_navigate_until_accepted() {
+    let root = navigation_folder("peek");
+    let mut app = app_with(&root, false);
+    app.open_path(&root.join("main.py"));
+    caret_on(&mut app, "helper", 1);
+    let before = where_am_i(&app);
+    assert!(app.run_action(Action::PeekDefinition));
+    shoot_if_asked(&mut app, "peek-definition");
+    let places = app.overlays.picker.places.as_ref().unwrap();
+    assert_eq!(places.kind, PlacesKind::PeekDefinition);
+    assert_eq!(places.items.len(), 1);
+    assert!(places.items[0].preview.contains("def helper"));
+    assert!(places.peek.as_ref().unwrap().lines[1].contains("return x"));
+    assert_eq!(where_am_i(&app), before);
+    app.close_picker();
+    assert_eq!(where_am_i(&app), before);
+    app.run_action(Action::PeekDefinition);
+    app.picker_accept();
+    assert_eq!(active_name(&app), "util.py");
+    app.run_action(Action::PeekReferences);
+    let places = app.overlays.picker.places.as_ref().unwrap();
+    assert_eq!(places.kind, PlacesKind::PeekReferences);
+    assert!(places.items.iter().any(|p| p.path == root.join("main.py")));
+    assert_eq!(active_name(&app), "util.py");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn workspace_symbols_jump_to_first_declaration_with_utf8_bom() {
+    let root = navigation_folder("symbols-bom");
+    std::fs::write(root.join("bom.py"), "\u{feff}def first_line():\n    pass\n").unwrap();
+    let mut app = app_with(&root, false);
+    app.open_path(&root.join("main.py"));
+    app.open_picker();
+    app.overlays.picker.input.set_text("#first_line");
+    app.picker_refresh();
+    app.picker_accept();
+    assert_eq!(active_name(&app), "bom.py");
+    assert_eq!(selected_text(&app), "first_line");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn workspace_symbols_can_search_while_file_index_updates_are_queued() {
+    let root = navigation_folder("symbols-updating");
+    let mut app = app_with(&root, false);
+    app.open_picker();
+    app.picker_touched(vec![root.join("main.py")]);
+    assert!(!app.overlays.picker.index.is_ready());
+    app.overlays.picker.input.set_text("#helper");
+    app.picker_refresh();
+    assert_eq!(
+        app.selected_workspace_symbol().unwrap().symbol.name,
+        "helper"
+    );
+    app.close_picker();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn workspace_symbols_recheck_the_declared_name_and_target_before_jumping() {
+    for directory in [false, true] {
+        let root = navigation_folder("symbols-replaced");
+        let mut app = app_with(&root, false);
+        app.open_path(&root.join("main.py"));
+        app.open_picker();
+        app.overlays.picker.input.set_text("#helper");
+        app.picker_refresh();
+        assert_eq!(
+            app.selected_workspace_symbol().unwrap().symbol.name,
+            "helper"
+        );
+        let file = root.join("lib/util.py");
+        if directory {
+            std::fs::remove_file(&file).unwrap();
+            std::fs::create_dir(&file).unwrap();
+        } else {
+            std::fs::write(&file, "def helper_new(x):\n    return x\n").unwrap();
+        }
+        app.picker_accept();
+        assert_eq!(app.editor.root(), Some(root.as_path()));
+        assert!(selected_text(&app).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

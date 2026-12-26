@@ -399,7 +399,7 @@ fn picker_footer_mode_hints_context_verbs_and_recent_folders_width() {
         inlay_i18n::t!("workspace-picker-hint-open")
     );
     let prefixes: Vec<char> = app.hits.picker_mode_hints.iter().map(|(_, c)| *c).collect();
-    assert_eq!(prefixes, ['>', '@', ':']);
+    assert_eq!(prefixes, ['>', '@', ':', '#']);
 
     let click_prefix = |app: &mut App, target: char| {
         let &(rect, _) = app
@@ -431,6 +431,9 @@ fn picker_footer_mode_hints_context_verbs_and_recent_folders_width() {
         crate::view::overlays::picker::picker_accept_label(&app),
         inlay_i18n::t!("workspace-picker-hint-goto")
     );
+
+    click_prefix(&mut app, '#');
+    assert!(app.picker_lists_workspace_symbols());
 
     // 语言切换与通知历史模式按实际动作展示文案。
     app.open_language_menu();

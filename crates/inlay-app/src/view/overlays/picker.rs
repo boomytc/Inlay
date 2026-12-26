@@ -154,7 +154,10 @@ pub(crate) fn picker_accept_label(app: &App) -> &'static str {
     let picker = &app.overlays.picker;
     if app.picker_lists_commands() {
         t!("workspace-picker-hint-run")
-    } else if app.picker_lists_symbols() || super::picker_goes_to_line(app) {
+    } else if app.picker_lists_symbols()
+        || app.picker_lists_workspace_symbols()
+        || super::picker_goes_to_line(app)
+    {
         t!("workspace-picker-hint-goto")
     } else if picker.languages {
         t!("workspace-picker-hint-switch")
@@ -252,6 +255,18 @@ pub(super) fn draw_picker_footer(app: &mut App, frame: &mut Frame<'_>, footer: R
     if !app.picker_in_text_mode() {
         return;
     }
+    if app.picker_lists_workspace_symbols() {
+        if let Some(item) = app.selected_workspace_symbol() {
+            let code = ellipsize(
+                frame,
+                &item.preview,
+                small,
+                (footer.right() - x - 12.0).max(0.0),
+            );
+            ui_text_small(frame, app, x, footer, &code, app.palette.text_muted, clip);
+        }
+        return;
+    }
 
     // 右侧轻提示：`>` 命令 · `@` 符号 · `:` 行号，点击直接切换前缀模式。
     let active_prefix = if app.picker_lists_commands() {
@@ -267,6 +282,7 @@ pub(super) fn draw_picker_footer(app: &mut App, frame: &mut Frame<'_>, footer: R
         ('>', t!("workspace-picker-mode-commands")),
         ('@', t!("workspace-picker-mode-symbols")),
         (':', t!("workspace-picker-mode-line")),
+        ('#', t!("workspace-picker-mode-workspace-symbols")),
     ];
     let sep = "·";
     let sep_w = frame.measure(Font::ui(small), sep);

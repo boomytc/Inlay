@@ -620,6 +620,24 @@ impl App {
                     doc.path.is_some(),
                     in_repo,
                 );
+                let navigation = [
+                    Action::PeekDefinition,
+                    Action::PeekReferences,
+                    Action::GoToImplementation,
+                    Action::GoToTypeDefinition,
+                    Action::ShowCallers,
+                    Action::ShowCallees,
+                    Action::ShowSupertypes,
+                    Action::ShowSubtypes,
+                ]
+                .into_iter()
+                .filter(|action| self.module_enabled(action.module()))
+                .map(|action| MenuEntry::Item(MenuCommand::Navigate(action), true))
+                .collect();
+                menu.insert(
+                    2,
+                    MenuEntry::Submenu(t!("menu-code-navigation").into(), navigation),
+                );
                 if self.can_copy_selection_as_prompt() {
                     menu.push(MenuEntry::Item(MenuCommand::CopySelectionAsPrompt, true));
                 }

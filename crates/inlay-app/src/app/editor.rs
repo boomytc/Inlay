@@ -24,6 +24,8 @@ pub(super) mod paste;
 pub(super) mod scrollbar;
 pub(super) mod sticky;
 pub(super) mod symbols;
+pub(crate) mod test_gutter;
+pub(crate) mod workspace_symbols;
 
 /// 行号左侧各类标记的列。绘制和窗口布局共用这套相对坐标。
 pub(crate) struct GutterMarks {
@@ -31,6 +33,7 @@ pub(crate) struct GutterMarks {
     pub(crate) diagnostic_x: f32,
     pub(crate) latex_x: f32,
     pub(crate) bookmark_x: f32,
+    pub(crate) test_x: Option<f32>,
 }
 
 impl GutterMarks {
@@ -62,6 +65,7 @@ impl GutterMarks {
             diagnostic_x,
             latex_x,
             bookmark_x,
+            test_x: None,
         }
     }
 }
@@ -110,21 +114,33 @@ pub enum PromptKind {
     GoTo,
     /// 十六进制视图里转到偏移（`⌃G`）。
     GoToOffset,
+    /// 筛选问题或测试列表。
+    CheckFilter,
     /// 储藏改动的说明（可为空）。
     Stash,
     /// 储藏这些文件的更改时输入说明。
     StashFiles(Vec<PathBuf>),
     /// 新 Git 标签的名称；`at` 为标签指向的提交（完整的提交号）。
-    NewTag { at: String },
+    NewTag {
+        at: String,
+    },
     /// 分支的新名称；`old` 为当前名称。
-    RenameBranch { old: String },
+    RenameBranch {
+        old: String,
+    },
+    ReviewNote {
+        scope: String,
+        path: PathBuf,
+    },
     WorktreePath {
         root: PathBuf,
         source: PathBuf,
         repair: bool,
     },
     /// Vim 模式下查找的模式；`forward` 为真时向后文查找。
-    VimSearch { forward: bool },
+    VimSearch {
+        forward: bool,
+    },
     /// Vim 模式的命令行。
     VimCommand,
 }
@@ -143,6 +159,7 @@ impl PromptKind {
                 | Self::StashFiles(_)
                 | Self::NewTag { .. }
                 | Self::RenameBranch { .. }
+                | Self::ReviewNote { .. }
                 | Self::WorktreePath { .. }
         )
     }

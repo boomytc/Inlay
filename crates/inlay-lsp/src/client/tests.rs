@@ -978,3 +978,141 @@ fn crashing_server_reports_exit_status_and_stderr() {
     assert!(stopped.flatten().is_some());
     assert_eq!(client.stderr(), "crash-detail");
 }
+
+#[test]
+fn symbol_navigation_and_hierarchy_round_trip_over_rpc() {
+    use crate::Relation::*;
+    let (mut client, mut server, wakes) = Fake::start();
+    server.initialize(r#"{"typeDefinitionProvider":true,"implementationProvider":{},"callHierarchyProvider":true,"typeHierarchyProvider":{}}"#);
+    assert!(matches!(&events(&client, &wakes)[..], [Event::Ready(_)]));
+    let pos = Position {
+        line: 2,
+        character: 3,
+    };
+    let span = r#"{"start":{"line":2,"character":3},"end":{"line":2,"character":9}}"#;
+    let item = format!(
+        r#"{{"name":"target","kind":12,"uri":"{URI}","range":{span},"selectionRange":{span},"data":{{"key":"résultat"}}}}"#
+    );
+    for (request, method) in [
+        (Request::Implementation(pos), "textDocument/implementation"),
+        (Request::TypeDefinition(pos), "textDocument/typeDefinition"),
+    ] {
+        let id = client.request(URI.into(), 0, request, WAIT).unwrap();
+        let sent = server.receive(method);
+        assert_eq!(
+            params(&sent).field("position").unwrap().0,
+            r#"{"line":2,"character":3}"#
+        );
+        server.send(&format!(r#"{{"jsonrpc":"2.0","id":{id},"result":[{{"targetUri":"{URI}","targetRange":{span},"targetSelectionRange":{span}}}]}}"#));
+        assert!(
+            matches!(&events(&client, &wakes)[..], [Event::Response{result: Ok(Response::Definition(items)), ..}] if items[0].selection.start == pos)
+        );
+    }
+    for (relation, prepare, request, field) in [
+        (
+            Callers,
+            "textDocument/prepareCallHierarchy",
+            "callHierarchy/incomingCalls",
+            "from",
+        ),
+        (
+            Callees,
+            "textDocument/prepareCallHierarchy",
+            "callHierarchy/outgoingCalls",
+            "to",
+        ),
+        (
+            Supertypes,
+            "textDocument/prepareTypeHierarchy",
+            "typeHierarchy/supertypes",
+            "",
+        ),
+        (
+            Subtypes,
+            "textDocument/prepareTypeHierarchy",
+            "typeHierarchy/subtypes",
+            "",
+        ),
+    ] {
+        let id = client
+            .request(
+                URI.into(),
+                0,
+                Request::PrepareHierarchy(relation, pos),
+                WAIT,
+            )
+            .unwrap();
+        server.receive(prepare);
+        server.send(&format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"result":[{item}]}}"#
+        ));
+        let [
+            Event::Response {
+                result: Ok(Response::Hierarchy(items)),
+                ..
+            },
+        ] = &events(&client, &wakes)[..]
+        else {
+            panic!("missing hierarchy preparation")
+        };
+        let id = client
+            .request(URI.into(), 0, Request::Related(items[0].clone()), WAIT)
+            .unwrap();
+        let sent = server.receive(request);
+        assert_eq!(params(&sent).field("item").unwrap().0, item);
+        let target = if field.is_empty() {
+            item.clone()
+        } else {
+            format!(r#"{{"{field}":{item},"fromRanges":[{span}]}}"#)
+        };
+        server.send(&format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"result":[{target}]}}"#
+        ));
+        assert!(
+            matches!(&events(&client, &wakes)[..], [Event::Response{result: Ok(Response::Definition(items)), ..}] if items[0].selection.start == pos)
+        );
+    }
+}
+
+#[test]
+fn will_rename_files_observes_registration_and_decodes_workspace_edits() {
+    let (mut client, mut server, wakes) = Fake::start();
+    server.initialize(r#"{"workspace":{"fileOperations":{"willRename":{"filters":[{"scheme":"other","pattern":{"glob":"**/*"}},{"scheme":"file","pattern":{"glob":"**/*.{ts,js}","matches":"file","options":{"ignoreCase":true}}}]}}}}"#);
+    let ready = events(&client, &wakes);
+    let [Event::Ready(caps)] = &ready[..] else {
+        panic!("初始化失败")
+    };
+    assert_eq!(caps.will_rename.len(), 1);
+    let rule = &caps.will_rename[0];
+    assert!(rule.matches(Path::new("/a/b.TS"), false));
+    assert!(!rule.matches(Path::new("/a/b.ts"), true));
+    assert!(!rule.matches(Path::new("/a/b.css"), false));
+    let next = "file:///work/moved%20file.ts";
+    let id = client
+        .request(
+            String::new(),
+            0,
+            Request::WillRename(vec![("file:///work/b.ts".into(), next.into())]),
+            WAIT,
+        )
+        .unwrap();
+    let request = server.receive("workspace/willRenameFiles");
+    let file = params(&request)
+        .field("files")
+        .unwrap()
+        .array()
+        .unwrap()
+        .next()
+        .unwrap();
+    assert_eq!(file.field("newUri").unwrap().text().as_deref(), Some(next));
+    assert_eq!(
+        file.field("oldUri").unwrap().text().as_deref(),
+        Some("file:///work/b.ts")
+    );
+    server.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"result":{{"changes":{{"file:///work/a.ts":[]}}}}}}"#
+    ));
+    assert!(
+        matches!(&events(&client,&wakes)[..],[Event::Response{result:Ok(Response::Interactive(crate::InteractiveResponse::Rename(Some(edit)))),..}] if edit.documents.len()==1)
+    );
+}

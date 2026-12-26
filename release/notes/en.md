@@ -1,3 +1,18 @@
+## 0.0.106 · 2026-12-26
+
+### New features
+
+- **Workspace navigation**. Type `#` in Quick Open to search symbols across the workspace. Right-click in the editor to preview definitions and references. With a compatible language server, jump to implementations or type definitions and explore call and type hierarchies.
+- **Problems panel**. Browse language server diagnostics, terminal errors, Markdown link checks and LaTeX build results together. Filter by source, severity or keyword and jump to the relevant line.
+- **Test Explorer**. Run a single Rust, Go or Python test from the gutter, or run tests by file, module or filtered list. Rerun just the failures.
+- **Project tasks**. Run project commands locally or over SSH. Use `steps` in `.inlay/run.json` to combine sequential and parallel tasks. If a step fails, Inlay stops its peers and cancels later stages.
+
+### Improvements
+
+- **Git review**. Keep your review progress and file notes, then focus on changes since the last review. Review commits and uncommitted changes in other worktrees separately.
+- **Moving files**. After a local move or rename, preview and select updates to Markdown links and images, static JavaScript and TypeScript imports, and references suggested by a language server. Save the edited files to write those changes to disk.
+- **Multi-root settings**. Share file and formatting preferences in `.inlay-project`. When formatting on save or before a commit, Inlay gives priority to the settings in each file’s own folder.
+
 ## 0.0.105 · 2026-12-25
 
 ### New features

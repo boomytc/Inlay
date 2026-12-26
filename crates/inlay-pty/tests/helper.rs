@@ -214,6 +214,26 @@ fn stop_ends_the_program_and_keeps_the_terminal() {
 }
 
 #[test]
+fn a_task_cannot_fall_back_to_the_helper_directory() {
+    let mut c = Client::start();
+    c.send(ToHelper::Spawn {
+        tab: 1,
+        program: Some(b"/bin/sh".to_vec()),
+        args: vec![b"-c".to_vec(), b"exit 0".to_vec()],
+        login: false,
+        cwd: b"/dev/null/not-a-directory".to_vec(),
+        env: vec![],
+        scrollback: 100,
+        size: SIZE,
+        integration: None,
+        banner: b"> task\r\n".to_vec(),
+        replay: Vec::new(),
+        record: None,
+    });
+    assert!(matches!(c.recv(), FromHelper::Failed { tab: 1, .. }));
+}
+
+#[test]
 fn a_missing_program_fails_to_start() {
     let mut c = Client::start();
     c.spawn(1, "/no/such/program", &[]);
@@ -397,7 +417,7 @@ fn history_comes_back_on_request() {
         tab: 1,
         id: 42,
         start: 0,
-        end: 100,
+        end: 5,
     });
     let message = c.until(|_, m| matches!(m, FromHelper::History { .. }));
     let FromHelper::History {
@@ -418,4 +438,56 @@ fn alive(pid: i32) -> bool {
     // SAFETY: 信号 0 只检查进程在不在，不发信号。
     let result = unsafe { libc::kill(pid, 0) };
     result == 0
+}
+
+/// 快速结束的任务在收到最后一帧之前也能读取完整命令块。最后一行没有换行符。
+#[test]
+fn finished_task_output_spans_history_and_unpublished_screen() {
+    let mut c = Client::start();
+    let script = b"for i in 1 2 3 4 5 6 7; do echo item-$i; done; printf failure; exit 3";
+    c.send(ToHelper::Spawn {
+        tab: 1,
+        program: Some(b"/bin/sh".to_vec()),
+        args: vec![b"-c".to_vec(), script.to_vec()],
+        login: false,
+        cwd: b"/".to_vec(),
+        env: vec![],
+        scrollback: 100,
+        size: SIZE,
+        integration: None,
+        banner: b"\x1b]133;A\x07\x1b]133;B\x07test\r\n\x1b]133;C\x07".to_vec(),
+        replay: Vec::new(),
+        record: None,
+    });
+    let mut exited = false;
+    let (start, end) = loop {
+        match c.recv() {
+            FromHelper::Exited { tab: 1, code: 3 } => exited = true,
+            FromHelper::Blocks { tab: 1, blocks, .. }
+                if blocks.iter().any(|b| b.exit == Some(3)) =>
+            {
+                let block = &blocks[0];
+                break (block.output.unwrap(), block.end.unwrap());
+            }
+            FromHelper::Failed { error, .. } => panic!("{error}"),
+            _ => {}
+        }
+    };
+    assert!(exited);
+    c.send(ToHelper::History {
+        tab: 1,
+        id: 42,
+        start,
+        end,
+    });
+    let reply = c.until(|_, m| matches!(m, FromHelper::History { .. }));
+    let FromHelper::History { lines, .. } = reply else {
+        unreachable!()
+    };
+    assert_eq!(
+        lines.iter().map(Line::trimmed).collect::<Vec<_>>(),
+        [
+            "item-1", "item-2", "item-3", "item-4", "item-5", "item-6", "item-7", "failure"
+        ]
+    );
 }

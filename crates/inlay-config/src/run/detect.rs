@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::json::Json;
+use inlay_backend::fs;
 
 /// 一个来源最多列出的脚本或目标数（个）：下拉菜单一屏放得下，其余由用户写进配置文件。
 const MAX_SCRIPTS: usize = 6;
@@ -74,12 +75,50 @@ pub(super) fn is_marker(root: &Path, path: &Path) -> bool {
 
 /// 返回项目 `root` 的常用命令，每项是（名字，命令）。
 pub(super) fn detect_commands(root: &Path) -> Vec<(String, String)> {
-    let sources = [
-        node, deno, rust, go, python, maven, gradle, dotnet, ruby, php, swift, dart, elixir, zig,
-        cmake, make, just,
+    // 远端先列一次目录，未出现对应标记时不为每个探测器发网络请求。
+    let files = inlay_backend::is_remote(root).then(|| {
+        fs::read_dir(root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.name.into_string().ok())
+            .collect::<std::collections::HashSet<String>>()
+    });
+    type Detector = fn(&Path) -> Vec<(String, String)>;
+    let sources: &[(&[&str], Detector)] = &[
+        (&["package.json"], node),
+        (&["deno.json", "deno.jsonc"], deno),
+        (&["Cargo.toml"], rust),
+        (&["go.mod"], go),
+        (PYTHON_MARKERS, python),
+        (&["pom.xml"], maven),
+        (&["build.gradle", "build.gradle.kts"], gradle),
+        (&[], dotnet),
+        (&["Gemfile"], ruby),
+        (&["artisan", "composer.json"], php),
+        (&["Package.swift"], swift),
+        (&["pubspec.yaml"], dart),
+        (&["mix.exs"], elixir),
+        (&["build.zig"], zig),
+        (&["CMakeLists.txt"], cmake),
+        (&["Makefile", "makefile"], make),
+        (&["justfile"], just),
     ];
     let mut groups = Vec::new();
-    for source in sources {
+    for &(markers, source) in sources {
+        if let Some(files) = &files {
+            let relevant = if markers.is_empty() {
+                files.iter().any(|name| {
+                    name.rsplit_once('.')
+                        .is_some_and(|(_, ext)| MARKER_EXTENSIONS.contains(&ext))
+                })
+            } else {
+                markers.iter().any(|name| files.contains(*name))
+            };
+            if !relevant {
+                continue;
+            }
+        }
         let mut group = Vec::new();
         for found in source(root) {
             // `deno.json` 和 `deno.jsonc` 可能声明同一个任务。
@@ -142,7 +181,7 @@ fn pick_scripts<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
 }
 
 fn read(root: &Path, name: &str) -> Option<String> {
-    std::fs::read_to_string(root.join(name)).ok()
+    fs::read_to_string(root.join(name)).ok()
 }
 
 /// 读取 JSON 文件里对象 `key` 的所有键。
@@ -163,7 +202,7 @@ fn node(root: &Path) -> Vec<(String, String)> {
         ("bun.lockb", "bun"),
     ]
     .into_iter()
-    .find(|(lock, _)| root.join(lock).exists())
+    .find(|(lock, _)| fs::exists(root.join(lock)))
     .map_or("npm", |(_, runner)| runner);
     let scripts = json_keys(root, "package.json", "scripts");
     let names = pick_scripts(scripts.iter().map(String::as_str));
@@ -236,20 +275,31 @@ fn toml_strings(text: &str, key: &str) -> Vec<String> {
 fn runnable_members(root: &Path, members: &[String]) -> Vec<String> {
     let mut dirs = Vec::new();
     for member in members {
+        // 仓库声明的成员不得让远端识别过程转到本机路径。
+        if !Path::new(member).components().all(|part| {
+            matches!(
+                part,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        }) {
+            continue;
+        }
         match member.strip_suffix("/*") {
             Some(parent) => {
-                let entries = std::fs::read_dir(root.join(parent)).into_iter().flatten();
+                let entries = fs::read_dir(inlay_backend::join(root, parent))
+                    .into_iter()
+                    .flatten();
                 let mut found: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
                 found.sort();
                 dirs.extend(found);
             }
-            None => dirs.push(root.join(member)),
+            None => dirs.push(inlay_backend::join(root, member)),
         }
     }
     let names = dirs.iter().filter_map(|dir| {
-        let text = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
+        let text = fs::read_to_string(dir.join("Cargo.toml")).ok()?;
         cargo_runnable(dir, &text)
-            .then(|| package_name(&text))
+            .then(|| cargo_package_name(&text))
             .flatten()
     });
     names.filter(|name| safe_name(name)).collect()
@@ -257,21 +307,27 @@ fn runnable_members(root: &Path, members: &[String]) -> Vec<String> {
 
 /// 目录 `dir` 的 Cargo 包（清单内容 `text`）有没有可执行目标。
 fn cargo_runnable(dir: &Path, text: &str) -> bool {
-    dir.join("src/main.rs").exists() || dir.join("src/bin").is_dir() || text.contains("[[bin]]")
+    fs::exists(dir.join("src/main.rs"))
+        || fs::is_dir(dir.join("src/bin"))
+        || text.contains("[[bin]]")
 }
 
 /// 返回 `[package]` 一节里的 `name`。
-fn package_name(text: &str) -> Option<String> {
-    let section = text.split_once("[package]")?.1;
-    let line = section.lines().find(|line| {
-        let name = line.trim_start().strip_prefix("name");
-        name.is_some_and(|name| name.trim_start().starts_with('='))
+pub fn cargo_package_name(text: &str) -> Option<String> {
+    let mut lines = text.lines().map(str::trim);
+    lines.find(|line| line.split('#').next().unwrap_or_default().trim() == "[package]")?;
+    let mut section = lines.take_while(|line| !line.starts_with('['));
+    let value = section.find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "name").then(|| value.trim())
     })?;
-    line.split('"').nth(1).map(str::to_owned)
+    let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let name = value.strip_prefix(quote)?.split_once(quote)?.0;
+    safe_name(name).then(|| name.to_owned())
 }
 
 fn go(root: &Path) -> Vec<(String, String)> {
-    if !root.join("go.mod").exists() {
+    if !fs::exists(root.join("go.mod")) {
         return Vec::new();
     }
     let mut commands = Vec::new();
@@ -279,7 +335,7 @@ fn go(root: &Path) -> Vec<(String, String)> {
         commands.push(entry("run", "go run ."));
     } else {
         // 入口放在 `cmd/<名字>/` 是 Go 项目的通行布局。
-        let entries = std::fs::read_dir(root.join("cmd"))
+        let entries = fs::read_dir(root.join("cmd"))
             .into_iter()
             .flatten()
             .flatten();
@@ -303,10 +359,10 @@ fn go(root: &Path) -> Vec<(String, String)> {
 
 /// 目录 `dir` 里有没有属于 `main` 包的 Go 文件。
 fn go_main(dir: &Path) -> bool {
-    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
     entries.map(|entry| entry.path()).any(|path| {
         path.extension().is_some_and(|extension| extension == "go")
-            && std::fs::read_to_string(&path)
+            && fs::read_to_string(&path)
                 .is_ok_and(|text| text.lines().any(|line| line.trim() == "package main"))
     })
 }
@@ -316,7 +372,7 @@ fn go_main(dir: &Path) -> bool {
 ///
 /// 检查两个文件是否存在，耗时与项目规模无关。
 pub fn python_tool(root: &Path) -> Option<&'static str> {
-    let exists = |name: &str| root.join(name).exists();
+    let exists = |name: &str| fs::exists(root.join(name));
     if exists("uv.lock") {
         Some("uv run python")
     } else if exists("poetry.lock") {
@@ -326,21 +382,28 @@ pub fn python_tool(root: &Path) -> Option<&'static str> {
     }
 }
 
+const PYTHON_MARKERS: &[&str] = &[
+    "pyproject.toml",
+    "requirements.txt",
+    "setup.py",
+    "manage.py",
+    "main.py",
+    "app.py",
+];
+
 fn python(root: &Path) -> Vec<(String, String)> {
-    let exists = |name: &str| root.join(name).exists();
-    let markers = [
-        "pyproject.toml",
-        "requirements.txt",
-        "setup.py",
-        "manage.py",
-        "main.py",
-        "app.py",
-    ];
-    if !markers.into_iter().any(exists) {
+    let exists = |name: &str| fs::exists(root.join(name));
+    if !PYTHON_MARKERS.iter().copied().any(exists) {
         return Vec::new();
     }
     // Windows 上的解释器叫 `python`，其他系统上 `python` 不一定存在。
-    let interpreter = if cfg!(windows) { "python" } else { "python3" };
+    let windows = inlay_backend::locate(root)
+        .map(|at| {
+            inlay_backend::remote::host(&at.target)
+                .is_some_and(inlay_backend::remote::Host::is_windows)
+        })
+        .unwrap_or(cfg!(windows));
+    let interpreter = if windows { "python" } else { "python3" };
     let runner = python_tool(root).unwrap_or(interpreter);
     let mut commands = Vec::new();
     if exists("manage.py") {
@@ -370,7 +433,7 @@ fn maven(root: &Path) -> Vec<(String, String)> {
     let Some(pom) = read(root, "pom.xml") else {
         return Vec::new();
     };
-    let tool = if root.join("mvnw").exists() {
+    let tool = if fs::exists(root.join("mvnw")) {
         "./mvnw"
     } else {
         "mvn"
@@ -380,7 +443,7 @@ fn maven(root: &Path) -> Vec<(String, String)> {
         commands.push(entry("run", format!("{tool} spring-boot:run")));
     }
     commands.push(entry("build", format!("{tool} compile")));
-    if root.join("src/test").is_dir() {
+    if fs::is_dir(root.join("src/test")) {
         commands.push(entry("test", format!("{tool} test")));
     }
     commands
@@ -390,7 +453,7 @@ fn gradle(root: &Path) -> Vec<(String, String)> {
     let Some(build) = read(root, "build.gradle").or_else(|| read(root, "build.gradle.kts")) else {
         return Vec::new();
     };
-    let tool = if root.join("gradlew").exists() {
+    let tool = if fs::exists(root.join("gradlew")) {
         "./gradlew"
     } else {
         "gradle"
@@ -410,14 +473,14 @@ fn gradle(root: &Path) -> Vec<(String, String)> {
         commands.push(entry("run", format!("{tool} run")));
     }
     commands.push(entry("build", format!("{tool} build")));
-    if root.join("src/test").is_dir() {
+    if fs::is_dir(root.join("src/test")) {
         commands.push(entry("test", format!("{tool} test")));
     }
     commands
 }
 
 fn dotnet(root: &Path) -> Vec<(String, String)> {
-    let entries = std::fs::read_dir(root).into_iter().flatten().flatten();
+    let entries = fs::read_dir(root).into_iter().flatten().flatten();
     let files: Vec<PathBuf> = (entries.map(|entry| entry.path()))
         .filter(|path| {
             let extension = path.extension().and_then(|extension| extension.to_str());
@@ -428,7 +491,7 @@ fn dotnet(root: &Path) -> Vec<(String, String)> {
         return Vec::new();
     }
     let texts: Vec<String> = (files.iter())
-        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .filter_map(|path| fs::read_to_string(path).ok())
         .collect();
     let any = |needle: &str| texts.iter().any(|text| text.contains(needle));
     let mut commands = Vec::new();
@@ -445,14 +508,14 @@ fn dotnet(root: &Path) -> Vec<(String, String)> {
 }
 
 fn ruby(root: &Path) -> Vec<(String, String)> {
-    if !root.join("Gemfile").exists() {
+    if !fs::exists(root.join("Gemfile")) {
         return Vec::new();
     }
     let mut commands = Vec::new();
-    if root.join("bin/rails").exists() {
+    if fs::exists(root.join("bin/rails")) {
         commands.push(entry("server", "bundle exec rails server"));
     }
-    if root.join("spec").exists() {
+    if fs::exists(root.join("spec")) {
         commands.push(entry("test", "bundle exec rspec"));
     } else if read(root, "Rakefile").is_some_and(|text| text.contains("test")) {
         commands.push(entry("test", "bundle exec rake test"));
@@ -462,7 +525,7 @@ fn ruby(root: &Path) -> Vec<(String, String)> {
 
 fn php(root: &Path) -> Vec<(String, String)> {
     let mut commands = Vec::new();
-    if root.join("artisan").exists() {
+    if fs::exists(root.join("artisan")) {
         commands.push(entry("serve", "php artisan serve"));
     }
     let scripts = json_keys(root, "composer.json", "scripts");
@@ -484,7 +547,7 @@ fn swift(root: &Path) -> Vec<(String, String)> {
         commands.push(entry("run", "swift run"));
     }
     commands.push(entry("build", "swift build"));
-    if root.join("Tests").is_dir() {
+    if fs::is_dir(root.join("Tests")) {
         commands.push(entry("test", "swift test"));
     }
     commands
@@ -503,10 +566,10 @@ fn dart(root: &Path) -> Vec<(String, String)> {
         ("dart", "bin")
     };
     let mut commands = Vec::new();
-    if root.join(entry_point).exists() {
+    if fs::exists(root.join(entry_point)) {
         commands.push(entry("run", format!("{tool} run")));
     }
-    if root.join("test").is_dir() {
+    if fs::is_dir(root.join("test")) {
         commands.push(entry("test", format!("{tool} test")));
     }
     commands
@@ -520,7 +583,7 @@ fn elixir(root: &Path) -> Vec<(String, String)> {
     if mix.contains(":phoenix") {
         commands.push(entry("run", "mix phx.server"));
     }
-    if root.join("test").is_dir() {
+    if fs::is_dir(root.join("test")) {
         commands.push(entry("test", "mix test"));
     }
     commands

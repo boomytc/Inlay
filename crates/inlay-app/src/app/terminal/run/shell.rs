@@ -112,7 +112,14 @@ impl App {
     pub(in crate::app) fn run_in_shell(&mut self, entry: RunEntry) {
         self.run.interrupted = None;
         // 带独立环境的命令不能泄漏到 shell 或历史，控制字符也不能作为按键输入。
-        if !entry.config.env.is_empty() || shell_line(&entry).chars().any(char::is_control) {
+        if !entry.config.steps.is_empty() {
+            self.start_workflow(entry);
+            return;
+        }
+        if inlay_backend::is_remote(&entry.folder)
+            || !entry.config.env.is_empty()
+            || shell_line(&entry).chars().any(char::is_control)
+        {
             self.start_run(entry);
             return;
         }

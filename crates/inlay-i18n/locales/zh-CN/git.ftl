@@ -986,3 +986,12 @@ git-worktree-repair-hint = 输入移走后工作树所在的现有目录
 git-worktree-stale = 工作树状态已变更，请刷新后重试
 git-worktree-destination-exists = 目标已存在，请选择新路径
 git-worktree-wrong-folder = 该目录与所选工作树不匹配
+
+git-branch-full = 连续审阅
+git-branch-since = 上轮之后
+git-review-note = 批注
+git-review-note-placeholder = 记录待办，留空回车可删除
+git-review-todo = 待办
+git-review-other-branch = 审阅此工作树的提交
+git-review-other-changes = 审阅此工作树的未提交更改
+git-review-symlink = 跳过其他工作树的符号链接

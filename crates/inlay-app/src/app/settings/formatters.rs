@@ -84,6 +84,53 @@ struct Chosen {
 }
 
 impl App {
+    fn settings_format_root(&self) -> Option<PathBuf> {
+        self.format_root(self.editor.active().and_then(|d| d.path.as_deref()))
+    }
+
+    pub(super) fn refresh_project_values(&mut self) {
+        self.settings.project_values.clear();
+        let Some(dir) = self
+            .settings_format_root()
+            .filter(|d| !inlay_backend::is_remote(d))
+        else {
+            return;
+        };
+        let file = self.editor.workspace.as_ref().and_then(|ws| ws.project());
+        let shared = file.and_then(Config::workspace_settings);
+        let folder = Config::load_project(&dir).map(|(c, _)| c);
+        let mut record = |setting, get: fn(&Config) -> Option<bool>| {
+            let (path, value) = if let Some(value) = folder.as_ref().and_then(get) {
+                (inlay_config::project_config_path(&dir), value)
+            } else if let Some((path, value)) = file.zip(shared.as_ref().and_then(get)) {
+                (path.to_owned(), value)
+            } else {
+                return;
+            };
+            let value = if value {
+                t!("format-scope-enabled")
+            } else {
+                t!("format-scope-disabled")
+            };
+            self.settings.project_values.push((
+                setting,
+                t!(
+                    "format-scope-value",
+                    value = value,
+                    path = path.display().to_string()
+                ),
+            ));
+        };
+        record(Setting::FormatOnSave, |c| c.format_on_save);
+        record(Setting::FixOnSave, |c| c.fix_on_save);
+        record(Setting::TrimTrailingWhitespace, |c| {
+            c.files_trim_trailing_whitespace
+        });
+        record(Setting::InsertFinalNewline, |c| {
+            c.files_insert_final_newline
+        });
+    }
+
     /// 重新计算格式化页每一行上显示的内容；打开设置、修改命令和后台送回结果之后调用。
     ///
     /// `list_new` 为 `true` 时先把应列出的新语言补到列表中（见 [`App::list_new_languages`]）。
@@ -93,7 +140,10 @@ impl App {
         if self.settings.tool_plans.dir != dir {
             self.settings.tool_plans.restart(dir.clone());
         }
-        let project = self.project_format().unwrap_or_default();
+        let project = self
+            .format_scope(self.settings_format_root())
+            .config
+            .unwrap_or_default();
         if list_new {
             self.list_new_languages(&project);
         }
@@ -135,6 +185,7 @@ impl App {
     /// 选择工具要逐级检查项目中的文件，耗时与目录的层数和文件系统的延迟成正比，不能在界面线程上
     /// 进行。同时只进行一次计算，结束后（[`App::poll_tool_plans`]）再补算其间新缺少的。
     fn plan_tools(&mut self, project: &Config) {
+        let root = self.settings_format_root();
         let plans = &self.settings.tool_plans;
         if plans.running {
             return;
@@ -163,7 +214,6 @@ impl App {
         let file = plans.dir.join("_");
         let round = plans.round;
         let sender = plans.channel.sender();
-        let root = self.editor.root().map(Path::to_path_buf);
         let formatter = self.format.formatter.clone();
         self.settings.tool_plans.running = true;
         self.spawn_blocking_then(UserEvent::ToolsPlanned, move || {
@@ -322,9 +372,7 @@ impl App {
     ///
     /// 优先取已打开的目录；没有时取当前文件所在的目录，再没有则为 `/`。
     pub(super) fn format_dir(&self) -> PathBuf {
-        self.editor
-            .root()
-            .map(Path::to_path_buf)
+        self.settings_format_root()
             .or_else(|| {
                 let path = self.editor.active()?.path.as_ref()?;
                 path.parent().map(Path::to_path_buf)

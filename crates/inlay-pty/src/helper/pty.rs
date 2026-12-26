@@ -41,6 +41,8 @@ pub struct Command<'a> {
     pub args: &'a [Vec<u8>],
     /// 工作目录。
     pub cwd: &'a [u8],
+    /// 运行任务不能在切换目录失败后沿用辅助进程的目录。
+    pub require_cwd: bool,
     /// 环境变量，每项是（键，值）。
     pub env: &'a [(Vec<u8>, Vec<u8>)],
     /// 伪终端的初始尺寸。
@@ -201,6 +203,7 @@ impl Pty {
                     slave.as_raw_fd(),
                     error_write.as_raw_fd(),
                     &cwd,
+                    command.require_cwd,
                     &program,
                     &argv_ptrs,
                     &env_ptrs,
@@ -213,7 +216,7 @@ impl Pty {
         let mut errno = [0u8; 4];
         let read = read_full(error_read.as_raw_fd(), &mut errno);
         if read == 4 {
-            // exec 失败，子进程已经 _exit，回收掉。
+            // chdir 或 exec 失败，子进程已经 _exit，回收掉。
             let mut status = 0;
             // SAFETY: `pid` 是上面 `fork` 成功返回的子进程，还没有被回收；`status` 指向本地变量。
             unsafe { libc::waitpid(pid, &mut status, 0) };
@@ -463,6 +466,7 @@ unsafe fn child(
     slave: RawFd,
     error: RawFd,
     cwd: &CString,
+    require_cwd: bool,
     program: &CString,
     argv: &[*const libc::c_char],
     env: &[*const libc::c_char],
@@ -496,9 +500,10 @@ unsafe fn child(
         if slave > 2 {
             libc::close(slave);
         }
-        // 目录不在了时留在辅助进程的目录里，shell 仍然可用。
-        libc::chdir(cwd.as_ptr());
-        libc::execve(program.as_ptr(), argv.as_ptr(), env.as_ptr());
+        // 恢复交互式终端时允许原目录已删除。独立任务必须在指定目录启动。
+        if libc::chdir(cwd.as_ptr()) == 0 || !require_cwd {
+            libc::execve(program.as_ptr(), argv.as_ptr(), env.as_ptr());
+        }
 
         let errno = *errno_location();
         let bytes = errno.to_ne_bytes();

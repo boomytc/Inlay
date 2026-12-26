@@ -459,10 +459,13 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
 
     // 在主机面板按下 `⇥` 后修改所选主机，取消后回到面板。
     app.open_remote_picker();
-    let host = (titles(&app).iter())
-        .position(|title| title == "app-remote-open")
-        .unwrap();
-    app.overlays.picker.selected = host;
+    let host_row = |app: &App| {
+        titles(app)
+            .iter()
+            .position(|title| title == "app-remote-open")
+            .unwrap()
+    };
+    app.overlays.picker.selected = host_row(&app);
     assert!(app.remote_picker_key(&Key::Named(NamedKey::Tab)));
     let dialog = app.overlays.form_dialog.as_ref().unwrap();
     assert_eq!(dialog.kind, FormKind::Connect);
@@ -498,9 +501,12 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     let dialog = app.overlays.form_dialog.as_ref().unwrap();
     assert!(dialog.error.is_some());
     assert_eq!(dialog.third.text(), key.to_str().unwrap());
+    // 编辑期间另一个窗口建立连接。返回面板时已连接的主机会排在最近主机前面。
+    let peer = loopback("app-remote-open-peer");
     app.close_form_dialog();
     assert!(app.overlays.picker.open);
-    // 移除主机时一并移除它的最近目录和密钥。
+    // 按重新绘制的主机列表定位，不能沿用进入编辑框之前的行号。
+    let host = host_row(&app);
     app.overlays.picker.selected = host;
     paint(&mut app);
     let forget = crate::app::PickerPart::ForgetRemote(host);
@@ -509,6 +515,12 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
     assert!(!titles(&app).iter().any(|title| title == "app-remote-open"));
     assert_eq!(app.state.remote_key("app-remote-open"), None);
     assert_eq!(remote::identity(&target), None);
+    assert!(
+        titles(&app)
+            .iter()
+            .any(|title| title == "app-remote-open-peer")
+    );
+    remote::disconnect(&peer);
     app.close_picker();
     remote::disconnect(&target);
 }
@@ -1178,18 +1190,13 @@ fn local_only_actions_are_not_offered_on_a_remote_host() {
         Some(inlay_i18n::t!("workspace-remote-terminal"))
     );
 
-    // 远端的目录没有运行配置：按钮不显示，命令说明原因，不在本机新建配置文件。
+    // 编辑运行配置走相同主机上的后端，虚拟路径不会交给本机文件系统。
     app.config.terminal_enabled = Some(true);
-    for action in [Action::RunConfiguration, Action::EditRunConfigurations] {
-        app.run_action(action);
-        let notice = app.notices.take_text();
-        assert_eq!(
-            notice.as_deref(),
-            Some(inlay_i18n::t!("terminal-run-remote"))
-        );
-    }
-    assert!(app.run.list.is_empty());
-    assert!(!dir.join(".inlay").exists());
+    app.reload_run_configs();
+    app.run_action(Action::EditRunConfigurations);
+    assert!(dir.join(".inlay/run.json").exists());
+    assert!(!app.run.list.is_empty());
+    assert!(app.run.list.iter().all(|entry| entry.folder == root));
     app.config.terminal_enabled = Some(false);
 
     // 远端的网页文件没有「在浏览器中打开」；本机的有。
@@ -1359,4 +1366,98 @@ fn files_copied_in_a_remote_tree_are_pasted_there() {
     remote::disconnect(&target);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(stale.parent().unwrap());
+}
+
+#[test]
+fn remote_project_tasks_use_ssh_and_do_not_replay_on_reconnect() {
+    use inlay_pty::protocol::{FromHelper, ToHelper};
+    let _connections = remote_test();
+    let dir = search_folder("run-remote").canonicalize().unwrap();
+    let target = loopback("app-run-remote");
+    let root = inlay_backend::virtual_path(&target, dir.as_os_str().as_bytes());
+    std::fs::write(dir.join("Makefile"), "dev:\n\techo ok\n").unwrap();
+    let mut app = blank_app(false);
+    app.config.remote_enabled = Some(true);
+    app.config.terminal_enabled = Some(true);
+    app.open_folder(&root);
+    app.reload_run_configs();
+    assert!(
+        app.run
+            .list
+            .iter()
+            .any(|entry| entry.detected && entry.config.command == "make dev")
+    );
+    let log = app.attach_recording_helper(&dir);
+    std::fs::create_dir_all(dir.join(".inlay")).unwrap();
+    let file = r#"{"configurations":[
+        {"name":"remote","steps":["one","two"]},
+        {"name":"one","command":"echo","args":["a b"],"cwd":"src","env":{"INLAY_REMOTE_ONLY":"x y"}},
+        {"name":"two","command":"echo second"}
+    ]}"#;
+    std::fs::write(dir.join(".inlay/run.json"), file).unwrap();
+    app.reload_run_configs();
+    assert_eq!(app.run.list.len(), 3);
+    let old = app.run.current().unwrap().clone();
+    app.run_action(Action::RunConfiguration);
+    app.relayout();
+    let sent = app.sent_to_helper(&log);
+    let spawned = |sent: &[ToHelper]| {
+        sent.iter()
+            .filter(|m| matches!(m, ToHelper::Spawn { .. }))
+            .count()
+    };
+    assert_eq!(spawned(&sent), 1);
+    let Some(ToHelper::Spawn {
+        program,
+        args,
+        cwd,
+        env,
+        ..
+    }) = sent.iter().find(|m| matches!(m, ToHelper::Spawn { .. }))
+    else {
+        panic!()
+    };
+    assert_eq!(program.as_deref(), Some(b"ssh".as_slice()));
+    assert!(cwd.is_empty());
+    assert!(env.iter().all(|(k, _)| k != b"INLAY_REMOTE_ONLY"));
+    assert!(args.iter().any(|a| a == b"app-run-remote"));
+    let command = String::from_utf8_lossy(args.last().unwrap());
+    assert!(command.contains("INLAY_REMOTE_ONLY=x y") && command.contains("a b"));
+    assert!(command.contains(&*dir.join("src").to_string_lossy()));
+    let tab = app.terminal.tab().unwrap();
+    assert_eq!(tab.remote_target.as_ref(), Some(&target));
+    assert_eq!(tab.cwd, root.join("src").as_os_str().as_bytes());
+    let id = tab.id;
+    remote::disconnect(&target);
+    let target = loopback("app-run-remote");
+    app.terminal_message(FromHelper::Exited { tab: id, code: 0 });
+    app.approved_run(old);
+    app.relayout();
+    assert_eq!(spawned(&app.sent_to_helper(&log)), 1);
+    assert!(!app.run_config_running());
+
+    // 只重跑一条普通命令。它有独立的 ssh 进程，编辑器连接换代时也必须停止。
+    app.reload_run_configs();
+    app.select_run_config(1);
+    app.run_action(Action::RunConfiguration);
+    app.relayout();
+    let task = app.terminal.tab().unwrap().id;
+    assert_ne!(task, id);
+    let generation = remote::generation(&target).unwrap();
+    remote::disconnect(&target);
+    let target = loopback("app-run-remote");
+    app.remote_closed(&target);
+    assert!(
+        app.sent_to_helper(&log)
+            .iter()
+            .any(|m| { matches!(m, ToHelper::Stop { tab } if *tab == task) })
+    );
+    // 编辑请求在上一次连接开始，不能在同名的新连接上写入文件。
+    let delayed = root.join("delayed/.inlay/run.json");
+    let result =
+        remote::allow_blocking(|| remote::create_new_with_parents(&delayed, generation, b"{}"));
+    assert!(result.is_err());
+    assert!(!dir.join("delayed").exists());
+    remote::disconnect(&target);
+    let _ = std::fs::remove_dir_all(&dir);
 }

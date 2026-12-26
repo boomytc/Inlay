@@ -1171,3 +1171,31 @@ fn video_audio_tags_and_media_links_parse_to_media_blocks() {
     assert_eq!(m3.url, "clip.mp4");
     assert_eq!(m3.alt, "demo");
 }
+
+#[test]
+fn destination_ranges_target_only_literal_destinations() {
+    let source = r#"[doc.md](doc.md#name "doc.md") ![logo](<my photo.png>)
+`[foo](ignore.md)` [another][ref]
+
+[ref]: ./dir/other.md "title"
+
+<img alt="src='fake.png'" src='img/photo.png' width=20>
+
+```md
+![fake](code.png)
+```
+"#;
+    let actual = super::destination_ranges(source)
+        .into_iter()
+        .map(|r| &source[r])
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actual,
+        [
+            "doc.md#name",
+            "my photo.png",
+            "./dir/other.md",
+            "img/photo.png"
+        ]
+    );
+}

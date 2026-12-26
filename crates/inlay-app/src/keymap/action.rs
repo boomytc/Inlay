@@ -71,6 +71,15 @@ define_actions! {
     GoToSymbol => (Group::General, t!("cmd-go-to-symbol"), "Go to Symbol in Editor"),
     GoToLine => (Group::General, t!("cmd-go-to-line"), "Go to Line"),
     GoToDefinition => (Group::General, t!("cmd-go-to-definition"), "Go to Definition"),
+    WorkspaceSymbols => (Group::General, t!("cmd-workspace-symbols"), "Go to Symbol in Workspace"),
+    PeekDefinition => (Group::General, t!("cmd-peek-definition"), "Peek Definition"),
+    PeekReferences => (Group::General, t!("cmd-peek-references"), "Peek References"),
+    GoToImplementation => (Group::General, t!("cmd-go-to-implementation"), "Go to Implementation", Module::Lsp),
+    GoToTypeDefinition => (Group::General, t!("cmd-go-to-type-definition"), "Go to Type Definition", Module::Lsp),
+    ShowCallers => (Group::General, t!("cmd-show-callers"), "Show Incoming Calls", Module::Lsp),
+    ShowCallees => (Group::General, t!("cmd-show-callees"), "Show Outgoing Calls", Module::Lsp),
+    ShowSupertypes => (Group::General, t!("cmd-show-supertypes"), "Show Supertypes", Module::Lsp),
+    ShowSubtypes => (Group::General, t!("cmd-show-subtypes"), "Show Subtypes", Module::Lsp),
     OpenLink => (Group::General, t!("cmd-open-link"), "Open Link"),
     FindReferences => (Group::General, t!("cmd-find-references"), "Find All References"),
     GoBack => (Group::General, t!("cmd-go-back"), "Go Back"),
@@ -394,6 +403,20 @@ define_actions! {
     LspStop => (Group::View, t!("cmd-lsp-stop"), "Stop Language Server", Module::Lsp),
     /// 重启当前文档的语言服务器。
     LspRestart => (Group::View, t!("cmd-lsp-restart"), "Restart Language Server", Module::Lsp),
+    /// 显示问题面板。
+    ShowProblems => (Group::View, t!("cmd-show-problems"), "Show Problems"),
+    /// 下一处工作区问题。
+    NextWorkspaceProblem => (Group::View, t!("cmd-next-workspace-problem"), "Next Workspace Problem"),
+    /// 上一处工作区问题。
+    PreviousWorkspaceProblem => (Group::View, t!("cmd-previous-workspace-problem"), "Previous Workspace Problem"),
+    /// 显示测试资源管理器。
+    ShowTests => (Group::View, t!("cmd-show-tests"), "Show Test Explorer", Module::Terminal),
+    /// 运行光标处的测试。
+    RunNearestTest => (Group::View, t!("cmd-run-nearest-test"), "Run Test at Cursor", Module::Terminal),
+    /// 运行当前文件的测试。
+    RunFileTests => (Group::View, t!("cmd-run-file-tests"), "Run Tests in Current File", Module::Terminal),
+    /// 重新运行失败的测试。
+    RerunFailedTests => (Group::View, t!("cmd-rerun-failed-tests"), "Rerun Failed Tests", Module::Terminal),
     /// 跳到当前文档的下一处诊断。
     LspNextProblem => (Group::View, t!("cmd-lsp-next-problem"), "Go to Next Problem", Module::Lsp),
     /// 跳到当前文档的上一处诊断。

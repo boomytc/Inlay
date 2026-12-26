@@ -98,6 +98,9 @@ impl App {
             return;
         }
         self.stop_all_lsp();
+        if let Some(p) = self.lsp.file_move.as_ref() {
+            self.finish_reference_move(p.wake, p.id, None);
+        }
         self.leave_lsp();
         self.close_lsp_offers(|_| true);
         let mut asked = self.link.shared.lsp_asked.borrow_mut();

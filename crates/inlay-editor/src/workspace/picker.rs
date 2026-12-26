@@ -393,6 +393,18 @@ impl FileIndex {
         self.root.as_deref()
     }
 
+    /// 快照与快速打开共用同一张不可变的文件表，供后台按需读取工作区符号。
+    pub fn indexed_paths(&self) -> impl Iterator<Item = (String, PathBuf)> + Send + use<> {
+        let snapshot = Self {
+            root: self.root.clone(),
+            extra: self.extra.clone(),
+            files: self.files.clone(),
+            ..Default::default()
+        };
+        (0..snapshot.len())
+            .filter_map(move |i| Some((snapshot.file(i)?.path.to_owned(), snapshot.absolute(i)?)))
+    }
+
     /// 返回文件表中的文件数（个）。
     pub fn len(&self) -> usize {
         self.files.len()

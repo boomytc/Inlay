@@ -596,6 +596,10 @@ impl App {
             MenuTarget::LspProblems => {
                 if let MenuCommand::LspProblem(i) = command {
                     self.show_lsp_problem(i);
+                } else if command == MenuCommand::LspProblemsHidden
+                    && (!self.checks.open || self.checks.tests)
+                {
+                    self.toggle_checks(false);
                 }
             }
             MenuTarget::LatexProblems => match command {
@@ -802,6 +806,9 @@ impl App {
             MenuCommand::CompareWithSaved => self.compare_with_saved(),
             MenuCommand::CompareWithBranch => self.git_compare_active_with_branch(),
             MenuCommand::GoToDefinition => self.go_to_definition(),
+            MenuCommand::Navigate(action) => {
+                self.run_action(action);
+            }
             MenuCommand::OpenLink => self.open_caret_link(),
             MenuCommand::FindReferences => self.find_references(),
             MenuCommand::LspCodeActions => self.show_lsp_actions(),
@@ -1198,10 +1205,20 @@ impl App {
         let Some(root) = self.folder_root(&path) else {
             return;
         };
-        let (from, name) = (path.clone(), input);
-        let rename = move || inlay_editor::rename_at(&root, &from, &name);
-        self.file_work(&path.clone(), rename, move |app, renamed| {
-            app.entry_renamed(entry, &path, renamed);
+        let name = input.trim();
+        let pairs = if Path::new(name).file_name() == Some(std::ffi::OsStr::new(name)) {
+            vec![(path.clone(), path.with_file_name(name))]
+        } else {
+            Vec::new()
+        };
+        // 已取走改名输入框，等待服务器回复时让文件树正常接收键盘事件。
+        self.focus = Focus::Tree;
+        self.before_reference_move(&pairs, move |app, edits| {
+            let from = path.clone();
+            let rename = move || inlay_editor::rename_at(&root, &from, &input);
+            app.file_work(&path.clone(), rename, move |app, renamed| {
+                app.entry_renamed(entry, &path, renamed, edits);
+            });
         });
     }
 
@@ -1211,6 +1228,7 @@ impl App {
         mut entry: NameInput,
         path: &Path,
         renamed: std::io::Result<PathBuf>,
+        edits: Option<crate::app::workspace::batch::Prepared>,
     ) {
         match renamed {
             Ok(target) => {
@@ -1221,6 +1239,7 @@ impl App {
                 }
                 self.paths_moved(path, &target);
                 self.focus = Focus::Tree;
+                self.review_moved_references(vec![(path.to_owned(), target)], edits);
                 if let Some(index) = self.editor.workspace.as_ref().and_then(|w| w.selected) {
                     self.scroll_tree_to(index, false);
                 }

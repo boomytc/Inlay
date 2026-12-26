@@ -572,7 +572,7 @@ pub enum ToHelper {
         /// 标签号。
         tab: u16,
     },
-    /// 请求回滚缓冲中绝对行号 `start..end` 的行。
+    /// 请求回滚缓冲和主屏中绝对行号 `start..end` 的行。
     History {
         /// 标签号。
         tab: u16,

@@ -776,9 +776,11 @@ impl App {
         match std::mem::replace(&mut self.bars.prompt_kind, PromptKind::GoTo) {
             PromptKind::GoTo => self.goto_line(&input),
             PromptKind::GoToOffset => self.go_to_offset(&input),
+            PromptKind::CheckFilter => self.filter_checks(input),
             PromptKind::Stash => self.git_stash(&input),
             PromptKind::StashFiles(paths) => self.git_stash_files(&input, paths),
             PromptKind::NewTag { at } => self.git_new_tag(&input, at),
+            PromptKind::ReviewNote { scope, path } => self.save_review_note(&scope, &path, &input),
             PromptKind::WorktreePath {
                 root,
                 source,

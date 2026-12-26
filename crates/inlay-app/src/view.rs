@@ -29,6 +29,7 @@ use crate::theme::*;
 mod alert;
 #[cfg(test)]
 pub(crate) use alert::button_role as alert_button_role;
+mod checks;
 mod controls;
 pub(crate) use controls::shimmer_text;
 use controls::{draw_kbd, draw_keycap, measure_kbd};
@@ -225,6 +226,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if covered {
         round_editor_corners(app, frame);
     }
+    checks::draw(app, frame);
     terminal::draw_terminal(app, frame);
     // 最大化的 Git 面板盖在侧栏和编辑区上面：两者的圆角先修整好，面板再画在上面。
     let git_full = app.git.panel.full && app.git_panel_shown();

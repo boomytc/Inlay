@@ -5,6 +5,7 @@
 //! [`Action`](crate::keymap::Action)，或直接修改状态。
 
 pub(crate) mod animation;
+pub(crate) mod checks;
 pub(crate) mod diff;
 pub(crate) mod editor;
 mod fields;
@@ -850,6 +851,7 @@ pub struct App {
     pub editor: Editor,
     /// 本窗口的语言服务器和文档同步状态。
     pub(crate) lsp: lsp::Manager,
+    pub(crate) checks: checks::Panel,
     /// 终端面板（终端模块）。
     pub(crate) terminal: terminal::TerminalPanel,
     /// 当前目录的运行配置。

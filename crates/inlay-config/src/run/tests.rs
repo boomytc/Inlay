@@ -22,6 +22,7 @@ fn every_field_is_read() {
         configs,
         [RunConfig {
             name: "api".into(),
+            steps: Vec::new(),
             command: "cargo run".into(),
             args: vec!["--release".into(), "a b".into()],
             cwd: Some("crates/api".into()),
@@ -72,6 +73,7 @@ fn invalid_files_are_reported() {
 fn the_approval_text_follows_what_runs() {
     let base = RunConfig {
         name: "a".into(),
+        steps: Vec::new(),
         command: "run".into(),
         args: vec!["x".into()],
         cwd: None,
@@ -208,4 +210,73 @@ fn generated_entries_spell_out_every_field() {
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(configs.len(), 2);
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_plan_resolves_forward_references_and_approves_the_entire_graph() {
+    let file = r#"{"configurations":[
+        {"name":"verify", "steps":["fmt",["unit","lint"],"unit"]},
+        {"name":"fmt", "command":"cargo fmt"},
+        {"name":"unit", "command":"cargo test","cwd":"sub","env":{"FOO":"bar"}},
+        {"name":"lint", "command":"cargo clippy"}
+    ]}"#;
+    let (configs, problems) = parse(file);
+    assert!(problems.is_empty(), "{problems:?}");
+    let plan = &configs[0];
+    assert_eq!(plan.steps.len(), 3);
+    assert_eq!(plan.steps[1].len(), 2);
+    assert_eq!(plan.steps[1][0].cwd.as_deref(), Some("sub"));
+    for input in [
+        file.replace("bar", "different"),
+        file.replace("cargo test", "cargo build"),
+        file.replace("[\"unit\",\"lint\"]", "\"unit\",\"lint\""),
+    ] {
+        let (parsed, problems) = parse(&input);
+        assert!(problems.is_empty());
+        assert_ne!(plan.approval(), parsed[0].approval());
+    }
+}
+
+#[test]
+fn repeated_steps_keep_a_bounded_and_ordered_approval() {
+    let file = r#"{"configurations":[
+        {"name":"repeated", "steps":["long","short","long","short"]},
+        {"name":"long", "command":"LONG"},
+        {"name":"short", "command":"true"}
+    ]}"#
+    .replace("LONG", &"x".repeat(100_000));
+    let approval = |file: &str| {
+        let (configs, problems) = parse(file);
+        assert!(problems.is_empty());
+        configs[0].approval()
+    };
+    let first = approval(&file);
+    assert!(first.len() < 101_000);
+    assert_eq!(first, approval(&file));
+    assert_ne!(
+        first,
+        approval(&file.replace(r#""long","short"]"#, r#""short","long"]"#))
+    );
+}
+
+#[test]
+fn malformed_or_recursive_plans_do_not_run_partial_steps() {
+    for steps in [
+        r#"[]"#,
+        r#"["missing"]"#,
+        r#"["group"]"#,
+        r#"["chain"]"#,
+        r#"["ok", []]"#,
+        r#"[["ok","ok"]]"#,
+        r#"[["ok", 2]]"#,
+        r#"["ok"],"command":"whoami""#,
+    ] {
+        let file = format!(
+            r#"{{"configurations":[{{"name":"group","steps":{steps}}},{{"name":"chain","steps":["ok"]}},{{"name":"ok","command":"echo ok"}}]}}"#
+        );
+        let (configs, problems) = parse(&file);
+        assert_eq!(configs.len(), 2, "{steps}");
+        assert_eq!(problems.len(), 1, "{steps}");
+        assert!(configs.iter().all(|c| c.name != "group"));
+    }
 }

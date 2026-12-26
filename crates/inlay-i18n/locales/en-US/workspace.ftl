@@ -715,3 +715,7 @@ writing-stats = { $words } words · { $chars } characters · { $lines } lines ·
 writing-selected = Selection · { $words } words · { $chars } characters
 writing-time = ~{ $minutes } min
 writing-rate = Estimated at 250 words per minute, counting CJK characters individually
+
+writing-move-busy = Finish the pending batch review first. Moved references were not updated.
+writing-move-partial = Some files were too large or unavailable. Check remaining links after reviewing.
+writing-move-review = Review updated references

@@ -13,6 +13,7 @@ use super::*;
 mod cards;
 mod diagnostics;
 mod interactive;
+mod move_files;
 mod remote;
 mod rename;
 mod settings;
@@ -579,7 +580,7 @@ fn lsp_problem_menu_is_capped() {
     assert!(labels.iter().any(|label| label == "警告：0"));
     assert_eq!(
         menu_commands(&app).last(),
-        Some(&(MenuCommand::LspProblemsHidden, false))
+        Some(&(MenuCommand::LspProblemsHidden, true))
     );
     assert_eq!(
         app.menu_label(MenuCommand::LspProblemsHidden).title,
@@ -590,6 +591,15 @@ fn lsp_problem_menu_is_capped() {
         app.overlays.menu_button,
         Some(MenuButton::Status(StatusItem::Lsp))
     );
+    app.run_menu_command(MenuCommand::LspProblemsHidden);
+    paint(&mut app);
+    assert_eq!(app.checks.rows.len(), 250);
+    assert!(app.checks.hits.len() < 40);
+    app.filter_checks("249".into());
+    paint(&mut app);
+    assert_eq!(app.checks.rows.len(), 1);
+    assert_eq!(app.checks.rows[0].severity, Severity::Error);
+    app.run_lsp_command(MenuCommand::LspProblems, id);
     // 服务器停止后诊断不再有效，菜单随之关闭。
     app.stop_lsp(&key, false);
     assert!(app.overlays.context_menu.is_none());

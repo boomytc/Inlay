@@ -544,21 +544,35 @@ impl App {
             .cloned()
             .collect();
         let into = dir.to_path_buf();
+        let pairs: Vec<_> = paths
+            .iter()
+            .filter_map(|p| Some((p.clone(), dir.join(p.file_name()?))))
+            .collect();
         let relocate = move || {
             let results: Vec<std::io::Result<PathBuf>> = (paths.iter())
                 .map(|from| inlay_editor::move_at(&root, from, &into))
                 .collect();
             (paths, results)
         };
-        self.file_work(dir, relocate, |app, (paths, results)| {
-            app.entries_moved(&paths, results);
+        let at = dir.to_owned();
+        self.before_reference_move(&pairs, move |app, edits| {
+            app.file_work(&at, relocate, move |app, (paths, results)| {
+                let edits = edits.filter(|_| results.iter().all(Result::is_ok));
+                app.entries_moved(&paths, results, edits);
+            });
         });
     }
 
     /// 移动完成：更新文件树和已打开文档的路径，选中移过去的各项；`results` 是 `paths` 中各项
     /// 的结果。
-    fn entries_moved(&mut self, paths: &[PathBuf], results: Vec<std::io::Result<PathBuf>>) {
+    fn entries_moved(
+        &mut self,
+        paths: &[PathBuf],
+        results: Vec<std::io::Result<PathBuf>>,
+        edits: Option<batch::Prepared>,
+    ) {
         let mut moved = Vec::new();
+        let mut pairs = Vec::new();
         for (from, result) in paths.iter().zip(results) {
             match result {
                 Ok(target) => {
@@ -578,6 +592,7 @@ impl App {
                         let request = crate::inlay::Request::Moved(from.clone(), target.clone());
                         self.link.shared.request(request);
                     }
+                    pairs.push((from.clone(), target.clone()));
                     moved.push(target);
                 }
                 Err(e) => {
@@ -605,6 +620,7 @@ impl App {
             }
         }
 
+        self.review_moved_references(pairs, edits);
         self.relayout();
         self.request_redraw();
     }

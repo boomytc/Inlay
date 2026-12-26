@@ -172,6 +172,15 @@ fn sample() -> State {
                     expanded: true,
                 }),
                 repositories: SessionRepositories::default(),
+                branch_reviews: vec![BranchReview {
+                    scope: "main\0topic".into(),
+                    checkpoint: Some("f".repeat(40)),
+                    progress: GitReview {
+                        root: PathBuf::from("/a/项目"),
+                        ..Default::default()
+                    },
+                    notes: [("src.rs".to_owned(), "确认调用方".to_owned())].into(),
+                }],
                 review: Some(GitReview {
                     root: PathBuf::from("/a/项目"),
                     active: true,
@@ -235,6 +244,7 @@ fn sample() -> State {
                     removed: vec![PathBuf::from("/a/项目/old")],
                 },
                 review: None,
+                branch_reviews: Vec::new(),
                 aux: None,
             },
         ],
@@ -851,6 +861,7 @@ fn sessions_are_kept_per_folder() {
         panes: None,
         repositories: SessionRepositories::default(),
         review: None,
+        branch_reviews: Vec::new(),
         aux: None,
     });
     assert_eq!(state.sessions.len(), 2);

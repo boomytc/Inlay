@@ -2,10 +2,12 @@
 //!
 //! 快捷键和命令面板都经由 [`App::run_action`] 执行，每个命令只有一处实现。
 
+use crate::app::lsp::navigation::Goal;
 use crate::app::terminal::TerminalTab;
 use inlay_core::transform::{Case, JsonLayout};
 use inlay_editor::panes::Axis;
 use inlay_editor::{Command, EntryKind, FoldCommand};
+use inlay_lsp::Relation;
 use inlay_preview::markdown::paragraph::Kind;
 use winit::keyboard::NamedKey;
 
@@ -116,6 +118,7 @@ impl App {
                     && self.picker_in_text_mode()
                     && !self.picker_lists_commands()
                     && !self.picker_lists_symbols()
+                    && !self.picker_lists_workspace_symbols()
                 {
                     self.close_picker();
                 } else {
@@ -129,6 +132,15 @@ impl App {
             GoToSymbol => self.open_symbols(),
             GoToLine => self.open_goto(),
             GoToDefinition => self.go_to_definition(),
+            WorkspaceSymbols => self.open_workspace_symbols(),
+            PeekDefinition => self.peek_symbol(false),
+            PeekReferences => self.peek_symbol(true),
+            GoToImplementation => self.related_symbol(Goal::Implementation),
+            GoToTypeDefinition => self.related_symbol(Goal::TypeDefinition),
+            ShowCallers => self.related_symbol(Goal::Hierarchy(Relation::Callers)),
+            ShowCallees => self.related_symbol(Goal::Hierarchy(Relation::Callees)),
+            ShowSupertypes => self.related_symbol(Goal::Hierarchy(Relation::Supertypes)),
+            ShowSubtypes => self.related_symbol(Goal::Hierarchy(Relation::Subtypes)),
             OpenLink => self.open_caret_link(),
             FindReferences => self.find_references(),
             GoBack => self.navigate_history(false),
@@ -569,6 +581,13 @@ impl App {
             LspComplete => self.show_lsp_completion(),
             LspCodeActions => self.show_lsp_actions(),
             LspRename => self.show_lsp_rename(),
+            ShowProblems => self.toggle_checks(false),
+            NextWorkspaceProblem => self.step_check(true),
+            PreviousWorkspaceProblem => self.step_check(false),
+            ShowTests => self.toggle_checks(true),
+            RunNearestTest => self.run_test_here(false),
+            RunFileTests => self.run_test_here(true),
+            RerunFailedTests => self.rerun_failed_tests(),
             LspNextProblem | LspPreviousProblem => self.step_lsp_problem(action == LspNextProblem),
             LspStart | LspStop | LspRestart => {
                 let Some(id) = self.editor.active().map(|doc| doc.id) else {

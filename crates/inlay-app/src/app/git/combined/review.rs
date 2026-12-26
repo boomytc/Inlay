@@ -7,7 +7,19 @@ use std::collections::HashSet;
 /// 和比较一起在工作线程完成；不把代码正文写入现场。
 pub(super) fn version(view: &DiffView) -> Option<String> {
     let mut digest = Sha256::new();
-    for i in [LEFT, RIGHT] {
+    digest_sides(view, &[LEFT, RIGHT], &mut digest)?;
+    Some(format!("{:x}", digest.finalize()))
+}
+
+// 同一分叉点下，全量和增量的左侧不同，按右侧文件版本共享进度。
+pub(super) fn branch_version(view: &DiffView) -> Option<String> {
+    let mut digest = Sha256::new();
+    digest_sides(view, &[RIGHT], &mut digest)?;
+    Some(format!("{:x}", digest.finalize()))
+}
+
+fn digest_sides(view: &DiffView, sides: &[usize], digest: &mut Sha256) -> Option<()> {
+    for &i in sides {
         let side = view.side(i);
         digest.update([u8::from(side.missing)]);
         digest.update((side.text.len_bytes() as u64).to_le_bytes());
@@ -22,7 +34,7 @@ pub(super) fn version(view: &DiffView) -> Option<String> {
             digest.update(sig.as_bytes());
         }
     }
-    Some(format!("{:x}", digest.finalize()))
+    Some(())
 }
 
 impl Section {
@@ -44,14 +56,25 @@ impl Section {
 }
 
 impl CombinedTab {
+    fn review_key(&self, s: &Section) -> String {
+        // 同一分叉点的增量和全量比较可能只有一方跨过改名，目标路径才是共同标识。
+        if self.branch.is_some() {
+            format!("all:{}", s.path.display())
+        } else {
+            s.key()
+        }
+    }
+
     pub(crate) fn reviewed(&self, s: &Section) -> bool {
         s.version
             .as_ref()
-            .is_some_and(|v| self.review.reviewed.get(&s.key()) == Some(v))
+            .is_some_and(|v| self.review.reviewed.get(&self.review_key(s)) == Some(v))
     }
 
     pub(crate) fn needs_review(&self, s: &Section) -> bool {
-        s.reviewable() && !self.reviewed(s) && self.review.reviewed.contains_key(&s.key())
+        s.reviewable()
+            && !self.reviewed(s)
+            && self.review.reviewed.contains_key(&self.review_key(s))
     }
 
     pub(crate) fn file_count(&self) -> usize {
@@ -205,7 +228,7 @@ impl App {
         let Some(i) = tab
             .sections
             .iter()
-            .position(|s| s.key() == tab.review.anchor)
+            .position(|s| tab.review_key(s) == tab.review.anchor)
         else {
             if !tab.sections.is_empty() {
                 tab.resume = false;
@@ -227,16 +250,21 @@ impl App {
         let Some(version) = s.version.clone() else {
             return;
         };
-        let key = s.key();
+        let key = tab.review_key(s);
         if tab.reviewed(s) {
             tab.review.reviewed.remove(&key);
+            if let Some(branch) = &mut tab.branch {
+                // 在全量中撤销已阅时，这一段可能根本不在增量里，不能再跳过旧进度。
+                branch.checkpoint.clone_from(&branch.previous);
+            }
         } else {
             tab.review.reviewed.insert(key, version);
         }
         tab.resume = false;
         tab.counts.take();
         tab.select_section(i);
-        if tab.source == Source::Changes {
+        tab.complete_branch_review();
+        if tab.source == Source::Changes || tab.branch.is_some() {
             self.remember_session();
         }
         self.request_redraw();
@@ -278,5 +306,222 @@ impl App {
             tab.sections[i].folded = false;
         }
         self.set_combined_scroll(self.combined_heads()[i]);
+    }
+}
+
+pub(super) struct Branch {
+    pub(super) compared: usize,
+    scope: String,
+    checkpoint: Option<String>,
+    previous: Option<String>,
+    notes: std::collections::BTreeMap<String, String>,
+}
+
+fn branch_scope(compare: &inlay_git::log::Compare) -> Option<String> {
+    let b = compare.branches.as_ref()?;
+    Some(format!(
+        "{}\0{}\0{}\0{}",
+        b.current, b.other, b.reversed, compare.from
+    ))
+}
+
+impl CombinedTab {
+    /// 比较结果也可补齐上轮已阅的最后一段，完成时不一定还有用户点击。
+    pub(super) fn complete_branch_review(&mut self) -> bool {
+        let (Some(branch), Some(commit)) = (&self.branch, self.source.commit()) else {
+            return false;
+        };
+        if self.sections.is_empty()
+            || branch.compared != self.sections.len()
+            || branch.checkpoint.as_ref() == Some(&commit.oid)
+            || self.progress().reviewed != self.sections.len()
+        {
+            return false;
+        }
+        if let Some(branch) = &mut self.branch {
+            branch.checkpoint = Some(commit.oid.clone());
+        }
+        true
+    }
+
+    pub(crate) fn branch_notes(&self) -> Option<&std::collections::BTreeMap<String, String>> {
+        self.branch.as_ref().map(|b| &b.notes)
+    }
+
+    pub(crate) fn review_note(&self, section: &Section) -> Option<&str> {
+        self.branch_notes()?
+            .get(section.path.to_str()?)
+            .map(String::as_str)
+    }
+}
+
+impl App {
+    pub(in crate::app) fn branch_review_session(&self) -> Option<inlay_config::BranchReview> {
+        let tab = self.combined_tab()?;
+        let branch = tab.branch.as_ref()?;
+        self.editor.document(tab.doc)?;
+        let mut progress = tab.review.clone();
+        if !tab.resume
+            && self.combined_active()
+            && let Some((i, offset)) = self.combined_anchor()
+        {
+            progress.anchor = tab.review_key(&tab.sections[i]);
+            progress.offset = offset;
+        }
+        Some(inlay_config::BranchReview {
+            scope: branch.scope.clone(),
+            checkpoint: branch.checkpoint.clone(),
+            notes: branch.notes.clone(),
+            progress,
+        })
+    }
+
+    fn saved_branch(
+        &self,
+        compare: &inlay_git::log::Compare,
+    ) -> Option<&inlay_config::BranchReview> {
+        let root = self.active_log_root()?;
+        let scope = branch_scope(compare)?;
+        self.current_session()?
+            .branch_reviews
+            .iter()
+            .find(|r| r.progress.root == root && r.scope == scope)
+    }
+
+    pub(crate) fn review_checkpoint(&self, compare: &inlay_git::log::Compare) -> Option<&str> {
+        self.saved_branch(compare)?
+            .checkpoint
+            .as_deref()
+            .filter(|oid| *oid != compare.to)
+    }
+
+    pub(in crate::app) fn open_branch_review(&mut self, since: bool) {
+        let Some(compare) = self.log_view().and_then(|v| v.compare.as_ref()) else {
+            return;
+        };
+        let Some(scope) = branch_scope(compare) else {
+            return;
+        };
+        let Some(root) = self.active_log_root().map(Path::to_owned) else {
+            return;
+        };
+        let record = self.saved_branch(compare).cloned().unwrap_or_default();
+        let from = if since {
+            let Some(oid) = self.review_checkpoint(compare) else {
+                return;
+            };
+            oid.to_owned()
+        } else {
+            compare.from.clone()
+        };
+        let oid = compare.to.clone();
+        let subject = format!(
+            "{} · {}…{}",
+            if since {
+                t!("git-branch-since")
+            } else {
+                t!("git-branch-full")
+            },
+            crate::app::git::log::short(&from),
+            crate::app::git::log::short(&oid)
+        );
+        let branch = Branch {
+            compared: 0,
+            scope,
+            previous: since.then(|| from.clone()),
+            checkpoint: record.checkpoint,
+            notes: record.notes,
+        };
+        self.make_room_for_editor();
+        self.open_range_changes(
+            root,
+            &oid,
+            Some(&from),
+            &subject,
+            Some((branch, record.progress)),
+        );
+        self.focus = Focus::Editor;
+    }
+
+    pub(super) fn open_review_note(&mut self, i: usize) {
+        let Some(tab) = self.combined_tab() else {
+            return;
+        };
+        let Some(section) = tab.sections.get(i) else {
+            return;
+        };
+        self.edit_review_note(section.path.clone());
+    }
+
+    fn edit_review_note(&mut self, path: PathBuf) {
+        let Some(branch) = self.combined_tab().and_then(|t| t.branch.as_ref()) else {
+            return;
+        };
+        let Some(name) = path.to_str() else { return };
+        let mut field = crate::app::TextField::default();
+        if let Some(note) = branch.notes.get(name) {
+            field.set_text(note);
+        }
+        self.open_prompt(
+            crate::app::PromptKind::ReviewNote {
+                scope: branch.scope.clone(),
+                path,
+            },
+            field,
+        );
+    }
+
+    pub(in crate::app) fn save_review_note(&mut self, scope: &str, path: &Path, text: &str) {
+        let Some(tab) = self.git.combined.as_mut() else {
+            return;
+        };
+        let Some(branch) = tab.branch.as_mut().filter(|b| b.scope == scope) else {
+            return;
+        };
+        let Some(name) = path.to_str().filter(|_| path.starts_with(&tab.review.root)) else {
+            return;
+        };
+        if text.trim().is_empty() {
+            branch.notes.remove(name);
+        } else {
+            branch.notes.insert(name.to_owned(), text.trim().to_owned());
+        }
+        self.remember_session();
+        self.request_redraw();
+    }
+
+    pub(super) fn review_notes(&mut self) {
+        let Some(tab) = self.combined_tab() else {
+            return;
+        };
+        let Some(branch) = &tab.branch else { return };
+        let scope = branch.scope.clone();
+        let paths: Vec<_> = branch.notes.keys().map(PathBuf::from).collect();
+        let names = paths
+            .iter()
+            .zip(branch.notes.values())
+            .map(|(path, note)| {
+                format!(
+                    "{}  ·  {}",
+                    path.strip_prefix(&tab.review.root)
+                        .unwrap_or(path)
+                        .display(),
+                    note
+                )
+            })
+            .collect();
+        self.choose_titles(names, move |app, i| {
+            let Some(tab) = app
+                .combined_tab()
+                .filter(|t| t.branch.as_ref().is_some_and(|b| b.scope == scope))
+            else {
+                return;
+            };
+            let Some(path) = paths.get(i) else { return };
+            if let Some(index) = tab.sections.iter().position(|s| s.path == *path) {
+                app.set_combined_scroll(app.combined_heads()[index]);
+            }
+            app.edit_review_note(path.clone());
+        });
     }
 }

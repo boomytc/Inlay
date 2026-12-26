@@ -26,7 +26,8 @@ config-run-invalid-json = Invalid file format: expected a JSON object with a con
 config-run-unsupported-key = Unsupported field { $key }; ignored
 config-run-invalid-entry = Entry { $index } is invalid and was ignored: name and command must be non-empty strings, args an array of strings, and env an object of strings
 config-run-duplicate-name = Duplicate configuration name “{ $name }”; later entries were ignored
-config-run-template-note = Each entry requires name and command; args, cwd, and env are optional.
+config-run-invalid-steps = Invalid steps in “{ $name }”. Use only name and steps. Each step must name a command or list distinct commands to run in parallel.
+config-run-template-note = Each entry requires name and command; args, cwd, and env are optional. For a sequence, replace command with steps. List command names in order and group parallel names in an array.
 
 ## Problems with setting values.
 

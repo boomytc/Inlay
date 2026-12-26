@@ -150,6 +150,7 @@ pub(super) fn script_config(
     };
     Some(RunConfig {
         name: path.file_name()?.to_string_lossy().into_owned(),
+        steps: Vec::new(),
         command: command.into_owned(),
         args: vec![path.to_string_lossy().into_owned()],
         cwd,
@@ -226,11 +227,7 @@ impl App {
         let chosen = self.chosen_python();
         let python = || python_for(path, folder, windows, chosen.as_deref());
         let config = script_config(path, folder, kind, (windows, direct), python)?;
-        Some(RunEntry {
-            folder: folder.to_path_buf(),
-            config,
-            detected: false,
-        })
+        Some(RunEntry::local(folder.to_path_buf(), config))
     }
 
     /// 文件树中的文件 `path` 是否列出「在终端中运行」。

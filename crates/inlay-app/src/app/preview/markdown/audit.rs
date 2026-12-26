@@ -186,6 +186,20 @@ impl App {
                 {
                     return;
                 }
+                app.checks.markdown = report
+                    .issues
+                    .iter()
+                    .map(|i| {
+                        crate::app::checks::issue(
+                            i.doc.clone(),
+                            i.line,
+                            i.col,
+                            format!("{} · {}", i.reason.reason(), i.url),
+                            inlay_lsp::Severity::Warning,
+                        )
+                    })
+                    .collect();
+                app.checks.dirty = true;
                 let summary = t!(
                     "writing-check-done",
                     files = report.files,

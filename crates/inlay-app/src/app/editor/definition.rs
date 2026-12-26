@@ -45,6 +45,12 @@ pub struct Place {
 /// 卡片中列出的内容种类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlacesKind {
+    /// 预览定义，只有一处也展开。
+    PeekDefinition,
+    /// 预览用法，只有一处也展开。
+    PeekReferences,
+    /// 直接调用或类型关系。
+    Related(inlay_lsp::Relation),
     /// 多处定义。
     Definitions,
     /// 一个名字的多处用法（在定义上转到定义时）。
@@ -56,9 +62,25 @@ pub enum PlacesKind {
 }
 
 impl PlacesKind {
+    /// 预览和层次查询不会自动打开单条结果。
+    pub(crate) fn previews(self) -> bool {
+        matches!(
+            self,
+            Self::PeekDefinition | Self::PeekReferences | Self::Related(_)
+        )
+    }
+
     /// 返回放进辅助栏时标签页的名字。
     pub fn title(self) -> &'static str {
         match self {
+            PlacesKind::PeekDefinition => t!("cmd-peek-definition"),
+            PlacesKind::PeekReferences => t!("cmd-peek-references"),
+            PlacesKind::Related(direction) => match direction {
+                inlay_lsp::Relation::Callers => t!("cmd-show-callers"),
+                inlay_lsp::Relation::Callees => t!("cmd-show-callees"),
+                inlay_lsp::Relation::Supertypes => t!("cmd-show-supertypes"),
+                inlay_lsp::Relation::Subtypes => t!("cmd-show-subtypes"),
+            },
             PlacesKind::Definitions => t!("editor-places-definitions"),
             PlacesKind::Usages => t!("editor-places-usages"),
             PlacesKind::Bookmarks => t!("editor-places-bookmarks"),
@@ -69,17 +91,34 @@ impl PlacesKind {
     /// 返回卡片右上角显示的数量文字，`n` 为条目数。
     pub fn count(self, n: usize) -> String {
         match self {
-            PlacesKind::Definitions => t!("editor-places-definitions-count", count = n),
-            PlacesKind::Usages => t!("editor-places-usages-count", count = n),
+            PlacesKind::Related(_) => n.to_string(),
+            PlacesKind::Definitions | PlacesKind::PeekDefinition => {
+                t!("editor-places-definitions-count", count = n)
+            }
+            PlacesKind::Usages | PlacesKind::PeekReferences => {
+                t!("editor-places-usages-count", count = n)
+            }
             PlacesKind::Bookmarks => t!("editor-places-bookmarks-count", count = n),
             PlacesKind::Search => t!("editor-places-search-count", count = n),
         }
     }
 }
 
+/// 预览的选中行上下文。换选中项时放弃旧任务，关闭浮窗时和列表一起释放。
+#[derive(Debug, Clone)]
+pub(crate) struct Peek {
+    token: Arc<()>,
+    pub(crate) index: usize,
+    pub(crate) first: usize,
+    pub(crate) lines: Vec<String>,
+    pub(crate) tokens: Vec<Vec<Token>>,
+}
+
 /// 在位置浮窗中列出的多处位置（多处定义、用法或书签）。
 #[derive(Debug, Clone)]
 pub struct Places {
+    /// 只为选中项加载上下文。
+    pub(crate) peek: Option<Box<Peek>>,
     /// 列出的内容种类。
     pub kind: PlacesKind,
     /// 被查找的名字；书签时为空串。
@@ -104,6 +143,7 @@ impl Places {
             items,
             origin: String::new(),
             anchor: 0,
+            peek: None,
             widest_label: Default::default(),
         }
     }
@@ -120,6 +160,7 @@ impl Places {
     pub fn set_items(&mut self, items: Vec<Place>) {
         self.items = items;
         self.widest_label = Default::default();
+        self.peek = None;
     }
 
     /// 返回全部条目中最宽的「文件名 + 行号」的宽度（逻辑像素），由 `measure` 量出。
@@ -142,11 +183,20 @@ impl Places {
 /// 在依赖目录里找定义时，超过该时长还没找完才提示正在查找，与其他「正在读取」的提示相同。
 const DEPENDENCY_HINT_DELAY: Duration = Duration::from_millis(300);
 
+/// 定义搜索只扫描其他文件，预览引用扫描全部文件，从声明查找用法排除声明行。
+#[derive(Clone, Copy)]
+enum Lookup {
+    Definition,
+    Usages { exclude: Option<usize> },
+}
+
 /// 正在后台搜索整个项目的定义或用法。
 ///
 /// 分两个阶段：先全字或按定义写法搜索整个项目，再在后台线程中逐个文件做词法分析，剔除不算数的
 /// 命中（`filtering`）。
 pub struct DefinitionSearch {
+    /// 名称旁预览，单个结果也不切换当前文件。
+    peek: bool,
     /// 后台的项目搜索。
     engine: ProjectSearch,
     /// 被查找的名字。
@@ -163,8 +213,7 @@ pub struct DefinitionSearch {
     from: PathBuf,
     /// 当前文件中的定义是否只有光标所在的这一处。
     at_caret: bool,
-    /// 找的是用法而不是定义时，光标所在的那一行（行号从 0 起）：定义本身在这一行，结果中排除。
-    usages_of: Option<usize>,
+    lookup: Lookup,
     /// 成员访问的接收者类型名和当前文件中的同名定义；
     /// 不是成员访问或接收者的类型定义在当前文件中时为 `None`。
     ///
@@ -183,7 +232,7 @@ pub struct DefinitionSearch {
     ///
     /// 搜索结束时用户已经换了标签或挪了光标，就不再弹浮窗、提示或跳转：
     /// 把结果放到其他位置只会打断用户。
-    origin: Option<(DocumentId, usize)>,
+    origin: Option<(DocumentId, u64, Selection)>,
 }
 
 impl App {
@@ -287,6 +336,57 @@ impl App {
         }
     }
 
+    /// 无协议结果时按已有的词法规则预览定义或用法，未保存的内容优先。
+    pub(in crate::app) fn text_peek(&mut self, references: bool) {
+        let Some(name) = self.name_at_caret() else {
+            return;
+        };
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let language = doc.highlighter.language();
+        let Some(filter) = Filter::new(&name, language) else {
+            return;
+        };
+        let path = doc.path.clone().unwrap_or_default();
+        if let Some(rope) = doc.text().rope() {
+            let relative = self.relative_name();
+            if references && self.editor.root().is_none() {
+                let matches = filter.occurrences(rope);
+                let mut items = matches
+                    .iter()
+                    .zip(filter.usages(language, rope, &matches))
+                    .filter(|(_, keep)| *keep)
+                    .map(|(&(line, col), _)| {
+                        local_place(&path, &relative, rope, line, col, filter.name_len())
+                    })
+                    .collect::<Vec<_>>();
+                merge_lines(&mut items);
+                if items.is_empty() {
+                    return self.hint_at_name(t!("editor-navigation-empty"));
+                }
+                return self.show_places(PlacesKind::PeekReferences, name, items);
+            }
+            if !references && let Some(finder) = Finder::new(&name, true, filter.ignore_case()) {
+                let items: Vec<_> = finder
+                    .in_text(rope, language)
+                    .into_iter()
+                    .map(|(line, found)| {
+                        local_place(&path, &relative, rope, line, found.col, filter.name_len())
+                    })
+                    .collect();
+                if !items.is_empty() {
+                    return self.show_places(PlacesKind::PeekDefinition, name, items);
+                }
+            }
+        }
+        if references {
+            self.show_usages(name, None, filter);
+        } else {
+            self.search_definition((name, language, filter), path, false, None, true);
+        }
+    }
+
     /// 按语言的声明写法查找定义。
     pub(in crate::app) fn text_definition(&mut self) {
         let Some(name) = self.name_at_caret() else {
@@ -327,7 +427,7 @@ impl App {
                 return;
             }
             if self.editor.root().is_some() {
-                self.show_usages(name, line, filter);
+                self.show_usages(name, Some(line), filter);
                 return;
             }
         }
@@ -370,7 +470,7 @@ impl App {
 
         let at_caret = !here.is_empty();
         let from = path.unwrap_or_default();
-        self.search_definition((name, language, filter), from, at_caret, receiver);
+        self.search_definition((name, language, filter), from, at_caret, receiver, false);
     }
 
     /// 在项目中查找名字 `name` 的定义，不看当前文件（差异中只读的一侧没有对应的文档）；
@@ -379,7 +479,7 @@ impl App {
         let Some(filter) = Filter::new(&name, language) else {
             return;
         };
-        self.search_definition((name, language, filter), PathBuf::new(), false, None);
+        self.search_definition((name, language, filter), PathBuf::new(), false, None, false);
     }
 
     /// 在项目中后台查找名字 `name`（语言 `language`，判断器 `filter`）的定义：`from` 是发起查找的
@@ -391,12 +491,14 @@ impl App {
         from: PathBuf,
         at_caret: bool,
         receiver: Option<(String, Option<Place>)>,
+        peek: bool,
     ) {
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             return self.no_definition(&name, at_caret);
         };
         let query = definition::query(&name, filter.ignore_case());
         let search = DefinitionSearch {
+            peek,
             engine: ProjectSearch::default(),
             name,
             filter: Arc::new(filter),
@@ -404,7 +506,7 @@ impl App {
             language,
             from,
             at_caret,
-            usages_of: None,
+            lookup: Lookup::Definition,
             receiver,
             origin: None,
             scope: None,
@@ -468,12 +570,8 @@ impl App {
         }
     }
 
-    /// 在项目中后台查找光标所在的名字 `name` 的用法（全字匹配、区分大小写），`line` 是光标所在
-    /// 的行，即定义所在的行，结果中排除。
-    ///
-    /// 只有一处用法就直接跳转，有多处则列在卡片中（显示文件、行号和那一行的内容），没有则在
-    /// 状态栏提示。
-    fn show_usages(&mut self, name: String, line: usize, filter: Filter) {
+    /// 在项目中后台查找光标所在的名字的用法。有声明行时排除该行，否则保留全部并预览。
+    fn show_usages(&mut self, name: String, line: Option<usize>, filter: Filter) {
         let (Some(root), Some(doc)) = (
             self.editor.root().map(Path::to_path_buf),
             self.editor.active(),
@@ -487,6 +585,7 @@ impl App {
             ..Query::default()
         };
         let search = DefinitionSearch {
+            peek: line.is_none(),
             engine: ProjectSearch::default(),
             name,
             filter: Arc::new(filter),
@@ -494,7 +593,7 @@ impl App {
             language: doc.highlighter.language(),
             from: doc.path.clone().unwrap_or_default(),
             at_caret: true,
-            usages_of: Some(line),
+            lookup: Lookup::Usages { exclude: line },
             receiver: None,
             origin: None,
             scope: None,
@@ -547,6 +646,9 @@ impl App {
         let Some(mut search) = self.jumps.definitions.take() else {
             return;
         };
+        if self.navigation_here() != search.origin {
+            return;
+        }
         if let Some(receiver) = &search.filtering {
             match receiver.try_recv() {
                 Ok(results) => search.engine.results = results,
@@ -566,7 +668,7 @@ impl App {
             let results = std::mem::take(&mut search.engine.results);
             let dirty: HashMap<PathBuf, Rope> = self.dirty_ropes().into_iter().collect();
             let filter = Arc::clone(&search.filter);
-            let usages = search.usages_of.is_some();
+            let usages = matches!(search.lookup, Lookup::Usages { .. });
             match self.link.proxy.clone() {
                 None => search.engine.results = filter_results(&filter, usages, results, &dirty),
                 Some(proxy) => {
@@ -586,9 +688,6 @@ impl App {
 
     /// 列出搜索并剔除后的结果，或跳转、提示，见 [`Self::poll_definitions`]。
     fn finish_place_search(&mut self, search: DefinitionSearch) {
-        if self.navigation_here() != search.origin {
-            return;
-        }
         // 从差异右侧的文件发起：结果在该文件的文档中处理，见 `App::in_diff_navigation`。
         if self.diff_navigation_doc().is_some() {
             self.in_active_diff(|app| {
@@ -600,22 +699,26 @@ impl App {
         let dir = search.from.parent().unwrap_or(Path::new("/")).to_path_buf();
         let name = search.name.clone();
         let from = &search.from;
-        let usages = search.usages_of;
+        let usages = matches!(search.lookup, Lookup::Usages { .. });
+        let exclude = match search.lookup {
+            Lookup::Definition => None,
+            Lookup::Usages { exclude } => exclude,
+        };
         let mut items: Vec<Place> = search
             .engine
             .results
             .iter()
             // 找定义时当前文件已经查过；找用法时当前文件也要，只排除定义本身所在的那一行。
-            .filter(|file| usages.is_some() || file.path != *from)
+            .filter(|file| usages || file.path != *from)
             .flat_map(|file| {
                 file.matches
                     .iter()
-                    .filter(move |m| !(file.path == *from && Some(m.line) == usages))
+                    .filter(move |m| !(file.path == *from && Some(m.line) == exclude))
                     .map(|m| Place {
                         path: file.path.clone(),
                         relative: file.relative.clone(),
                         line: m.line,
-                        col: usages.map(|_| m.cols.start),
+                        col: usages.then_some(m.cols.start),
                         protocol_range: None,
                         preview: m.preview.clone(),
                         marks: name_in_preview(&m.preview, m.highlight.clone(), &name)
@@ -624,7 +727,7 @@ impl App {
                     })
             })
             .collect();
-        if usages.is_some() {
+        if usages {
             // 用法：当前文件的排在最前，其余按路径和行号；同一行的几处合并成一项（跳过去时
             // 选中第一处）。
             items.sort_by(|a, b| {
@@ -671,14 +774,16 @@ impl App {
             self.jumps.name_hint = None;
         }
         match (items.len(), usages) {
-            (0, Some(_)) => self.hint_at_name(t!("editor-usages-not-found", name = name.as_str())),
-            (0, None) if !search.in_dependencies && !search.at_caret => {
+            (0, true) => self.hint_at_name(t!("editor-usages-not-found", name = name.as_str())),
+            (0, false) if !search.in_dependencies && !search.at_caret => {
                 return self.search_dependencies(search);
             }
-            (0, None) => self.no_definition(&name, search.at_caret),
+            (0, false) => self.no_definition(&name, search.at_caret),
+            (_, true) if search.peek => self.show_places(PlacesKind::PeekReferences, name, items),
+            (_, false) if search.peek => self.show_places(PlacesKind::PeekDefinition, name, items),
             (1, _) => self.open_place(&items[0], &name),
-            (_, Some(_)) => self.show_places(PlacesKind::Usages, name, items),
-            (_, None) => self.show_places(PlacesKind::Definitions, name, items),
+            (_, true) => self.show_places(PlacesKind::Usages, name, items),
+            (_, false) => self.show_places(PlacesKind::Definitions, name, items),
         }
         self.request_redraw();
     }
@@ -833,6 +938,7 @@ impl App {
             items,
             origin,
             anchor,
+            peek: None,
             widest_label: Default::default(),
         });
         self.overlays.picker.open = true;
@@ -861,6 +967,75 @@ impl App {
             })
             .map(|(i, _)| i)
             .collect();
+        self.refresh_peek();
+    }
+
+    /// 只读预览优先用未保存的缓冲区，未打开文件按当前选中项在后台读取。
+    pub(in crate::app) fn refresh_peek(&mut self) {
+        use crate::app::workspace::search_dialog::context_lines;
+        let picker = &mut self.overlays.picker;
+        let Some(places) = picker.places.as_mut().filter(|p| p.kind.previews()) else {
+            return;
+        };
+        let Some(&index) = picker.hits.get(picker.selected) else {
+            places.peek = None;
+            return;
+        };
+        if places.peek.as_ref().is_some_and(|peek| peek.index == index) {
+            return;
+        }
+        let Some(place) = places.items.get(index) else {
+            return;
+        };
+        let path = place.path.clone();
+        let first = place.line.saturating_sub(2);
+        let token = Arc::new(());
+        let current = Arc::downgrade(&token);
+        places.peek = Some(Box::new(Peek {
+            token,
+            index,
+            first,
+            lines: Vec::new(),
+            tokens: Vec::new(),
+        }));
+        let request = current.clone();
+        let apply = move |app: &mut App, (lines, tokens, _): crate::app::workspace::search_dialog::ContextLines| {
+            if let Some(peek) = app.overlays.picker.places.as_mut().and_then(|p| p.peek.as_mut())
+                && let Some(token) = current.upgrade()
+                && Arc::ptr_eq(&peek.token, &token) {
+                peek.lines = lines;
+                peek.tokens = tokens;
+                app.request_redraw();
+            }
+        };
+        let open = self.editor.documents.iter_mut().find(|d| {
+            !d.is_pending()
+                && (d.path.as_ref() == Some(&path)
+                    || (path.as_os_str().is_empty() && picker.doc == Some(d.id)))
+        });
+        if let Some(doc) = open {
+            let context = context_lines(doc, first, 6);
+            apply(self, context);
+            return;
+        }
+        let read = move || {
+            request.upgrade()?;
+            inlay_editor::Document::read_search_preview(&path)
+                .ok()
+                .map(|mut doc| context_lines(&mut doc, first, 6))
+        };
+        if let Some(proxy) = self.link.proxy.clone() {
+            inlay_editor::background::spawn(move || {
+                if let Some(context) = read() {
+                    let _ =
+                        proxy.send_event(UserEvent::Completed(Completion(Box::new(move |app| {
+                            apply(app, context)
+                        }))));
+                }
+            });
+        } else if let Some(context) = read() {
+            apply(self, context);
+        }
     }
 
     /// 处理列表中的回车：关闭面板并跳转到所选的一处。
@@ -876,7 +1051,13 @@ impl App {
         // 列表已经取走，关闭面板时不保留淡出的影子：选中一项后就跳转过去，视图已经换了位置，
         // 影子没有意义。
         self.close_picker();
-        if places.kind == PlacesKind::Bookmarks {
+        if place.path.as_os_str().is_empty() && places.kind.previews() {
+            self.jump_to(
+                place.line,
+                place.col.unwrap_or(0),
+                places.name.chars().count(),
+            );
+        } else if places.kind == PlacesKind::Bookmarks {
             // 书签只跳转到所在行，不选中文字。
             self.jump_to(place.line, 0, 0);
         } else {
