@@ -498,3 +498,27 @@ checks-not-here = Tests must be in this workspace
 
 checks-module = Run module
 checks-elapsed = Last run { $duration }
+
+cmd-rerun-last-tests = Rerun Last Test Selection
+cmd-copy-failure-report = Copy Failure Report…
+
+checks-last = Rerun Last
+checks-stale = Outdated · Previous result
+checks-no-last = No previous test run
+checks-report = Failure Report
+checks-no-report = No failure to copy
+checks-copy = Copy Report
+checks-preview = Preview Full Report
+checks-report-title = Failure report · Check commands and logs for sensitive data
+checks-report-copied = Failure report copied
+checks-stale-commit = Tests failed, are outdated or do not cover these staged versions
+checks-continue = Commit Anyway
+checks-exit = Exit code
+checks-unverified = Not verified
+checks-clipped = Output excerpt
+
+cmd-show-services = Show Services and Ports
+cmd-worktree-setup = Set Up Worktree Environment
+
+checks-aborted = Test process failed, result unconfirmed
+checks-incomplete = Incomplete output, result unconfirmed

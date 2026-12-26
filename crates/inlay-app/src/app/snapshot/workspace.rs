@@ -3,6 +3,7 @@
 
 use super::*;
 
+mod checkpoints;
 mod chosen;
 mod conflict_version;
 pub(super) mod folders;

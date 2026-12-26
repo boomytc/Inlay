@@ -457,6 +457,7 @@ impl App {
             MarkdownStatistics => self.writing_stats(),
             ReviewBatch => self.review_batch(),
             UndoBatch => self.undo_batch(),
+            WorkspaceCheckpoints => self.workspace_checkpoints(),
             LocalHistory => self.local_history(),
 
             // 日志里 `⌘F` 是提交筛选输入框，不进入分支、标签搜索。
@@ -588,6 +589,8 @@ impl App {
             RunNearestTest => self.run_test_here(false),
             RunFileTests => self.run_test_here(true),
             RerunFailedTests => self.rerun_failed_tests(),
+            RerunLastTests => self.rerun_last_tests(),
+            CopyFailureReport => self.choose_failure_report(),
             LspNextProblem | LspPreviousProblem => self.step_lsp_problem(action == LspNextProblem),
             LspStart | LspStop | LspRestart => {
                 let Some(id) = self.editor.active().map(|doc| doc.id) else {
@@ -674,6 +677,7 @@ impl App {
             GitCopyPendingChangesAsPrompt => self.copy_pending_prompt(),
             GitClone => self.open_clone_dialog(),
             GitPublishGitHub => self.open_publish_github_dialog(),
+            GitHubDelivery => self.open_github_delivery(),
             GitAddRemote => {
                 if self.git.root.is_none() {
                     self.flash(inlay_i18n::t!("git-not-a-repository"));
@@ -740,6 +744,8 @@ impl App {
             ToggleTerminal => self.toggle_terminal(),
             ToggleTerminalPanel => self.click_terminal_button(),
             EnableTerminal => self.settings_toggle(crate::layout::Setting::TerminalModule),
+            ShowServices => self.show_services(),
+            SetupWorktree => self.setup_worktree(false),
             RunConfiguration => self.run_current_config(),
             RunCurrentFile => self.run_active_file(),
             SelectPythonInterpreter => self.open_python_picker(),
@@ -886,7 +892,9 @@ impl App {
             }
             Action::GitRevertChange if self.combined_active() => return false,
             Action::GitCopyPendingChangesAsPrompt if self.git.root.is_none() => return false,
-            Action::RunConfiguration if self.editor.root().is_none() => return false,
+            Action::RunConfiguration | Action::SetupWorktree if self.editor.root().is_none() => {
+                return false;
+            }
             Action::ToggleAlwaysOnTop => return self.can_toggle_always_on_top(),
             Action::CopySelectionAsPrompt => return self.can_copy_selection_as_prompt(),
             // 焦点不在文件树或没有选中项时不可用：快捷键不被占用，交给其他控件处理。

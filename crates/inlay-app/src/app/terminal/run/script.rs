@@ -151,6 +151,7 @@ pub(super) fn script_config(
     Some(RunConfig {
         name: path.file_name()?.to_string_lossy().into_owned(),
         steps: Vec::new(),
+        ready: None,
         command: command.into_owned(),
         args: vec![path.to_string_lossy().into_owned()],
         cwd,

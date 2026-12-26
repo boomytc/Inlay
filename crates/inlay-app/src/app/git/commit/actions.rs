@@ -464,7 +464,7 @@ impl App {
             self.notify(NoticeKind::Warning, t!("git-commit-scope-changed"));
             return;
         }
-        if self.reformat_first() || self.check_todo_first() {
+        if self.warn_unverified() || self.reformat_first() || self.check_todo_first() {
             return;
         }
         let message = self.git.commit.message.text().trim().to_owned();

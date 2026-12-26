@@ -405,6 +405,16 @@ fn review_json(review: &super::GitReview) -> Json {
         ("anchor", Json::String(review.anchor.clone())),
         ("offset", Json::Number(review.offset)),
         ("reviewed", Json::Object(marks)),
+        (
+            "comments",
+            Json::Array(
+                review
+                    .comments
+                    .iter()
+                    .map(super::ReviewComment::json)
+                    .collect(),
+            ),
+        ),
     ])
 }
 
@@ -423,6 +433,14 @@ fn read_review(v: &Json) -> Option<super::GitReview> {
             .and_then(Json::as_number)
             .filter(|n| n.is_finite() && *n >= 0.0)
             .unwrap_or_default(),
+        comments: r
+            .get("comments")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(super::ReviewComment::read)
+            // 旧版按文件存储的批注数量没有上限。限制新增，不截断已迁移的记录。
+            .collect(),
         reviewed: r
             .get("reviewed")?
             .as_object()?

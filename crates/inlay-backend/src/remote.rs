@@ -33,7 +33,10 @@ use std::time::{Duration, Instant};
 pub use control::SshCommand;
 pub use deploy::{Abort, ConnectError, Deploy, Program, Stage, encoded_powershell};
 pub use files::create_new_with_parents;
-pub use forward::{forward_port, stop_port_forwards};
+pub use forward::{
+    ForwardedPort, forward_port, forwarded_ports, loopback_listening, stop_forwarded_port,
+    stop_port_forwards,
+};
 pub use host::{Host, Shell, host};
 pub(crate) use registry::connection;
 #[cfg(any(test, feature = "test-support"))]

@@ -1028,6 +1028,11 @@ impl App {
                 }
                 entries.push(MenuEntry::Separator);
                 entries.push(MenuEntry::Item(MenuCommand::RunEdit, true));
+                entries.push(MenuEntry::Item(MenuCommand::RunServices, true));
+                entries.push(MenuEntry::Item(
+                    MenuCommand::RunSetup,
+                    self.editor.root().is_some(),
+                ));
                 entries
             }
             MenuTarget::NewTab => {

@@ -162,3 +162,36 @@ terminal-run-new = Run in New Terminal
 terminal-run-interrupt = Interrupt and Run
 terminal-run-expired = The shell prompt did not return in time. Run canceled.
 terminal-run-unknown = Cannot confirm that the terminal is idle. Run in a new terminal?
+
+terminal-service-ready = Wait up to { $timeout } ms for loopback port { $port }
+terminal-service-busy = Port { $port } is busy or could not be checked. Launch cancelled.
+terminal-service-timeout = Could not reach port { $port } before the deadline. Workflow stopped.
+
+terminal-service-forward = Forward SSH Port
+terminal-service-prompt = Port number or loopback URL
+terminal-service-invalid = Enter a loopback URL or a port from 1 to 65535
+terminal-service-open = Open in Browser
+terminal-service-copy = Copy Address
+terminal-service-terminal = Go to Terminal
+terminal-service-stop = Stop Task
+terminal-service-stop-group = Stop Workflow
+terminal-service-unforward = Stop Forwarding
+terminal-service-gone = The terminal, task or port changed. Reopen Services and Ports.
+terminal-service-empty = No services found. Start a development server in the terminal and try again.
+terminal-service-local = Local
+terminal-service-ended = Terminal exited
+terminal-service-mapping = Forwarded
+terminal-service-restart-group = Restart Workflow
+terminal-service-unforwarded = Port forwarding stopped
+
+terminal-worktree-skip = Skip Setup
+terminal-worktree-init = Initialize
+terminal-worktree-launch = Start Service
+terminal-worktree-next = Choose a Startup Task Only
+terminal-worktree-finish = Run Setup Only
+terminal-worktree-empty = No tasks here. Edit Run Configurations first.
+terminal-worktree-overlap = Setup and startup cannot use the same readiness port
+
+terminal-service-starting = Waiting for port
+terminal-service-listening = Ready
+terminal-service-stopping = Stopping

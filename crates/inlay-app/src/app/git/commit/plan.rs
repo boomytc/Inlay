@@ -25,7 +25,7 @@ pub(super) struct Repository {
     oid: Option<String>,
     ahead: u32,
     operation: Option<Operation>,
-    files: Vec<PathBuf>,
+    pub(super) files: Vec<PathBuf>,
     pub options: inlay_git::CommitOptions,
 }
 
@@ -322,6 +322,62 @@ impl App {
         }
         self.git.commit.plan = Some(plan);
         self.git_commit_resumed();
+    }
+
+    pub(super) fn warn_unverified(&mut self) -> bool {
+        if self.git.commit.tests_overridden || !self.checks.suite.has_runs() {
+            return false;
+        }
+        self.refresh_test_inputs();
+        let Some(plan) = self.git.commit.plan.as_ref() else {
+            return false;
+        };
+        // 测试读磁盘，部分暂存的索引内容即使刚跑完也未被验证。
+        let partial = plan
+            .targets
+            .iter()
+            .filter_map(|r| {
+                if r.root == plan.current {
+                    self.git.status.as_ref()
+                } else {
+                    self.git.summaries.get(&r.root)
+                }
+            })
+            .flat_map(|s| &s.entries)
+            .filter(|e| (e.staged.is_some() && e.unstaged.is_some()) || e.conflicted())
+            .map(|e| &e.path)
+            .collect();
+        let paths = self.unverified_sources(plan.targets.iter().flat_map(|r| &r.files), &partial);
+        if !paths.is_empty() {
+            let plan = plan.clone();
+            let formatted = self.git.commit.reformat_passed;
+            let todo = self.git.commit.todo_passed;
+            use crate::app::input::context_menu::MenuLabel;
+            let detail = paths.join("\n");
+            let cancel = MenuLabel {
+                title: t!("common-cancel").to_owned(),
+                subtitle: Some(t!("checks-stale-commit").to_owned()),
+                tooltip: Some(detail.clone()),
+            };
+            let proceed = MenuLabel {
+                title: t!("checks-continue").to_owned(),
+                subtitle: Some(detail.clone()),
+                tooltip: Some(detail),
+            };
+            self.show_choices(vec![(cancel, None), (proceed, None)], move |app, i| {
+                if i != 1 || app.git.commit.pending() {
+                    return;
+                }
+                // 仅本次确认免于重复提示，恢复后仍须验证计划和锁内索引。
+                app.git.commit.tests_overridden = true;
+                app.git.commit.reformat_passed = formatted;
+                app.git.commit.todo_passed = todo;
+                app.git.commit.plan = Some(plan.clone());
+                app.git_commit_resumed();
+            });
+            return true;
+        }
+        false
     }
 
     pub(super) fn missing_commit_message(&mut self) -> bool {

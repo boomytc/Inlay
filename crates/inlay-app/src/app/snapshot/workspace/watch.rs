@@ -315,7 +315,7 @@ fn conflicts_wait_for_the_user_to_pick_a_side() {
     // 当前标签显示冲突卡片；另一个标签只在提示条中列出。
     paint(&mut app);
     let (card, buttons) = app.hits.conflict_card.clone().unwrap();
-    assert_eq!(buttons.len(), 3);
+    assert_eq!(buttons.len(), 4);
     assert!(buttons.iter().all(|(b, _)| card.contains(b.x, b.y)));
     assert!(card.right() <= app.layout.editor.right());
     let notice = app.notices.text().map(str::to_owned).unwrap_or_default();

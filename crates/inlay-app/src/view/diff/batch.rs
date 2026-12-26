@@ -15,7 +15,8 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, hits: &mut Vec<(Rect, DiffT
     let total = review.rows.len();
     let check = Rect::new(area.x + 2., area.y + 5., 30., 26.);
     let exit = Rect::new(area.right() - 30., check.y, 26., check.h);
-    let action = t!("batch-apply-short", count = count);
+    let action = review.apply_label();
+    let enabled = review.apply_enabled();
     let width = frame.measure(Font::ui(app.fonts.ui_small), &action) + 18.;
     let apply = Rect::new(
         (exit.x - width - 3.).max(check.right()),
@@ -26,17 +27,19 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, hits: &mut Vec<(Rect, DiffT
     draw_button(frame, p, exit, area, hover(BatchAction::Cancel), false);
     icons::close(frame, center(exit), 7., p.text_dim, area);
     hits.push((exit, DiffTarget::Batch(BatchAction::Cancel)));
-    draw_button(frame, p, check, area, hover(BatchAction::All), false);
-    icons::checkbox(
-        frame,
-        center(check),
-        (count > 0).then_some(count == total),
-        p.accent,
-        p.text_muted,
-        p.popup_bg,
-        area,
-    );
-    hits.push((check, DiffTarget::Batch(BatchAction::All)));
+    if review.checkable() {
+        draw_button(frame, p, check, area, hover(BatchAction::All), false);
+        icons::checkbox(
+            frame,
+            center(check),
+            (count > 0).then_some(count == total),
+            p.accent,
+            p.text_muted,
+            p.popup_bg,
+            area,
+        );
+        hits.push((check, DiffTarget::Batch(BatchAction::All)));
+    }
     let label = format!("{}/{}", review.selected + 1, total);
     let clip = Rect::new(
         check.right(),
@@ -47,7 +50,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, hits: &mut Vec<(Rect, DiffT
     if frame.measure(Font::ui(app.fonts.ui_small), &label) <= clip.w {
         ui_text_small(frame, app, clip.x, clip, &label, p.text_dim, clip);
     }
-    if count > 0 {
+    if enabled {
         frame.rect_clipped(
             apply,
             RADIUS_ROW,
@@ -63,7 +66,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, hits: &mut Vec<(Rect, DiffT
         apply.x + 9.,
         apply,
         &action,
-        if count > 0 { p.accent } else { p.text_muted },
+        if enabled { p.accent } else { p.text_muted },
         apply,
     );
     frame.rect(Rect::new(area.x, list.y - 1., area.w, 1.), p.separator);
@@ -91,15 +94,17 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, hits: &mut Vec<(Rect, DiffT
         );
         let box_area = Rect::new(r.x, r.y, 30., r.h);
         let name_area = Rect::new(box_area.right(), r.y, (r.w - 30.).max(0.), r.h);
-        icons::checkbox(
-            frame,
-            center(box_area),
-            row.checked.then_some(true),
-            p.accent,
-            p.text_muted,
-            p.popup_bg,
-            list,
-        );
+        if review.checkable() {
+            icons::checkbox(
+                frame,
+                center(box_area),
+                row.checked.then_some(true),
+                p.accent,
+                p.text_muted,
+                p.popup_bg,
+                list,
+            );
+        }
         let name = row.name.rsplit(['/', '\\']).next().unwrap_or(&row.name);
         let x = draw_file_icon(frame, p, (name_area.x + 2., center(r).1), name, list) + 6.;
         let shown = ellipsize(frame, &row.name, app.fonts.ui, (r.right() - x - 6.).max(0.));
@@ -109,10 +114,17 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, hits: &mut Vec<(Rect, DiffT
             x,
             r,
             &shown,
-            if row.checked { p.text } else { p.text_dim },
+            if !review.checkable() || row.checked {
+                p.text
+            } else {
+                p.text_dim
+            },
             list,
         );
-        hits.push((box_area.intersect(list), DiffTarget::Batch(toggle)));
+        hits.push((
+            box_area.intersect(list),
+            DiffTarget::Batch(if review.checkable() { toggle } else { select }),
+        ));
         hits.push((name_area.intersect(list), DiffTarget::Batch(select)));
     }
     if let Some(thumb) = scrollbar_thumb(list, panel.scroll, total as f32 * ROW_HEIGHT) {

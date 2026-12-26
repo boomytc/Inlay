@@ -811,3 +811,94 @@ fn an_expired_confirmation_cannot_launch_a_formatter_on_the_replacement() {
     assert!(!app.git.commit.pushes_after());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn stale_test_warning_allows_cancel_then_rechecks_the_commit_plan() {
+    let Some((mut app, root)) = git_app("commit-stale-results", false) else {
+        return;
+    };
+    app.config.terminal_enabled = Some(true);
+    app.run_action(Action::ShowCommit);
+    ready_to_commit(&mut app, "verified later");
+    app.seed_passing_test(&root);
+    app.test_sources_changed(false, &[root.join("src/main.rs")]);
+    let before = last_message(&root);
+    app.git_commit();
+    assert!(
+        app.menu_label(MenuCommand::Choice(1))
+            .subtitle
+            .unwrap()
+            .contains("main.rs")
+    );
+    app.run_menu_command(MenuCommand::Choice(0));
+    assert_eq!(last_message(&root), before);
+    app.git_commit();
+    app.git.commit.message.set_text("changed while confirming");
+    app.run_menu_command(MenuCommand::Choice(1));
+    assert_eq!(last_message(&root), before);
+    app.git_commit();
+    app.run_menu_command(MenuCommand::Choice(1));
+    app.poll_commit();
+    assert_eq!(last_message(&root), "changed while confirming");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn stale_test_warning_does_not_validate_a_partially_staged_version() {
+    let Some((mut app, root)) = git_app("stale-partial", false) else {
+        return;
+    };
+    app.config.terminal_enabled = Some(true);
+    app.run_action(Action::ShowCommit);
+    ready_to_commit(&mut app, "only the index");
+    let before = last_message(&root);
+    fs::write(root.join("src/main.rs"), "fn fixed_only_on_disk() {}\n").unwrap();
+    app.git_refresh();
+    app.seed_passing_test(&root);
+    app.git_commit();
+    app.poll_commit();
+    assert_eq!(last_message(&root), before);
+    assert!(
+        app.menu_label(MenuCommand::Choice(1))
+            .subtitle
+            .unwrap()
+            .contains("main.rs")
+    );
+    app.run_menu_command(MenuCommand::Choice(0));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(unix)]
+#[test]
+fn stale_test_warning_rechecks_after_commit_formatting() {
+    let Some((mut app, root)) = git_app("stale-after-format", false) else {
+        return;
+    };
+    app.config.terminal_enabled = Some(true);
+    app.run_action(Action::ShowCommit);
+    app.state.commit_reformat = true;
+    app.config
+        .format_commands
+        .insert("rust".into(), "tr a-z A-Z".into());
+    ready_to_commit(&mut app, "formatted");
+    app.seed_passing_test(&root);
+    let before = last_message(&root);
+    app.git_commit();
+    app.poll_commit();
+    assert_eq!(last_message(&root), before);
+    assert!(
+        fs::read_to_string(root.join("src/main.rs"))
+            .unwrap()
+            .contains("FN MAIN")
+    );
+    assert!(
+        app.menu_label(MenuCommand::Choice(1))
+            .subtitle
+            .unwrap()
+            .contains("main.rs")
+    );
+    app.run_menu_command(MenuCommand::Choice(1));
+    app.poll_commit();
+    assert_eq!(last_message(&root), "formatted");
+    let _ = fs::remove_dir_all(root);
+}

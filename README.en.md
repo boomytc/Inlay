@@ -143,13 +143,42 @@ The terminal run menu works in local and SSH projects. Save this example as `.in
 }
 ```
 
+Test Explorer keeps previous results and marks them outdated when source files or common build configuration files change in the same workspace folder. **Rerun Last Test Selection** repeats the last confirmed set regardless of the current filter. Commit warnings flag outdated, running or failing tests. For folders where you ran tests, they also flag partially staged source changes and source files rewritten by pre-commit tools in Inlay. Inlay tracks filesystem notifications, saves and unsaved edits in this window. These indicators cannot certify the whole project or the staged snapshot.
+
+Choose **Copy Failure Report…** to preview or copy Markdown for a recent failure. Reports include the directory, command, exit code, diagnostic locations and a bounded log excerpt. They omit environment settings. Check commands and output for sensitive information before sharing.
+
+### Development services and worktree setup
+
+**Show Services and Ports** lists loopback addresses seen in local and SSH terminals. Forward an SSH port, copy an address, jump to a terminal or restart a managed service. The list keeps the scheme, loopback host and port and drops paths and query strings. An address in terminal output does not guarantee the service is still running. When creating a worktree, select which `git.worktreeCopy` rules to use for ignored files. Check for secrets and local configuration first. In the new worktree, **Set Up Worktree Environment** lets you select initialization and startup tasks and confirm the commands.
+
+The following `.inlay/run.json` starts two services in parallel. It waits for TCP connections on both loopback ports before running the integration tests. A listening socket alone does not guarantee application health. An occupied port, failure or timeout cancels later stages. A final test stage stops the group's services on completion. If the final stage starts persistent services, stop the group from the services menu.
+
+```json
+{
+  "configurations": [
+    {"name": "verify-web", "steps": [["api", "web"], "integration"]},
+    {"name": "api", "command": "npm run api", "readyPort": 8080},
+    {"name": "web", "command": "npm run dev", "readyPort": 5173, "readyTimeoutMs": 60000},
+    {"name": "integration", "command": "npm run test:integration"}
+  ]
+}
+```
+
+`readyPort` applies to workflow steps. `readyTimeoutMs` defaults to 30000 and accepts values from 1 to 600000 milliseconds.
+
 ### Reviewing Git changes
 
 When you first open a local repository, choose **Enable Git and Review Changes** in the empty editor. The setting applies to all projects. Inlay opens the combined diff when there are changes. You can also run **Git: Show Uncommitted Changes** from the command palette. Find searches added and removed lines by default. Click the scope in the toolbar to cycle through Before, After and Both sides.
 
 Use **Mark reviewed** in a file header and **Next unread** to continue. Progress counts reviewable sections and lists unavailable sections separately. Review both sections of a partially staged file. Staging or unstaging a whole file preserves its review mark when both sides of the diff stay identical. Review marks leave the index untouched. If the combined view of uncommitted changes is active on exit, reopening the workspace attempts to restore your position. Changed sections show **Recheck**. Stage or unstage a rename as a whole.
 
-After choosing a base for the current branch, select **Review all**. When you finish reviewing and the branch advances, choose **Since review** to inspect the new changes. Add one note per file or clear it and press Enter to remove it. The last 16 sets of branch progress and to-dos are stored locally in plain text. The worktree menu offers separate read-only reviews of commits and uncommitted changes.
+After choosing a base for the current branch, select **Review all**. When you finish reviewing and the branch advances, choose **Since review** to inspect the new changes. Branch, commit and workspace reviews share the last 16 sets of progress and notes, stored locally in plain text. Git object and file mode changes now invalidate review marks, so some older marks may need review after upgrading. The worktree menu offers separate reviews of commits and uncommitted changes.
+
+Select code in the combined diff to add a line note. Each file can have multiple notes marked To fix, Question, Suggestion or Resolved. Open **Review notes** to jump to a location, check for changed content or select notes to copy as Markdown. Notes stay local until you share them.
+
+In the worktree menu, choose **Compare worktree overlap…** and select two to six worktrees. Compare committed changes against a common base to see unique files, changes to different ranges in the same file and overlapping ranges. Overlap is a review hint. Once you finish reviewing another worktree’s local branch, confirm **Merge reviewed revision** separately. If the source advanced, review the new changes or merge only the reviewed commit. Compare again if the target changed. If the merge could overwrite ignored files, move them aside before retrying.
+
+Use **GitHub: Pull Requests, Checks and Releases** in the Git menu or command palette to read open PRs, checks and workflows for the current commit, and recent releases on github.com. Select a PR for reviews and checks on its head commit. Lists load only the first page. Reviews on older commits, superseded decisions and decisions that may have newer updates are marked as historical. Select a check for the summary and annotations or open the full log on GitHub. Refresh manually for updates. To access a private repository, sign in to an authorized GitHub account in Inlay.
 
 ### Working with external tools
 
@@ -182,6 +211,14 @@ When replacing from a folder or file row in search results, check the scope, mat
 Choose **Review and Select** when replacing across files or review a multi-file rename. Click a file name to inspect its diff. Use the checkboxes to choose which edits to apply. After closing the tab, run **Review Batch Edits** to resume. Apply changes to editor buffers, then save or use **Undo Last Batch Edit**. Closing or changing an affected document blocks batch undo. Replacement review allows up to 64 MiB of text and changes. **Replace Directly** writes unopened files to disk without batch undo.
 
 Files larger than 16 MiB are searched line by line. Queries that can match across lines show a warning when coverage is limited. Hover to see affected paths or click to edit exclusions. Narrow the search or adjust the query before replacing matches in incomplete results.
+
+### Workspace checkpoints and external edits
+
+Use **Workspace Checkpoints** to save a named local snapshot, including unsaved edits in open files. Compare any two checkpoints or compare one with the workspace and select files and hunks to restore. Inlay creates a backup first. Text edits open in undoable buffers and reach disk on save. Close affected files before confirming creation, removal or renaming, which changes paths on disk immediately. Restoring does not change the Git index. Select up to 256 files per restore. Comparisons support up to 100,000 lines per file and 100,000 review entries. A unique content match across two paths appears as a rename. A failure may leave some path changes applied. Check the automatic backup before retrying.
+
+Checkpoints cover indexed local UTF-8 text files. They skip common sensitive paths, symlinks and oversized files. Limits are 2 MiB per file, 20,000 files and 64 MiB per checkpoint, 12 checkpoints per workspace and 512 MiB overall. Storage is plain text and cannot detect every secret. The local history switch below also disables checkpoints.
+
+When another program changes a file with unsaved edits, choose **Merge** in the conflict card. For text with a common base and up to 2 MiB and 100,000 lines per version, preview non-overlapping changes and choose your version, the disk version or both for each conflict. Edit the result before saving. You can still compare both versions when merging is unavailable.
 
 ### Local history
 

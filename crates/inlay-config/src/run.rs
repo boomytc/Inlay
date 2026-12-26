@@ -23,6 +23,8 @@ pub struct RunConfig {
     pub name: String,
     /// 组合任务中各阶段按顺序执行，同一阶段的命令并行。只含普通命令，不递归展开。
     pub steps: Vec<Vec<Arc<RunConfig>>>,
+    /// 在任务组内持续运行，回环 TCP 端口就绪后允许下一阶段开始。端口和毫秒超时。
+    pub ready: Option<(u16, u32)>,
     /// 交给 shell 执行的命令行。
     pub command: String,
     /// 追加在命令行之后的参数，每项按原样传给程序。
@@ -39,7 +41,9 @@ impl RunConfig {
     /// 名字不在其中。各部分前面记有种类和个数，每项前面记有长度：内容在相邻的项、参数与环境
     /// 变量之间移动时原文不同。
     pub fn approval(&self) -> String {
-        let mut text = if self.steps.is_empty() {
+        let mut text = if self.ready.is_some() {
+            String::from("service:1:")
+        } else if self.steps.is_empty() {
             String::new()
         } else {
             String::from("workflow:2:")
@@ -67,6 +71,9 @@ impl RunConfig {
                 }
             }
             return text;
+        }
+        if let Some((port, timeout)) = self.ready {
+            add(&format!("ready {port} {timeout}"));
         }
         add(&self.command);
         add(self.cwd.as_deref().unwrap_or_default());
@@ -112,6 +119,7 @@ pub fn detected_run_configs(root: &Path) -> Vec<RunConfig> {
         .map(|(name, command)| RunConfig {
             name,
             steps: Vec::new(),
+            ready: None,
             command,
             args: Vec::new(),
             cwd: None,
@@ -232,6 +240,7 @@ fn parse(source: &str) -> (Vec<RunConfig>, Vec<String>) {
                     configs.push(RunConfig {
                         name,
                         steps: Vec::new(),
+                        ready: None,
                         command: String::new(),
                         cwd: None,
                         args: Vec::new(),
@@ -273,6 +282,7 @@ fn stages(
     commands: &std::collections::HashMap<String, Arc<RunConfig>>,
 ) -> Option<Vec<Vec<Arc<RunConfig>>>> {
     let mut result = Vec::new();
+    let mut ports = std::collections::HashSet::new();
     for stage in raw.as_array()? {
         let mut parallel = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -281,7 +291,9 @@ fn stages(
             .unwrap_or_else(|| std::slice::from_ref(stage));
         for item in names {
             let entry = commands.get(item.as_str()?)?;
-            if !seen.insert(Arc::as_ptr(entry)) {
+            if !seen.insert(Arc::as_ptr(entry))
+                || entry.ready.is_some_and(|(p, _)| !ports.insert(p))
+            {
                 return None;
             }
             parallel.push(Arc::clone(entry));
@@ -297,9 +309,26 @@ fn stages(
 /// 解析一项配置；缺少名字或命令、字段类型不对时返回 `None`。
 fn config(item: &Json, problems: &mut Vec<String>) -> Option<RunConfig> {
     let object = item.as_object()?;
+    let number = |raw: &Json, max: u32| {
+        let n = raw.as_number()?;
+        (n.fract() == 0.0 && (1.0..=f64::from(max)).contains(&n)).then_some(n as u32)
+    };
+    let ready = match object.get("readyPort") {
+        Some(value) => {
+            let port = number(value, u16::MAX.into())?;
+            let timeout = match object.get("readyTimeoutMs") {
+                Some(value) => number(value, 600_000)?,
+                None => 30_000,
+            };
+            Some((port as u16, timeout))
+        }
+        None if object.contains_key("readyTimeoutMs") => return None,
+        None => None,
+    };
     let mut config = RunConfig {
         name: text(object.get("name")?).filter(|s| !s.trim().is_empty())?,
         steps: Vec::new(),
+        ready,
         command: text(object.get("command")?).filter(|s| !s.trim().is_empty())?,
         args: Vec::new(),
         cwd: None,
@@ -307,7 +336,7 @@ fn config(item: &Json, problems: &mut Vec<String>) -> Option<RunConfig> {
     };
     for (key, value) in object {
         match key.as_str() {
-            "name" | "command" => {}
+            "name" | "command" | "readyPort" | "readyTimeoutMs" => {}
             "args" => {
                 let args = value.as_array()?.iter().map(text);
                 config.args = args.collect::<Option<_>>()?;

@@ -16,9 +16,9 @@ pub(crate) struct Loopback {
     /// `http` 或 `https`。
     scheme: String,
     /// 网址中的主机：`localhost`、`127.0.0.1`、`0.0.0.0`、`::1` 或 `::`（不带方括号）。
-    host: String,
+    pub(in crate::app) host: String,
     /// 端口；网址没有写时按协议取 80 或 443。
-    port: u16,
+    pub(in crate::app) port: u16,
     /// 端口之后的部分（路径、查询和片段），可以为空。
     rest: String,
 }
@@ -38,15 +38,28 @@ impl Loopback {
         let (host, port) = match authority.strip_prefix('[') {
             Some(inner) => {
                 let (host, after) = inner.split_once(']')?;
-                (host, after)
+                if !matches!(host, "::" | "::1") {
+                    return None;
+                }
+                (
+                    host,
+                    if after.is_empty() {
+                        None
+                    } else {
+                        Some(after.strip_prefix(':')?)
+                    },
+                )
             }
             None => authority
                 .split_once(':')
-                .map_or((authority, ""), |(host, port)| (host, port)),
+                .map_or((authority, None), |(host, port)| (host, Some(port))),
         };
-        let port = match port.strip_prefix(':').unwrap_or(port) {
-            "" => default,
-            port => port.parse().ok().filter(|&p| p > 0)?,
+        let port = match port {
+            None => default,
+            Some(port) if port.bytes().all(|b| b.is_ascii_digit()) => {
+                port.parse().ok().filter(|&p| p > 0)?
+            }
+            Some(_) => return None,
         };
         let host = host.to_ascii_lowercase();
         ["localhost", "127.0.0.1", "0.0.0.0", "::1", "::"]
@@ -59,9 +72,19 @@ impl Loopback {
             })
     }
 
+    /// 服务列表不留可能包含令牌或个人信息的路径、查询与片段。
+    pub(in crate::app) fn origin(&self) -> String {
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        format!("{}://{host}:{}", self.scheme, self.port)
+    }
+
     /// 转发到本机端口 `local` 之后，浏览器打开的地址：主机不变，监听所有地址的写成
     /// `localhost`。
-    fn local_url(&self, local: u16) -> String {
+    pub(in crate::app) fn local_url(&self, local: u16) -> String {
         let host = match self.host.as_str() {
             "0.0.0.0" | "::" => "localhost",
             "::1" => "[::1]",
@@ -78,14 +101,25 @@ pub(crate) struct Forwarded {
     ticket: inlay_host::Ticket,
     target: Target,
     url: Loopback,
-    /// 本机的端口，或失败的原因。
-    local: std::io::Result<u16>,
+    /// 建立的转发，或失败的原因。
+    local: std::io::Result<remote::ForwardedPort>,
+    open: bool,
 }
 
 impl App {
     /// 打开远端终端里的网址 `url`：指向回环地址时先在后台把端口从 `target` 转发到本机，完成后
     /// 打开本机的地址（[`App::port_forwarded`]），返回真；其他网址返回假，由调用方直接打开。
     pub(in crate::app) fn open_remote_url(&mut self, target: Target, url: &str) -> bool {
+        self.forward_service_url(target, url, true, None)
+    }
+
+    pub(in crate::app) fn forward_service_url(
+        &mut self,
+        target: Target,
+        url: &str,
+        open: bool,
+        generation: Option<u64>,
+    ) -> bool {
         let Some(url) = Loopback::parse(url) else {
             return false;
         };
@@ -96,6 +130,10 @@ impl App {
             );
             return true;
         };
+        if generation.is_some_and(|g| g != session.generation()) {
+            self.flash(t!("terminal-service-gone"));
+            return true;
+        }
         let Some(owner) = self.remote_service() else {
             return true;
         };
@@ -122,11 +160,19 @@ impl App {
                         .env(inlay_git::ASKPASS_ENDPOINT, &askpass.endpoint);
                 }
             };
-            let local = remote::forward_port(&session, &url.host, url.port, options, &prepare);
+            let local = remote::forward_port(
+                &session,
+                &url.host,
+                url.port,
+                url.scheme == "https",
+                options,
+                &prepare,
+            );
             Forwarded {
                 target,
                 url,
                 local,
+                open,
                 session,
                 ticket,
             }
@@ -150,6 +196,7 @@ impl App {
             target,
             url,
             local,
+            open,
             session,
             ticket,
         } = done;
@@ -158,8 +205,14 @@ impl App {
         }
         let (host, remote) = (target.as_str(), url.port.to_string());
         match local {
-            Ok(local) => {
-                if local != url.port {
+            Ok(mapping) => {
+                // 事件排队期间端口可能已被关闭和重用，不能打开后来占用该端口的服务。
+                if !remote::forwarded_ports().contains(&mapping) {
+                    self.flash(t!("terminal-service-gone"));
+                    return;
+                }
+                let local = mapping.local;
+                if !open || local != url.port {
                     let message = t!(
                         "terminal-port-forwarded",
                         host = host,
@@ -168,7 +221,7 @@ impl App {
                     );
                     self.flash(message);
                 }
-                if let Err(error) = system::open_url(&url.local_url(local)) {
+                if open && let Err(error) = system::open_url(&url.local_url(local)) {
                     let error = error.to_string();
                     let message = t!("terminal-link-open-failed", error = error);
                     self.notify(NoticeKind::Error, message);

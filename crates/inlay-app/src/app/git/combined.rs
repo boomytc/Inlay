@@ -23,9 +23,12 @@ use inlay_git::BlameCommit;
 use winit::event::MouseButton;
 
 mod blame;
+mod comments;
 mod commit;
 mod find;
 mod review;
+pub(crate) use comments::comment_location;
+mod review_merge;
 mod section;
 mod selection;
 
@@ -67,6 +70,7 @@ pub(crate) struct Section {
     pub(crate) change: Change,
     /// 这一段的内容。
     pub(crate) body: Body,
+    object: String,
     version: Option<String>,
     /// 是否折叠：只显示段头。
     pub(crate) folded: bool,
@@ -118,27 +122,32 @@ fn file_stamp(path: &Path) -> Option<FileStamp> {
     Some(meta.into())
 }
 
-/// Git 会把被符号链接替换的目录下的原文件列为已删除。只检查末级会读到链接外的同名文件。
-fn external_path_safe(root: &Path, path: &Path) -> bool {
-    let Ok(relative) = path.strip_prefix(root) else {
-        return false;
-    };
+/// 逐级核对路径是否存在。遇到链接或读取失败时返回 None，不能把被替换的目录当成空目录。
+fn exists_without_links(root: &Path, path: &Path) -> Option<bool> {
+    let relative = path.strip_prefix(root).ok()?;
     let mut current = root.to_owned();
     for part in relative.components() {
         let std::path::Component::Normal(name) = part else {
-            return false;
+            return None;
         };
         current.push(name);
         match inlay_backend::fs::symlink_metadata(&current) {
-            Ok(meta) if meta.is_symlink() => return false,
-            Err(error) => return error.kind() == std::io::ErrorKind::NotFound,
+            Ok(meta) if meta.is_symlink() => return None,
+            Err(error) => return (error.kind() == std::io::ErrorKind::NotFound).then_some(false),
             _ => {}
         }
     }
-    true
+    Some(true)
 }
 
 impl Section {
+    /// 可执行、符号链接等模式不一定伴随文字变化。
+    pub(crate) fn object_mode(&self) -> Option<&str> {
+        let (mode, _) = self.object.split_once(':')?;
+        (mode != "000000" && (mode != "100644" || matches!(self.body, Body::Skipped(_))))
+            .then_some(mode)
+    }
+
     /// 段头以下的显示行数：折叠、不显示内容时为 0，还没比较完时留一行写「正在比较」；
     /// 图片段按固定限高折算为显示行数。
     pub(crate) fn body_rows(&self, line_height: f32) -> f64 {
@@ -185,6 +194,8 @@ struct Compared {
 
 /// 「未提交的更改」标签。
 pub(crate) struct CombinedTab {
+    // 同一个文档标签可以换成另一份审阅，旧输入框和菜单不能作用到新列表。
+    review_id: usize,
     /// 标签对应的文档（一个空的只读文档，内容由这里绘制）。
     pub(crate) doc: DocumentId,
     /// 各段，顺序同提交视图的列表。
@@ -251,6 +262,12 @@ impl SectionFold {
     }
 }
 
+fn next_review_id() -> usize {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 impl CombinedTab {
     /// 是否有一段正在折叠、展开：过渡期间逐帧绘制。
     pub(crate) fn folding(&self) -> bool {
@@ -268,6 +285,7 @@ pub(crate) enum CombinedHit {
     Review(usize),
     Note(usize),
     Notes,
+    MergeReviewed,
     NextUnread,
     /// 段头上的「打开文件」。
     OpenFile(usize),
@@ -570,6 +588,7 @@ impl App {
         self.git.blame.forget(id);
         self.git.commit.preview = Some(id);
         self.git.combined = Some(CombinedTab {
+            review_id: next_review_id(),
             doc: id,
             sections: Vec::new(),
             oid: None,
@@ -686,20 +705,20 @@ impl App {
                     .flatten()
             })
             .collect();
+        let switched = self.combined_tab().is_some_and(|t| {
+            self.git
+                .root
+                .as_ref()
+                .is_some_and(|root| *root != t.review.root)
+        });
+        let restored = switched.then(|| self.saved_review());
         let Some(tab) = self.git.combined.as_mut() else {
             return;
         };
         tab.counts.take();
-        if let Some(root) = self
-            .git
-            .root
-            .as_ref()
-            .filter(|root| **root != tab.review.root)
-        {
-            tab.review = inlay_config::GitReview {
-                root: root.clone(),
-                ..Default::default()
-            };
+        if let Some(review) = restored {
+            tab.review_id = next_review_id();
+            tab.review = review;
             tab.resume = false;
         }
         let moved = tab.oid != oid;
@@ -753,6 +772,7 @@ impl App {
                     section
                 }
                 None => Section {
+                    object: String::new(),
                     id: {
                         tab.next_id += 1;
                         tab.next_id
@@ -988,7 +1008,7 @@ impl App {
                 .then(|| file_stamp(&path))
                 .flatten();
             let mut view = match &tool {
-                Ok(_) if external && !external_path_safe(&root, &path) => {
+                Ok(_) if external && exists_without_links(&root, &path).is_none() => {
                     Err(t!("git-review-symlink").to_owned())
                 }
                 Ok(git) => prepare(

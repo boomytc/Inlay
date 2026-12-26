@@ -368,6 +368,7 @@ impl App {
     pub(crate) fn stop_terminal(&mut self) {
         self.checks.suite = Default::default();
         self.checks.builds.clear();
+        self.checks.failures.clear();
         self.checks.dirty = true;
         if self.checks.tests {
             self.checks.open = false;
@@ -664,6 +665,7 @@ impl App {
                 tab.name = names.get(i).cloned().unwrap_or_default();
                 tab.shell = chosen;
                 tab.output = output;
+                tab.remote_generation = host.as_ref().and_then(inlay_backend::remote::generation);
                 tab.remote_target = host;
                 // shell 报告当前目录之前先记下启动目录：此时重启标签或保存现场仍回到这里，
                 // 远端的终端不会因目录为空而换成本机的 shell。
@@ -719,6 +721,7 @@ impl App {
             t.drop_empty_groups();
         }
         let mut replaced = Vec::new();
+        let mut probes = Vec::new();
         if t.error.is_none() {
             let group = t.last_dock_group(Dock::Primary).unwrap_or(0);
             let (size, slack) = geometry
@@ -731,6 +734,9 @@ impl App {
                 let id = t.next_id;
                 if !t.register_workflow_tab(&start.entry, id) {
                     continue;
+                }
+                if start.entry.config.ready.is_some() {
+                    probes.push(id);
                 }
                 client.send(&ToHelper::Spawn {
                     tab: id,
@@ -751,6 +757,7 @@ impl App {
                 tab.name = start.label;
                 tab.cwd = os_bytes(start.directory.as_os_str());
                 tab.remote_target = inlay_backend::locate(&start.directory).map(|at| at.target);
+                tab.remote_generation = start.entry.generation;
                 tab.run = Some(start.entry);
                 if let Some(old) = t.place_run_tab(group, tab, start.replaces) {
                     client.send(&ToHelper::Close { tab: old });
@@ -760,6 +767,9 @@ impl App {
             }
         }
         t.client = Some(owned);
+        for id in probes {
+            self.wait_for_service(id);
+        }
         for (id, drop) in to_editor {
             self.move_terminal_tab_to_editor(id, drop);
         }

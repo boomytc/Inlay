@@ -76,6 +76,49 @@ pub struct DiskComparison {
 pub struct VerifiedConflict(ConflictState);
 
 impl Document {
+    pub(super) fn remember_merge_base(&mut self) {
+        self.merge_base = self
+            .text
+            .rope()
+            .filter(|r| r.len_bytes() <= 2 << 20)
+            .cloned();
+    }
+
+    /// 返回可用于外部修改三方合并的共同基线。恢复时无法确定来源的备份不能推断基线。
+    pub fn conflict_base(&self) -> Option<&Rope> {
+        (self.in_conflict()
+            && !self.in_provisional()
+            && self.readonly_reason().is_none()
+            && self
+                .path
+                .as_deref()
+                .is_some_and(|p| !inlay_backend::is_remote(p))
+            && self.text.rope()?.len_bytes() <= 2 << 20)
+            .then_some(self.merge_base.as_ref()?)
+    }
+
+    /// 只接受对应预览的磁盘和编辑版本，按一次编辑换入结果。撤回到旧基线仍是未保存状态。
+    pub fn finish_conflict_merge(
+        &mut self,
+        checked: Option<VerifiedConflict>,
+        disk: Rope,
+        changes: Vec<inlay_core::Change>,
+    ) -> bool {
+        let Some(sent) = self.text.rope().cloned() else {
+            return false;
+        };
+        if self.conflict_base().is_none() || !self.finish_keep_mine(checked) {
+            return false;
+        }
+        self.history.mark_saved_version(u64::MAX);
+        self.apply_formatted(&sent, changes, 0);
+        if self.text.rope() == Some(&disk) {
+            self.history.mark_saved();
+        }
+        self.merge_base = Some(disk);
+        true
+    }
+
     fn conflict_state(&self) -> ConflictState {
         ConflictState {
             id: self.id,
@@ -187,6 +230,28 @@ impl Document {
         }
     }
 
+    /// 只允许字节可逆的小文本进入三方合并；不可解码时保留原冲突。
+    ///
+    /// # Errors
+    ///
+    /// 没有共同基线、编码变化、内容过大或快照已过期时返回错误。
+    pub fn finish_merge_comparison(
+        &mut self,
+        result: DiskComparison,
+    ) -> Result<Option<(String, String)>, OpenError> {
+        if self.conflict_base().is_none()
+            || self.encoding != result.loaded.encoding
+            || result
+                .loaded
+                .text
+                .rope()
+                .is_none_or(|r| r.len_bytes() > 2 << 20)
+        {
+            return Err(io::Error::other(t!("editor-original-changed")).into());
+        }
+        self.finish_disk_comparison(result)
+    }
+
     /// 在原文档上应用比较结果，见 [`Document::compare_with_disk`]。
     ///
     /// # Errors
@@ -294,6 +359,7 @@ impl Document {
         self.line_ending = loaded.line_ending;
         self.disk = loaded.disk;
         self.history.mark_saved();
+        self.remember_merge_base();
         self.conflict = None;
     }
 
@@ -338,6 +404,7 @@ impl Document {
             return false;
         }
         self.conflict = None;
+        self.merge_base = None;
         true
     }
 }

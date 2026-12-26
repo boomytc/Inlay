@@ -137,3 +137,36 @@ terminal-run-new = 在新终端运行
 terminal-run-interrupt = 中断并运行
 terminal-run-expired = 等待终端返回提示符超时，已取消运行。
 terminal-run-unknown = 无法确认当前终端是否空闲，是否在新终端运行？
+
+terminal-service-ready = 等待回环端口 { $port }，最多 { $timeout } 毫秒
+terminal-service-busy = 端口 { $port } 已占用或无法检测，已取消启动
+terminal-service-timeout = 无法在限时内连接端口 { $port }，已停止该任务组
+
+terminal-service-forward = 转发 SSH 端口
+terminal-service-prompt = 端口号或回环网址
+terminal-service-invalid = 请输入有效的回环网址或 1 到 65535 之间的端口
+terminal-service-open = 在浏览器打开
+terminal-service-copy = 复制地址
+terminal-service-terminal = 前往终端
+terminal-service-stop = 停止任务
+terminal-service-stop-group = 停止任务组
+terminal-service-unforward = 关闭转发
+terminal-service-gone = 终端、任务或转发已变化，请重新打开服务列表
+terminal-service-empty = 尚未发现服务，在终端启动开发服务器后重试
+terminal-service-local = 本机
+terminal-service-ended = 终端已退出
+terminal-service-mapping = 转发
+terminal-service-restart-group = 重新运行任务组
+terminal-service-unforwarded = 已关闭端口转发
+
+terminal-worktree-skip = 暂不初始化
+terminal-worktree-init = 初始化
+terminal-worktree-launch = 启动服务
+terminal-worktree-next = 仅选择启动任务
+terminal-worktree-finish = 仅执行初始化
+terminal-worktree-empty = 此目录没有项目命令，请先编辑运行配置
+terminal-worktree-overlap = 初始化与启动不能重复使用同一就绪端口
+
+terminal-service-starting = 正在等待端口
+terminal-service-listening = 已就绪
+terminal-service-stopping = 正在停止

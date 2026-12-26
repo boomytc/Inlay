@@ -192,6 +192,8 @@ pub(super) enum Then {
     Refresh,
     /// 新建了工作树或克隆了仓库：重新取列表，打开它；`true` 是在新窗口打开。
     Open(PathBuf, bool),
+    /// 只在新建工作树后提供初始化选择，不影响普通克隆或切换。
+    NewWorktree(PathBuf, bool),
     /// 从托管平台选仓克隆完成：绑定新仓库所用账号并打开它。
     OpenBound {
         path: PathBuf,
@@ -1060,7 +1062,9 @@ impl App {
                         self.flash(t!("git-op-done-in", name = name, what = done.what));
                         // 已经换了目录：当前窗口不再换过去，在新窗口打开。
                         match then {
-                            Then::Open(path, _) => self.open_in_new_window(&path),
+                            Then::Open(path, _) | Then::NewWorktree(path, _) => {
+                                self.open_in_new_window(&path)
+                            }
                             Then::OpenBound {
                                 path,
                                 host,

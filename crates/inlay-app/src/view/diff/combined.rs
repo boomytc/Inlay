@@ -315,6 +315,9 @@ fn draw_section_header(
         section.change.letter().to_string(),
         git_color(p, section.change),
     )];
+    if let Some(mode) = section.object_mode() {
+        texts.push((mode.to_owned(), p.text_dim));
+    }
     let (is_svg, svg_visual, is_media_section, media_badge, media_delta) = match &section.body {
         Body::Ready(view) => {
             let is_svg = view.is_svg();
@@ -417,12 +420,8 @@ fn draw_section_header(
     if let Some(tab) = app.combined_tab().filter(|t| t.branch_notes().is_some()) {
         let marked = tab.review_note(section).is_some();
         let hit = CombinedHit::Note(i);
-        let label = if marked {
-            t!("git-review-todo")
-        } else {
-            t!("git-review-note")
-        };
-        let w = frame.measure(Font::ui(small), label) + 14.0;
+        let label = tab.note_button(section);
+        let w = frame.measure(Font::ui(small), &label) + 14.0;
         let button = Rect::new(right - w, y, w, BUTTON);
         if button.x > x + NAME_MIN {
             right = button.x - 4.0;
@@ -432,7 +431,7 @@ fn draw_section_header(
                 app,
                 button.x + 7.0,
                 button,
-                label,
+                &label,
                 if marked { p.warning } else { p.text_muted },
                 clip,
             );
@@ -523,7 +522,8 @@ pub(in crate::view) fn tooltip(app: &App, hit: CombinedHit) -> Option<(Rect, Str
         CombinedHit::Scope => t!("git-find-switch").to_owned(),
         CombinedHit::More => t!("workspace-tip-more-actions").to_owned(),
         CombinedHit::NextUnread => t!("git-review-next").to_owned(),
-        CombinedHit::Notes => t!("git-review-todo").to_owned(),
+        CombinedHit::Notes => t!("git-review-threads").to_owned(),
+        CombinedHit::MergeReviewed => t!("git-review-merge").to_owned(),
         CombinedHit::Note(i) => {
             let tab = app.combined_tab()?;
             tab.review_note(tab.sections.get(i)?)
@@ -624,8 +624,15 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rec
     if let Some(notes) = tab.branch_notes().filter(|n| !n.is_empty()) {
         actions.push((
             CombinedHit::Notes,
-            format!("{} {}", t!("git-review-todo"), notes.len()),
+            format!("{} {}", t!("git-review-threads"), notes.len()),
             true,
+        ));
+    }
+    if tab.can_merge_reviewed() && commit.is_some_and(|c| app.git.root.as_ref() == Some(&c.root)) {
+        actions.push((
+            CombinedHit::MergeReviewed,
+            t!("git-review-merge").to_owned(),
+            false,
         ));
     }
     if done < count {
@@ -657,6 +664,7 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, bar: Rect, hits: &mut Vec<(Rec
         let color = p.text_muted;
         match hit {
             CombinedHit::More => icons::more(frame, c, color, rect),
+            CombinedHit::Note(_) => icons::plus(frame, c, 9.0, color, rect),
             CombinedHit::View => icons::files(frame, c, 1.0, p.text, rect),
             CombinedHit::Layout if app.editor.diff_unified => icons::split(frame, c, color, rect),
             CombinedHit::Layout => icons::diff_inline(frame, c, color, rect),

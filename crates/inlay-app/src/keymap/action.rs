@@ -333,6 +333,7 @@ define_actions! {
     MarkdownStatistics => (Group::Edit, t!("cmd-writing-stats"), "Markdown Writing Statistics and Reading Time"),
     ReviewBatch => (Group::Edit, t!("cmd-review-batch"), "Review Batch Edits"),
     UndoBatch => (Group::Edit, t!("cmd-undo-batch"), "Undo Last Batch Edit"),
+    WorkspaceCheckpoints => (Group::Edit, t!("cmd-workspace-checkpoints"), "Workspace Checkpoints"),
     LocalHistory => (Group::Edit, t!("cmd-local-history"), "Local History"),
     Find => (Group::Find, t!("cmd-find"), "Find"),
     Replace => (Group::Find, t!("cmd-replace"), "Replace"),
@@ -417,6 +418,10 @@ define_actions! {
     RunFileTests => (Group::View, t!("cmd-run-file-tests"), "Run Tests in Current File", Module::Terminal),
     /// 重新运行失败的测试。
     RerunFailedTests => (Group::View, t!("cmd-rerun-failed-tests"), "Rerun Failed Tests", Module::Terminal),
+    /// 重新运行上次确认的整组测试。
+    RerunLastTests => (Group::View, t!("cmd-rerun-last-tests"), "Rerun Last Test Selection", Module::Terminal),
+    /// 预览并复制终端失败信息。
+    CopyFailureReport => (Group::View, t!("cmd-copy-failure-report"), "Copy Failure Report", Module::Terminal),
     /// 跳到当前文档的下一处诊断。
     LspNextProblem => (Group::View, t!("cmd-lsp-next-problem"), "Go to Next Problem", Module::Lsp),
     /// 跳到当前文档的上一处诊断。
@@ -467,6 +472,8 @@ define_actions! {
     GitClone => (Group::View, t!("cmd-git-clone"), "Git: Clone Repository…", Module::Git),
     /// 发布当前目录或仓库到 GitHub。
     GitPublishGitHub => (Group::View, t!("cmd-git-publish-github"), "Git: Publish to GitHub…", Module::Git),
+    /// 查看当前提交与拉取请求的检查和发布状态。
+    GitHubDelivery => (Group::View, t!("cmd-github-delivery"), "GitHub: Pull Requests, Checks and Releases", Module::Git),
     /// 添加远程仓库。
     GitAddRemote => (Group::View, t!("cmd-git-add-remote"), "Git: Add Remote…", Module::Git),
     /// 管理远程仓库（查看地址、编辑、重命名、移除）。
@@ -522,6 +529,8 @@ define_actions! {
     /// 启用终端模块；模块关闭时列出，使内置终端可以从命令面板找到。
     EnableTerminal => (Group::View, t!("cmd-enable-terminal"), "Terminal: Enable Built-in Terminal"),
     /// 运行当前选中的配置；运行中时重新运行。
+    ShowServices => (Group::View, t!("cmd-show-services"), "Show Services and Ports", Module::Terminal),
+    SetupWorktree => (Group::View, t!("cmd-worktree-setup"), "Set Up Worktree Environment", Module::Terminal),
     RunConfiguration => (Group::View, t!("cmd-run-configuration"), "Run Configuration", Module::Terminal),
     /// 在终端中运行当前标签的文件（见 `App::run_active_file`）。
     RunCurrentFile => (Group::View, t!("cmd-run-current-file"), "Run Current File", Module::Terminal),
@@ -802,6 +811,7 @@ impl Action {
             | MarkdownStatistics
             | ReviewBatch
             | UndoBatch
+            | WorkspaceCheckpoints
             | LocalHistory
             | CursorLeft
             | CursorRight

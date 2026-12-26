@@ -147,6 +147,18 @@ impl App {
         let offset = (part.source.start + (start - part.base)).min(part.source.end);
         let range = (offset, (offset + (end - start)).min(part.source.end));
         tab.found = Some((start, end));
+        self.reveal_combined_selection(i, side, range);
+    }
+
+    pub(super) fn reveal_combined_selection(
+        &mut self,
+        i: usize,
+        side: usize,
+        range: (usize, usize),
+    ) {
+        let Some(tab) = self.git.combined.as_mut() else {
+            return;
+        };
         tab.select_section(i);
         let section = &mut tab.sections[i];
         section.folded = false;

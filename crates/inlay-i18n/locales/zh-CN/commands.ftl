@@ -498,3 +498,27 @@ checks-not-here = 仅支持在当前工作区内运行测试
 
 checks-module = 按模块运行
 checks-elapsed = 上次运行 { $duration }
+
+cmd-rerun-last-tests = 重跑上次测试
+cmd-copy-failure-report = 复制失败报告…
+
+checks-last = 重跑上次
+checks-stale = 已过期 · 上次结果
+checks-no-last = 尚未运行测试
+checks-report = 失败报告
+checks-no-report = 暂无可复制的失败记录
+checks-copy = 复制报告
+checks-preview = 预览全文
+checks-report-title = 失败报告 · 请检查命令和日志是否包含敏感信息
+checks-report-copied = 已复制失败报告
+checks-stale-commit = 测试未通过、已过期或未覆盖以下暂存版本
+checks-continue = 仍然提交
+checks-exit = 退出码
+checks-unverified = 未验证
+checks-clipped = 已截取部分输出
+
+cmd-show-services = 显示服务与端口
+cmd-worktree-setup = 初始化工作树环境
+
+checks-aborted = 测试进程失败，结果未确认
+checks-incomplete = 输出不完整，结果未确认

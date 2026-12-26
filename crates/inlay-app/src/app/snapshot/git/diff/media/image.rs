@@ -821,6 +821,7 @@ fn preview_slot_reset_svg_refresh_inherit_renamed_media_and_split_pane_isolation
 
     let git_tool = inlay_git::Git::find(&inlay_tools::shell::Shell::default()).unwrap();
     let renamed = CommitFile {
+        object: String::new(),
         path: logo_svg.clone(),
         from: Some(logo_png.clone()),
         change: Change::Renamed,

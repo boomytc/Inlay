@@ -194,7 +194,11 @@ fn worktrees_are_created_removed_and_pruned() {
         app.worktree_dir_hint("feat/x"),
         format!("{}/feat-x", inlay_editor::display_name(&trees))
     );
-    create(&mut app, "feat/x");
+    fill_dialog(&mut app, "feat/x");
+    assert!(!app.overlays.form_dialog.as_ref().unwrap().copy);
+    app.overlays.form_dialog.as_mut().unwrap().focus = crate::layout::DialogPart::Copy;
+    app.form_activate();
+    app.submit_form_dialog();
     assert!(app.overlays.form_dialog.is_none());
     let feat = trees.join("feat-x");
     assert_eq!(std::fs::read_to_string(feat.join(".env")).unwrap(), "KEY=1");
@@ -214,8 +218,10 @@ fn worktrees_are_created_removed_and_pruned() {
         &mut app,
         MenuCommand::GitBranch(BranchOp::NewWorktree, other),
     );
+    app.run_menu_command(MenuCommand::Choice(0));
     assert_eq!(app.git.worktrees.len(), 3);
     assert!(trees.join("other").join(".git").is_file());
+    assert!(!trees.join("other").join(".env").exists());
 
     // 对话框里输入已有的名字：已有分支直接签出，被其他工作树占用时切换过去，当前分支不可用。
     git_in(&root, &["branch", "spare"]);
@@ -265,6 +271,7 @@ fn worktrees_are_created_removed_and_pruned() {
     // 日志里的提交：游离地签出，目录用短提交号。
     let oid = app.git.status.as_ref().unwrap().oid.clone().unwrap();
     app.new_worktree_at(oid.clone(), None);
+    app.run_menu_command(MenuCommand::Choice(0));
     let short = &oid[..7];
     assert!(trees.join(short).join(".git").is_file());
     assert_eq!(app.git.worktrees.len(), 5);
@@ -820,5 +827,34 @@ fn branch_review_other_worktree_separates_commits_index_and_disk() {
     assert_eq!(app.git.root.as_deref(), Some(root.as_path()));
     assert_eq!(std::fs::read_to_string(path).unwrap(), "three");
     let _ = std::fs::remove_dir_all(linked);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+mod overlap;
+
+#[test]
+fn worktree_copy_rules_require_opt_in_for_each_pattern() {
+    use crate::app::input::context_menu::MenuCommand::Choice;
+    let Some((mut app, root)) = git_app("git-worktree-copy-choice", false) else {
+        return;
+    };
+    let ignored = root.join(".git/info/exclude");
+    std::fs::write(&ignored, ".env\nprofile.txt\n").unwrap();
+    std::fs::write(root.join(".env"), "TOKEN=private").unwrap();
+    std::fs::write(root.join("profile.txt"), "non-sensitive").unwrap();
+    app.config.git_worktree_copy = vec![".env".to_owned(), "profile.txt".to_owned()];
+    fill_dialog(&mut app, "isolated");
+    app.overlays.form_dialog.as_mut().unwrap().focus = crate::layout::DialogPart::Copy;
+    app.form_activate();
+    assert_eq!(app.menu_label(Choice(2)).title, "profile.txt");
+    app.run_menu_command(Choice(2));
+    app.run_menu_command(Choice(0));
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    assert_eq!(dialog.copy_globs, ["profile.txt"]);
+    let destination = app.form_plan(dialog).dir.unwrap();
+    app.submit_form_dialog();
+    assert!(destination.join("profile.txt").is_file());
+    assert!(!destination.join(".env").exists());
+    let _ = std::fs::remove_dir_all(destination);
     let _ = std::fs::remove_dir_all(root);
 }

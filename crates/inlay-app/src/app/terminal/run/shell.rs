@@ -117,6 +117,7 @@ impl App {
             return;
         }
         if inlay_backend::is_remote(&entry.folder)
+            || entry.config.ready.is_some()
             || !entry.config.env.is_empty()
             || shell_line(&entry).chars().any(char::is_control)
         {

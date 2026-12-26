@@ -18,14 +18,17 @@ pub enum ConflictAction {
     Compare,
     /// 换成磁盘上的内容。
     TakeDisk,
+    /// 用最后一次同步的文本合并编辑和磁盘两侧的改动。
+    Merge,
     /// 保留未保存的修改，保存时覆盖磁盘上的内容。
     KeepMine,
 }
 
 impl ConflictAction {
     /// 冲突卡片上从左到右的按钮。
-    pub const ALL: [ConflictAction; 3] = [
+    pub const ALL: [ConflictAction; 4] = [
         ConflictAction::Compare,
+        ConflictAction::Merge,
         ConflictAction::TakeDisk,
         ConflictAction::KeepMine,
     ];
@@ -33,6 +36,7 @@ impl ConflictAction {
     /// 按钮上的文字。
     pub fn label(self) -> &'static str {
         match self {
+            ConflictAction::Merge => t!("disk-merge"),
             ConflictAction::Compare => t!("git-disk-conflict-compare"),
             ConflictAction::TakeDisk => t!("git-disk-conflict-take-disk"),
             ConflictAction::KeepMine => t!("git-disk-conflict-keep-mine"),
@@ -68,6 +72,7 @@ impl App {
         let id = doc.id;
         match action {
             ConflictAction::Compare => self.compare_with_disk(id),
+            ConflictAction::Merge => self.merge_disk_changes(id),
             ConflictAction::TakeDisk => self.take_disk_version(id),
             ConflictAction::KeepMine => {
                 self.keep_conflicting_edits(id, doc.disk_stamp(), |app| {

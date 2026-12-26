@@ -3,7 +3,7 @@
 //! 列出工作树、算出新建工作树的目录、把被忽略的文件复制到新工作树，并在移除之前检查里面
 //! 未提交的改动。主要类型是 [`Worktree`] 与 [`WorktreeCheck`]。
 
-use ignore::overrides::OverrideBuilder;
+use ignore::gitignore::GitignoreBuilder;
 
 use super::*;
 
@@ -269,8 +269,7 @@ impl Git {
 
     /// 把仓库 `from` 里被忽略、匹配 `globs` 的文件复制到新建的工作树 `to` 的同一位置。
     ///
-    /// 返回复制了几项，`to` 里已经有的不覆盖。被忽略的整个目录（`git` 列出时合成一项）也整个
-    /// 复制；复制用 `fs::copy`，macOS 上同一磁盘内是 `clonefile`，几乎不占额外空间。
+    /// 返回复制的文件数，`to` 里已经有的不覆盖。目录规则应用到后代，排除规则优先。
     /// WSL 发行版中的仓库在发行版内复制，以保留可执行位和符号链接。
     ///
     /// # Errors
@@ -286,9 +285,18 @@ impl Git {
         if globs.is_empty() {
             return Ok(0);
         }
-        let mut builder = OverrideBuilder::new(from);
-        for glob in globs {
-            builder.add(glob).map_err(|e| {
+        let host = |p: &Path| inlay_backend::locate(p).map(|at| at.target);
+        if host(from) != host(to)
+            || !inlay_backend::fs::symlink_metadata(to).is_ok_and(|m| m.is_dir())
+        {
+            return Err(inlay_i18n::t!("git-worktree-wrong-folder").to_owned());
+        }
+        // 使用 Gitignore 的三态匹配结果，区分没有匹配（继承父目录）与显式排除。
+        let mut builder = GitignoreBuilder::new(from);
+        builder.allow_unclosed_class(false);
+        let (include, exclude): (Vec<_>, _) = globs.iter().partition(|g| !g.starts_with('!'));
+        for glob in include.into_iter().chain(exclude) {
+            builder.add_line(None, glob).map_err(|e| {
                 let (glob, error) = (glob.as_str(), e.to_string());
                 inlay_i18n::t!("git-worktree-copy-invalid-glob", glob = glob, error = error)
             })?;
@@ -302,30 +310,76 @@ impl Git {
             "--ignored",
             "--exclude-standard",
         ]);
-        command.arg("--directory");
+        // 按文件枚举，不能对命中的目录直接递归复制，否则会带走被排除的密钥或嵌套仓库。
         let stdout = self.run(&mut command, STATUS_TIMEOUT, cancel)?;
+        let failed = |path: &str, error: String| {
+            inlay_i18n::t!("git-worktree-copy-failed", path = path, error = error)
+        };
         let mut entries = Vec::new();
-        for entry in stdout.split(|&b| b == 0).filter(|e| !e.is_empty()) {
-            let entry = String::from_utf8_lossy(entry);
-            let (relative, is_dir) = match entry.strip_suffix('/') {
-                Some(dir) => (dir, true),
-                None => (&*entry, false),
+        'files: for entry in stdout.split(|&b| b == 0).filter(|e| !e.is_empty()) {
+            let Ok(relative) = std::str::from_utf8(entry) else {
+                // 有损替换可能误指另一个文件。
+                continue;
             };
-            let source = from.join(relative);
-            let target = to.join(relative);
-            // 新工作树放在仓库里面（`git.worktreeRoot` 写了相对路径）时，被忽略的那个目录里就有
-            // 新工作树自身，复制它会无休止地嵌套下去。
-            if !globs.matched(&source, is_dir).is_whitelist()
-                || inlay_backend::fs::symlink_metadata(&target).is_ok()
-                || to.starts_with(&source)
+            if relative.ends_with('/')
+                || (cfg!(windows) && relative.contains('\\'))
+                || Path::new(relative).components().any(|component| {
+                    !matches!(component, std::path::Component::Normal(_))
+                        || component.as_os_str().eq_ignore_ascii_case(".git")
+                })
             {
+                continue;
+            }
+            let source = from.join(relative);
+            let mut selected = false;
+            for path in source.ancestors().take_while(|&p| p != from) {
+                // 新工作树在被忽略的子目录内时，整个子目录都不复制。
+                if to.starts_with(path) {
+                    continue 'files;
+                }
+                let rule = globs.matched(path, path != source);
+                // 复制规则的方向与 .gitignore 相反，普通规则选中，! 排除。
+                if rule.is_whitelist() {
+                    continue 'files;
+                }
+                selected |= rule.is_ignore();
+            }
+            if !selected {
+                continue;
+            }
+            // 新分支可能把目录签出为指向工作树外的链接。源路径也不能穿过链接。
+            for root in [from, to] {
+                let mut parent = root.to_owned();
+                if let Some(path) = Path::new(relative).parent() {
+                    for part in path {
+                        parent.push(part);
+                        match inlay_backend::fs::symlink_metadata(&parent) {
+                            Ok(meta) if meta.is_dir() => {}
+                            Err(e) if root == to && e.kind() == std::io::ErrorKind::NotFound => {
+                                break;
+                            }
+                            _ => {
+                                return Err(failed(
+                                    relative,
+                                    inlay_i18n::t!("git-worktree-wrong-folder").to_owned(),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            match inlay_backend::fs::symlink_metadata(to.join(relative)) {
+                Ok(_) => continue,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(failed(relative, e.to_string())),
+            }
+            let meta = inlay_backend::fs::symlink_metadata(&source)
+                .map_err(|e| failed(relative, e.to_string()))?;
+            if !meta.is_file() && !meta.is_symlink() {
                 continue;
             }
             entries.push(relative.to_owned());
         }
-        let failed = |path: &str, error: String| {
-            inlay_i18n::t!("git-worktree-copy-failed", path = path, error = error)
-        };
         if let (Some(source), Some(target)) =
             (crate::wsl::locate_here(from), crate::wsl::locate_here(to))
             && source.distro.eq_ignore_ascii_case(&target.distro)
@@ -340,7 +394,14 @@ impl Git {
                 if let Some(parent) = target.parent() {
                     inlay_backend::fs::create_dir_all(parent)?;
                 }
-                inlay_platform::copying::copy_entry(&source, &target)
+                let meta = inlay_backend::fs::symlink_metadata(&source)?;
+                if meta.is_symlink() {
+                    inlay_backend::fs::copy_symlink(&source, &target)
+                } else if meta.is_file() {
+                    inlay_backend::fs::copy(&source, &target).map(drop)
+                } else {
+                    Err(std::io::ErrorKind::InvalidInput.into())
+                }
             };
             copy().map_err(|e| failed(relative, e.to_string()))?;
             copied += 1;

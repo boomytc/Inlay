@@ -147,6 +147,23 @@ fn checks_panel_runs_real_tests_and_retries_one_failure() {
         app.after_terminal_frame();
     }
     shoot_if_asked(&mut app, "test-explorer");
+    app.set_clipboard("untouched".into(), false);
+    assert!(app.run_action(Action::CopyFailureReport));
+    assert_eq!(app.clipboard_text().as_deref(), Some("untouched"));
+    app.run_menu_command(Choice(1));
+    let report = app.clipboard_text().unwrap();
+    assert!(
+        report.contains("cargo test") && report.contains("101") && report.contains("checks::right"),
+        "{report}"
+    );
+    assert!(app.run_action(Action::RerunLastTests));
+    let command = app.menu_label(Choice(0)).subtitle.unwrap();
+    assert!(
+        command.contains("checks::left")
+            && command.contains("checks::extra")
+            && command.contains("checks::right")
+    );
+    app.run_menu_command(Choice(1));
     assert_eq!(
         app.checks
             .rows
@@ -190,6 +207,19 @@ fn checks_panel_runs_real_tests_and_retries_one_failure() {
             .iter()
             .any(|line| line.text.contains("2 filtered out"))
     );
+    app.test_sources_changed(false, &[path]);
+    paint(&mut app);
+    assert!(
+        app.checks
+            .rows
+            .iter()
+            .all(|r| r.severity == Severity::Warning && r.title.contains("已过期"))
+    );
+    shoot_if_asked(&mut app, "tests-outdated");
+    assert!(app.run_action(Action::RerunLastTests));
+    let command = app.menu_label(Choice(0)).subtitle.unwrap();
+    assert!(command.contains("checks::right") && !command.contains("checks::extra"));
+    app.run_menu_command(Choice(1));
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -259,5 +289,39 @@ fn checks_panel_rechecks_unsaved_changes_at_confirmation() {
         app.status.message.as_deref(),
         Some("运行前请先保存修改过的测试文件")
     );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+#[ignore = "requires network access to the public Inlay repository"]
+fn github_delivery_live_public_repository() {
+    use crate::app::git::forge::{delivery::Action as Request, picker::ForgeRowAction};
+    let Some((mut app, root)) = super::git::git_app("github-delivery", false) else {
+        return;
+    };
+    app.git.remote_list = vec![inlay_git::Remote {
+        name: "origin".into(),
+        url: "https://github.com/boomytc/Inlay.git".into(),
+    }];
+    app.git.status.as_mut().unwrap().oid = Some("6b09cb0e5f3af7c79480058f44aee4c11f8fd1a0".into());
+    assert!(app.run_action(Action::GitHubDelivery));
+    shoot_if_asked(&mut app, "github-delivery");
+    let rows = &app.overlays.picker.git_forge.as_ref().unwrap().rows;
+    let check = rows
+        .iter()
+        .position(|r| matches!(r.action, ForgeRowAction::Delivery(Request::Check { .. })))
+        .unwrap_or_else(|| panic!("{rows:?}"));
+    assert!(rows.iter().any(|r| r.title.starts_with('v')
+        && matches!(r.action, ForgeRowAction::Delivery(Request::Link(_)))));
+    assert!(rows.iter().any(|r| r.title.contains("Release")
+        && r.title.contains(inlay_i18n::t!("github-status-success"))));
+    app.overlays.picker.selected = check;
+    app.picker_accept();
+    assert!(matches!(
+        app.overlays.picker.git_forge.as_ref().unwrap().rows[0].action,
+        ForgeRowAction::Delivery(Request::Details { .. })
+    ));
+    app.picker_accept();
+    assert!(app.editor.active().unwrap().name().starts_with("GitHub"));
     let _ = std::fs::remove_dir_all(root);
 }

@@ -174,6 +174,23 @@ impl App {
                 return;
             }
         };
+        // 文件通知可能晚于提交。立即使整理过的仓库中的测试失效。
+        if count > 0 && self.checks.suite.has_runs() {
+            let affected = plan
+                .targets
+                .iter()
+                .filter(|r| {
+                    self.git
+                        .commit
+                        .plan
+                        .as_ref()
+                        .and_then(|old| old.indexes.get(&r.root))
+                        != plan.indexes.get(&r.root)
+                })
+                .flat_map(|r| r.files.iter().cloned())
+                .collect::<Vec<_>>();
+            self.test_sources_changed(false, &affected);
+        }
         self.git.commit.plan = Some(plan);
         // 用提示而不是状态栏：状态栏随后会换成提交完成的消息。
         let (fix, format) = (tasks.contains(&Task::Fix), tasks.contains(&Task::Format));

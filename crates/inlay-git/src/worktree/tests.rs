@@ -188,7 +188,10 @@ fn copies_ignored_files_and_checks_before_removing() {
         linked.to_str().unwrap(),
     ]);
     let cancel = Cancel::default();
-    let globs = [".env*".to_owned(), "config".to_owned()];
+    std::fs::write(main.join("config/private.env"), "TOKEN=fake").unwrap();
+    std::fs::create_dir_all(main.join("config/private")).unwrap();
+    std::fs::write(main.join("config/private/key"), "KEY=fake").unwrap();
+    let globs = [".env*", "config", "!config/private.env", "!config/private/"].map(str::to_owned);
     assert_eq!(git.copy_ignored(&main, &linked, &globs, &cancel), Ok(3));
     assert_eq!(
         std::fs::read_to_string(linked.join(".env.local")).unwrap(),
@@ -196,6 +199,15 @@ fn copies_ignored_files_and_checks_before_removing() {
     );
     assert!(linked.join("config").join("local.toml").is_file());
     assert!(!linked.join("target").exists());
+    assert!(!linked.join("config/private.env").exists());
+    assert!(!linked.join("config/private").exists());
+    // Git 合并显示的整个忽略目录内，也能单独选择具体文件。
+    std::fs::write(main.join("config/other"), "ok").unwrap();
+    assert_eq!(
+        git.copy_ignored(&main, &linked, &["config/other".to_owned()], &cancel),
+        Ok(1)
+    );
+    assert!(linked.join("config/other").exists());
     // 再复制一次时不覆盖 `to` 里已有的同名文件。
     std::fs::write(linked.join(".env"), "mine").unwrap();
     assert_eq!(git.copy_ignored(&main, &linked, &globs, &cancel), Ok(0));
@@ -213,6 +225,25 @@ fn copies_ignored_files_and_checks_before_removing() {
     let target = ["target".to_owned()];
     assert_eq!(git.copy_ignored(&main, &inside, &target, &cancel), Ok(0));
 
+    #[cfg(unix)]
+    {
+        // 源分支下 secrets 目录只忽略 private.env，目标同名目录换成链接。
+        std::fs::create_dir(main.join("secrets")).unwrap();
+        std::fs::write(main.join("secrets/.gitignore"), "private.env\n").unwrap();
+        std::fs::write(main.join("secrets/private.env"), "TOKEN=fake").unwrap();
+        let outside = dir.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        let alias = dir.join("alias");
+        std::os::unix::fs::symlink(&outside, &alias).unwrap();
+        assert!(git.copy_ignored(&main, &alias, &globs, &cancel).is_err());
+        assert!(!outside.join(".env").exists());
+        std::os::unix::fs::symlink(&outside, linked.join("secrets")).unwrap();
+        let result = git.copy_ignored(&main, &linked, &["secrets/private.env".to_owned()], &cancel);
+        assert!(result.is_err(), "{result:?}");
+        assert!(!outside.join("private.env").exists());
+        std::fs::remove_file(linked.join("secrets")).unwrap();
+        std::fs::remove_dir_all(main.join("secrets")).unwrap();
+    }
     let list = git.worktrees(&main, &cancel).unwrap();
     // 新分支仍在 `main` 上，算已合并；改动一个文件、新增一个未跟踪文件后各计数为 1。
     std::fs::write(linked.join("README"), "changed").unwrap();

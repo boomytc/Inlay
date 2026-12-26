@@ -15,6 +15,8 @@ use super::branch::{Then, local_name};
 use crate::app::NoticeKind;
 use crate::app::{AlertButton, App, UserEvent};
 
+type WorktreeCopy = std::rc::Rc<dyn Fn(&mut App, Vec<String>)>;
+
 /// 返回工作树路径的显示文本，发行版路径使用斜杠。
 pub(crate) fn worktree_display_path(path: &Path, root: Option<&Path>) -> String {
     let text = inlay_editor::display_path(path, root);
@@ -320,8 +322,11 @@ impl App {
         let Some(dir) = self.new_worktree_dir(local_name(branch)) else {
             return;
         };
-        let globs = self.config.git_worktree_copy.clone();
-        self.checkout_in_worktree(branch, dir, globs, true);
+        // 快速签出没有复制复选框。配置过忽略文件的用户先明确选择是否复制。
+        let branch = branch.clone();
+        self.worktree_copy_choice(move |app, globs| {
+            app.checkout_in_worktree(&branch, dir.clone(), globs, true)
+        });
     }
 
     /// 把已有的分支签出到新工作树 `dir`：本地分支直接签出；远程分支签出同名的本地分支，还没有
@@ -376,8 +381,77 @@ impl App {
         let Some(dir) = self.new_worktree_dir(&short) else {
             return;
         };
+        self.worktree_copy_choice(move |app, globs| {
+            app.checkout_detached_worktree(oid.clone(), dir.clone(), globs)
+        });
+    }
+
+    pub(super) fn worktree_copy_choice(
+        &mut self,
+        create: impl Fn(&mut App, Vec<String>) + 'static,
+    ) {
+        let choices = self.config.git_worktree_copy.clone();
+        if choices.is_empty() {
+            return create(self, Vec::new());
+        }
+        self.choose_copy_patterns(choices, Vec::new(), std::rc::Rc::new(create));
+    }
+
+    fn choose_copy_patterns(
+        &mut self,
+        globs: Vec<String>,
+        selected: Vec<String>,
+        create: WorktreeCopy,
+    ) {
+        use crate::app::input::context_menu::MenuLabel;
+        let root = self.git.root.clone();
+        let choices: Vec<_> = globs
+            .iter()
+            .filter(|s| !s.starts_with('!'))
+            .cloned()
+            .collect();
+        let label = if selected.is_empty() {
+            t!("git-worktree-skip-copy")
+        } else {
+            t!("git-worktree-copy-selected")
+        };
+        let mut rows = vec![(MenuLabel::plain(label), None)];
+        for pat in &choices {
+            rows.push((MenuLabel::plain(pat), Some(selected.contains(pat))));
+        }
+        rows.push((MenuLabel::plain(t!("common-cancel")), None));
+        self.show_choices(rows, move |app, i| {
+            if app.git.root != root || app.config.git_worktree_copy != globs {
+                return;
+            }
+            if i == 0 {
+                let patterns = if selected.is_empty() {
+                    Vec::new()
+                } else {
+                    globs
+                        .iter()
+                        .filter(|g| g.starts_with('!') || selected.contains(*g))
+                        .cloned()
+                        .collect()
+                };
+                return create(app, patterns);
+            }
+            let Some(pat) = choices.get(i - 1) else {
+                return;
+            };
+            let mut selected = selected.clone();
+            if selected.contains(pat) {
+                selected.retain(|v| v != pat)
+            } else {
+                selected.push(pat.clone())
+            }
+            app.choose_copy_patterns(globs.clone(), selected, create.clone())
+        })
+    }
+
+    fn checkout_detached_worktree(&mut self, oid: String, dir: PathBuf, globs: Vec<String>) {
+        let short = super::log::short(&oid).to_owned();
         let target = self.git_path_arg(&dir);
-        let globs = self.config.git_worktree_copy.clone();
         self.add_worktree(
             t!("git-op-checkout-commit-new-worktree", commit = &short),
             dir,
@@ -425,7 +499,7 @@ impl App {
                 // 工作树已经建好：仍然打开，只说明哪些文件没有复制成功。
                 Err(e) => e,
             };
-            Ok((summary, Then::Open(dir, new_window)))
+            Ok((summary, Then::NewWorktree(dir, new_window)))
         });
     }
 
@@ -442,6 +516,14 @@ impl App {
             | Then::Warn(_)
             | Then::RemoteFetchFailed(_) => return,
             Then::Refresh => {}
+            Then::NewWorktree(path, true) => self
+                .link
+                .shared
+                .request(crate::inlay::Request::NewWorktree(path)),
+            Then::NewWorktree(path, false) => {
+                self.run.setup_path = Some(path.clone());
+                return self.switch_folder(&path);
+            }
             Then::Open(path, true) => self.open_in_new_window(&path),
             Then::Open(path, false) => return self.switch_folder(&path),
             Then::OpenBound {

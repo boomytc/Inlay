@@ -281,11 +281,13 @@ impl Document {
         if self.revision == saved.revision {
             // 期间没改过：和 `save` 一样封口，之后的键入另起一个撤销单元。
             self.history.mark_saved();
+            self.remember_merge_base();
             if let Some(fresh) = written.fresh {
                 self.text = Content::Large(Box::new(fresh));
             }
         } else {
             self.history.mark_saved_version(saved.version);
+            self.merge_base = None;
         }
         self.disk = written.disk;
         self.conflict = None;

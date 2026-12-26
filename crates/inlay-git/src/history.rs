@@ -299,8 +299,26 @@ impl Git {
         b: &str,
         cancel: &Cancel,
     ) -> Result<String, String> {
+        self.common_base(root, &[a, b], cancel)
+    }
+
+    /// 一次求出所有提交的共同祖先。交叉合并有多个最佳基线时，逐对取一个再归并可能丢掉较近的祖先。
+    ///
+    /// # Errors
+    ///
+    /// 没有公共祖先或 `git` 运行失败时返回原因。
+    pub fn common_base(
+        &self,
+        root: &Path,
+        tips: &[&str],
+        cancel: &Cancel,
+    ) -> Result<String, String> {
         let mut command = self.command(root);
-        command.args(["merge-base", a, b]);
+        command.arg("merge-base");
+        if tips.len() > 2 {
+            command.arg("--octopus");
+        }
+        command.arg("--end-of-options").args(tips);
         let stdout = self
             .run(&mut command, SHOW_TIMEOUT, cancel)
             .map_err(|_| inlay_i18n::t!("git-compare-no-fork").to_owned())?;
@@ -504,6 +522,7 @@ impl Git {
             "-z",
             "--no-commit-id",
             "--raw",
+            "--no-abbrev",
             "--numstat",
         ]);
         // 提交号来自日志，分支名来自仓库：加 `--end-of-options`，以 `-` 开头的参数不会被当作选项。

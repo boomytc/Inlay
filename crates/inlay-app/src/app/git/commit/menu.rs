@@ -110,6 +110,7 @@ impl App {
             MenuEntry::Submenu(t!("menu-commit-view").to_owned(), view),
             MenuEntry::Separator,
             item(Action::GitShowLog),
+            item(Action::GitHubDelivery),
             MenuEntry::Item(MenuCommand::GitShowOutput, true),
         ]);
         entries

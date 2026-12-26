@@ -190,6 +190,7 @@ impl Document {
         }
         self.reset_lsp_text();
         self.history.mark_saved();
+        self.remember_merge_base();
     }
 
     /// rope 末尾接上了内容，原来的最后一行是第 `line` 行：重新高亮、更新折叠。

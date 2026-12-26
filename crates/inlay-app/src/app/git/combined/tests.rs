@@ -12,6 +12,7 @@ impl App {
                 let id = tab.next_id;
                 tab.next_id += 1;
                 tab.sections.push(Section {
+                    object: String::new(),
                     id,
                     path,
                     from: None,

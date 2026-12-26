@@ -234,6 +234,8 @@ pub enum MenuCommand {
     NewTerminalShell(usize),
     /// 打开运行配置文件。
     RunEdit,
+    RunServices,
+    RunSetup,
     /// 项目名菜单：最近列表中的目录，参数为列表下标（从 0 起）。
     OpenRecent(usize),
     /// 移除菜单弹出时该位置显示的目录。
@@ -273,6 +275,7 @@ pub enum MenuCommand {
     LocationCompare,
     LocationReviewCommits,
     LocationReviewChanges,
+    LocationOverlap,
     LocationLock(bool),
     LocationMove,
     LocationRepair,
@@ -773,6 +776,8 @@ impl MenuCommand {
             MenuCommand::CloseAll => t!("cmd-close-all-tabs"),
             MenuCommand::RevealInTree => t!("menu-reveal-in-tree"),
             MenuCommand::RunEdit => t!("cmd-edit-run-configurations"),
+            MenuCommand::RunServices => t!("cmd-show-services"),
+            MenuCommand::RunSetup => t!("cmd-worktree-setup"),
             MenuCommand::LspStart => t!("cmd-lsp-start"),
             MenuCommand::LspStop => t!("cmd-lsp-stop"),
             MenuCommand::LspRestart => t!("cmd-lsp-restart"),
@@ -834,6 +839,7 @@ impl MenuCommand {
             MenuCommand::LocationNewWindow => t!("git-location-new-window"),
             MenuCommand::LocationReviewCommits => t!("git-review-other-branch"),
             MenuCommand::LocationReviewChanges => t!("git-review-other-changes"),
+            MenuCommand::LocationOverlap => t!("git-overlap"),
             MenuCommand::LocationCompare => t!("git-branch-compare-with-current"),
             MenuCommand::LocationLock(true) => t!("git-worktree-lock"),
             MenuCommand::LocationLock(false) => t!("git-worktree-unlock"),

@@ -241,6 +241,7 @@ impl Document {
         })?;
         self.history.mark_saved();
         self.disk = written;
+        self.remember_merge_base();
         self.conflict = None;
         Ok(())
     }
@@ -896,6 +897,7 @@ impl Document {
         self.escape_origin = loaded.origin;
         self.line_ending = loaded.line_ending;
         self.disk = loaded.disk;
+        self.remember_merge_base();
         self.conflict = None;
         self.detected_indent = indent::detect(&self.text);
         // 尚不含换行符的文件（例如新建的空文件）使用 `.editorconfig` 指定的换行风格。

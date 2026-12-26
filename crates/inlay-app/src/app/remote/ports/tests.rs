@@ -39,6 +39,11 @@ fn loopback_urls_map_to_the_forwarded_local_port() {
         "ftp://localhost:21/",
         "http://localhost:0/",
         "http://localhost:99999/",
+        "http://[::1]5555",
+        "http://localhost::8123",
+        "http://localhost:+999",
+        "http://localhost:",
+        "http://localhost:80@outside.example.com",
     ] {
         assert_eq!(Loopback::parse(other), None, "{other}");
     }

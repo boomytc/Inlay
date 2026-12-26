@@ -610,6 +610,8 @@ impl App {
             MenuTarget::RunConfigs => match command {
                 MenuCommand::RunSelect(i) => self.select_run_config(i),
                 MenuCommand::RunEdit => self.edit_run_configs(),
+                MenuCommand::RunServices => self.show_services(),
+                MenuCommand::RunSetup => self.setup_worktree(false),
                 _ => {}
             },
             MenuTarget::NewTab => match command {

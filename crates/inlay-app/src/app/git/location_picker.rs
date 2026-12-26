@@ -667,6 +667,7 @@ impl App {
             menu.push(MenuEntry::Item(MenuCommand::LocationCompare, idle));
             menu.push(MenuEntry::Item(MenuCommand::LocationReviewCommits, idle));
             menu.push(MenuEntry::Item(MenuCommand::LocationReviewChanges, idle));
+            menu.push(MenuEntry::Item(MenuCommand::LocationOverlap, idle));
         }
         // 其他工作树有提交不在当前分支上时可以合并。
         if let Some(other) = other.filter(|w| w.branch().is_some()) {
@@ -722,6 +723,10 @@ impl App {
                 self.prune_worktrees();
             }
             MenuCommand::LocationForget => self.remove_repository(&path),
+            MenuCommand::LocationOverlap => {
+                self.close_picker();
+                self.choose_overlap_trees(path);
+            }
             MenuCommand::LocationReviewChanges => {
                 if let Some(w) = worktree.and_then(|i| self.git.worktrees.get(i)) {
                     let title = format!("{} · {}", worktree_name(w), t!("git-combined-title"));

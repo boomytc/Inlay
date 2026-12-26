@@ -691,6 +691,12 @@ impl FileIndex {
         Some(self.files.position(&relative).is_some())
     }
 
+    /// 目录是否纳入本次遍历。即使目录下没有文件，也能与被忽略的目录区分开。
+    pub fn walked_directory(&self, path: &Path) -> bool {
+        self.root.as_deref() == Some(path)
+            || self.relative(path).is_some_and(|p| self.files.walked(&p))
+    }
+
     /// 返回工作区文件在快速打开结果中使用的下标。
     pub fn position_of(&self, path: &Path) -> Option<usize> {
         let relative = self.relative(path)?;

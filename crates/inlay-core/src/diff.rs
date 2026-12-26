@@ -50,6 +50,25 @@ pub fn line_hunks(old: &str, new: &str) -> Vec<LineHunk> {
         .collect()
 }
 
+/// 文本恢复和三方合并使用与 [`line_changes`] 相同的分段，保留换行符的写法差异。
+pub fn line_hunks_exact(old: &str, new: &str) -> Vec<LineHunk> {
+    hunks(&lines(old), &lines(new))
+        .into_iter()
+        .map(|(old, new)| LineHunk { old, new })
+        .collect()
+}
+
+/// 与 [`line_hunks_exact`] 相同，但差分超限时返回 `None`。判断行区间重叠时不能用整段替换推断。
+pub fn try_line_hunks_exact(old: &str, new: &str) -> Option<Vec<LineHunk>> {
+    Some(
+        try_hunks(&lines(old), &lines(new))
+            .ok()?
+            .into_iter()
+            .map(|(old, new)| LineHunk { old, new })
+            .collect(),
+    )
+}
+
 /// 返回一段改动的旧内容 `old` 和新内容 `new` 之间按词比较的结果：两侧各自改动了的字符区间
 /// （按字符计，从 0 起，左闭右开，按位置排列，相邻的区间已合并）。
 ///
@@ -170,6 +189,10 @@ fn count_breaks(bytes: &[u8]) -> usize {
 ///
 /// 先去掉首尾相同的行再差分；差异太大时中间整段算作一处。
 fn hunks<T: Hash + Eq>(a: &[T], b: &[T]) -> Vec<Hunk> {
+    try_hunks(a, b).unwrap_or_else(|coarse| vec![coarse])
+}
+
+fn try_hunks<T: Hash + Eq>(a: &[T], b: &[T]) -> Result<Vec<Hunk>, Hunk> {
     let prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let suffix = a[prefix..]
         .iter()
@@ -179,11 +202,11 @@ fn hunks<T: Hash + Eq>(a: &[T], b: &[T]) -> Vec<Hunk> {
         .count();
     let (a_mid, b_mid) = (&a[prefix..a.len() - suffix], &b[prefix..b.len() - suffix]);
     if a_mid.is_empty() && b_mid.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let (ia, ib) = intern(a_mid, b_mid);
-    diff(&ia, &ib)
-        .unwrap_or_else(|| vec![(0..a_mid.len(), 0..b_mid.len())])
+    Ok(diff(&ia, &ib)
+        .ok_or((prefix..a.len() - suffix, prefix..b.len() - suffix))?
         .into_iter()
         .map(|(ra, rb)| {
             (
@@ -191,7 +214,7 @@ fn hunks<T: Hash + Eq>(a: &[T], b: &[T]) -> Vec<Hunk> {
                 rb.start + prefix..rb.end + prefix,
             )
         })
-        .collect()
+        .collect())
 }
 
 /// 返回把 `old` 改成 `new` 的逐行修改，按位置从后往前排列。

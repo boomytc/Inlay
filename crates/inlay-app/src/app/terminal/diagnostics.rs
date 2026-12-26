@@ -1,5 +1,6 @@
 //! 编译输出按工作目录和命令更新，保留其他运行配置的结果。命令块可能早于画面到达。
 use super::{App, Request, helper, locate::locations};
+use crate::app::checks::failures::Failure;
 use crate::app::{checks::issue, lsp::commands::Problem};
 use inlay_lsp::Severity;
 use inlay_pty::protocol::{Block, Line};
@@ -15,9 +16,11 @@ pub(super) struct Report {
     folder: PathBuf,
     name: String,
     failed: bool,
+    failure: Option<Failure>,
     elapsed: Option<u32>,
     output: String,
     truncated: bool,
+    line_limit: bool,
     tests: Option<std::sync::Arc<crate::app::checks::tests_view::Batch>>,
 }
 
@@ -67,6 +70,21 @@ impl App {
         let folder = configured.map_or_else(|| cwd.clone(), |e| e.folder.clone());
         let failed = block.exit != Some(0);
         let capture = configured.is_some() || failed;
+        let failure = block.exit.filter(|code| *code != 0).map(|code| {
+            let command = configured.map_or_else(
+                || name.clone(),
+                |entry| entry.report_command(self.config.terminal_shell.as_deref()),
+            );
+            Failure::new(
+                &cwd,
+                &command,
+                code,
+                block.duration,
+                configured
+                    .map(|r| r.config.env.as_slice())
+                    .unwrap_or_default(),
+            )
+        });
         let t = &mut self.terminal;
         if let Some(i) = t
             .reports
@@ -80,7 +98,12 @@ impl App {
         }
         if !capture || block.output >= block.end || block.output.is_none() {
             if let Some(batch) = tests {
-                self.checks.suite.record(&batch, "", block.duration);
+                self.checks
+                    .suite
+                    .record(&batch, "", block.duration, failed, false);
+            }
+            if let Some(failure) = failure {
+                self.remember_failure(failure, "", &[], false);
             }
             self.checks.build_finished(folder, name, Vec::new());
             self.request_redraw();
@@ -102,9 +125,11 @@ impl App {
             folder,
             name,
             failed,
+            failure,
             elapsed: block.duration,
             output: String::new(),
             truncated: false,
+            line_limit: block.end.is_some_and(|last| last > end),
             tests,
         });
         t.request(id, (start, end), Request::Diagnostics(block.id));
@@ -134,11 +159,23 @@ impl App {
         }
         let report = t.reports.swap_remove(i);
         if let Some(batch) = report.tests {
-            self.checks
-                .suite
-                .record(&batch, &report.output, report.elapsed);
+            self.checks.suite.record(
+                &batch,
+                &report.output,
+                report.elapsed,
+                report.failed,
+                report.truncated || report.line_limit,
+            );
         }
         let issues = parse(&report.cwd, &report.output, report.failed);
+        if let Some(failure) = report.failure {
+            self.remember_failure(
+                failure,
+                &report.output,
+                &issues,
+                report.truncated || report.line_limit,
+            );
+        }
         self.checks
             .build_finished(report.folder, report.name, issues);
         self.request_redraw();

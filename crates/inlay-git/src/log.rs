@@ -130,6 +130,10 @@ pub enum Arrival {
 /// 分支比较的两方：看的是一方自与另一方分叉以来的改动。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BranchSides {
+    /// 仅当上轮已阅版本是本次目标的祖先时，才可以增量审阅。
+    pub checkpoint: Option<String>,
+    /// 解析此次分支比较时当前分支的完整提交号。合并前要重新核对。
+    pub head_oid: String,
     /// 当前分支的名称。
     pub current: String,
     /// 另一方（分支或标签）的完整引用名。
@@ -138,6 +142,16 @@ pub struct BranchSides {
     pub label: String,
     /// 为真时看的是另一方的改动，否则是当前分支的。
     pub reversed: bool,
+}
+
+impl BranchSides {
+    /// 同一对分支、方向和分叉点共享审阅记录。
+    pub fn review_scope(&self, from: &str) -> String {
+        format!(
+            "{}\0{}\0{}\0{}",
+            self.current, self.other, self.reversed, from
+        )
+    }
 }
 
 /// 比较两个版本：从 `from`（旧的）到 `to`（新的）改了哪些文件。

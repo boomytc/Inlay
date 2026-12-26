@@ -98,6 +98,8 @@ impl WindowProxy {
 pub enum Request {
     /// 新建一个窗口；带目录时在里面打开它，目录已经开在某个窗口里时切到那个窗口。
     NewWindow(Option<PathBuf>),
+    /// 新建工作树时打开对应窗口并提供环境初始化入口。
+    NewWorktree(PathBuf),
     /// 新建一个窗口并在其中打开指定文件。
     NewWindowFile(PathBuf),
     /// 新建一个窗口，把窗口 `.0` 交出的文档 `.1` 放进去；不能新建窗口时交还窗口 `.0`。
@@ -926,6 +928,18 @@ impl Inlay {
                 match request {
                     Request::NewWindow(folder) => {
                         self.new_window(event_loop, folder, None, true);
+                    }
+                    Request::NewWorktree(path) => {
+                        if let Some(key) =
+                            self.new_window(event_loop, Some(path.clone()), None, true)
+                            && let Some(app) = self.by_key(key)
+                            && app
+                                .editor
+                                .root()
+                                .is_some_and(|p| inlay_editor::same_folder(p, &path))
+                        {
+                            app.setup_worktree(true);
+                        }
                     }
                     Request::NewWindowFile(file) => {
                         if let Some(key) = self.new_window(event_loop, None, None, true)

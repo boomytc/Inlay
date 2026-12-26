@@ -243,8 +243,12 @@ impl Compared {
     /// 按块提交用的 key 直接由比较时切分的行计算（切分方式同 `diff::pick_changes`），不必把每段
     /// 改动的每一行另行复制为 `String`。
     pub fn new(old: &Rope, new: &Rope) -> Compared {
+        Self::compare(old, new, diff::line_hunks)
+    }
+
+    fn compare(old: &Rope, new: &Rope, split: fn(&str, &str) -> Vec<LineHunk>) -> Compared {
         let (a, b) = (old.to_string(), new.to_string());
-        let hunks = diff::line_hunks(&a, &b);
+        let hunks = split(&a, &b);
         let inline = hunks.iter().map(|h| inline_marks(old, new, h)).collect();
         let (la, lb) = (diff::lines(&a), diff::lines(&b));
         let keys = hunks
@@ -429,11 +433,22 @@ impl DiffView {
     ///
     /// 长段未改动的内容默认折叠。
     pub fn new(old: DiffSide, new: DiffSide) -> DiffView {
+        let compared = Compared::new(&old.text, &new.text);
+        Self::from_compared(old, new, compared)
+    }
+
+    /// 显示精确的文本差异，换行符变化也占一个改动段。用于逐段恢复和外部合并。
+    pub fn new_exact(old: DiffSide, new: DiffSide) -> DiffView {
+        let compared = Compared::compare(&old.text, &new.text, diff::line_hunks_exact);
+        Self::from_compared(old, new, compared)
+    }
+
+    fn from_compared(old: DiffSide, new: DiffSide, compared: Compared) -> DiffView {
         let Compared {
             hunks,
             inline,
             keys,
-        } = Compared::new(&old.text, &new.text);
+        } = compared;
         let mut view = DiffView {
             old,
             new,

@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 
 use crate::json::Json;
 
+mod comments;
+pub use comments::{ReviewComment, ReviewState};
+
 /// 最近打开的目录的最大数量（个），全部列在「打开最近的项目」中。
 pub const MAX_RECENT: usize = 50;
 
@@ -226,6 +229,8 @@ pub struct GitReview {
     pub offset: f64,
     /// 按段标识保存已阅的内容摘要。
     pub reviewed: BTreeMap<String, String>,
+    /// 本地批注，行号从 1 开始；不记录源代码。
+    pub comments: Vec<ReviewComment>,
 }
 
 /// 分支的本地审阅记录。分叉点和方向也参与分组，避免将另一比较的进度套用到这里。

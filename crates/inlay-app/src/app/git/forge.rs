@@ -4,6 +4,7 @@
 //! [`App::poll_git`] 中收割。令牌只保存在操作系统的凭据存储（[`crate::credentials`]），状态文件
 //! 仅记录不含机密的账号元数据。
 
+pub(crate) mod delivery;
 pub(crate) mod github;
 pub(crate) mod picker;
 pub(crate) mod publish;

@@ -11,9 +11,38 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub(in crate::app) struct Batch {
-    ids: Vec<(PathBuf, String)>,
+    ids: Vec<TestId>,
+}
+
+// 文件与名称不变时，重新发现也可能选到不同的 Cargo 目标或执行目录。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TestId {
+    path: PathBuf,
+    name: String,
+    root: PathBuf,
+    folder: PathBuf,
+    runner: Runner,
+    target: Option<CargoTarget>,
+}
+
+impl Batch {
+    fn matcher(&self) -> impl Fn(&Case) -> bool {
+        let ids: HashMap<_, _> = self
+            .ids
+            .iter()
+            .map(|id| ((&id.path, &id.name), id))
+            .collect();
+        move |c| {
+            ids.get(&(&c.path, &c.name)).is_some_and(|id| {
+                id.root == c.root
+                    && id.folder == c.folder
+                    && id.runner == c.runner
+                    && id.target == c.target
+            })
+        }
+    }
 }
 
 pub(in crate::app) struct Selection {
@@ -47,6 +76,8 @@ enum Outcome {
 
 #[derive(Clone, Debug)]
 pub(super) struct Case {
+    root: PathBuf,
+    tested: Option<u64>,
     path: PathBuf,
     line: usize,
     last_line: usize,
@@ -61,14 +92,39 @@ pub(super) struct Case {
 }
 
 impl Case {
-    pub(super) fn issue(&self) -> Problem {
+    fn id(&self) -> TestId {
+        TestId {
+            path: self.path.clone(),
+            name: self.name.clone(),
+            root: self.root.clone(),
+            folder: self.folder.clone(),
+            runner: self.runner,
+            target: self.target.clone(),
+        }
+    }
+
+    pub(super) fn issue(&self, suite: &Suite) -> Problem {
         let (sign, severity) = match self.state {
             Outcome::Passed => ("✓", Severity::Information),
             Outcome::Failed => ("×", Severity::Error),
             Outcome::Skipped => ("–", Severity::Warning),
             Outcome::Unknown => ("○", Severity::Hint),
         };
-        let title = format!("{sign}  {}  {}", self.name, self.detail);
+        let (sign, severity, detail) = if self.stale(suite) {
+            (
+                "↻",
+                Severity::Warning,
+                format!("{}  {sign}  {}", t!("checks-stale"), self.detail),
+            )
+        } else {
+            (sign, severity, self.detail.clone())
+        };
+        let detail = if self.state == Outcome::Unknown && self.tested.is_none() {
+            t!("checks-unverified").to_owned()
+        } else {
+            detail
+        };
+        let title = format!("{sign}  {}  {detail}", self.name);
         issue(self.path.clone(), self.line, 0, title, severity)
     }
 }
@@ -76,6 +132,10 @@ impl Case {
 #[derive(Default)]
 pub(crate) struct Suite {
     pub(super) cases: Vec<Case>,
+    last: Batch,
+    versions: HashMap<PathBuf, u64>,
+    tested_paths: std::collections::BTreeSet<PathBuf>,
+    dirty_roots: std::collections::HashSet<PathBuf>,
     scan: Option<std::sync::Arc<()>>,
     active: Option<Arc<Batch>>,
     pending: VecDeque<RunEntry>,
@@ -105,13 +165,14 @@ impl Suite {
         self.pending.clear();
     }
     fn dispatch(&mut self, batch: &Arc<Batch>) {
-        let ids: std::collections::HashSet<_> =
-            batch.ids.iter().map(|(path, name)| (path, name)).collect();
+        let matches = batch.matcher();
         for case in &mut self.cases {
-            if ids.contains(&(&case.path, &case.name)) {
+            if matches(case) {
                 case.state = Outcome::Unknown;
                 case.detail.clear();
                 case.latest = Arc::downgrade(batch);
+                self.tested_paths.insert(case.path.clone());
+                case.tested = Some(*self.versions.entry(case.root.clone()).or_default());
             }
         }
         self.active = Some(batch.clone());
@@ -122,6 +183,8 @@ impl Suite {
         batch: &Arc<Batch>,
         output: &str,
         elapsed: Option<u32>,
+        failed: bool,
+        truncated: bool,
     ) {
         let key = Arc::downgrade(batch);
         let mut outcomes = HashMap::new();
@@ -152,6 +215,7 @@ impl Suite {
             }
             previous = line;
         }
+        let mut found_failure = false;
         for case in &mut self.cases {
             if !case.latest.ptr_eq(&key) {
                 continue;
@@ -165,6 +229,7 @@ impl Suite {
                 outcomes.get(case.name.as_str())
             };
             if let Some(&(state, detail)) = result {
+                found_failure |= state == Outcome::Failed;
                 case.state = state;
                 case.detail = if state == Outcome::Failed
                     && let Some(reason) = reasons.get(case.name.as_str())
@@ -178,6 +243,21 @@ impl Suite {
             } else {
                 case.state = Outcome::Unknown;
                 case.detail.clear();
+            }
+        }
+        // 参数化用例可能先成功后失败。输出不完整，或进程失败却没有匹配的
+        // 失败用例时，不把前面已输出的成功当成本批通过的依据。
+        if truncated || (failed && !found_failure) {
+            for case in &mut self.cases {
+                if case.latest.ptr_eq(&key) && case.state != Outcome::Failed {
+                    case.state = Outcome::Unknown;
+                    case.detail = if truncated {
+                        t!("checks-incomplete")
+                    } else {
+                        t!("checks-aborted")
+                    }
+                    .to_owned();
+                }
             }
         }
     }
@@ -385,6 +465,8 @@ fn discover_file(root: &Path, path: &Path, text: &str, cases: &mut Vec<Case>) {
             .join("::");
         current = Some((cases.len(), indent));
         cases.push(Case {
+            root: root.to_path_buf(),
+            tested: None,
             path: path.to_owned(),
             folder: folder.to_owned(),
             line,
@@ -512,12 +594,10 @@ fn commands(cases: &[Case]) -> Vec<RunEntry> {
                 cwd: None,
                 env: Vec::new(),
                 steps: Vec::new(),
+                ready: None,
             };
             let mut entry = RunEntry::local(folder.clone(), config);
-            let ids = chunk
-                .iter()
-                .map(|c| (c.path.clone(), c.name.clone()))
-                .collect();
+            let ids = chunk.iter().map(|c| c.id()).collect();
             entry.tests = Some(Arc::new(Batch { ids }));
             entries.push(entry);
         }
@@ -609,21 +689,31 @@ impl App {
                         .map(|c| {
                             (
                                 (c.path, c.name),
-                                (c.folder, c.target, c.state, c.detail, c.latest),
+                                (
+                                    c.root, c.folder, c.target, c.state, c.detail, c.latest,
+                                    c.tested,
+                                ),
                             )
                         })
                         .collect();
                     for c in &mut cases {
-                        if let Some((folder, target, state, detail, latest)) =
+                        if let Some((root, folder, target, state, detail, latest, tested)) =
                             old.get(&(c.path.clone(), c.name.clone()))
+                            && *root == c.root
                             && *folder == c.folder
                             && *target == c.target
                         {
                             c.state = *state;
                             c.detail = detail.clone();
                             c.latest = latest.clone();
+                            c.tested = *tested;
                         }
                     }
+                    app.checks.suite.tested_paths = cases
+                        .iter()
+                        .filter(|c| c.tested.is_some())
+                        .map(|c| c.path.clone())
+                        .collect();
                     app.checks.suite.cases = cases;
                     app.checks.hits.clear();
                     app.checks.dirty = true;
@@ -702,17 +792,13 @@ impl App {
         self.confirm_test_cases(cases);
     }
     pub(in crate::app) fn rerun_test_batch(&mut self, batch: &Batch) {
+        let matches = batch.matcher();
         let cases = self
             .checks
             .suite
             .cases
             .iter()
-            .filter(|c| {
-                batch
-                    .ids
-                    .iter()
-                    .any(|(path, name)| *path == c.path && *name == c.name)
-            })
+            .filter(|c| matches(c))
             .cloned()
             .collect::<Vec<_>>();
         if cases.len() == batch.ids.len() {
@@ -768,7 +854,7 @@ impl App {
                     .workspace
                     .as_ref()
                     .and_then(|ws| ws.folder_of(&c.path))
-                    .is_none()
+                    != Some(c.root.as_path())
             }) {
                 app.flash(t!("checks-not-here"));
                 return;
@@ -783,15 +869,18 @@ impl App {
             for case in &cases {
                 if let Some(&i) = positions.get(&(case.path.clone(), case.name.clone())) {
                     // 光标或行号命令会单独重扫文件。刷新位置，同时保留尚未派发的批次的状态。
+                    if suite.cases[i].id() != case.id() {
+                        suite.cases[i] = case.clone();
+                        continue;
+                    }
                     suite.cases[i].line = case.line;
                     suite.cases[i].last_line = case.last_line;
-                    suite.cases[i].folder.clone_from(&case.folder);
-                    suite.cases[i].target.clone_from(&case.target);
                 } else {
                     suite.cases.push(case.clone());
                 }
             }
             app.checks.dirty = true;
+            suite.last.ids = cases.iter().map(|c| c.id()).collect();
             suite.pending = entries.clone().into();
             app.next_test_batch();
         });
@@ -821,7 +910,7 @@ impl App {
             .editor
             .documents
             .iter()
-            .any(|d| d.is_dirty() && batch.ids.iter().any(|(p, _)| d.path.as_ref() == Some(p)))
+            .any(|d| d.is_dirty() && batch.ids.iter().any(|id| d.path.as_ref() == Some(&id.path)))
         {
             suite.cancel_queue();
             self.flash(t!("checks-dirty"));
@@ -849,79 +938,6 @@ impl App {
     }
 }
 
+mod freshness;
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_cursor_in_a_helper_does_not_run_the_previous_test() {
-        let mut cases = Vec::new();
-        let root = Path::new("project");
-        discover_file(
-            root,
-            &root.join("test_probe.py"),
-            "def test_read():\n    assert True\n\ndef helper():\n    pass",
-            &mut cases,
-        );
-        assert_eq!(cases[0].last_line, 1);
-    }
-
-    #[test]
-    fn delayed_test_output_cannot_overwrite_a_newer_batch() {
-        let root = Path::new("project");
-        let mut suite = Suite::default();
-        discover_file(
-            root,
-            &root.join("calc_test.go"),
-            "func TestRead(t *testing.T) {}",
-            &mut suite.cases,
-        );
-        let batch = || commands(&suite.cases)[0].tests.clone().unwrap();
-        let (old, current) = (batch(), batch());
-        suite.dispatch(&old);
-        suite.dispatch(&current);
-        suite.record(&current, "--- PASS: TestRead (0.01s)", Some(10));
-        suite.record(&old, "--- FAIL: TestRead (0.05s)", Some(50));
-        assert_eq!(suite.cases[0].state, Outcome::Passed);
-        assert_eq!(suite.last_elapsed, Some(10));
-    }
-
-    #[test]
-    fn pytest_matches_full_nodes_with_spaces_and_parameter_values() {
-        let root = Path::new("project");
-        let mut suite = Suite::default();
-        for file in ["test_a.py", "my [folder]/test_a.py"] {
-            discover_file(
-                root,
-                &root.join(file),
-                "def test_read(): pass",
-                &mut suite.cases,
-            );
-        }
-        let batch = commands(&suite.cases)[0].tests.clone().unwrap();
-        suite.dispatch(&batch);
-        suite.record(&batch, "test_a.py::test_read PASSED [ 33%]\nmy [folder]/test_a.py::test_read[hello world] FAILED [ 66%]\nmy [folder]/test_a.py::test_read[another input] PASSED [100%]", None);
-        assert_eq!(suite.cases[0].state, Outcome::Passed);
-        assert_eq!(suite.cases[1].state, Outcome::Failed);
-    }
-
-    #[test]
-    fn cargo_tests_with_identical_names_are_scoped_to_their_target() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        for (path, flag, expected) in [
-            ("src/lib.rs", "--lib", "same"),
-            ("src/main.rs", "--bin inlay-app", "same"),
-            ("src/bin/tool.rs", "--bin tool", "same"),
-            ("src/bin/tool/main.rs", "--bin tool", "same"),
-            ("src/nested/lib.rs", "--lib", "nested::lib::same"),
-            ("tests/flow.rs", "--test flow", "same"),
-        ] {
-            let mut cases = Vec::new();
-            discover_file(root, &root.join(path), "#[test] fn same() {}", &mut cases);
-            assert_eq!(
-                commands(&cases)[0].config.args.join(" "),
-                format!("{flag} -- --exact {expected}")
-            );
-        }
-    }
-}
+mod tests;

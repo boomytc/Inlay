@@ -14,6 +14,7 @@ mod filter;
 mod frame;
 mod keys;
 pub(crate) mod menus;
+mod overlap;
 mod parts;
 mod repository;
 mod time;

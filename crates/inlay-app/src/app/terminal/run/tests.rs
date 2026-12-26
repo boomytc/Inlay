@@ -6,6 +6,7 @@ pub(super) fn config() -> RunConfig {
     RunConfig {
         name: "api".into(),
         steps: Vec::new(),
+        ready: None,
         command: "cargo run".into(),
         args: vec!["--release".into(), "a b".into(), "it's".into()],
         cwd: Some("crates/api".into()),
@@ -148,6 +149,7 @@ fn a_project_in_a_wsl_distro_runs_inside_it_despite_the_default_shell() {
     let config = RunConfig {
         name: "test".into(),
         steps: Vec::new(),
+        ready: None,
         command: "cargo".into(),
         args: vec!["test".into()],
         cwd: None,

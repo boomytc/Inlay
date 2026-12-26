@@ -724,6 +724,7 @@ pub(crate) struct CommitState {
     history_seeded: bool,
     /// 提交前的 TODO 检查已经通过或确认过，放行下一次提交。
     todo_passed: bool,
+    tests_overridden: bool,
     /// 提交前的格式化已经做过，放行下一次提交。
     reformat_passed: bool,
     /// 等待写入其他仓库暂存区的操作：仓库的根目录、暂存还是取消暂存、各个文件。
@@ -833,6 +834,7 @@ impl CommitState {
     pub(super) fn drop_plan(&mut self) {
         self.plan = None;
         self.todo_passed = false;
+        self.tests_overridden = false;
         self.reformat_passed = false;
     }
 
@@ -881,6 +883,7 @@ impl Default for CommitState {
             staging_running: false,
             history_seeded: false,
             todo_passed: false,
+            tests_overridden: false,
             reformat_passed: false,
             other_stage_queue: VecDeque::new(),
             other_stage_running: false,

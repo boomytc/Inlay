@@ -349,6 +349,7 @@ impl App {
             }
         }
 
+        self.test_sources_changed(changes.rescan, &changes.paths);
         self.run_configs_changed(changes.rescan, &changes.paths);
         let paths: HashSet<_> = changes.paths.iter().map(PathBuf::as_path).collect();
         self.invalidate_combined_paths(&paths);

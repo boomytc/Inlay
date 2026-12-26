@@ -588,6 +588,8 @@ const IDS: &[(Action, &[&str], &[&str])] = &[
         &["Stop"],
         &["workbench.action.debug.stop"],
     ),
+    (ShowServices, &["showServices"], &[]),
+    (SetupWorktree, &["setupWorktree"], &[]),
     (EditRunConfigurations, &["editRunConfigurations"], &[]),
     (RunCurrentFile, &[], &["python.execInTerminal"]),
     (SelectPythonInterpreter, &[], &["python.setInterpreter"]),

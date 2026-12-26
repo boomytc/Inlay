@@ -327,6 +327,17 @@ impl App {
         if self.combined_commit().is_none() {
             tools.push((View, t!("settings-git-combined-diff")));
         }
+        // 窄栏的段头可能容不下批注按钮；选区操作也可从工具栏或更多菜单进入。
+        if let Some(tab) = self.combined_tab()
+            && let Some(i) = tab.current
+            && let Some(Section {
+                body: Body::Ready(view),
+                ..
+            }) = tab.sections.get(i)
+            && view.read_selection.is_some()
+        {
+            tools.push((Note(i), t!("git-note-add")));
+        }
         tools
     }
 
@@ -355,15 +366,17 @@ impl App {
             CombinedHit::More => {
                 let tools = self.combined_tools();
                 let titles = tools.iter().map(|(_, title)| (*title).to_owned()).collect();
-                let doc = self.combined_tab().map(|tab| tab.doc);
+                let identity = |tab: &CombinedTab| (tab.review_id, tab.generation);
+                let review = self.combined_tab().map(identity);
                 self.choose_titles(titles, move |app, i| {
-                    if app.combined_active() && app.combined_tab().map(|tab| tab.doc) == doc {
+                    if app.combined_active() && app.combined_tab().map(identity) == review {
                         app.press_combined(tools[i].0);
                     }
                 });
             }
             CombinedHit::Note(i) => self.open_review_note(i),
             CombinedHit::Notes => self.review_notes(),
+            CombinedHit::MergeReviewed => self.confirm_reviewed_merge(),
             CombinedHit::Review(i) => self.toggle_reviewed(i),
             CombinedHit::NextUnread => self.next_unread(),
             CombinedHit::Previous => self.step_combined_change(false),

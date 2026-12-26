@@ -23,6 +23,10 @@ pub(crate) struct ForgeRow {
 /// 面板的当前模式。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ForgeListKind {
+    Delivery {
+        ticket: std::sync::Arc<super::delivery::Source>,
+        pull: bool,
+    },
     /// 账号与已保存凭据管理。
     Accounts {
         after: Option<AfterLogin>,
@@ -43,6 +47,7 @@ pub(crate) enum ForgeListKind {
 /// 选中一行后执行的动作。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ForgeRowAction {
+    Delivery(super::delivery::Action),
     /// 使用浏览器 Device Flow 登录 GitHub / GHE。
     SignInGitHubDevice(String, Option<AfterLogin>),
     /// 使用访问令牌（PAT）登录。
@@ -50,36 +55,57 @@ pub(crate) enum ForgeRowAction {
     /// 导入本机已登录的 `gh` CLI。
     ImportGhCli(String, Option<AfterLogin>),
     /// 展开账号二级菜单。
-    OpenAccountActions { host: String, username: String },
+    OpenAccountActions {
+        host: String,
+        username: String,
+    },
     /// 设为该主机默认账号。
-    SetDefaultAccount { host: String, username: String },
+    SetDefaultAccount {
+        host: String,
+        username: String,
+    },
     /// 为当前仓库绑定该账号（`None` 表示取消覆盖）。
     BindRepoAccount {
         host: String,
         username: Option<String>,
     },
     /// 退出账号。
-    SignOutAccount { host: String, username: String },
+    SignOutAccount {
+        host: String,
+        username: String,
+    },
     /// 删除某已保存主机的 HTTPS 凭据。
     ForgetSavedOrigin(String),
     /// 返回上一级账号面板（保留待续接操作与可选目标主机）。
     BackToAccounts(Option<AfterLogin>, Option<String>),
     /// 展开某个远程仓库的二级菜单。
-    OpenRemoteActions { name: String, url: String },
+    OpenRemoteActions {
+        name: String,
+        url: String,
+    },
     /// 添加远程仓库。
     AddRemote,
     /// 编辑远程仓库地址。
-    EditRemote { name: String, url: String },
+    EditRemote {
+        name: String,
+        url: String,
+    },
     /// 重命名远程仓库。
-    RenameRemote { name: String },
+    RenameRemote {
+        name: String,
+    },
     /// 立即从该远程获取更新。
-    FetchRemote { name: String },
+    FetchRemote {
+        name: String,
+    },
     /// 复制远程地址。
     CopyRemoteUrl(String),
     /// 在浏览器中打开远程网页。
     OpenRemoteWeb(String),
     /// 确认移除远程仓库。
-    RemoveRemote { name: String },
+    RemoveRemote {
+        name: String,
+    },
     /// 返回远程仓库列表。
     BackToRemotes,
     /// 启动「发布到 GitHub…」。
@@ -113,6 +139,7 @@ impl ForgeList {
             ForgeListKind::Remotes
             | ForgeListKind::RemoteActions { .. }
             | ForgeListKind::NoRemoteGuide => t!("git-remote-manage-placeholder"),
+            ForgeListKind::Delivery { .. } => t!("github-delivery-placeholder"),
             ForgeListKind::GitHubRepos { .. } => t!("git-clone-repo-picker-placeholder"),
         }
     }
@@ -126,7 +153,9 @@ impl ForgeList {
             ForgeListKind::Remotes
             | ForgeListKind::RemoteActions { .. }
             | ForgeListKind::NoRemoteGuide => t!("git-remote-picker-empty"),
-            ForgeListKind::GitHubRepos { .. } => t!("git-clone-repo-empty"),
+            ForgeListKind::Delivery { .. } | ForgeListKind::GitHubRepos { .. } => {
+                t!("git-clone-repo-empty")
+            }
         }
     }
 }
@@ -220,7 +249,7 @@ impl App {
     }
 
     /// 内部公共入口：重置其他列表模式并以 `list` 打开快速选择面板。
-    fn open_forge_picker(&mut self, list: ForgeList) {
+    pub(super) fn open_forge_picker(&mut self, list: ForgeList) {
         self.close_settings();
         if let Some(dialog) = &self.overlays.form_dialog
             && matches!(dialog.kind, crate::app::git::form::FormKind::Clone(_))
@@ -267,6 +296,9 @@ impl App {
         else {
             return;
         };
+        if matches!(kind, ForgeListKind::Delivery { .. }) {
+            return;
+        }
         let rows = self.build_forge_rows(&kind);
         if let Some(list) = &mut self.overlays.picker.git_forge {
             list.rows = rows;
@@ -314,6 +346,7 @@ impl App {
     fn build_forge_rows(&self, kind: &ForgeListKind) -> Vec<ForgeRow> {
         let mut rows = Vec::new();
         match kind {
+            ForgeListKind::Delivery { .. } => return rows,
             ForgeListKind::Accounts { after, host } => {
                 let target_host = host.as_deref().unwrap_or("github.com");
                 let forges = &self.config.git_forges;
@@ -613,6 +646,10 @@ impl App {
             .as_ref()
             .map(|l| l.kind.clone());
         match kind {
+            Some(ForgeListKind::Delivery { pull: true, .. }) => {
+                self.open_github_delivery();
+                true
+            }
             Some(ForgeListKind::AccountActions { .. }) => {
                 self.open_git_account_picker();
                 true
@@ -645,6 +682,7 @@ impl App {
             return;
         };
         match action {
+            ForgeRowAction::Delivery(action) => self.accept_delivery(action),
             ForgeRowAction::None => {}
             ForgeRowAction::SignInGitHubDevice(host, after) => {
                 self.close_picker();

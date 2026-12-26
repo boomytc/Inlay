@@ -167,6 +167,8 @@ pub(crate) struct FormDialog {
     pub folder: Option<PathBuf>,
     /// 是否复制配置 `git.worktreeCopy` 匹配的被忽略的文件。
     pub copy: bool,
+    /// 本次明确选择的工作树复制规则。
+    pub copy_globs: Vec<String>,
     /// 工作树建好以后在新窗口打开（`false` 是当前窗口换过去）。
     pub new_window: bool,
     /// 分支建好以后签出它。
@@ -379,7 +381,9 @@ impl App {
             third: TextField::default(),
             base: None,
             folder: None,
-            copy: true,
+            // 被忽略的配置可能含凭据。只有本次创建明确勾选才复制。
+            copy: false,
+            copy_globs: Vec::new(),
             new_window: false,
             checkout: true,
             hover: None,
@@ -1046,7 +1050,7 @@ impl App {
             dialog.new_window,
         );
         let globs = if dialog.copy {
-            self.config.git_worktree_copy.clone()
+            dialog.copy_globs.clone()
         } else {
             Vec::new()
         };
@@ -1194,6 +1198,31 @@ impl App {
             | DialogPart::RebaseAction(_)
             | DialogPart::RebaseUp
             | DialogPart::RebaseDown) => self.press_rebase_part(part),
+            DialogPart::Copy if matches!(shown, Some(FormKind::Worktree)) => {
+                if let Some(dialog) = self.overlays.form_dialog.as_mut() {
+                    if dialog.copy {
+                        dialog.copy = false;
+                        dialog.copy_globs.clear();
+                    } else if self.config.git_worktree_copy.len() == 1 {
+                        dialog.copy_globs.clone_from(&self.config.git_worktree_copy);
+                        dialog.copy = true;
+                    } else {
+                        self.worktree_copy_choice(|app, globs| {
+                            if let Some(dialog) = app
+                                .overlays
+                                .form_dialog
+                                .as_mut()
+                                .filter(|d| matches!(d.kind, FormKind::Worktree))
+                            {
+                                dialog.copy = !globs.is_empty();
+                                dialog.copy_globs = globs;
+                                app.request_redraw();
+                            }
+                        });
+                    }
+                }
+                self.request_redraw();
+            }
             DialogPart::Copy | DialogPart::NewWindow | DialogPart::Checkout => {
                 if let Some(dialog) = &mut self.overlays.form_dialog {
                     let option = match part {

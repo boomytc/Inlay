@@ -113,7 +113,6 @@ pub(crate) fn locations(line: &Line, bare: bool) -> Vec<Location> {
 }
 
 /// 一行里的网址：（起始格，结束格，网址）。
-#[cfg(test)]
 pub(crate) fn urls(line: &Line) -> Vec<(usize, usize, String)> {
     let (text, cols, cell_end) = cells(line);
     let col_of = |i: usize| cols.get(i).copied().unwrap_or(cell_end);

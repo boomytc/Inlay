@@ -23,6 +23,7 @@ fn every_field_is_read() {
         [RunConfig {
             name: "api".into(),
             steps: Vec::new(),
+            ready: None,
             command: "cargo run".into(),
             args: vec!["--release".into(), "a b".into()],
             cwd: Some("crates/api".into()),
@@ -74,6 +75,7 @@ fn the_approval_text_follows_what_runs() {
     let base = RunConfig {
         name: "a".into(),
         steps: Vec::new(),
+        ready: None,
         command: "run".into(),
         args: vec!["x".into()],
         cwd: None,
@@ -279,4 +281,23 @@ fn malformed_or_recursive_plans_do_not_run_partial_steps() {
         assert_eq!(problems.len(), 1, "{steps}");
         assert!(configs.iter().all(|c| c.name != "group"));
     }
+}
+
+#[test]
+fn ready_ports_must_be_explicit_valid_and_approved() {
+    let source = r#"{"configurations":[{"name":"app","command":"start","readyPort":3000},{"name":"test","steps":["app"]}]}"#;
+    let (configs, issues) = parse(source);
+    assert!(issues.is_empty());
+    assert_eq!(configs[0].ready, Some((3000, 30000)));
+    for value in ["0", "0.5", "65536", "false", r#"3000,"readyTimeoutMs":0"#] {
+        assert!(parse(&source.replace("3000", value)).0.is_empty());
+    }
+    let timed = parse(&source.replace("3000", r#"3000,"readyTimeoutMs":2500"#)).0;
+    assert_ne!(timed[1].approval(), configs[1].approval());
+    assert_eq!(
+        parse(&source.replace(r#"["app"]"#, r#"["app","app"]"#))
+            .0
+            .len(),
+        1
+    );
 }

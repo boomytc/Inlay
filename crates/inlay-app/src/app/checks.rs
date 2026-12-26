@@ -6,6 +6,7 @@ use inlay_i18n::t;
 use inlay_lsp::{Position, PositionEncoding, Severity};
 use std::path::PathBuf;
 
+pub(in crate::app) mod failures;
 pub(crate) mod tests_view;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -62,6 +63,7 @@ pub(crate) struct Panel {
     pub(in crate::app) markdown: Vec<Problem>,
     pub(in crate::app) builds: std::collections::VecDeque<(PathBuf, String, Vec<Problem>)>,
     pub(crate) suite: tests_view::Suite,
+    pub(in crate::app) failures: std::collections::VecDeque<failures::Failure>,
 }
 
 pub(crate) struct Row {
@@ -87,6 +89,8 @@ pub(crate) enum Target {
     Run(usize),
     Refresh,
     Failures,
+    RerunLast,
+    FailureReport,
     Module,
     All,
 }
@@ -102,7 +106,11 @@ impl Panel {
         self.hits.clear();
         self.markdown.clear();
         self.builds.clear();
+        self.failures.clear();
         self.dirty = true;
+    }
+    pub(crate) fn has_failure_reports(&self) -> bool {
+        !self.failures.is_empty()
     }
     pub fn filter(&self) -> &str {
         &self.filters[self.tests as usize]
@@ -166,6 +174,9 @@ impl App {
     }
 
     pub(crate) fn refresh_checks(&mut self) {
+        if self.checks.open && self.checks.tests {
+            self.refresh_test_inputs();
+        }
         if !self.checks.open || !self.checks.dirty {
             return;
         }
@@ -212,7 +223,7 @@ impl App {
         };
         if panel.tests {
             for (i, case) in panel.suite.cases.iter().enumerate() {
-                add(Source::Terminal, case.issue(), Some(i));
+                add(Source::Terminal, case.issue(&panel.suite), Some(i));
             }
         } else {
             for p in self.collect_lsp_problems() {
@@ -364,6 +375,8 @@ impl App {
             Run(i) => self.run_test_ids(vec![i]),
             Refresh => self.discover_tests(None),
             Failures => self.rerun_failed_tests(),
+            RerunLast => self.rerun_last_tests(),
+            FailureReport => self.choose_failure_report(),
             Module => self.select_test_module(),
             All => self.run_test_ids(self.checks.rows.iter().filter_map(|r| r.test).collect()),
         }

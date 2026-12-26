@@ -54,9 +54,11 @@ pub(crate) struct RunEntry {
     /// 配置是从项目文件识别出来的，不是写在配置文件里的。
     pub detected: bool,
     /// 读取配置时的远端连接代号。只允许在同一代连接上启动。
-    generation: Option<u64>,
+    pub(super) generation: Option<u64>,
     /// 任务组名和阶段。子任务独立保留输出，不占用单独运行同一命令的标签。
     step: Option<(String, usize)>,
+    /// 工作树初始化生成的临时组合，重启也须重新确认，不保存授权。
+    setup: bool,
 }
 
 impl RunEntry {
@@ -69,7 +71,18 @@ impl RunEntry {
             generation: None,
             tests: None,
             step: None,
+            setup: false,
         }
+    }
+
+    pub(super) fn report_command(&self, shell: Option<&str>) -> String {
+        let kind = if self.generation.is_some() {
+            ssh::kind(&self.folder)
+        } else {
+            let dir = run_directory(&self.config, &self.folder);
+            launch_kind(&local_launch(&dir, shell, cfg!(windows)), cfg!(windows))
+        };
+        command_line(&self.config, kind)
     }
 
     pub(in crate::app) fn local_preview(&self, shell: Option<&str>) -> String {
@@ -119,6 +132,7 @@ impl RunEntry {
 pub(crate) struct RunConfigs {
     /// 上一次请求读取的目录。切换目录时丢弃原目录的待办操作。
     scope: RunScope,
+    pub(in crate::app) setup_path: Option<PathBuf>,
     /// 只在原终端的下一次提示符执行，中途切换或输入即取消。
     pub(super) interrupted: Option<shell::Interrupted>,
     /// 当前菜单中的配置。
@@ -131,6 +145,7 @@ pub(crate) struct RunConfigs {
     loads: u64,
     /// 后台读好的配置的通道：发送端交给工作线程，接收端由界面线程轮询。
     results: Mailbox<Loaded>,
+    ready: Mailbox<workflow::Probe>,
     edits: Mailbox<(PathBuf, u64, std::io::Result<bool>)>,
     /// 等配置读好后在界面线程上继续做的事（运行、打开菜单）。
     after: Vec<AfterLoad>,
@@ -214,6 +229,7 @@ impl RunScope {
                 generation,
                 tests: None,
                 step: None,
+                setup: false,
             }));
             messages.extend(problems.iter().map(|problem| {
                 let problem = problem.as_str();
@@ -479,6 +495,7 @@ impl App {
 
     /// 收取后台读好的运行配置：只采用最后一次读取的，期间换了目录的丢弃。
     pub(in crate::app) fn poll_run_configs(&mut self) {
+        self.poll_services();
         while let Ok((folder, generation, result)) = self.run.edits.try_recv() {
             if self.remote_enabled()
                 && self.run_scope().paths().any(|path| *path == folder)
@@ -534,7 +551,17 @@ impl App {
         self.run.problems.clear();
         self.run.list.clear();
         self.run.after.clear();
-        self.reload_run_configs();
+        if let Some(path) = self.run.setup_path.take()
+            && self
+                .editor
+                .root()
+                .is_some_and(|p| inlay_editor::same_folder(p, &path))
+            && self.terminal_enabled()
+        {
+            self.setup_worktree(true);
+        } else {
+            self.reload_run_configs();
+        }
     }
 
     /// 窗口建好时读取运行配置和上次选中的配置：启动时恢复的目录不经过 `open_folder_now`。
@@ -620,6 +647,7 @@ impl App {
 
     /// 远端执行每次确认，项目任务组一次展示完整的命令、环境变量与工作目录。
     pub(super) fn confirm_config(&mut self, entry: RunEntry) {
+        let setup = entry.setup;
         if !self.can_launch_config(&entry) {
             return;
         }
@@ -628,7 +656,7 @@ impl App {
         let trusted =
             entry.generation.is_none() && self.state.command_approved(&key, &config.approval());
         // 没有窗口（测试）时无法询问，也不会有用户的操作触发运行。
-        if trusted || self.window.handle.is_none() {
+        if trusted && !setup || self.window.handle.is_none() {
             self.run_in_shell(entry);
             return;
         }
@@ -670,6 +698,16 @@ impl App {
             let cwd = inlay_backend::native_lossy(&dir);
             detail.push('\n');
             detail.push_str(&t!("terminal-run-confirm-cwd", cwd = cwd.as_ref()));
+            if let Some((port, timeout)) = config.ready
+                && step.is_some()
+            {
+                detail.push('\n');
+                detail.push_str(&t!(
+                    "terminal-service-ready",
+                    port = port.to_string(),
+                    timeout = timeout.to_string()
+                ));
+            }
             for (key, value) in &config.env {
                 detail.push('\n');
                 let variable = format!("{key}={value}");
@@ -691,7 +729,22 @@ impl App {
         ];
         let tab = self.terminal.tab().map(|tab| tab.id);
         self.show_alert(&message, &detail, buttons, None, move |index, _| {
-            (index == 0).then(|| UserEvent::RunApproved(Box::new(entry.clone()), tab))
+            if index != 0 {
+                return None;
+            }
+            if setup {
+                let task = entry.clone();
+                return Some(UserEvent::Completed(crate::app::Completion(Box::new(
+                    move |app| {
+                        if app.editor.root() == Some(task.folder.as_path())
+                            && app.can_launch_config(&task)
+                        {
+                            app.start_run(task);
+                        }
+                    },
+                ))));
+            }
+            Some(UserEvent::RunApproved(Box::new(entry.clone()), tab))
         });
     }
 
@@ -1003,6 +1056,13 @@ impl App {
 }
 
 impl TerminalPanel {
+    /// 后台栏、编辑器内的终端也可启动服务，不能只检查当前栏。
+    fn pane_by_id(&self, id: u16) -> Option<&TermTab> {
+        self.all_tabs()
+            .flat_map(TermTab::panes)
+            .find(|tab| tab.id == id)
+    }
+
     fn run_pane(&self, entry: &RunEntry, running: bool) -> Option<(usize, u16)> {
         (0..self.group_count()).find_map(|at| {
             let pane = self
@@ -1058,6 +1118,8 @@ impl super::TerminalPanel {
 }
 
 mod script;
+mod services;
+mod setup;
 mod ssh;
 mod workflow;
 pub(super) use workflow::Workflow;

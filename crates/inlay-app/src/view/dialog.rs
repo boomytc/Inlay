@@ -229,8 +229,12 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         if part == DialogPart::Copy && push.is_none() {
             // 名称后面淡淡地跟着要复制的（配置 `git.worktreeCopy`）。
             let globs = app
-                .config
-                .git_worktree_copy
+                .overlays
+                .form_dialog
+                .as_ref()
+                .map(|d| &d.copy_globs)
+                .filter(|globs| !globs.is_empty())
+                .unwrap_or(&app.config.git_worktree_copy)
                 .join(t!("common-list-separator"));
             let room = (row.right() - end - 8.0).max(0.0);
             let globs = ellipsize(frame, &globs, app.fonts.ui_small, room);

@@ -444,6 +444,8 @@ pub struct Document {
     /// 初次提示冲突或最近一次成功比较的磁盘版本。后续监视事件只更新 `disk`，
     /// 不扩大用户选择「保留当前修改」时允许覆盖的范围。
     conflict: Option<disk::DiskVersion>,
+    /// 小文本保存的共享 Rope 根。脏文档看到磁盘变更时，这一份仍指向两者最后的共同版本。
+    merge_base: Option<Rope>,
     /// 是否为恢复会话时尚未读取的标签（见 `Document::pending`）：文本为空、只读，切换到该标签
     /// 时由 `crate::Editor::load` 替换为已读取的文档。
     pending: bool,
@@ -541,6 +543,7 @@ impl Document {
             text,
             disk: disk::DiskVersion::default(),
             conflict: None,
+            merge_base: None,
             pending: false,
             pending_as_text: false,
             pending_hex: false,
@@ -1181,6 +1184,7 @@ impl Document {
                 && !disk
                     .is_some_and(|saved| saved == self.disk || saved.matches_content(self.disk)));
         if changed && self.is_dirty() {
+            self.merge_base = None;
             self.conflict = Some(self.disk);
         }
         Some(changed && self.is_dirty())

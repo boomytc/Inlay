@@ -4,6 +4,8 @@ use inlay_config::GitReview;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
+const LOCAL_COMMENTS: &str = "changes";
+
 /// 和比较一起在工作线程完成；不把代码正文写入现场。
 pub(super) fn version(view: &DiffView) -> Option<String> {
     let mut digest = Sha256::new();
@@ -12,8 +14,16 @@ pub(super) fn version(view: &DiffView) -> Option<String> {
 }
 
 // 同一分叉点下，全量和增量的左侧不同，按右侧文件版本共享进度。
-pub(super) fn branch_version(view: &DiffView) -> Option<String> {
+pub(super) fn branch_version(view: &DiffView, file: &inlay_git::CommitFile) -> Option<String> {
+    // cat-file 也把不能显示的对象（如子模块）报为缺失，不能据此认定已看过空文本。
+    if view.side(LEFT).missing != (file.change == Change::Added)
+        || view.side(RIGHT).missing != (file.change == Change::Deleted)
+        || file.path.to_str().is_none()
+    {
+        return None;
+    }
     let mut digest = Sha256::new();
+    digest.update(file.object.as_bytes());
     digest_sides(view, &[RIGHT], &mut digest)?;
     Some(format!("{:x}", digest.finalize()))
 }
@@ -164,9 +174,12 @@ impl App {
             .filter(|r| r.root == root)
             .cloned()
             .unwrap_or_else(|| GitReview {
-                root,
+                root: root.clone(),
                 ..Default::default()
             });
+        if let Some(record) = self.saved_comments(&root, LOCAL_COMMENTS) {
+            saved.comments.clone_from(&record.comments);
+        }
         // 兼容早期版本中按暂存状态分别保存的阅读位置与摘要。
         let normalize = |key: String| match key.strip_prefix("index:") {
             Some(path) => format!("all:{path}"),
@@ -191,11 +204,13 @@ impl App {
             return Some(old);
         };
         let mut review = tab.review.clone();
+        // 位置只恢复最后一个仓库；批注由 branch_review_session 按根目录分开保存。
+        review.comments.clear();
         // 文件已提交或移除后不再积累路径。未比较完的文件保留旧摘要，等新结果核对。
         if !tab.sections.is_empty() {
             let present: HashSet<_> = tab.sections.iter().map(Section::key).collect();
             review.reviewed.retain(|key, _| present.contains(key));
-        } else if self.git.status.is_some() {
+        } else if self.git.status.is_some() && tab.review.comments.is_empty() {
             return None;
         }
         review.active = self.combined_active();
@@ -312,17 +327,13 @@ impl App {
 pub(super) struct Branch {
     pub(super) compared: usize,
     scope: String,
-    checkpoint: Option<String>,
+    pub(super) checkpoint: Option<String>,
     previous: Option<String>,
-    notes: std::collections::BTreeMap<String, String>,
+    pub(super) merge: Option<super::review_merge::ReviewedTarget>,
 }
 
 fn branch_scope(compare: &inlay_git::log::Compare) -> Option<String> {
-    let b = compare.branches.as_ref()?;
-    Some(format!(
-        "{}\0{}\0{}\0{}",
-        b.current, b.other, b.reversed, compare.from
-    ))
+    Some(compare.branches.as_ref()?.review_scope(&compare.from))
 }
 
 impl CombinedTab {
@@ -343,23 +354,32 @@ impl CombinedTab {
         }
         true
     }
-
-    pub(crate) fn branch_notes(&self) -> Option<&std::collections::BTreeMap<String, String>> {
-        self.branch.as_ref().map(|b| &b.notes)
-    }
-
-    pub(crate) fn review_note(&self, section: &Section) -> Option<&str> {
-        self.branch_notes()?
-            .get(section.path.to_str()?)
-            .map(String::as_str)
-    }
 }
 
 impl App {
     pub(in crate::app) fn branch_review_session(&self) -> Option<inlay_config::BranchReview> {
         let tab = self.combined_tab()?;
-        let branch = tab.branch.as_ref()?;
         self.editor.document(tab.doc)?;
+        let Some(branch) = tab.branch.as_ref() else {
+            let root = &tab.review.root;
+            let scope = match &tab.source {
+                Source::Commit(source) => source.comment_scope(),
+                Source::Changes => LOCAL_COMMENTS.to_owned(),
+            };
+            // 保留已删除最后一条的空记录。单纯浏览提交不占用分支审阅记录。
+            if tab.review.comments.is_empty() && self.saved_comments(root, &scope).is_none() {
+                return None;
+            }
+            return Some(inlay_config::BranchReview {
+                scope,
+                progress: inlay_config::GitReview {
+                    root: root.clone(),
+                    comments: tab.review.comments.clone(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        };
         let mut progress = tab.review.clone();
         if !tab.resume
             && self.combined_active()
@@ -371,9 +391,21 @@ impl App {
         Some(inlay_config::BranchReview {
             scope: branch.scope.clone(),
             checkpoint: branch.checkpoint.clone(),
-            notes: branch.notes.clone(),
+            notes: Default::default(),
             progress,
         })
+    }
+
+    pub(super) fn saved_comments(
+        &self,
+        root: &Path,
+        scope: &str,
+    ) -> Option<&inlay_config::GitReview> {
+        self.current_session()?
+            .branch_reviews
+            .iter()
+            .find(|r| r.progress.root == root && r.scope == scope)
+            .map(|r| &r.progress)
     }
 
     fn saved_branch(
@@ -389,10 +421,11 @@ impl App {
     }
 
     pub(crate) fn review_checkpoint(&self, compare: &inlay_git::log::Compare) -> Option<&str> {
+        let ancestor = compare.branches.as_ref()?.checkpoint.as_deref()?;
         self.saved_branch(compare)?
             .checkpoint
             .as_deref()
-            .filter(|oid| *oid != compare.to)
+            .filter(|oid| *oid == ancestor)
     }
 
     pub(in crate::app) fn open_branch_review(&mut self, since: bool) {
@@ -405,7 +438,17 @@ impl App {
         let Some(root) = self.active_log_root().map(Path::to_owned) else {
             return;
         };
-        let record = self.saved_branch(compare).cloned().unwrap_or_default();
+        let mut record = self.saved_branch(compare).cloned().unwrap_or_default();
+        // 旧版每个文件一条批注，以仓库下的绝对路径保存。
+        for (path, text) in record.notes {
+            if let Ok(path) = Path::new(&path).strip_prefix(&root) {
+                record.progress.comments.push(inlay_config::ReviewComment {
+                    path: path.to_owned(),
+                    text,
+                    ..Default::default()
+                });
+            }
+        }
         let from = if since {
             let Some(oid) = self.review_checkpoint(compare) else {
                 return;
@@ -430,7 +473,7 @@ impl App {
             scope,
             previous: since.then(|| from.clone()),
             checkpoint: record.checkpoint,
-            notes: record.notes,
+            merge: super::review_merge::ReviewedTarget::for_comparison(compare),
         };
         self.make_room_for_editor();
         self.open_range_changes(
@@ -441,87 +484,5 @@ impl App {
             Some((branch, record.progress)),
         );
         self.focus = Focus::Editor;
-    }
-
-    pub(super) fn open_review_note(&mut self, i: usize) {
-        let Some(tab) = self.combined_tab() else {
-            return;
-        };
-        let Some(section) = tab.sections.get(i) else {
-            return;
-        };
-        self.edit_review_note(section.path.clone());
-    }
-
-    fn edit_review_note(&mut self, path: PathBuf) {
-        let Some(branch) = self.combined_tab().and_then(|t| t.branch.as_ref()) else {
-            return;
-        };
-        let Some(name) = path.to_str() else { return };
-        let mut field = crate::app::TextField::default();
-        if let Some(note) = branch.notes.get(name) {
-            field.set_text(note);
-        }
-        self.open_prompt(
-            crate::app::PromptKind::ReviewNote {
-                scope: branch.scope.clone(),
-                path,
-            },
-            field,
-        );
-    }
-
-    pub(in crate::app) fn save_review_note(&mut self, scope: &str, path: &Path, text: &str) {
-        let Some(tab) = self.git.combined.as_mut() else {
-            return;
-        };
-        let Some(branch) = tab.branch.as_mut().filter(|b| b.scope == scope) else {
-            return;
-        };
-        let Some(name) = path.to_str().filter(|_| path.starts_with(&tab.review.root)) else {
-            return;
-        };
-        if text.trim().is_empty() {
-            branch.notes.remove(name);
-        } else {
-            branch.notes.insert(name.to_owned(), text.trim().to_owned());
-        }
-        self.remember_session();
-        self.request_redraw();
-    }
-
-    pub(super) fn review_notes(&mut self) {
-        let Some(tab) = self.combined_tab() else {
-            return;
-        };
-        let Some(branch) = &tab.branch else { return };
-        let scope = branch.scope.clone();
-        let paths: Vec<_> = branch.notes.keys().map(PathBuf::from).collect();
-        let names = paths
-            .iter()
-            .zip(branch.notes.values())
-            .map(|(path, note)| {
-                format!(
-                    "{}  ·  {}",
-                    path.strip_prefix(&tab.review.root)
-                        .unwrap_or(path)
-                        .display(),
-                    note
-                )
-            })
-            .collect();
-        self.choose_titles(names, move |app, i| {
-            let Some(tab) = app
-                .combined_tab()
-                .filter(|t| t.branch.as_ref().is_some_and(|b| b.scope == scope))
-            else {
-                return;
-            };
-            let Some(path) = paths.get(i) else { return };
-            if let Some(index) = tab.sections.iter().position(|s| s.path == *path) {
-                app.set_combined_scroll(app.combined_heads()[index]);
-            }
-            app.edit_review_note(path.clone());
-        });
     }
 }

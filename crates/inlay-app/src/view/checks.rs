@@ -80,6 +80,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         tab(t!("checks-module"), Target::Module, false);
         tab(t!("checks-retry"), Target::Failures, false);
         tab(t!("checks-rescan"), Target::Refresh, false);
+        tab(t!("checks-last"), Target::RerunLast, false);
     } else {
         tab(
             panel
@@ -95,6 +96,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         );
         tab("↑", Target::Prev, false);
         tab("↓", Target::Next, false);
+    }
+    if panel.has_failure_reports() {
+        tab(t!("checks-report"), Target::FailureReport, false);
     }
     tab("×", Target::Close, false);
     if tests && let Some(ms) = panel.suite.last_elapsed {

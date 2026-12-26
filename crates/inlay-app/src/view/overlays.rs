@@ -54,6 +54,16 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
                     t!("hex-goto-total", size = size),
                 )
             }
+            crate::app::PromptKind::Checkpoint(_) => (
+                t!("checkpoint-create"),
+                t!("checkpoint-placeholder"),
+                t!("checkpoint-hint").to_owned(),
+            ),
+            crate::app::PromptKind::ForwardService(target, _) => (
+                t!("terminal-service-forward"),
+                t!("terminal-service-prompt"),
+                target.as_str().to_owned(),
+            ),
             crate::app::PromptKind::CheckFilter => (
                 t!("checks-filter"),
                 t!("checks-placeholder"),
@@ -64,10 +74,10 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
                 t!("workspace-stash-placeholder"),
                 t!("workspace-stash-hint").to_owned(),
             ),
-            crate::app::PromptKind::ReviewNote { path, .. } => (
+            crate::app::PromptKind::ReviewNote { draft, .. } => (
                 t!("git-review-note"),
                 t!("git-review-note-placeholder"),
-                inlay_editor::display_name(path).into_owned(),
+                crate::app::git::combined::comment_location(draft),
             ),
             crate::app::PromptKind::WorktreePath { repair, .. } => (
                 if *repair {
@@ -1185,7 +1195,13 @@ pub(super) fn draw_conflict(
     let area = app.overlay_area();
     let font = app.fonts.ui;
 
-    let labels: Vec<f32> = ConflictAction::ALL
+    let can_merge = app.editor.active()?.conflict_base().is_some();
+    let actions: Vec<_> = ConflictAction::ALL
+        .iter()
+        .copied()
+        .filter(|a| *a != ConflictAction::Merge || can_merge)
+        .collect();
+    let labels: Vec<f32> = actions
         .iter()
         .map(|a| frame.measure(Font::ui(font), a.label()) + 16.0)
         .collect();
@@ -1224,7 +1240,7 @@ pub(super) fn draw_conflict(
     let mut x = card.right() - 8.0 - buttons_w;
     let y = card.y + (card.h - BUTTON_SMALL) / 2.0;
     let mut buttons = Vec::new();
-    for (&action, w) in ConflictAction::ALL.iter().zip(labels) {
+    for (action, w) in actions.into_iter().zip(labels) {
         let button = Rect::new(x, y, w, BUTTON_SMALL);
         let hovered = app.pointer.hover == Hover::ConflictButton(action);
         draw_button(frame, p, button, card, hovered, false);

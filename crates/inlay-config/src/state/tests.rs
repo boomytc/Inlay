@@ -186,6 +186,17 @@ fn sample() -> State {
                     active: true,
                     anchor: "work:main.rs".into(),
                     offset: 8.5,
+                    comments: vec![ReviewComment {
+                        path: "main.rs".into(),
+                        first: 3,
+                        last: 5,
+                        old: true,
+                        unstaged: true,
+                        state: ReviewState::Question,
+                        text: "路径改变了吗？".into(),
+                        version: "b".repeat(64),
+                        commit: "a".repeat(40),
+                    }],
                     reviewed: [("work:main.rs".into(), "a".repeat(64))].into(),
                 }),
                 aux: Some(AuxSession {
@@ -1086,4 +1097,18 @@ fn git_accounts_state_machine_and_json_round_trip() {
     state.set_repo_git_account(repo, "github.com", Some("alice"));
     state.set_repo_git_account(repo, "github.com", None);
     assert_eq!(state.repo_git_account(repo, "github.com"), None);
+}
+
+#[test]
+fn review_comments_keep_all_migrated_notes_beyond_the_creation_limit() {
+    let mut state = sample();
+    let comments = &mut state.sessions[0].branch_reviews[0].progress.comments;
+    for i in 0..=ReviewComment::LIMIT {
+        comments.push(ReviewComment {
+            path: format!("file{i}").into(),
+            text: format!("note{i}"),
+            ..Default::default()
+        });
+    }
+    assert_eq!(State::parse(&state.to_json()), state);
 }

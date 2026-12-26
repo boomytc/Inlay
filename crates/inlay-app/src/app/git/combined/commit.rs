@@ -34,7 +34,7 @@ pub(crate) struct CommitSource {
     /// 提交号。
     pub(crate) oid: String,
     /// 比较的父提交；根提交为 `None`。
-    parent: Option<String>,
+    pub(super) parent: Option<String>,
     /// 标签的标题：短提交号和说明的首行。
     title: String,
     /// 是否正在读取改动的文件。
@@ -57,6 +57,20 @@ pub(super) enum Arrival {
     Opened(String, Result<DiffView, String>),
     /// 提交（提交号）的一批比较完了，各段已经由 [`Arrival::Compared`] 交回。
     Batched(String),
+}
+
+impl CommitSource {
+    pub(super) fn comment_scope(&self) -> String {
+        if self.external {
+            "external".into()
+        } else {
+            format!(
+                "commit\0{}\0{}",
+                self.parent.as_deref().unwrap_or_default(),
+                self.oid
+            )
+        }
+    }
 }
 
 impl Source {
@@ -124,10 +138,15 @@ impl App {
             lines: (0, 0),
             batches: 0,
         };
+        let saved = branch
+            .is_none()
+            .then(|| self.saved_comments(&root, &source.comment_scope()).cloned())
+            .flatten();
         let Some(tab) = self.git.combined.as_mut() else {
             return;
         };
-        tab.review = inlay_config::GitReview::default();
+        tab.review = saved.unwrap_or_default();
+        tab.review.root.clone_from(&root);
         if let Some((scope, mut progress)) = branch {
             progress.root.clone_from(&root);
             tab.resume = !progress.anchor.is_empty();
@@ -189,6 +208,7 @@ impl App {
         for file in files {
             tab.next_id += 1;
             tab.sections.push(Section {
+                object: file.object,
                 id: tab.next_id,
                 path: file.path,
                 from: file.from,
@@ -230,11 +250,7 @@ impl App {
         let Source::Commit(source) = &mut tab.source else {
             return;
         };
-        let version = if tab.branch.is_some() {
-            review::branch_version
-        } else {
-            review::version
-        };
+        let branch = tab.branch.is_some();
         source.batches += 1;
         let source = source.clone();
         let mut files = Vec::with_capacity(batch.len());
@@ -243,6 +259,7 @@ impl App {
             section.stale = false;
             section.running = true;
             files.push(CommitFile {
+                object: section.object.clone(),
                 path: section.path.clone(),
                 from: section.from.clone(),
                 change: section.change,
@@ -252,14 +269,20 @@ impl App {
         let sender = tab.results.0.clone();
         self.spawn_git(UserEvent::GitCombined, move |tool| {
             let root = source.root.clone();
-            let send = |path: &Path, view: Result<DiffView, String>| {
+            let send = |file: &CommitFile, view: Result<DiffView, String>| {
                 let _ = sender.send(Arrival::Compared(Compared {
                     root: root.clone(),
-                    path: path.to_path_buf(),
+                    path: file.path.clone(),
                     kind: DiffKind::Whole,
                     revision: None,
                     stamp: None,
-                    version: view.as_ref().ok().and_then(version),
+                    version: view.as_ref().ok().and_then(|v| {
+                        if branch {
+                            review::branch_version(v, file)
+                        } else {
+                            review::version(v)
+                        }
+                    }),
                     view,
                 }));
             };
@@ -267,18 +290,9 @@ impl App {
                 Ok(git) => {
                     let revs = (source.parent.as_deref(), source.oid.as_str());
                     let cancel = inlay_tools::format::Cancel::default();
-                    crate::app::git::log::commit_diffs(
-                        git,
-                        &root,
-                        revs,
-                        &files,
-                        &cancel,
-                        |f, v| {
-                            send(&f.path, v);
-                        },
-                    );
+                    crate::app::git::log::commit_diffs(git, &root, revs, &files, &cancel, send);
                 }
-                Err(e) => files.iter().for_each(|f| send(&f.path, Err(unusable(e)))),
+                Err(e) => files.iter().for_each(|f| send(f, Err(unusable(e)))),
             }
             let _ = sender.send(Arrival::Batched(source.oid));
         });
@@ -310,6 +324,7 @@ impl App {
         let name = inlay_editor::display_name(&section.path).into_owned();
         let title = format!("{name} · {}", crate::app::git::log::short(&source.oid));
         let file = CommitFile {
+            object: section.object.clone(),
             path: section.path.clone(),
             from: section.from.clone(),
             change: section.change,
@@ -363,10 +378,12 @@ impl App {
     pub(in crate::app::git) fn open_external_changes(&mut self, root: PathBuf, title: String) {
         self.make_room_for_editor();
         self.start_readonly_combined(&title);
+        let saved = self.saved_comments(&root, "external").cloned();
         let Some(tab) = self.git.combined.as_mut() else {
             return;
         };
-        tab.review = Default::default();
+        tab.review = saved.unwrap_or_default();
+        tab.review.root.clone_from(&root);
         tab.source = Source::Commit(CommitSource {
             root: root.clone(),
             oid: String::new(),
@@ -434,6 +451,7 @@ impl App {
                 let kind = group_kind(&entry, group);
                 tab.next_id += 1;
                 tab.sections.push(Section {
+                    object: String::new(),
                     id: tab.next_id,
                     path: entry.path.clone(),
                     from: kind.renamed_from(&entry),

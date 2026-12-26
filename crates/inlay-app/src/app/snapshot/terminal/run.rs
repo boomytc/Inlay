@@ -263,6 +263,8 @@ fn the_menu_selects_and_the_file_is_watched() {
             MenuEntry::Item(MenuCommand::RunSelect(1), true),
             MenuEntry::Separator,
             MenuEntry::Item(MenuCommand::RunEdit, true),
+            MenuEntry::Item(MenuCommand::RunServices, true),
+            MenuEntry::Item(MenuCommand::RunSetup, true),
         ]
     );
     assert!(app.menu_checked(MenuCommand::RunSelect(0)));
@@ -1224,3 +1226,5 @@ fn workflow_runs_to_completion_in_a_real_terminal() {
     app.close_all_terminal_tabs();
     clean(&dir);
 }
+
+mod services;

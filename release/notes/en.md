@@ -1,3 +1,19 @@
+## 0.0.107 · 2026-12-26
+
+### New features
+
+- **Workspace checkpoints**. Save named snapshots of local text files, including unsaved edits in open files. Compare snapshots or restore individual files and hunks to your workspace. Inlay creates a backup before restoring.
+- **External changes**. When another program changes a file you are editing, preview a three-way merge and keep your edits, the disk version or both for each conflict.
+- **Review notes**. Select multiple lines in a combined diff, add notes and track their status. Choose which notes to copy as Markdown.
+- **Worktree comparison and merging**. Find overlapping lines across committed changes in up to six worktrees. Merge the exact revision you reviewed. Inlay checks the destination branch and looks for ignored files that the merge could overwrite.
+- **GitHub overview**. Browse open pull requests, reviews, checks, workflow runs and recent releases in the editor. Approvals on older commits appear as prior reviews.
+
+### Improvements
+
+- **Tests and failure reports**. See when source changes make results outdated, rerun your last test selection and preview failure reports before copying them. Commit warnings flag partially staged sources and changes made by pre-commit formatting.
+- **Services and ports**. Find local and SSH services and jump to their terminals. Use `readyPort` in a workflow to wait for a listening port before starting the next stage.
+- **Worktree setup**. Choose copy rules and exclude sensitive local files when creating a worktree. After opening it, select and confirm the setup and startup tasks to run.
+
 ## 0.0.106 · 2026-12-26
 
 ### New features

@@ -1448,3 +1448,5 @@ fn branch_review_retains_progress_notes_and_only_shows_later_edits() {
     );
     let _ = std::fs::remove_dir_all(root);
 }
+
+mod feedback;

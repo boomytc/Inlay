@@ -37,6 +37,10 @@ const STDERR_KEEP: usize = 4096;
 /// 一个已建立的转发。
 struct Forward {
     target: Target,
+    generation: u64,
+    id: u64,
+    spec: String,
+    https: bool,
     /// 网址中远端的主机和端口。
     remote: (String, u16),
     /// 本机的端口。
@@ -55,8 +59,8 @@ static FORWARDS: Mutex<Vec<Forward>> = Mutex::new(Vec::new());
 static ESTABLISHING: Mutex<()> = Mutex::new(());
 
 /// 把 `target` 上回环地址 `host`（`localhost`、`127.0.0.1`、`0.0.0.0`、`::1`、`::`）的端口
-/// `port` 转发到本机，返回本机的端口：端口空闲时与远端相同，否则另选一个空闲的端口。同一个
-/// 端口已经转发过时沿用。
+/// `port` 转发到本机，返回转发快照：端口空闲时与远端相同，否则另选一个空闲的端口。同一个
+/// 端口已经转发过时沿用。以 https 记录服务列表重开此端口所需的协议。
 ///
 /// 服务监听的是 IPv4 还是 IPv6 的回环地址，从网址上看不出（`localhost`），各主机上的 `sshd`
 /// 解析 `localhost` 的结果也不同：先在远端查出有程序监听的地址（服务进程的 `listening`
@@ -72,9 +76,13 @@ pub fn forward_port(
     session: &Session,
     host: &str,
     port: u16,
+    https: bool,
     options: Ssh,
     prepare: &dyn Fn(&mut Command),
-) -> io::Result<u16> {
+) -> io::Result<ForwardedPort> {
+    if port == 0 || !matches!(host, "localhost" | "127.0.0.1" | "0.0.0.0" | "::1" | "::") {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     let _establishing = ESTABLISHING.lock().unwrap_or_else(PoisonError::into_inner);
     let target = session.target();
     if !session.is_current() {
@@ -86,31 +94,42 @@ pub fn forward_port(
         // 已经结束的 `ssh` 不再算数。
         forwards
             .retain_mut(|f| (f.child.as_mut()).is_none_or(|c| matches!(c.try_wait(), Ok(None))));
-        if let Some(found) = (forwards.iter()).find(|f| f.target == *target && f.remote == remote) {
-            return Ok(found.local);
+        if let Some(found) = forwards.iter_mut().find(|f| {
+            f.target == *target && f.generation == session.generation() && f.remote == remote
+        }) {
+            found.https = https;
+            return Ok(found.snapshot());
         }
     }
     let address = listening(session, host, port)?;
-    let (local, mut child) = establish(session, &address, port, options, prepare)?;
+    let (local, spec, mut child) = establish(session, &address, port, options, prepare)?;
     // 断开和转发登记共用同一代检查，迟到的转发不能挂到重连后的主机。
     let installed = registry::current(target, session.generation(), |_| {
-        lock().push(Forward {
+        let forward = Forward {
             target: target.clone(),
+            generation: session.generation(),
+            id: next_forward_id(),
+            https,
+            spec,
             remote,
             local,
             #[cfg(windows)]
             _job: child.as_ref().and_then(super::server::tree::job_for),
             child: child.take(),
-        })
+        };
+        let snapshot = forward.snapshot();
+        lock().push(forward);
+        snapshot
     });
-    if installed.is_none() {
+    if let Some(forward) = installed {
+        Ok(forward)
+    } else {
         if let Some(mut child) = child {
             end(&mut child);
             let _ = child.wait();
         }
-        return Err(unavailable(Unavailable::NotConnected));
+        Err(unavailable(Unavailable::NotConnected))
     }
-    Ok(local)
 }
 
 /// 把 `target` 上的 `address:port` 转发到本机空闲的端口，返回本机的端口，以及不复用连接时另起
@@ -121,7 +140,7 @@ fn establish(
     port: u16,
     options: Ssh,
     prepare: &dyn Fn(&mut Command),
-) -> io::Result<(u16, Option<Child>)> {
+) -> io::Result<(u16, String, Option<Child>)> {
     let target = session.target();
     // 远端的 IPv6 地址写在方括号中；本机监听 `localhost` 的 IPv4 和 IPv6 回环地址。
     let address = match address.contains(':') {
@@ -137,7 +156,7 @@ fn establish(
         let local = free_port(port)?;
         let spec = format!("localhost:{local}:{address}:{port}");
         let established = match shared {
-            Some(shared) => control(target, &shared, &spec).map(|()| None),
+            Some(shared) => control(target, &shared, "forward", &spec).map(|()| None),
             None => {
                 let options = Ssh {
                     share: false,
@@ -152,7 +171,7 @@ fn establish(
         };
         attempts += 1;
         match established {
-            Ok(child) => return Ok((local, child)),
+            Ok(child) => return Ok((local, spec, child)),
             // 选好的端口在 `ssh` 监听之前被别的程序占用了：换一个再试。
             Err(_) if attempts < BIND_ATTEMPTS && free_port(local).ok() != Some(local) => {}
             Err(error) => return Err(error),
@@ -184,8 +203,110 @@ fn listening(session: &Session, host: &str, port: u16) -> io::Result<String> {
     match output.code {
         Some(NOT_LISTENING) => Err(io::ErrorKind::ConnectionRefused.into()),
         // 旧版本的服务进程把不认得的参数当作普通的启动，什么也不输出。
-        Some(0) if !found.is_empty() => Ok(found),
-        _ => Ok(candidates[0].to_owned()),
+        Some(0) if found.is_empty() => Ok(candidates[0].to_owned()),
+        Some(0) if candidates.contains(&found.as_str()) => Ok(found),
+        _ => Err(io::ErrorKind::InvalidData.into()),
+    }
+}
+
+fn next_forward_id() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// 当前进程的转发快照。用单次转发的 ID 关闭，旧菜单不能关掉重连后的同名端口。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForwardedPort {
+    id: u64,
+    /// 连接的目标主机。
+    pub target: Target,
+    /// 建立转发时的连接代号。
+    pub generation: u64,
+    /// 远端服务网址中的回环主机名或地址。
+    pub host: String,
+    /// 远端端口。
+    pub port: u16,
+    /// 用户最近为此转发选择的是 HTTPS。
+    pub https: bool,
+    /// 本机转发入口。
+    pub local: u16,
+}
+
+/// 已连接的映射。不会发起新的连接。
+pub fn forwarded_ports() -> Vec<ForwardedPort> {
+    let mut forwards = lock();
+    forwards.retain_mut(|f| {
+        f.child
+            .as_mut()
+            .is_none_or(|c| matches!(c.try_wait(), Ok(None)))
+    });
+    forwards.iter().map(Forward::snapshot).collect()
+}
+
+impl Forward {
+    fn snapshot(&self) -> ForwardedPort {
+        ForwardedPort {
+            id: self.id,
+            target: self.target.clone(),
+            generation: self.generation,
+            host: self.remote.0.clone(),
+            port: self.remote.1,
+            https: self.https,
+            local: self.local,
+        }
+    }
+}
+
+/// 停止一条转发。只结束本程序发起的隧道，保留 SSH 会话。
+///
+/// # Errors
+/// 关闭失败或复用的主连接已断开。
+pub fn stop_forwarded_port(port: &ForwardedPort) -> io::Result<()> {
+    let _establishing = ESTABLISHING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut forward = {
+        let mut forwards = lock();
+        let Some(i) = forwards.iter().position(|f| f.id == port.id) else {
+            return Ok(());
+        };
+        forwards.swap_remove(i)
+    };
+    if let Some(child) = &mut forward.child {
+        end(child);
+        child.wait()?;
+        return Ok(());
+    }
+    let target = forward.target.clone();
+    let generation = forward.generation;
+    let shared = registry::current(&target, generation, |c| c.shared())
+        .flatten()
+        .ok_or_else(|| unavailable(Unavailable::NotConnected))?;
+    let result = control(&target, &shared, "cancel", &forward.spec);
+    if result.is_err() {
+        let _ = registry::current(&target, generation, |_| lock().push(forward));
+    }
+    result
+}
+
+/// 检查同一代远端会话的回环 TCP 端口，不建立转发。
+///
+/// # Errors
+/// 会话断开、超时、服务端不支持或查询失败。
+pub fn loopback_listening(
+    session: &Session,
+    port: u16,
+    cancel: &dyn Fn() -> bool,
+) -> io::Result<bool> {
+    let command = Exec::this_server()
+        .arg("listening")
+        .arg(port.to_string())
+        .arg("127.0.0.1")
+        .arg("::1");
+    let result = session.exec(&command, cancel)?;
+    match result.code {
+        Some(0) if matches!(result.stdout.as_slice(), b"127.0.0.1" | b"::1") => Ok(true),
+        Some(NOT_LISTENING) => Ok(false),
+        _ => Err(io::ErrorKind::Unsupported.into()),
     }
 }
 
@@ -248,9 +369,9 @@ fn choose_port(preferred: u16, free: impl Fn(u16) -> io::Result<u16>) -> io::Res
 /// # Errors
 ///
 /// 无法运行、超过等待时间，或以失败结束时返回错误，后者带着 `ssh` 报告的原因。
-fn control(target: &Target, shared: &[String], spec: &str) -> io::Result<()> {
+fn control(target: &Target, shared: &[String], action: &str, spec: &str) -> io::Result<()> {
     let mut command = ssh_options(target, Ssh::default());
-    command.args(shared).args(["-O", "forward", "-L", spec]);
+    command.args(shared).args(["-O", action, "-L", spec]);
     command.arg(&*target.host());
     let mut child = (command.stdin(Stdio::null()).stdout(Stdio::null()))
         .stderr(Stdio::piped())

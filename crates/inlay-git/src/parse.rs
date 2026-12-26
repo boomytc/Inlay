@@ -403,10 +403,13 @@ pub(super) fn parse_refs(text: &str) -> Vec<Ref> {
 /// 改名是 `加\t删\t\0旧路径\0新路径\0`，二进制文件的行数是 `-`。第几条行数对应第几个文件。
 pub(super) fn parse_diff_tree(output: &[u8], root: &Path) -> Vec<CommitFile> {
     let mut fields = output.split(|b| *b == 0).peekable();
-    let path = |f: &[u8]| root.join(String::from_utf8_lossy(f).as_ref());
+    let path = |f: &[u8]| root.join(bytes_to_path(f));
     let mut files = Vec::new();
     while let Some(raw) = fields.next_if(|f| f.first() == Some(&b':')) {
-        let status = raw.rsplit(|b| *b == b' ').next().unwrap_or_default();
+        let mut metadata = raw.split(|b| *b == b' ');
+        let mode = metadata.nth(1).unwrap_or_default();
+        let oid = metadata.nth(1).unwrap_or_default();
+        let status = metadata.next().unwrap_or_default();
         let change = match status.first() {
             Some(b'A' | b'C') => Change::Added,
             Some(b'D') => Change::Deleted,
@@ -421,6 +424,11 @@ pub(super) fn parse_diff_tree(output: &[u8], root: &Path) -> Vec<CommitFile> {
             (None, path(first))
         };
         files.push(CommitFile {
+            object: format!(
+                "{}:{}",
+                String::from_utf8_lossy(mode),
+                String::from_utf8_lossy(oid)
+            ),
             path: to,
             from: from.filter(|_| change == Change::Renamed),
             change,

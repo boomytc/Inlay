@@ -217,6 +217,8 @@ pub struct CommitFile {
     pub change: Change,
     /// 加了几行、删了几行；二进制文件为 `None`。
     pub lines: Option<(usize, usize)>,
+    /// 目标版本的 Git 模式和对象号。仅比较解码的文本会漏掉权限和编码变更。
+    pub object: String,
 }
 
 /// 一条储藏（`git stash`）。

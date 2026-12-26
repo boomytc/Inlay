@@ -114,23 +114,24 @@ pub enum PromptKind {
     GoTo,
     /// 十六进制视图里转到偏移（`⌃G`）。
     GoToOffset,
+    /// 只在指定代的 SSH 主机上转发用户输入的端口。
+    ForwardService(inlay_backend::Target, u64),
     /// 筛选问题或测试列表。
     CheckFilter,
+    /// 为本次工作区检查点命名。
+    Checkpoint(Vec<PathBuf>),
     /// 储藏改动的说明（可为空）。
     Stash,
     /// 储藏这些文件的更改时输入说明。
     StashFiles(Vec<PathBuf>),
     /// 新 Git 标签的名称；`at` 为标签指向的提交（完整的提交号）。
-    NewTag {
-        at: String,
-    },
+    NewTag { at: String },
     /// 分支的新名称；`old` 为当前名称。
-    RenameBranch {
-        old: String,
-    },
+    RenameBranch { old: String },
     ReviewNote {
-        scope: String,
-        path: PathBuf,
+        review_id: usize,
+        index: Option<usize>,
+        draft: Box<inlay_config::ReviewComment>,
     },
     WorktreePath {
         root: PathBuf,
@@ -138,9 +139,7 @@ pub enum PromptKind {
         repair: bool,
     },
     /// Vim 模式下查找的模式；`forward` 为真时向后文查找。
-    VimSearch {
-        forward: bool,
-    },
+    VimSearch { forward: bool },
     /// Vim 模式的命令行。
     VimCommand,
 }

@@ -1,5 +1,11 @@
 //! 全局替换与语言服务共用的批量修改。先校验全部目标，再逐文档提交一个撤销单元。
+mod checkpoints;
+mod plan;
 mod references;
+mod three_way;
+use plan::Plan;
+
+const MAX_PREVIEW_LINES: usize = 100_000;
 
 use super::*;
 use cpui_render::Rect;
@@ -109,10 +115,12 @@ pub(in crate::app) struct Batches {
 
 impl Batches {
     pub(super) fn leave_workspace(&mut self) {
+        // 恢复正在后台备份时 review 已被取走。即使切回同一路径，也不能接收旧工作区的写操作。
+        self.ticket += 1;
         self.move_scan = None;
-        if !self.moves.is_empty() {
+        self.undo.clear();
+        if !self.moves.is_empty() || self.review.as_ref().is_some_and(|r| r.plan.is_some()) {
             self.moves.clear();
-            self.ticket += 1;
             self.review = None;
         }
     }
@@ -128,6 +136,7 @@ pub(crate) struct Review {
     pub(crate) selected: usize,
     pending: Option<usize>,
     edit: Prepared,
+    plan: Option<Plan>,
     search: Option<Confirmation>,
     root: Option<PathBuf>,
     pub(crate) rows: Vec<Row>,
@@ -338,6 +347,7 @@ impl App {
             selected: 0,
             pending: None,
             edit,
+            plan: None,
             search,
             rows,
             root: self.editor.root().map(PathBuf::from),
@@ -402,6 +412,11 @@ impl App {
         let Some(review) = self.panels.batch.review.as_mut() else {
             return;
         };
+        if review.plan.is_some() {
+            self.press_plan(action);
+            self.request_redraw();
+            return;
+        }
         match action {
             BatchAction::Select(i) => self.review_diff(i, false),
             BatchAction::Toggle(i) => {
@@ -433,7 +448,10 @@ impl App {
         review.pending = Some(index);
         let from = self.editor.active().map(|d| d.id);
         let before = row.before.clone();
-        let changes = if index < review.edit.open.len() {
+        let custom = review.plan.as_ref().map(|p| p.sides(index));
+        let changes = if custom.is_some() {
+            Vec::new()
+        } else if index < review.edit.open.len() {
             review.edit.open[index].changes.clone()
         } else {
             review.edit.loaded[index - review.edit.open.len()]
@@ -443,11 +461,17 @@ impl App {
         let name = row.name.clone();
         self.prepare(
             move || {
+                let language = inlay_syntax::detect(&name);
+                if let Some((left, right, after)) = custom {
+                    return DiffView::new_exact(
+                        DiffSide::new(&left, &before.to_string(), None, language),
+                        DiffSide::new(&right, &after.to_string(), None, language),
+                    );
+                }
                 let mut after = before.clone();
                 for change in changes {
                     change.apply(&mut after);
                 }
-                let language = inlay_syntax::detect(&name);
                 DiffView::new(
                     DiffSide::new(t!("batch-before"), &before.to_string(), None, language),
                     DiffSide::new(t!("batch-after"), &after.to_string(), None, language),
@@ -468,7 +492,10 @@ impl App {
                     return;
                 }
                 review.selected = index;
-                let title = if batch.moves.is_empty() {
+                let hunk = review.plan.as_ref().and_then(|p| p.hunk(index));
+                let title = if let Some(plan) = &review.plan {
+                    plan.title()
+                } else if batch.moves.is_empty() {
                     t!("cmd-review-batch")
                 } else {
                     t!("writing-move-review")
@@ -488,7 +515,9 @@ impl App {
                         .max(bottom - panel.list.h)
                         .min(panel.max);
                 }
-                if last {
+                if let Some(hunk) = hunk.filter(|_| !last) {
+                    app.go_to_hunk(hunk);
+                } else if last {
                     app.go_to_hunk(
                         app.editor.documents[tab]
                             .diff_view()
@@ -644,6 +673,7 @@ impl Review {
             }
             BatchAction::Cancel => t!("batch-skip").into(),
             BatchAction::All => t!("batch-toggle").into(),
+            BatchAction::Apply if self.plan.is_some() => self.apply_label(),
             BatchAction::Apply => t!(
                 "batch-apply",
                 count = self.rows.iter().filter(|r| r.checked).count()

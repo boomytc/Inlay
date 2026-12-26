@@ -35,7 +35,8 @@ pub use state::writer as state_writer;
 pub use state::{
     AuxKind, AuxPanel, AuxSearch, AuxSession, BranchReview, FilePlace, GitAccount, GitReview,
     MAX_COMMIT_MESSAGES, MAX_PLACES, MAX_RECENT, MAX_RECENT_FILES, MAX_SESSIONS, PaneNode,
-    RECENT_IN_MENU, Session, SessionPane, SessionPanes, SessionRepositories, State, Tab,
-    TerminalEditor, TerminalGroup, TerminalSession, WindowFrame, state_path, terminal_outputs_dir,
+    RECENT_IN_MENU, ReviewComment, ReviewState, Session, SessionPane, SessionPanes,
+    SessionRepositories, State, Tab, TerminalEditor, TerminalGroup, TerminalSession, WindowFrame,
+    state_path, terminal_outputs_dir,
 };
 pub use version::compare_versions;

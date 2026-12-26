@@ -768,6 +768,16 @@ impl App {
             return;
         }
 
+        if matches!(self.bars.prompt_kind, PromptKind::ReviewNote { .. })
+            && self
+                .bars
+                .goto_input
+                .as_ref()
+                .is_some_and(|field| field.text().trim().len() > 16 << 10)
+        {
+            self.flash(t!("git-note-long"));
+            return;
+        }
         let Some(field) = self.bars.goto_input.take() else {
             return;
         };
@@ -776,11 +786,19 @@ impl App {
         match std::mem::replace(&mut self.bars.prompt_kind, PromptKind::GoTo) {
             PromptKind::GoTo => self.goto_line(&input),
             PromptKind::GoToOffset => self.go_to_offset(&input),
+            PromptKind::Checkpoint(roots) => self.name_checkpoint(roots, input),
+            PromptKind::ForwardService(target, generation) => {
+                self.forward_service(target, generation, &input)
+            }
             PromptKind::CheckFilter => self.filter_checks(input),
             PromptKind::Stash => self.git_stash(&input),
             PromptKind::StashFiles(paths) => self.git_stash_files(&input, paths),
             PromptKind::NewTag { at } => self.git_new_tag(&input, at),
-            PromptKind::ReviewNote { scope, path } => self.save_review_note(&scope, &path, &input),
+            PromptKind::ReviewNote {
+                review_id,
+                index,
+                draft,
+            } => self.save_review_note(review_id, index, *draft, &input),
             PromptKind::WorktreePath {
                 root,
                 source,

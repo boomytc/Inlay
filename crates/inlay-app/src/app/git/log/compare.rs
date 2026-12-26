@@ -154,7 +154,9 @@ impl App {
         label: String,
         reversed: bool,
     ) {
-        let sides = BranchSides {
+        let mut sides = BranchSides {
+            checkpoint: None,
+            head_oid: String::new(),
             current: self.current_branch_label(),
             other,
             label,
@@ -180,6 +182,13 @@ impl App {
         }) else {
             return;
         };
+        let checkpoints: Vec<_> = self
+            .current_session()
+            .into_iter()
+            .flat_map(|s| &s.branch_reviews)
+            .filter(|r| r.progress.root == root)
+            .filter_map(|r| Some((r.scope.clone(), r.checkpoint.clone()?)))
+            .collect();
         let sender = self.git.log.results.sender();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let revision = sides.label.clone();
@@ -188,7 +197,14 @@ impl App {
                 let head = git.resolve_revision(&root, "HEAD", &cancel)?;
                 let other = git.resolve_revision(&root, &sides.other, &cancel)?;
                 let from = git.merge_base(&root, &other, &head, &cancel)?;
+                sides.head_oid.clone_from(&head);
                 let to = if sides.reversed { other } else { head };
+                let key = sides.review_scope(&from);
+                sides.checkpoint = checkpoints
+                    .into_iter()
+                    .find(|(scope, _)| *scope == key)
+                    .map(|(_, oid)| oid)
+                    .filter(|oid| oid != &to && git.is_ancestor(&root, oid, &to, &cancel));
                 let files = git.commit_files(&root, Some(&from), &to, &cancel)?;
                 Ok(Compare {
                     from,

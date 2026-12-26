@@ -155,6 +155,10 @@ pub(crate) enum TabEnd {
 pub(crate) struct TermTab {
     /// 标签编号，辅助进程用它区分各标签；面板内唯一。
     pub id: u16,
+    /// 从本会话输出中认出的回环地址，只存来源，不存路径或令牌。
+    pub(super) services: Vec<(String, Option<u32>)>,
+    /// 终端建立时的 SSH 会话代次，旧输出不可在新连接上操作。
+    pub(super) remote_generation: Option<u64>,
     /// 屏幕上的行。
     pub rows: Vec<Line>,
     /// 光标在屏幕上的位置。
@@ -337,6 +341,8 @@ impl TermTab {
             ended: None,
             shell: None,
             output: None,
+            services: Vec::new(),
+            remote_generation: None,
             remote_target: None,
             run: None,
             rerun: false,
@@ -413,10 +419,18 @@ impl TermTab {
             self.scroll += grown as usize;
         }
         self.rows.rotate_left(usize::from(frame.scroll).min(rows));
+        let inspect = frame
+            .lines
+            .iter()
+            .any(|(_, l)| l.text.contains("http") || l.wrapped);
+
         for (row, line) in frame.lines {
             if let Some(slot) = self.rows.get_mut(usize::from(row)) {
                 *slot = line;
             }
+        }
+        if inspect && !frame.modes.has(Modes::ALT_SCREEN) {
+            self.remember_services(frame.history.1);
         }
         let moved = (frame.cursor.row, frame.cursor.col) != (self.cursor.row, self.cursor.col);
         self.cursor = frame.cursor;
