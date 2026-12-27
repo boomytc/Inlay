@@ -5,7 +5,7 @@
 // (`Cache-Control: public, max-age=300`) only after Phase 1 succeeds completely.
 //
 // Usage:
-//   node release/infra/publish-r2.mjs --product <name> --channel <stable|beta> --dir <assets> [--notes <notes_dir>] [--dry-run]
+//   node release/infra/publish-r2.mjs --product <name> --channel stable --dir <assets> [--notes <notes_dir>] [--dry-run]
 //   node release/infra/publish-r2.mjs --prefix <r2_prefix> --dir <assets> [--immutable] [--dry-run]
 //
 // Required env (unless --dry-run):

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changes, classify, checkLinks, checkNotes } from "./scope.mjs";
+import { changes, classify, checkLinks } from "./scope.mjs";
+import { checkNotes } from "../../release/common/notes.mjs";
 
 test("only audited, docs-only PRs opt out of the three platforms", () => {
   const docs = ["README.md", "README.en.md", "release/notes/en.md", "release/notes/zh-cn.md"];
@@ -32,11 +33,11 @@ test("a complete diff includes the deleted side of moves and falls back on missi
 });
 
 test("release documents must agree and README links must resolve locally", () => {
-  const a = "## 0.0.056 · 2026-12-15", b = "## 0.0.055 · 2026-12-14";
+  const a = "## 26.1215.1 · 2026-12-15", b = "## 26.1214.1 · 2026-12-14";
   const both = [a, b].join("\n\n");
-  checkNotes([both, both], "0.0.056");
+  checkNotes([both, both], "26.1215.1");
   for (const text of [a, b, b + "\n" + a, a + "\n" + a, "## invalid"]) {
-    assert.throws(() => checkNotes([both, text], "0.0.056"));
+    assert.throws(() => checkNotes([both, text], "26.1215.1"));
   }
   checkLinks('## 部分 A\n[local](#部分-a) <a href="LICENSE">[site](https://example.org)');
   for (const url of ["file-that-does-not-exist", "#missing", "", "https://", "../VERSION"]) {

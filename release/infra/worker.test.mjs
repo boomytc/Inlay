@@ -5,7 +5,7 @@ import worker from "./worker.js";
 
 const origin = "https://example.com";
 const assets = releasePlatforms.flatMap(platform =>
-  releaseAssets(platform, "0.0.047").map(asset => asset.name));
+  releaseAssets(platform, "26.1227.1").map(asset => asset.name));
 
 // R2 can report the entire span in object.range even on a complete read.
 async function read(path, { method = "GET", headers, prefix, missing = false } = {}) {
@@ -32,9 +32,9 @@ async function read(path, { method = "GET", headers, prefix, missing = false } =
 }
 
 test("full Inlay downloads are 200 for every release asset and channel", async () => {
-  for (const channel of ["stable", "beta"]) for (const file of assets) {
+  for (const file of assets) {
     for (const method of ["GET", "HEAD"]) {
-      const key = `inlay/${channel}/${file}`;
+      const key = `inlay/stable/${file}`;
       const { response, lookup } = await read(key + "?v=1", { method });
       assert.equal(response.status, 200, key);
       assert.equal(lookup.key, key);

@@ -167,7 +167,6 @@ const LAYERS: &[(&str, &[&str])] = &[
         &[
             "inlay-host",
             "inlay-json",
-            "inlay-config",
             "inlay-preview",
             "inlay-syntax",
             "inlay-version",

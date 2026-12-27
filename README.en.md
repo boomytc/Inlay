@@ -190,7 +190,7 @@ Choose **Git: Copy Pending Changes as Prompt** from the command palette or open 
 
 The Markdown diff is for review only. It covers up to 64 files, 16 KiB per file and 64 KiB of patch text in total. Omissions are marked. Do not apply this summary as a patch.
 
-Starting with 0.0.044, Inlay no longer calls models. Old settings are ignored on load and removed the next time you save settings. Imports, exports and portable migrations filter out retired fields. Copies with retired fields or duplicate keys are reformatted without comments. Old shortcuts are not reassigned.
+Inlay does not call models directly. Old settings are ignored on load and removed the next time you save settings. Imports, exports and portable migrations filter out retired fields. Copies with retired fields or duplicate keys are reformatted without comments. Old shortcuts are not reassigned.
 
 To remove old credentials, check `config.json`, the original local backup `config.json.bak` and previous exports. Look in `~/Library/Application Support/inlay/` on macOS, `$XDG_CONFIG_HOME/inlay/` (default `~/.config/inlay/`) on Linux, `%APPDATA%\inlay\` on Windows or `data/` next to the portable executable.
 
@@ -241,12 +241,14 @@ Visit the [Inlay Download Center (amazingboom.app/inlay)](https://amazingboom.ap
 > [!NOTE]
 > GitHub Releases mirrors desktop installers only. Update feeds, signatures and on-demand remote servers are hosted on `dl.amazingboom.app/inlay`. The macOS, Windows and AppImage feeds carry their respective update signatures.
 
+Inlay uses `YY.MMDD.R` for releases. For example, `26.1227.1` is the first release on December 27, 2026, Beijing time. Only published releases count. Each day starts at 1.
+
 ### Verify Debian downloads
 
-Starting with 0.0.042, the Linux download section includes a [detached .deb signature](https://dl.amazingboom.app/inlay/stable/Inlay-0.0.042-linux-x64.deb.sig). Place the installer in the root of a trusted checkout and verify it with the [Ed25519 public key](release/common/update-public.pem) and OpenSSL 3. Adjust the filename for other releases. Install only if verification succeeds.
+Download the installer to a trusted checkout of its release tag. From the repository root, use the [Ed25519 public key](release/common/update-public.pem) and OpenSSL 3 to verify the matching signature. Install only if verification succeeds.
 
 ```sh
-deb=Inlay-0.0.042-linux-x64.deb
+deb="Inlay-$(cat VERSION)-linux-x64.deb"
 curl -fSLO "https://dl.amazingboom.app/inlay/stable/$deb.sig"
 openssl pkeyutl -verify -pubin -inkey release/common/update-public.pem -rawin -in "$deb" -sigfile "$deb.sig"
 ```

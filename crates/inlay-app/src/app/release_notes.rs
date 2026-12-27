@@ -1,6 +1,6 @@
 //! 更新日志：更新之后第一次启动时提示，按需从发布站点读取，在阅读标签中显示。
 
-use inlay_config::{State, compare_versions};
+use inlay_config::State;
 use inlay_editor::Reading;
 use inlay_i18n::t;
 
@@ -34,13 +34,11 @@ impl App {
         self.update_state(move |state| {
             state.version = Some(current.to_owned());
         });
-        let same_or_older = previous
-            .as_deref()
-            .is_some_and(|previous| compare_versions(current, previous).is_le());
-        if first_run || same_or_older {
+        let release = previous.as_deref().and_then(inlay_version::Release::parse);
+        if first_run || release.is_some_and(|v| v >= inlay_version::CURRENT) {
             return;
         }
-        self.release_notes.notice = Some(previous);
+        self.release_notes.notice = Some(release.and(previous));
     }
 
     /// 显示待显示的更新提示：右上角提示「已更新到某版本」，提示上的按钮打开更新日志。

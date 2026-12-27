@@ -30,8 +30,7 @@ async function verifyRange(url, bytes, request) {
   assert.deepEqual(Buffer.from(await res.arrayBuffer()), bytes.subarray(0, 1), url + " wrong first byte");
 }
 
-export async function verifyNotes({ base = channelBase(version()), request = fetch } = {}) {
-  // Both stable and beta publish to the same notes directory alongside the channels.
+export async function verifyNotes({ base = channelBase(), request = fetch } = {}) {
   for (const file of ["zh-cn.md", "en.md"]) {
     const url = new URL("../notes/" + file, base + "/").href;
     const bytes = await download(url, request);
@@ -42,7 +41,7 @@ export async function verifyNotes({ base = channelBase(version()), request = fet
 }
 
 export async function verifyPlatform(platform, expected, {
-  dir, base = channelBase(expected), key = publishedKey, request = fetch, local = false,
+  dir, base = channelBase(), key = publishedKey, request = fetch, local = false,
 } = {}) {
   const assets = releaseAssets(platform, expected);
   const url = name => base + "/" + encodeURIComponent(name);
@@ -62,6 +61,7 @@ export async function verifyPlatform(platform, expected, {
   assert.ok(verifyFeed(feed, key), platform + " invalid feed signature");
   const xml = feed.toString("utf8");
   assert.equal(/<sparkle:version>([^<]+)<\/sparkle:version>/.exec(xml)?.[1], expected);
+  assert.equal(/<sparkle:shortVersionString>([^<]+)<\/sparkle:shortVersionString>/.exec(xml)?.[1], expected);
   const enclosures = xml.match(/<enclosure\s[^>]+>/g) ?? [];
   assert.equal(enclosures.length, 1);
   const attrs = Object.fromEntries([...enclosures[0].matchAll(/([\w:]+)="([^"]*)"/g)].map(m => [m[1], m[2]]));

@@ -31,6 +31,20 @@ cargo xtask test --all
 - PR 默认仅记录分类。查看 Inspect pull request 摘要，累计审计至少 20 个真实 PR，确认没有误判，且分支保护使用 `CI result` 汇总检查后，才将仓库变量 `INLAY_DOCS_PR_AUDITED` 设为实际审计数量。删除变量恢复全量。历史推送回放不计入 PR 样本。
 - 仅根目录两份 README 和两份双语发布说明属于白名单。校验版本、日期、顺序和重复项，以及 README 的本地路径、页内锚点和外链格式。外部服务临时不可用不影响检查。
 
+## 准备日期版本
+
+产品版本只用 `YY.MMDD.R`。按北京时间计算，月日始终四位，序号从 1 开始且不补零。例如 `26.1231.9` 之后是 `26.1231.10`，次日首版是 `27.0101.1`。
+
+开发期间保持 `VERSION` 不变。在 `release/notes/zh-cn.md` 和 `release/notes/en.md` 顶部各写一节 `## Unreleased`，每份至少有一条以 `- ` 开头的说明。准备发布时同步远端标签，在 main 上运行以下命令，再把版本文件和两份说明一起提交。
+
+```sh
+git fetch origin --tags
+node release/common/prepare-version.mjs
+node .github/ci/scope.mjs
+```
+
+准备命令只读远端日期标签，核对上版提交和本地历史后更新三个文件。当天重跑不会占号。跨日重跑会改写尚未发布的首节。构建只读取 `VERSION`。推送标签时，Release 根据本次工作流创建时间和上个正式标签复核日期和序号。跨日重试同一次工作流仍按首次触发的日期验证。
+
 ## 打包和发布
 
 1. 等候目标提交在 main 上由 push 触发的 CI 成功。最新尝试必须同时包含格式与静态检查、Ubuntu、macOS、Windows 四项成功记录。如果需要重跑，请选择全部任务。两份发布说明首条都要匹配 VERSION。

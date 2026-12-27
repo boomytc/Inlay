@@ -11,7 +11,6 @@ mod json;
 mod project;
 mod run;
 mod state;
-mod version;
 
 pub use config::{
     AutoPair, AutoPairs, AutoSave, Backup, BracketGuides, CommitHistory, Config, CursorStyle,
@@ -39,4 +38,3 @@ pub use state::{
     SessionRepositories, State, Tab, TerminalEditor, TerminalGroup, TerminalSession, WindowFrame,
     state_path, terminal_outputs_dir,
 };
-pub use version::compare_versions;

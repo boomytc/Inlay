@@ -126,11 +126,8 @@ fn parse_name(name: &str, suffix: &str) -> Option<(String, String)> {
     let valid = |s: &str, extra: char| {
         !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == extra)
     };
-    let valid_version = !version.is_empty()
-        && version
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
-    (valid_version && valid(arch, '_')).then(|| (version.to_owned(), arch.to_owned()))
+    inlay_version::Release::parse(version)?;
+    valid(arch, '_').then(|| (version.to_owned(), arch.to_owned()))
 }
 
 /// 返回运行 Sparkle 的 `sign_update` 的命令。
@@ -198,7 +195,7 @@ fn parse_signature(output: &str) -> Option<(String, u64)> {
 /// 各项按版本号从新到旧排列。
 fn feed(platform: Platform, packages: &[Package], base: &str) -> String {
     let mut sorted = packages.to_vec();
-    sorted.sort_by(|a, b| inlay_config::compare_versions(&b.version, &a.version));
+    sorted.sort_by_key(|p| std::cmp::Reverse(inlay_version::Release::parse(&p.version)));
     let items: String = sorted
         .iter()
         .map(|p| {

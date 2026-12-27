@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { workspaceVersion } from "./version.mjs";
+import { calendarVersion, nextVersion, releaseDate, root, workspaceVersion } from "./version.mjs";
+import { checkNotes, noteFiles } from "./notes.mjs";
+import { previousRelease } from "./prepare-version.mjs";
 
 export const requiredJobs = [
   "Format, Clippy & Docs", "Test (ubuntu-latest)", "Test (macos-latest)", "Test (windows-latest)",
@@ -14,11 +16,14 @@ export function releaseRef({ ref, version, publish, notes }) {
   assert.ok(typeof publish === "boolean");
   assert.ok(ref === "refs/tags/v" + version || (!publish && ref === "refs/heads/main"),
     "Publication requires tag v" + version + ". Rehearsals also allow main.");
-  assert.equal(notes.length, 2);
-  for (const note of notes) {
-    assert.equal(/^## (\S+) · \d{4}-\d\d-\d\d$/m.exec(note.trimStart().split(/\r?\n/)[0])?.[1],
-      version, "First release note must match VERSION");
-  }
+  checkNotes(notes, version);
+}
+
+export function checkTag(version, previous, createdAt) {
+  // Reruns use the original push run's date, even after midnight. Manual
+  // recovery of an existing tag retains its release date.
+  const date = createdAt ? releaseDate(new Date(createdAt)) : calendarVersion(version).date;
+  assert.equal(version, nextVersion(previous, date), "Incorrect date or release number for v" + version);
 }
 
 export async function github(path) {
@@ -72,10 +77,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const commit = rev => execFileSync("git", ["rev-parse", "--verify", rev + "^{commit}"], { encoding: "utf8" }).trim();
   const sha = commit("HEAD");
   assert.equal(sha, commit(source));
-  releaseRef({
-    ref, version: workspaceVersion(), publish: flag === "true",
-    notes: ["zh-cn", "en"].map(lang => readFileSync("release/notes/" + lang + ".md", "utf8")),
-  });
+  const version = workspaceVersion();
+  const notes = noteFiles.map(file => readFileSync(file, "utf8"));
+  releaseRef({ ref, version, publish: flag === "true", notes });
+  if (flag === "true" && process.argv.includes("--check-tag")) {
+    const previous = previousRelease(root, ".", version);
+    const { GITHUB_EVENT_NAME: event, GITHUB_RUN_ID: id } = process.env;
+    const createdAt = event === "push" ? (await github("runs/" + id)).created_at : undefined;
+    if (event === "push") assert.ok(createdAt, "Missing workflow creation time");
+    checkTag(version, previous, createdAt);
+    assert.equal(checkNotes(notes, version).versions[1], previous, "Missing previous release notes");
+  }
   const run = await verifyCI(sha, repo);
   console.log("Verified", sha, "against", run.html_url, "attempt", run.run_attempt);
 }

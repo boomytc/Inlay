@@ -80,11 +80,7 @@ impl Record {
         if fields.next().is_some()
             || (outcome == Outcome::Latest && hint.is_some())
             || hint.as_deref().is_some_and(|s| {
-                s.len() > 96
-                    || !s
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c))
-                    || !inlay_config::compare_versions(s, inlay_version::VERSION).is_gt()
+                inlay_version::Release::parse(s).is_none_or(|r| r <= inlay_version::CURRENT)
             })
         {
             return None;

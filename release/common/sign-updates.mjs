@@ -10,7 +10,7 @@ const escape = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<",
 
 // Download URLs point at the update channel (defaulting to dl.amazingboom.app/inlay/<channel>).
 export function signUpdates({ platform, version, bundle, key, base }) {
-  const baseUrl = (base ? base.replace(/\/+$/, "") : channelBase(version));
+  const baseUrl = (base ? base.replace(/\/+$/, "") : channelBase());
   const specs = releaseAssets(platform, version);
   const packages = specs.filter((spec) => spec.update);
   for (const spec of specs.filter((asset) => asset.update || asset.detached)) {

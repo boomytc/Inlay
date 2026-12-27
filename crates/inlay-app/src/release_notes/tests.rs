@@ -3,13 +3,18 @@
 use super::*;
 
 /// 三个版本的更新日志，从新到旧。
-const NOTES_TEXT: &str = "## 0.3.0 · 2026-03-01\n\n### 新功能\n\n- 丙\n\n\
-## 0.2.0 · 2026-02-01\n\n- 乙（[#7](https://example.com/7)）\n\n\
-## 0.1.0 · 2026-01-01\n\n- 甲\n";
+const NOTES_TEXT: &str = "## 26.0301.1 · 2026-03-01\n\n### 新功能\n\n- 丙\n\n\
+## 26.0201.1 · 2026-02-01\n\n- 乙（[#7](https://example.com/7)）\n\n\
+## 26.0101.1 · 2026-01-01\n\n- 甲\n";
 
 /// 返回 `text` 中各版本标题里的版本号。
 fn versions(text: &str) -> Vec<&str> {
-    text.lines().filter_map(version_of).collect()
+    text.lines()
+        .filter_map(|line| {
+            version_of(line)?;
+            line.split_whitespace().nth(1)
+        })
+        .collect()
 }
 
 #[test]
@@ -17,43 +22,58 @@ fn releases_are_chosen_by_the_versions_run_before_and_now() {
     let chosen =
         |scope: Scope, current: &str| select(NOTES_TEXT, &scope, current, "（暂缺）").unwrap();
     assert_eq!(
-        versions(&chosen(Scope::All, "0.2.0")),
-        ["0.3.0", "0.2.0", "0.1.0"]
+        versions(&chosen(Scope::All, "26.0201.1")),
+        ["26.0301.1", "26.0201.1", "26.0101.1"]
     );
-    // 从 0.1.0 更新到 0.3.0：中间跳过的版本一并列出，上次运行的版本不列出。
+    // 从 26.0101.1 更新到 26.0301.1：中间跳过的版本一并列出，上次运行的版本不列出。
     let since = |previous: &str| Scope::Since(Some(previous.to_owned()));
     assert_eq!(
-        versions(&chosen(since("0.1.0"), "0.3.0")),
-        ["0.3.0", "0.2.0"]
+        versions(&chosen(since("26.0101.1"), "26.0301.1")),
+        ["26.0301.1", "26.0201.1"]
     );
     // 比当前版本新的不列出。
-    assert_eq!(versions(&chosen(since("0.1.0"), "0.2.0")), ["0.2.0"]);
+    assert_eq!(
+        versions(&chosen(since("26.0101.1"), "26.0201.1")),
+        ["26.0201.1"]
+    );
     // 上次运行的版本没有记录：只有当前版本。
-    assert_eq!(versions(&chosen(Scope::Since(None), "0.2.0")), ["0.2.0"]);
+    assert_eq!(
+        versions(&chosen(Scope::Since(None), "26.0201.1")),
+        ["26.0201.1"]
+    );
     // 日志尚未包含当前版本：显示全部，最前面说明这一点；其余情况没有这段说明。
-    let missing = chosen(since("0.3.0"), "0.4.0");
+    let missing = chosen(since("26.0301.1"), "26.0401.1");
     assert_eq!(versions(&missing).len(), 3);
-    assert!(missing.starts_with("（暂缺）\n\n## 0.3.0"));
-    assert!(!chosen(since("0.1.0"), "0.3.0").contains("（暂缺）"));
-    assert!(!chosen(Scope::All, "0.4.0").contains("（暂缺）"));
+    assert!(missing.starts_with("（暂缺）\n\n## 26.0301.1"));
+    assert!(!chosen(since("26.0101.1"), "26.0301.1").contains("（暂缺）"));
+    assert!(!chosen(Scope::All, "26.0401.1").contains("（暂缺）"));
     // 各版的正文原样保留。
-    let all = chosen(Scope::All, "0.3.0");
+    let all = chosen(Scope::All, "26.0301.1");
     assert!(all.contains("### 新功能\n\n- 丙\n") && all.contains("[#7](https://example.com/7)"));
 }
 
 #[test]
+fn only_calendar_versions_are_recognized() {
+    assert!(releases("## 0.0.107 · 2026-12-26").is_none());
+    assert!(releases("## 26.1227.1 · 2026-12-27\n## 26.1227.1-beta").is_none());
+}
+
+#[test]
 fn text_that_is_not_a_changelog_is_refused() {
-    let refused = |text: &str| select(text, &Scope::All, "0.1.0", "").is_none();
+    let refused = |text: &str| select(text, &Scope::All, "26.0101.1", "").is_none();
     // 登录页、错误页之类的应答。
     assert!(refused("<!doctype html>\n<html></html>\n"));
-    assert!(refused("Not Found\n## 0.1.0 · 2026-01-01\n"));
+    assert!(refused("Not Found\n## 26.0101.1 · 2026-01-01\n"));
     assert!(refused(""));
     assert!(refused("## 更新日志\n\n- 甲\n"));
     // 超过长度上限。
-    let long = format!("## 0.1.0 · 2026-01-01\n{}", "- 甲\n".repeat(MAX_LENGTH / 4));
+    let long = format!(
+        "## 26.0101.1 · 2026-01-01\n{}",
+        "- 甲\n".repeat(MAX_LENGTH / 4)
+    );
     assert!(refused(&long));
     // 标题之前的空行不影响。
-    assert!(!refused("\n\n## 0.1.0 · 2026-01-01\n- 甲\n"));
+    assert!(!refused("\n\n## 26.0101.1 · 2026-01-01\n- 甲\n"));
 }
 
 #[test]
@@ -98,7 +118,7 @@ fn each_language_has_its_own_changelog_and_page() {
         notes_urls(
             Locale::ZhCn,
             None,
-            "stable=https://dl.amazingboom.app/inlay/stable mirror=https://cn.example.com/inlay/beta/"
+            "stable=https://dl.amazingboom.app/inlay/stable mirror=https://cn.example.com/inlay/stable/"
         ),
         vec![
             "https://dl.amazingboom.app/inlay/notes/zh-cn.md",
@@ -158,7 +178,7 @@ fn release_notes_load_falls_back_when_primary_returns_invalid_body() {
         format!("http://{addr}/bad/zh-cn.md"),
         format!("http://{addr}/good/zh-cn.md"),
     ];
-    let loaded = load_from(&candidates, &Scope::All, "0.3.0", "").unwrap();
-    assert!(loaded.contains("## 0.3.0"));
+    let loaded = load_from(&candidates, &Scope::All, "26.0301.1", "").unwrap();
+    assert!(loaded.contains("## 26.0301.1"));
     server.join().unwrap();
 }

@@ -178,44 +178,40 @@ fn base64_decodes_with_and_without_padding() {
 fn the_newest_item_for_this_architecture_wins() {
     let sig = encode_base64(&[1; 64]);
     let xml = appcast(&[
-        item_xml("0.1.9", "x86_64", "https://x/9", 10, &sig),
-        item_xml("0.1.10", "x86_64", "https://x/10", 20, &sig),
-        item_xml("0.2.0", "aarch64", "https://x/a", 30, &sig),
+        item_xml("26.1231.9", "x86_64", "https://x/9", 10, &sig),
+        item_xml("26.1231.10", "x86_64", "https://x/10", 20, &sig),
+        item_xml("27.0101.1", "aarch64", "https://x/a", 30, &sig),
     ]);
     let item = newest(&xml, "x86_64").unwrap();
     assert_eq!(
         (item.version.as_str(), item.url.as_str(), item.length),
-        ("0.1.10", "https://x/10", 20)
+        ("26.1231.10", "https://x/10", 20)
     );
     assert_eq!(item.signature, [1; 64]);
-    assert_eq!(newest(&xml, "aarch64").unwrap().version, "0.2.0");
+    assert_eq!(newest(&xml, "aarch64").unwrap().version, "27.0101.1");
     assert_eq!(newest(&xml, "riscv64"), None);
     // 签名长度不对、没有 `sparkle:os`、不是 XML：都不算。
     let short = appcast(&[item_xml(
-        "1.0.0",
+        "26.1101.1",
         "x86_64",
         "https://x",
         1,
         &encode_base64(&[1; 8]),
     )]);
     assert_eq!(newest(&short, "x86_64"), None);
-    let mac = appcast(&[item_xml("1.0.0", "x86_64", "https://x", 1, &sig)
+    let mac = appcast(&[item_xml("26.1101.1", "x86_64", "https://x", 1, &sig)
         .replace(&format!(" sparkle:os=\"{}\"", platform::OS), "")]);
     assert_eq!(newest(&mac, "x86_64"), None);
     assert_eq!(newest("not xml", "x86_64"), None);
 }
 
 #[test]
-fn versions_compare_by_number() {
-    assert!(newer("0.1.10", "0.1.9"));
-    assert!(newer("1.0", "0.99.99"));
-    assert!(newer("0.1.368.1", "0.1.368"));
-    assert!(!newer("0.1.368", "0.1.368"));
-    assert!(!newer("0.1.367", "0.1.368"));
-    assert!(newer("1.2.3", "1.2.3-beta.10"));
-    assert!(newer("1.2.3-beta.10", "1.2.3-beta.2"));
-    assert!(!newer("1.2.3-beta.10", "1.2.3"));
-    assert!(!newer("1.2.3+build.2", "1.2.3+build.1"));
+fn non_calendar_updates_are_ignored() {
+    let sig = encode_base64(&[1; 64]);
+    for v in ["99.2.3", "99.1231.1-beta", "99.1231.01", "99.0230.1"] {
+        let xml = appcast(&[item_xml(v, "x86_64", "https://x", 1, &sig)]);
+        assert_eq!(newest(&xml, "x86_64"), None);
+    }
 }
 
 #[test]
@@ -226,10 +222,10 @@ fn installation_type_selects_its_own_payload() {
             .replace(" arch=", &format!(" installer=\"{kind}\" arch="))
     };
     let xml = appcast(&[
-        tagged("1.2.3-beta.4", "nsis", "https://x/nsis-beta"),
-        tagged("1.2.3", "nsis", "https://x/nsis-stable"),
-        tagged("1.2.3", "other", "https://x/other"),
-        tagged("9.9.9", "unknown", "https://x/unknown"),
+        tagged("26.1227.1", "nsis", "https://x/nsis-first"),
+        tagged("26.1227.2", "nsis", "https://x/nsis-stable"),
+        tagged("26.1227.2", "other", "https://x/other"),
+        tagged("99.1231.1", "unknown", "https://x/unknown"),
     ]);
     assert_eq!(
         newest_for_installer(&xml, "x86_64", Some("nsis"))
@@ -340,7 +336,7 @@ fn a_verified_download_replaces_the_appimage() {
     let server = LocalHttpServer::serve(&dir);
     let key = signing_key();
     let item = Item {
-        version: "9.9.9".into(),
+        version: "99.1231.1".into(),
         url: server.url("served.bin"),
         length: bytes.len() as u64,
         signature: key.sign(&bytes).to_bytes(),
@@ -396,7 +392,7 @@ fn a_verified_download_replaces_the_appimage() {
 fn feeds_must_carry_a_matching_signature() {
     let key = signing_key();
     let feed = appcast(&[item_xml(
-        "1.0.0",
+        "26.1101.1",
         "x86_64",
         "https://x",
         1,
@@ -405,7 +401,7 @@ fn feeds_must_carry_a_matching_signature() {
     let signed = sign_feed(&feed, &key);
     let part = signed_part(signed.as_bytes(), &key.verifying_key()).unwrap();
     assert_eq!(part, feed.as_bytes());
-    let tampered = signed.replace("1.0.0", "9.0.0");
+    let tampered = signed.replace("26.1101.1", "26.1102.1");
     assert_eq!(signed_part(tampered.as_bytes(), &key.verifying_key()), None);
     let other = SigningKey::from_bytes(&[9; 32]).verifying_key();
     assert_eq!(signed_part(signed.as_bytes(), &other), None);
@@ -443,7 +439,7 @@ fn the_first_verified_feed_wins() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 生成本机试用的更新源：把 `INLAY_DEMO_PAYLOAD` 作为版本 9.9.9 放进 `INLAY_DEMO_FEED` 目录，配上
+/// 生成本机试用的更新源：把 `INLAY_DEMO_PAYLOAD` 作为未来版本放进 `INLAY_DEMO_FEED` 目录，配上
 /// 用测试密钥签好的 appcast，并打印构建时要设的 `INLAY_UPDATE_PUBLIC_KEY`。
 #[test]
 #[ignore = "生成试用的更新源，手动运行"]
@@ -454,13 +450,14 @@ fn demo_feed() {
     std::fs::create_dir_all(&dir).unwrap();
     let key = signing_key();
     let arch = std::env::consts::ARCH;
-    let name = format!("inlay-9.9.9-{arch}.AppImage");
+    let version = "99.1231.1";
+    let name = format!("inlay-{version}-{arch}.AppImage");
     std::fs::write(dir.join(&name), &payload).unwrap();
     let signature = encode_base64(&key.sign(&payload).to_bytes());
     let base =
         std::env::var("INLAY_DEMO_BASE_URL").unwrap_or_else(|_| "http://127.0.0.1:8000".into());
     let url = format!("{}/{name}", base.trim_end_matches('/'));
-    let feed = appcast(&[item_xml("9.9.9", arch, &url, payload.len(), &signature)]);
+    let feed = appcast(&[item_xml(version, arch, &url, payload.len(), &signature)]);
     std::fs::write(dir.join(FEED_FILE), sign_feed(&feed, &key)).unwrap();
     println!(
         "INLAY_UPDATE_PUBLIC_KEY={}",
@@ -474,16 +471,16 @@ fn only_the_selected_verified_version_may_proceed_to_install() {
     assert!(work.begin());
     assert!(!work.begin());
     // 重启后只有提示，没有安装依据。
-    assert!(work.selected(Some("1.2.3")).is_none());
+    assert!(work.selected(Some("26.1227.2")).is_none());
     work.item = Some(Item {
-        version: "1.2.4".into(),
+        version: "26.1227.3".into(),
         url: "https://example.org/update".into(),
         length: 12,
         signature: [0; 64],
     });
     assert!(work.selected(None).is_none());
-    assert!(work.selected(Some("1.2.3")).is_none());
-    assert_eq!(work.selected(Some("1.2.4")), work.item);
+    assert!(work.selected(Some("26.1227.2")).is_none());
+    assert_eq!(work.selected(Some("26.1227.3")), work.item);
     work.busy = false;
     work.ready = Some("ready".into());
     assert!(!work.begin());

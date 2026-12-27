@@ -65,7 +65,7 @@ fn release_notes_open_in_a_reading_tab() {
     use crate::release_notes::Scope;
     let mut app = blank_app(false);
     let tabs = app.editor.documents.len();
-    app.open_release_notes(Scope::Since(Some("0.1.0".into())));
+    app.open_release_notes(Scope::Since(Some("26.0101.1".into())));
     settle(&mut app);
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.name(), inlay_i18n::t!("workspace-release-notes-title"));
@@ -80,7 +80,7 @@ fn release_notes_open_in_a_reading_tab() {
     assert!(app.hits.placeholder.is_empty());
 
     app.show_release_notes(Some(
-        "## 0.2.0 · 2026-02-01\n\n### 新功能\n\n- 甲\n- 乙\n".into(),
+        "## 26.0201.1 · 2026-02-01\n\n### 新功能\n\n- 甲\n- 乙\n".into(),
     ));
     settle(&mut app);
     assert_eq!(app.editor.documents.len(), tabs + 1);
@@ -113,13 +113,16 @@ fn release_notes_open_in_a_reading_tab() {
         doc.reading_view().cloned(),
         Some(inlay_editor::Reading::Loading)
     );
-    assert_eq!(app.release_notes.scope, Scope::Since(Some("0.1.0".into())));
+    assert_eq!(
+        app.release_notes.scope,
+        Scope::Since(Some("26.0101.1".into()))
+    );
 
     // 读取期间关闭了标签：之后到达的内容不再打开它。
     let index = app.editor.active.unwrap();
     app.editor.documents.remove(index);
     app.editor.active = None;
-    app.show_release_notes(Some("## 0.3.0 · 2026-03-01\n\n- 丙\n".into()));
+    app.show_release_notes(Some("## 26.0301.1 · 2026-03-01\n\n- 丙\n".into()));
     assert_eq!(app.editor.documents.len(), tabs);
 }
 
@@ -148,16 +151,10 @@ fn the_first_launch_after_an_update_offers_the_release_notes() {
     // 版本没有变化。
     let same = launch(true, Some(current));
     assert!(same.notices.is_empty() && !same.setup_shown());
-    // 数字相同、补零方式不同，仍是同一个版本。
-    assert!(
-        launch(true, Some(&format!("0{current}")))
-            .notices
-            .is_empty()
-    );
     // 比当前版本新（换回了旧版本）。
-    assert!(launch(true, Some("9999.0.0")).notices.is_empty());
+    assert!(launch(true, Some("99.1231.65535")).notices.is_empty());
     // 从旧版本更新而来：提示更新日志，不显示「快速设置」。
-    let older = "0.0.0";
+    let older = "25.1231.1";
     let app = launch(true, Some(older));
     assert!(!app.setup_shown());
     assert!(app.notices.text().unwrap().contains(current));

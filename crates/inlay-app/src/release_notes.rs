@@ -4,8 +4,8 @@
 //! 说明时请求。内容来自网络：长度有上限，格式不符时不显示，显示前使其中的图片和 HTML 失效
 //! （见 [`inert`]）。
 
-use inlay_config::compare_versions;
 use inlay_i18n::Locale;
+use inlay_version::Release;
 
 #[cfg(test)]
 mod tests;
@@ -83,7 +83,6 @@ fn notes_urls(locale: Locale, explicit: Option<&str>, channels: &str) -> Vec<Str
             let base = base.trim_end_matches('/');
             let root = base
                 .strip_suffix("/stable")
-                .or_else(|| base.strip_suffix("/beta"))
                 .unwrap_or(base)
                 .trim_end_matches('/');
             if !root.is_empty() {
@@ -148,17 +147,19 @@ pub(crate) fn select(text: &str, scope: &Scope, current: &str, missing: &str) ->
         return None;
     }
     let releases = releases(text)?;
-    let wanted = |version: &str| match scope {
+    let current = Release::parse(current)?;
+    let wanted = |version: Release| match scope {
         Scope::All => true,
-        Scope::Since(Some(previous)) => {
-            compare_versions(version, previous).is_gt()
-                && compare_versions(version, current).is_le()
-        }
-        Scope::Since(None) => compare_versions(version, current).is_eq(),
+        Scope::Since(previous) => previous
+            .as_deref()
+            .and_then(Release::parse)
+            .map_or(version == current, |previous| {
+                previous < version && version <= current
+            }),
     };
     let chosen: Vec<&str> = releases
         .iter()
-        .filter(|(version, _)| wanted(version))
+        .filter(|(version, _)| wanted(*version))
         .map(|(_, body)| *body)
         .collect();
     if chosen.is_empty() {
@@ -171,13 +172,15 @@ pub(crate) fn select(text: &str, scope: &Scope, current: &str, missing: &str) ->
 /// 把更新日志 `text` 分成各版，返回每一版的（版本号，包括标题行在内的文字），顺序不变。
 ///
 /// 第一个非空行不是版本标题，或没有任何一版时返回 `None`。
-fn releases(text: &str) -> Option<Vec<(&str, &str)>> {
-    let mut found: Vec<(&str, usize)> = Vec::new();
+fn releases(text: &str) -> Option<Vec<(Release, &str)>> {
+    let mut found: Vec<(Release, usize)> = Vec::new();
     let mut at = 0;
     for line in text.split_inclusive('\n') {
         match version_of(line) {
             Some(version) => found.push((version, at)),
-            None if found.is_empty() && !line.trim().is_empty() => return None,
+            None if (found.is_empty() && !line.trim().is_empty()) || line.starts_with("## ") => {
+                return None;
+            }
             None => {}
         }
         at += line.len();
@@ -196,15 +199,8 @@ fn releases(text: &str) -> Option<Vec<(&str, &str)>> {
 }
 
 /// 返回版本标题行 `line`（`## 版本号 · 日期`）中的版本号；不是版本标题时返回 `None`。
-///
-/// 版本号只含 ASCII 字母、数字、`.`、`-` 和 `+`，且以数字开头。
-fn version_of(line: &str) -> Option<&str> {
-    let version = line.strip_prefix("## ")?.split_whitespace().next()?;
-    let valid = version.starts_with(|c: char| c.is_ascii_digit())
-        && version
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'));
-    valid.then_some(version)
+fn version_of(line: &str) -> Option<Release> {
+    Release::parse(line.strip_prefix("## ")?.split_whitespace().next()?)
 }
 
 /// 使 Markdown 文本 `text` 中的图片和 HTML 失效，其余内容不变。

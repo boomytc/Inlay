@@ -190,7 +190,7 @@
 
 输出为供阅读的 Markdown 差异，最多 64 个文件，每个文件最多 16 KiB，正文总计最多 64 KiB。超出时会标明省略，不能直接作为补丁应用。
 
-从 0.0.044 起，Inlay 移除内置模型调用。旧设置在加载时忽略，下次保存设置时移除。导入、导出和便携版迁入都会过滤旧字段，含旧字段或重复键的副本会重新排版并丢弃注释。旧快捷键不会重新分配。
+Inlay 不在应用内调用模型。旧设置在加载时忽略，下次保存设置时移除。导入、导出和便携版迁入都会过滤旧字段，含旧字段或重复键的副本会重新排版并丢弃注释。旧快捷键不会重新分配。
 
 升级后如需清理凭据，请检查 `config.json`、本机原文备份 `config.json.bak` 和过往导出文件。配置目录为 macOS 的 `~/Library/Application Support/inlay/`、Linux 的 `$XDG_CONFIG_HOME/inlay/`（默认 `~/.config/inlay/`）、Windows 的 `%APPDATA%\inlay\` 或便携版程序旁的 `data/`。
 
@@ -241,12 +241,14 @@ Markdown 预览默认显示网络图片的替代文字。在设置中打开「�
 > [!NOTE]
 > GitHub Releases 仅镜像桌面安装包。更新清单、签名与按需下载的远程服务由 `dl.amazingboom.app/inlay` 分发。macOS、Windows 和 AppImage 的更新包签名随各自的更新清单提供。
 
+Inlay 采用日期版本号 `YY.MMDD.R`。例如 `26.1227.1` 表示北京时间 2026 年 12 月 27 日的第一版。只有正式发布才计数，每天从 1 开始。
+
 ### Debian 安装包验签
 
-从 0.0.042 起，官网 Linux 下载区提供独立的 [.deb 签名](https://dl.amazingboom.app/inlay/stable/Inlay-0.0.042-linux-x64.deb.sig)。将安装包放在可信的源码检出根目录，使用仓库中的 [Ed25519 公钥](release/common/update-public.pem) 和 OpenSSL 3 验签。其他版本请替换文件名。仅在命令成功后安装。
+在可信的源码仓库中检出安装包对应的发布标签。将安装包放在仓库根目录，使用 [Ed25519 公钥](release/common/update-public.pem) 和 OpenSSL 3 验证同版本签名。仅在命令成功后安装。
 
 ```sh
-deb=Inlay-0.0.042-linux-x64.deb
+deb="Inlay-$(cat VERSION)-linux-x64.deb"
 curl -fSLO "https://dl.amazingboom.app/inlay/stable/$deb.sig"
 openssl pkeyutl -verify -pubin -inkey release/common/update-public.pem -rawin -in "$deb" -sigfile "$deb.sig"
 ```

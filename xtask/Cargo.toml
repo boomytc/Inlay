@@ -15,7 +15,6 @@ default = ["full"]
 full = [
     "dep:inlay-host",
     "dep:inlay-json",
-    "dep:inlay-config",
     "dep:inlay-version",
     "dep:inlay-preview",
     "dep:png",
@@ -40,7 +39,6 @@ bench = false
 [dependencies]
 inlay-json = { workspace = true, optional = true }
 inlay-host = { workspace = true, optional = true }
-inlay-config = { workspace = true, optional = true }
 inlay-version = { workspace = true, optional = true }
 # 共用应用的图像处理代码，缩放应用图标并渲染文档图标。
 inlay-preview = { workspace = true, optional = true }

@@ -1,5 +1,10 @@
 use super::*;
 
+fn next_release() -> String {
+    let (date, revision) = inlay_version::VERSION.rsplit_once('.').unwrap();
+    format!("{date}.{}", revision.parse::<u32>().unwrap() + 1)
+}
+
 fn clock() -> (Instant, SystemTime) {
     (
         Instant::now(),
@@ -30,7 +35,7 @@ fn startup_debounce_and_exact_boundaries_survive_restart() {
     );
     for (state, seconds) in [
         (UpdateState::Latest, 21600),
-        (UpdateState::Found("9.9.9".into()), 21600),
+        (UpdateState::Found(next_release()), 21600),
         (UpdateState::Failed(None), 1800),
     ] {
         let mut app = new();
@@ -78,7 +83,7 @@ fn late_and_dismissed_hints_do_not_reset_the_clock() {
     let path = dir.path().join("check");
     let new = || Schedule::at(Some(path.clone()), start);
     let mut app = new();
-    let version = "9.9.9".to_owned();
+    let version = next_release();
     app.finish(&UpdateState::Found(version.clone()), None, wall);
     app.hint_changed(&Some(version.clone()));
     assert_eq!(
@@ -106,7 +111,8 @@ fn bad_or_old_cache_cannot_block_checks() {
         format!("{v} 1800000000001 ok"),
         format!("{v} 1800000000000 found https://example.org/evil"),
         format!("{v} 1800000000000 found {v}"),
-        format!("{v} 1800000000000 ok 9.9.9"),
+        format!("{v} 1800000000000 found 999.0.1"),
+        format!("{v} 1800000000000 ok {}", next_release()),
     ] {
         fs::write(&path, &value).unwrap();
         let mut app = Schedule::at(Some(path.clone()), start);
@@ -130,7 +136,7 @@ fn platform_events_preserve_the_hint_across_failed_checks_and_clear_it_when_curr
     let path = dir.path().join("check");
     let mut app = Inlay::new(None, None);
     app.update_check = Some(Schedule::at(Some(path.clone()), Instant::now()));
-    let version = "9.9.9".to_owned();
+    let version = next_release();
     for hint_first in [true, false] {
         app.update_status(UpdateState::Checking);
         if hint_first {

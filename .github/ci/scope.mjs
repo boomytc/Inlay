@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { checkNotes, noteFiles } from "../../release/common/notes.mjs";
 import { workspaceVersion } from "../../release/common/version.mjs";
 
 const readmes = ["README.md", "README.en.md"];
-const notes = ["release/notes/zh-cn.md", "release/notes/en.md"];
-const docs = new Set([...readmes, ...notes]);
+const docs = new Set([...readmes, ...noteFiles]);
 
 export function changes(event, payload, git = (...args) =>
   execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })) {
@@ -32,31 +32,6 @@ export function classify(paths, event, audited) {
   const docsOnly = paths.length > 0 && paths.every(path => docs.has(path));
   const approved = /^\d+$/.test(audited) && Number(audited) >= 20;
   return { docsOnly, light: event === "pull_request" && docsOnly && approved };
-}
-
-export function checkNotes(texts, current) {
-  const headers = texts.map(text => {
-    const lines = text.trim().split(/\r?\n/).filter(line => /^##\s/.test(line));
-    assert.ok(lines.length && text.trimStart().startsWith(lines[0]), "Missing release notes header");
-    const versions = lines.map(line => {
-      const match = /^## (\d+\.\d+\.\d+)(?:-([\w.-]+))?(?:\+[\w.-]+)? · (\d{4}-\d\d-\d\d)$/.exec(line);
-      assert.ok(match, "Invalid heading: " + line);
-      const [, core, pre, date] = match;
-      assert.equal(new Date(date).toISOString().slice(0, 10), date);
-      return { core, pre, date };
-    });
-    const compare = (a, b) => a.localeCompare(b, "en", { numeric: true });
-    for (const [i, item] of versions.entries()) {
-      if (i === 0) continue;
-      const prev = versions[i - 1];
-      const order = compare(prev.core, item.core) || (prev.pre && item.pre
-        ? compare(prev.pre, item.pre) : Number(!!item.pre) - Number(!!prev.pre));
-      assert.ok(order > 0 && prev.date >= item.date, "Duplicate or unordered heading: " + lines[i]);
-    }
-    if (current) assert.equal(lines[0].split(" ")[1], current, "Latest notes differ from VERSION");
-    return lines;
-  });
-  assert.deepEqual(headers[0], headers[1], "Release translations must cover identical versions and dates");
 }
 
 export function checkLinks(text, exists = existsSync) {
@@ -87,6 +62,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   console.log(report);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + "\n");
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "light=" + light + "\n");
-  checkNotes(notes.map(read), docsOnly || !payload ? workspaceVersion() : undefined);
+  checkNotes(noteFiles.map(read), workspaceVersion(), { allowDraft: true });
   for (const file of readmes) checkLinks(read(file));
 }

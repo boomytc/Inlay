@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use inlay_i18n::t;
+use inlay_version::Release;
 
 use crate::inlay::UpdateState;
 use crate::web::{Failure, curl, fetch, wget};
@@ -44,7 +45,7 @@ const SPARKLE: &str = "http://www.andymatuschak.org/xml-namespaces/sparkle";
 /// appcast 中的一个更新包。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
-    /// 版本号，如 `0.1.369`。
+    /// 版本号，如 `26.1227.1`。
     pub version: String,
     /// 下载地址。
     pub url: String,
@@ -210,8 +211,9 @@ fn request(version: Option<&str>) {
     report(UpdateState::Checking);
     std::thread::spawn(move || {
         let result = race(&updater.feeds, &updater.key).map(|xml| {
-            newest(&xml, std::env::consts::ARCH)
-                .filter(|item| newer(&item.version, inlay_version::VERSION))
+            newest(&xml, std::env::consts::ARCH).filter(|item| {
+                Release::parse(&item.version).is_some_and(|v| v > inlay_version::CURRENT)
+            })
         });
         let install = work(|w| {
             if let Ok(found) = &result {
@@ -556,7 +558,11 @@ fn newest_for_installer(xml: &str, arch: &str, installer: Option<&str>) -> Optio
                 .and_then(|c| c.text())
                 .map(str::trim)
         };
-        let version = text("shortVersionString").or_else(|| text("version"))?;
+        let version = text("shortVersionString")?;
+        let release = Release::parse(version)?;
+        if text("version")? != version {
+            return None;
+        }
         let enclosure = node.children().find(|c| {
             c.has_tag_name("enclosure")
                 && c.attribute((SPARKLE, "os")) == Some(platform::OS)
@@ -564,19 +570,19 @@ fn newest_for_installer(xml: &str, arch: &str, installer: Option<&str>) -> Optio
                 && installer.is_none_or(|kind| c.attribute("installer") == Some(kind))
         })?;
         let signature = enclosure.attribute((SPARKLE, "edSignature"))?;
-        Some(Item {
-            version: version.to_owned(),
-            url: enclosure.attribute("url")?.to_owned(),
-            length: enclosure.attribute("length")?.parse().ok()?,
-            signature: decode_base64(signature)?.try_into().ok()?,
-        })
+        Some((
+            release,
+            Item {
+                version: version.to_owned(),
+                url: enclosure.attribute("url")?.to_owned(),
+                length: enclosure.attribute("length")?.parse().ok()?,
+                signature: decode_base64(signature)?.try_into().ok()?,
+            },
+        ))
     });
-    parsed.max_by(|a, b| inlay_config::compare_versions(&a.version, &b.version))
-}
-
-/// 判断 `version` 是否比 `current` 新，比较包含 `SemVer` 预发布优先级。
-pub fn newer(version: &str, current: &str) -> bool {
-    inlay_config::compare_versions(version, current).is_gt()
+    parsed
+        .max_by_key(|(release, _)| *release)
+        .map(|(_, item)| item)
 }
 
 /// 是否由 NSIS 安装包装在当前用户之下。

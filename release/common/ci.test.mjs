@@ -42,12 +42,12 @@ test("all four jobs must pass together, including after reruns", async () => {
 });
 
 test("main is rehearsal only and both notes must match the tag", () => {
-  const ref = "refs/tags/v0.0.055", version = "0.0.055", title = "## 0.0.055 · 2026-12-15";
+  const ref = "refs/tags/v26.1215.1", version = "26.1215.1", title = "## 26.1215.1 · 2026-12-15";
   const args = { ref, version, publish: true, notes: [title, title] };
   releaseRef(args);
   releaseRef({ ...args, ref: "refs/heads/main", publish: false });
   for (const fault of [
     { ref: "refs/heads/main" }, { ref: "refs/heads/dev", publish: false }, { publish: undefined },
-    { ref: "refs/tags/v0.0.054" }, { notes: [title] }, { notes: [title, "## 0.0.054 · 2026-12-15\n" + title] },
+    { ref: "refs/tags/v26.1214.1" }, { notes: [title] }, { notes: [title, "## 26.1214.1 · 2026-12-15\n" + title] },
   ]) assert.throws(() => releaseRef({ ...args, ...fault }));
 });
