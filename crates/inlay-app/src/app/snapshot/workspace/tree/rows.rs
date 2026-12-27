@@ -68,6 +68,37 @@ fn new_entry_row_follows_the_selection_and_reports_errors() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// 离屏窗口默认不播放动画，注入刚开始的弹簧，其余走与真实窗口相同的路径。
+fn toggle_animated(app: &mut App, index: usize) {
+    use crate::app::animation::{Spring, SpringPreset};
+    let spring = Spring::stopped_unit(0.0, 1.0, SpringPreset::Layout, std::time::Duration::ZERO);
+    let expanding = !app.editor.workspace.as_ref().unwrap().rows()[index].expanded;
+    app.change_dir_with_spring(index, expanding, Some(spring), |ws| ws.toggle(index));
+}
+
+#[test]
+fn collapsing_a_filtered_parent_does_not_animate_unrelated_rows() {
+    let dir = sample_folder("tree-filter-collapse");
+    std::fs::write(dir.join("other.rs"), "").unwrap();
+    let mut app = app_with(&dir, false);
+    let src = row_of(&app, "src");
+    app.editor.workspace.as_mut().unwrap().toggle(src);
+    app.open_tree_filter();
+    app.edit_field(|field| field.insert(".rs"));
+    paint(&mut app);
+    let src = row_of(&app, "src");
+    // 过滤只保留 src、其子项 main.rs 和两个根目录文件。收起时 src 本身也消失。
+    assert_eq!(app.editor.workspace.as_ref().unwrap().rows().len(), 4);
+    toggle_animated(&mut app, src);
+    assert_eq!(app.editor.workspace.as_ref().unwrap().rows().len(), 2);
+    paint(&mut app);
+    assert!(app.panels.tree.motion.is_none());
+    for i in 0..2 {
+        assert_eq!(app.tree_row_at(tree_row_center(&app, i).1), Some(i));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn clicks_during_a_folder_animation_land_on_the_row_you_see() {
     let dir = search_folder("tree-motion-hit");
@@ -75,27 +106,27 @@ fn clicks_during_a_folder_animation_land_on_the_row_you_see() {
     let src = row_of(&app, "src");
     app.editor.workspace.as_mut().unwrap().toggle(src);
     paint(&mut app);
-    let removed: Vec<_> = app.editor.workspace.as_ref().unwrap().rows()[src + 1..src + 3].to_vec();
 
     // 收起 `src` 的动画刚开始：两个子行仍画在原位，`src` 后面的那一项（数据中是第 `src + 1` 行）
     // 画在这两个子行下方。
-    app.editor.workspace.as_mut().unwrap().toggle(src);
-    app.panels.tree.motion = Some(crate::app::TreeMotion {
-        parent: src,
-        count: 2,
-        expanding: false,
-        removed,
-        spring: crate::app::animation::Spring::unit(
-            0.0,
-            1.0,
-            crate::app::animation::SpringPreset::Layout,
-        ),
-    });
+    toggle_animated(&mut app, src);
+    paint(&mut app);
     let slot_y = |v: usize| app.layout.tree.y + v as f32 * TREE_ROW + TREE_ROW / 2.0;
     assert_eq!(app.tree_row_at(slot_y(src + 3)), Some(src + 1));
     // 正在收起的子行已经不在文件树数据中，不会被点中。
     assert_eq!(app.tree_row_at(slot_y(src + 1)), None);
     assert_eq!(app.tree_row_at(slot_y(src)), Some(src));
+
+    // 条件变化后动画引用的旧行必须立即失效，输入框仍打开时重复同步相同条件则不应中断动画。
+    app.open_tree_filter();
+    app.edit_field(|field| field.insert("SRC"));
+    assert!(app.panels.tree.motion.is_none());
+    let src = row_of(&app, "src");
+    toggle_animated(&mut app, src);
+    app.settle_tree();
+    assert!(app.panels.tree.motion.is_some());
+    app.close_tree_filter();
+    assert!(app.panels.tree.motion.is_none());
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

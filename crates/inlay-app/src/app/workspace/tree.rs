@@ -83,10 +83,8 @@ pub struct TreeMotion {
     ///
     /// 该目录之前的行不受影响，序号不变。
     pub parent: usize,
-    /// 子行（连同展开着的子目录里的行）的行数。
-    pub count: usize,
-    /// 是否为展开；`false` 表示收起。
-    pub expanding: bool,
+    /// 展开时新增的子行数；收起时直接从 `removed` 取行数。
+    expanding_count: Option<usize>,
     /// 收起时移除的子行，动画期间仍然绘制。
     ///
     /// 展开时为空，子行已经在文件树里。
@@ -96,20 +94,28 @@ pub struct TreeMotion {
 }
 
 impl TreeMotion {
+    fn count(&self) -> usize {
+        self.expanding_count.unwrap_or(self.removed.len())
+    }
+
     /// 返回子行已露出的比例：0 表示完全收起，1 表示完全展开。
     pub fn reveal(&self) -> f32 {
         let eased = self.spring.value();
-        if self.expanding { eased } else { 1.0 - eased }
+        if self.expanding_count.is_some() {
+            eased
+        } else {
+            1.0 - eased
+        }
     }
 
     /// 返回子行在绘制时占用的槽位范围 `[起, 止)`，按展开后的样子计数；收起时包括正在收回的行。
     pub fn block(&self) -> (usize, usize) {
-        (self.parent + 1, self.parent + 1 + self.count)
+        (self.parent + 1, self.parent + 1 + self.count())
     }
 
     /// 返回尚未显示的子行所占的高度（逻辑像素）：其下方的行向上收起相应高度。
     pub fn hidden(&self) -> f32 {
-        (1.0 - self.reveal()) * self.count as f32 * TREE_ROW
+        (1.0 - self.reveal()) * self.count() as f32 * TREE_ROW
     }
 }
 
@@ -300,32 +306,48 @@ impl App {
 
     /// 用 `change` 展开（`expanding` 为真）或收起第 `index` 行的目录，播放子行露出或收起的动画。
     fn change_dir(&mut self, index: usize, expanding: bool, change: impl FnOnce(&mut Workspace)) {
+        let spring = self.unit_spring(0.0, 1.0, super::animation::SpringPreset::Layout);
+        self.change_dir_with_spring(index, expanding, spring, change);
+    }
+
+    /// 动画以目录行作为锚点。过滤后目录本身也消失时，直接显示新的行序。
+    pub(in crate::app) fn change_dir_with_spring(
+        &mut self,
+        index: usize,
+        expanding: bool,
+        spring: Option<crate::app::animation::Spring>,
+        change: impl FnOnce(&mut Workspace),
+    ) {
         let Some(ws) = &mut self.editor.workspace else {
             return;
         };
-        let Some(entry) = ws.rows().get(index) else {
+        let Some(entry) = ws.rows().get(index).cloned() else {
             return;
         };
 
         // 收起前先保存子行：`index + 1..entry.end` 是它展开后的全部子孙。
-        let removed: Vec<Entry> = if expanding {
+        let removed = if expanding || spring.is_none() {
             Vec::new()
         } else {
             ws.rows()[index + 1..entry.end].to_vec()
         };
-        let before = ws.rows().len();
         change(ws);
-        let count = ws.rows().len().abs_diff(before);
-
-        self.panels.tree.motion = self
-            .unit_spring(0.0, 1.0, super::animation::SpringPreset::Layout)
-            .map(|spring| TreeMotion {
+        self.panels.tree.motion = spring.and_then(|spring| {
+            let current = ws.rows().get(index)?;
+            // 合并目录展开时末端路径可能改变，首段仍是同一目录。
+            if current.chain().first().unwrap_or(&current.path)
+                != entry.chain().first().unwrap_or(&entry.path)
+                || current.expanded != expanding
+            {
+                return None;
+            }
+            Some(TreeMotion {
                 parent: index,
-                count,
-                expanding,
+                expanding_count: expanding.then_some(current.end - index - 1),
                 removed,
                 spring,
-            });
+            })
+        });
         // 展开或收起的可能是链接目录：它们各自监视。
         self.watch_extra_folders();
         self.request_redraw();

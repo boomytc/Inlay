@@ -31,9 +31,7 @@ impl App {
         if self.panels.tree.filter.take().is_none() {
             return;
         }
-        if let Some(ws) = &mut self.editor.workspace {
-            ws.set_filter("");
-        }
+        self.sync_tree_filter();
         if self.focus == Focus::TreeFilter {
             self.focus = Focus::Tree;
         }
@@ -44,13 +42,24 @@ impl App {
         self.request_redraw();
     }
 
-    /// 过滤框中的文字变了：按它过滤文件树，选中第一个名字匹配的行。
-    pub(in crate::app) fn tree_filter_changed(&mut self) {
+    /// 筛选改变行序后，旧动画的父行和子行不再适用。重复同步同一条件时保留动画。
+    fn sync_tree_filter(&mut self) {
         let text = self.panels.tree.filter.as_ref().map_or("", |f| f.text());
         let Some(ws) = &mut self.editor.workspace else {
             return;
         };
+        if self.panels.tree.motion.is_some() && ws.filter() != text.to_lowercase() {
+            self.panels.tree.motion = None;
+        }
         ws.set_filter(text);
+    }
+
+    /// 过滤框中的文字变了：按它过滤文件树，选中第一个名字匹配的行。
+    pub(in crate::app) fn tree_filter_changed(&mut self) {
+        self.sync_tree_filter();
+        let Some(ws) = &mut self.editor.workspace else {
+            return;
+        };
         let filter = ws.filter();
         let first = (!filter.is_empty())
             .then(|| (ws.rows().iter()).position(|e| e.label().to_lowercase().contains(filter)))
@@ -99,16 +108,12 @@ impl App {
     /// 每次按键、按下鼠标之后收拾文件树的状态：焦点已离开文字为空的过滤框时关掉它；换了打开的
     /// 目录时按过滤框中的文字重新过滤；焦点已离开文件树时结束可视选择。
     pub(in crate::app) fn settle_tree(&mut self) {
-        let text = self
-            .panels
-            .tree
-            .filter
-            .as_ref()
-            .map(|f| f.text().to_owned());
-        if text.as_deref() == Some("") && self.focus != Focus::TreeFilter {
-            self.close_tree_filter();
-        } else if let (Some(text), Some(ws)) = (text, &mut self.editor.workspace) {
-            ws.set_filter(&text);
+        if let Some(field) = &self.panels.tree.filter {
+            if field.text().is_empty() && self.focus != Focus::TreeFilter {
+                self.close_tree_filter();
+            } else {
+                self.sync_tree_filter();
+            }
         }
         if self.focus != Focus::Tree {
             self.end_tree_visual();
