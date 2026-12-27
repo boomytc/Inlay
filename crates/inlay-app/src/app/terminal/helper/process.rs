@@ -133,6 +133,9 @@ impl TerminalPanel {
 impl App {
     /// 离屏用例让前一代服务处于回收中，验证等待启动时的命令队列，不依赖真实辅助进程的位置。
     pub(in crate::app) fn hold_terminal_reap(&self) -> inlay_host::Completion {
+        if let Some(client) = &self.terminal.client {
+            return client.owner().background().unwrap();
+        }
         let (owner, first) = self
             .link
             .shared

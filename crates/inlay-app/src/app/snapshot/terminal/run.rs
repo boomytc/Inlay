@@ -339,6 +339,7 @@ fn running_after_a_crash_starts_over() {
     let (mut app, dir, _log) = app_with_configs("run-crash");
     run_current(&mut app);
     assert!(app.run_config_running());
+    let _prior = app.hold_terminal_reap();
     app.terminal_helper_gone();
     assert!(!app.run_config_running());
     app.run_current_config();
@@ -1033,6 +1034,7 @@ fn run_in_a_background_pane_stops_and_restarts_without_losing_its_sibling() {
 #[test]
 fn queued_run_is_replaceable_and_can_be_stopped_before_spawn() {
     let (mut app, dir, _) = app_with_configs("run-pending");
+    let _prior = app.hold_terminal_reap();
     app.terminal_helper_gone();
     run_current(&mut app);
     run_current(&mut app);
