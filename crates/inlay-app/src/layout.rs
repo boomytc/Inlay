@@ -40,7 +40,7 @@ pub struct Layout {
     /// 宽度不随展开比例变化：未完全展开时左侧伸到窗口外，
     /// 隐藏时整个位于窗口外（`right()` 不大于 0）。
     pub sidebar: Rect,
-    /// 侧栏第二行：左边项目和分支，右端当前视图的工具。
+    /// 侧栏第二行：左边项目，右端当前视图的工具。
     pub sidebar_header: Rect,
     /// 侧栏中的文件树区域，位于项目名所在行之下。
     pub tree: Rect,
@@ -289,14 +289,13 @@ pub fn scroll_to_show(scroll: f32, top: f32, bottom: f32, view: f32) -> f32 {
     }
 }
 
-/// 三段切换底槽左右、上下的内边距（逻辑像素）。
-pub const PREVIEW_TRACK_PAD: f32 = 2.0;
+/// 侧栏视图与预览模式切换共用的底槽内边距。
+pub const SEGMENT_PAD: f32 = 2.0;
 
-/// 三段切换相邻段之间的间距（逻辑像素）。
-pub const PREVIEW_SEG_GAP: f32 = 2.0;
-
-/// 三段切换在纯图标紧凑模式下的总宽度（逻辑像素）。
-pub const PREVIEW_GROUP_W: f32 = BUTTON * 3.0 + PREVIEW_SEG_GAP * 2.0 + PREVIEW_TRACK_PAD * 2.0;
+/// 两段和三段切换仅段数不同，图标、间隔和两端留白都不随段数缩放。
+pub fn segment_group_width(count: usize, width: f32) -> f32 {
+    count as f32 * width + count.saturating_sub(1) as f32 * SEGMENT_SPACING + 2.0 * SEGMENT_PAD
+}
 
 /// 返回三段切换 `group` 中的三个等宽按钮，依次为源代码、分栏、预览。
 ///
@@ -312,9 +311,9 @@ pub fn preview_buttons(group: Rect, count: usize) -> [Rect; 3] {
     if group.w <= 0.0 {
         return [Rect::default(); 3];
     }
-    let scale = (group.w / PREVIEW_GROUP_W).min(1.0);
-    let pad = PREVIEW_TRACK_PAD * scale;
-    let gap = PREVIEW_SEG_GAP * scale;
+    let scale = (group.w / segment_group_width(count, SEGMENT_W)).min(1.0);
+    let pad = SEGMENT_PAD * scale;
+    let gap = SEGMENT_SPACING * scale;
     let inner_w = (group.w - pad * 2.0 - gap * (count - 1) as f32).max(0.0);
     let w = inner_w / count as f32;
     let h = (group.h - pad * 2.0).max(0.0);

@@ -8,6 +8,29 @@ use crate::app::input::context_menu::MenuCommand;
 use crate::app::input::keyboard::EditorKey;
 use crate::layout::SettingControl;
 
+/// 宽窗带短标签、窄窗仅显示图标时，左右面板的切换控件和内容区各自对齐。
+#[test]
+fn workspace_rows_align_across_preview_widths() {
+    let (mut app, dir) = readme("workspace-grid", false, PreviewMode::Source);
+    for width in [1280.0, 720.0] {
+        app.frame.renderer = Some(offscreen(&app, (width, 640.0), SCALE));
+        paint(&mut app);
+        let layout = &app.layout;
+        let sidebar = app.sidebar_tabs()[0].0;
+        let preview = crate::layout::preview_segments(layout.preview)[0];
+        assert_eq!(app.preview.preview_labels, width > 720.0);
+        assert_eq!((sidebar.y, sidebar.h), (preview.y, preview.h));
+        assert_eq!(layout.preview.h, app.hits.tabs[0].tab.h);
+        assert_eq!(layout.sidebar_header.y, layout.breadcrumb.y);
+        assert_eq!(layout.tree.y, layout.editor.y);
+        assert!(layout.tabs.right() <= layout.preview.x);
+        if !app.preview.preview_labels {
+            assert_eq!(sidebar.w, preview.w);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn markdown_settings_save_split_preview_position_and_relayout_immediately() {
     let (mut app, dir) = readme("md-split-position-setting", false, PreviewMode::Split);

@@ -9,6 +9,46 @@ use crate::keymap::Action;
 mod rows;
 
 #[test]
+fn guides_turn_at_the_last_child_and_focus_tracks_only_the_current_row() {
+    let dir = search_folder("tree-guide-focus");
+    for (theme, dark) in [("light", false), ("dark", true)] {
+        let mut app = app_with(&dir, dark);
+        app.open_path(&dir.join("src/main.rs"));
+        paint(&mut app);
+        let first = row_of(&app, "config.rs");
+        let last = row_of(&app, "main.rs");
+        let (_, y1) = tree_row_center(&app, first);
+        let (_, y2) = tree_row_center(&app, last);
+        let x = app.layout.tree.x + WORKSPACE_INSET + 4.0;
+        // 父目录箭头正下方的竖线经过第一行，末行转向文件图标后不再向下。
+        assert_ne!(pixel(&app, (x, y1 + 6.0)), pixel(&app, (x + 3.0, y1 + 6.0)));
+        assert_eq!(pixel(&app, (x, y2 + 6.0)), pixel(&app, (x + 3.0, y2 + 6.0)));
+        for y in [y1, y2] {
+            let bg = pixel(&app, (x + 7.0, y + 6.0));
+            assert!((-4..=4).any(|dy| pixel(&app, (x + 7.0, y + dy as f32 * 0.5)) != bg));
+        }
+
+        // ⇧↓ 选中两行，只有终点带焦点环；失焦时隐藏轮廓。
+        click(&mut app, (x + 60.0, y1));
+        app.window.focused = true;
+        app.pointer.keyboard_focus = true;
+        app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+        app.on_key_tree(&Key::Named(NamedKey::ArrowDown));
+        let ws = app.editor.workspace.as_ref().unwrap();
+        assert!(ws.is_selected(first) && ws.is_selected(last));
+        shoot_if_asked(&mut app, &format!("tree-focus-{theme}"));
+        let ring =
+            |app: &App, y| near(pixel(app, (app.layout.tree.x + 8.5, y)), app.palette.accent);
+        assert!(!ring(&app, y1));
+        assert!(ring(&app, y2));
+        app.window.focused = false;
+        paint(&mut app);
+        assert!(!ring(&app, y2));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn big_tree_does_not_steal_clicks_from_the_editor() {
     // 文件多到文件树出现竖直滑块时，在编辑区点击或拖选，都不能被当作拖动文件树的滚动条。
     let dir = sample_folder("big-tree");
@@ -483,7 +523,9 @@ fn find_in_the_tree_filters_it_by_name() {
     assert_eq!(app.focus, Focus::TreeFilter);
     paint(&mut app);
     let (tree, filter) = (app.layout.tree, app.layout.tree_filter);
-    assert!(filter.w > 0.0 && filter.bottom() <= tree.y);
+    assert!(filter.w > 0.0);
+    assert_eq!(filter.y - app.hits.project.bottom(), SIDEBAR_GAP);
+    assert_eq!(tree.y - filter.bottom(), SIDEBAR_LIST_GAP);
     app.edit_field(|f| {
         f.set_text("MAIN");
         true

@@ -2,6 +2,40 @@
 
 use super::*;
 
+/// 变更等位数的列号时，行号、冒号的实际墨迹与整个热区都不应移动。
+#[test]
+fn status_position_keeps_the_line_and_colon_still() {
+    let dir = sample_folder("status-digit-cells");
+    let file = dir.join("line.txt");
+    std::fs::write(&file, "x".repeat(100)).unwrap();
+    let mut app = app_with(&file, false);
+    let mut read = |column: usize| {
+        app.editor.active_mut().unwrap().selection = Selection::point(column - 1);
+        paint(&mut app);
+        let rect = app
+            .hits
+            .status
+            .iter()
+            .find(|(_, i)| *i == StatusItem::Position)
+            .unwrap()
+            .0;
+        // 取「1:11」左侧的行号和冒号，不采到两位列号。
+        let mut prefix = Vec::new();
+        for y in 0..(rect.h * SCALE) as usize {
+            for x in 0..(rect.w * SCALE * 0.4) as usize {
+                prefix.push(pixel(
+                    &app,
+                    (rect.x + x as f32 / SCALE, rect.y + y as f32 / SCALE),
+                ));
+            }
+        }
+        assert!(prefix.iter().any(|&p| !near(p, app.palette.frame_bg)));
+        (rect.x, rect.w, prefix)
+    };
+    assert_eq!(read(11), read(88));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 状态栏窄窗响应式防溢出：保底左侧消息区、按优先级隐藏低频元数据、截断长分支名并补齐 6 项 Tooltip。
 #[test]
 fn narrow_status_bar_reserves_left_room_truncates_branch_and_exposes_tooltips() {
@@ -67,6 +101,10 @@ fn narrow_status_bar_reserves_left_room_truncates_branch_and_exposes_tooltips() 
         assert!(find_hit(&app, item).is_some(), "宽窗下应显示 {item:?}");
     }
     let branch_rect = find_hit(&app, StatusItem::Branch).unwrap();
+    let language = find_hit(&app, StatusItem::Language).unwrap();
+    let indent = find_hit(&app, StatusItem::Indent).unwrap();
+    let lock = find_hit(&app, StatusItem::ReadOnly).unwrap();
+    assert!(lock.x - language.right() > language.x - indent.right());
     assert!(
         branch_rect.w <= 172.0,
         "分支项胶囊应受 160px 内容上限约束：{branch_rect:?}"
@@ -150,6 +188,9 @@ fn narrow_status_bar_reserves_left_room_truncates_branch_and_exposes_tooltips() 
     );
     for (rect, _) in &app.hits.status {
         assert!(rect.x >= bar.x && rect.right() <= bar.right());
+    }
+    for pair in app.hits.status.windows(2) {
+        assert!(pair[1].0.right() <= pair[0].0.x, "状态项重叠：{pair:?}");
     }
 
     // 极窄窗口：所有命中矩形均不得越界到窗外。

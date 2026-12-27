@@ -34,7 +34,7 @@ const COVER_FADE: f32 = 20.0;
 /// 绘制顶栏里侧栏开关右边的视图切换（文件、搜索、提交）。
 ///
 /// 各段放在一条浅灰的底槽里，当前视图那一段凸起来：浅色配色里是白底、一圈细边，深色配色里比
-/// 底槽亮一档；图标都是线条风格、同一个颜色，选中靠凸起的底分辨。悬停的那一段铺浅色，提示写
+/// 底槽亮一档；选中图标用正文色。悬停的那一段铺浅色，提示写
 /// 名字和快捷键。有未提交的改动时「提交」那一段右上角是一个强调色的小圆点。
 /// 侧栏收起、动画途中超出侧栏的部分不绘制。
 pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
@@ -44,21 +44,14 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
     let (Some(first), Some(last)) = (tabs.first(), tabs.last()) else {
         return;
     };
-    let track = Rect::new(
-        first.0.x - 2.0,
-        first.0.y - 2.0,
-        last.0.right() - first.0.x + 4.0,
-        first.0.h + 4.0,
-    );
-    frame.rect_clipped(track, RADIUS_TAB, p.hover, clip);
-    let track_bg = over(p.sidebar_bg, p.hover);
-    let (raised, edge) = segment_colors(p, track_bg);
+    let track = Rect::new(first.0.x, first.0.y, last.0.right() - first.0.x, first.0.h)
+        .inset(-crate::layout::SEGMENT_PAD, -crate::layout::SEGMENT_PAD);
 
     // 凸起的那一段：切换视图时从上一个视图的位置滑过来（`Sidebar::view_slide`），先绘制，
     // 图标压在上面。
     let at = |view: SidebarView| tabs.iter().find(|t| t.1 == view).map(|t| t.0);
-    if let Some(to) = at(app.panels.sidebar.view) {
-        let slot = match app
+    let slot = at(app.panels.sidebar.view).map(|to| {
+        match app
             .panels
             .sidebar
             .view_slide
@@ -66,10 +59,9 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
         {
             Some((from, spring)) => Rect::new(spring.between(from.x, to.x), to.y, to.w, to.h),
             None => to,
-        };
-        frame.rect_clipped(slot, RADIUS_ROW, edge, clip);
-        frame.rect_clipped(slot.inset(0.5, 0.5), RADIUS_ROW - 0.5, raised, clip);
-    }
+        }
+    });
+    let (track_bg, raised) = controls::segment_track(frame, p, track, p.sidebar_bg, slot, clip);
 
     for &(rect, view) in &tabs {
         let on = app.panels.sidebar.view == view;
@@ -83,9 +75,7 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
         } else {
             track_bg
         };
-        // 选中的一段靠凸起的底分辨，图标与其他段一样用淡一档的字色；悬停时才加深。若选中段
-        // 用正文色，选中的图标会明显重于相邻的几段。
-        let color = if hovered { p.text } else { p.text_muted };
+        let color = if on || hovered { p.text } else { p.text_muted };
         // 模块的视图出现、消失途中（`App::view_tab_share`）这一段按比例变窄，图标跟着淡入淡出、
         // 从小到大，只绘制在这一段里，不压到旁边。
         let share = app.view_tab_share(view);
@@ -106,28 +96,6 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
         }
     }
 }
-
-/// 分段控件里凸起那一段的底色和细边：浅色配色是叠了 [`SEGMENT_LIGHT`] 白色的卡片底色、淡黑边；
-/// 深色配色是比底槽 `track` 亮一档的灰、淡白边。
-///
-/// 都是不透明色，叠在底槽上不会透出下面。浅色配色的卡片近白时凸起的一段接近纯白；卡片带颜色
-/// （例如米色）时同样偏向该颜色，不显得突兀。
-pub(in crate::view) fn segment_colors(p: &Palette, track: Color) -> (Color, Color) {
-    let white = Color::hex(0xFFFFFF);
-    if p.dark {
-        let raised = over(track, white.alpha(0.09));
-        (raised, over(track, white.alpha(0.14)))
-    } else {
-        let raised = over(p.editor_bg, white.alpha(SEGMENT_LIGHT));
-        (raised, over(track, Color::hex(0x000000).alpha(0.08)))
-    }
-}
-
-/// 浅色配色中分段控件凸起的一段在卡片底色上叠加的白色不透明度（0 到 1）。
-///
-/// 取自调参：内置浅色配色的卡片叠加后每个通道与纯白相差不超过 6（最暖的 `#F7F4EE` 为
-/// `#FDFCFA`）；米色卡片 `#F2E5BC` 叠加后为 `#FBF7EB`，仍明显亮于底槽。
-const SEGMENT_LIGHT: f32 = 0.7;
 
 /// 在图标按钮 `button` 的右上角、图标外面绘制一个强调色的小圆点，表示有未提交的改动；外面
 /// 一圈按钮底色 `ring`，与按钮底色隔开。

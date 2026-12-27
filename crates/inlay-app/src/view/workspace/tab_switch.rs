@@ -77,7 +77,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
                 && right - dir_x > 20.0
             {
                 let dim = ellipsize(frame, folder.as_str(), app.fonts.ui_small, right - dir_x);
-                ui_text_small(frame, app, dir_x, row, &dim, p.text_dim, card);
+                super::top_bar::draw_tab_folder(frame, app, dir_x, row, &dim, card);
             }
         }
     });

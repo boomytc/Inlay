@@ -13,8 +13,10 @@ use crate::icons::Direction;
 mod crumbs;
 pub(super) use crumbs::draw_breadcrumbs;
 
-/// 状态栏右侧相邻两项之间的距离（逻辑像素）。
+/// 常规状态项之间的间距（逻辑像素）。
 const STATUS_GAP: f32 = 15.0;
+/// 工具图标组与文字之间的间距（含居中的细分隔线）。
+const TOOL_GAP: f32 = 24.0;
 /// 状态栏右端相邻两个图标的墨迹之间的距离（逻辑像素）；图标按墨迹宽度排开，宽窄不同的图标
 /// 间隙一致。取自调参：略宽于图标本身，各图标清楚分开，与文字项之间的 `STATUS_GAP` 相近。
 const ICON_GAP: f32 = 16.0;
@@ -48,16 +50,18 @@ const BRANCH_MAX_WIDTH: f32 = 160.0;
 const BRANCH_MIN_WIDTH: f32 = 64.0;
 
 /// 窗口较窄时按优先级依次隐藏的低频文档元数据。
-const DOCUMENT_DROP_ORDER: [StatusKey; 4] = [
+const DOCUMENT_DROP_ORDER: [StatusKey; 5] = [
     StatusKey::LineEnding,
     StatusKey::Encoding,
     StatusKey::Indent,
+    StatusKey::ReadingTime,
     StatusKey::Words,
 ];
 
 /// 文档组的项，按从左到右的顺序。
 const DOCUMENT: &[StatusKey] = &[
     StatusKey::Words,
+    StatusKey::ReadingTime,
     StatusKey::CursorOffscreen,
     StatusKey::Position,
     StatusKey::LineEnding,
@@ -102,6 +106,15 @@ const WARNING_MARK: char = '\u{E001}';
 /// 一个图标记号所占的宽度（逻辑像素）：与前文的间距 8、图标 11、图标与条数的间距 3。
 const MARK_ADVANCE: f32 = 22.0;
 
+/// 状态项左侧的间距。行尾、编码、缩进和语言是一组，组内靠拢。
+fn status_gap(key: StatusKey) -> f32 {
+    match key {
+        StatusKey::ReadingTime => 8.0,
+        StatusKey::Encoding | StatusKey::Indent | StatusKey::Language => 12.0,
+        _ => STATUS_GAP,
+    }
+}
+
 /// 返回字号为 `size` 时最宽的数字字符，用于让含数字的状态项在位数不变时不抖动宽度。
 fn widest_digit(frame: &mut Frame<'_>, size: f32) -> char {
     ('0'..='9')
@@ -115,7 +128,19 @@ fn widest_digit(frame: &mut Frame<'_>, size: f32) -> char {
         .1
 }
 
-/// 测量单个状态项在状态栏中的占用宽度（不含与下一项之间的 `STATUS_GAP`）。
+/// 动态读数用界面字体的等宽数字，中文、标点和单位仍按原字宽排版。
+fn tabular(key: StatusKey) -> bool {
+    matches!(
+        key,
+        StatusKey::Position
+            | StatusKey::Words
+            | StatusKey::ReadingTime
+            | StatusKey::PdfPage
+            | StatusKey::PictureSize
+    )
+}
+
+/// 测量单个状态项在状态栏中的占用宽度（不含项间距）。
 fn measure_entry_width(
     frame: &mut Frame<'_>,
     size: f32,
@@ -126,6 +151,10 @@ fn measure_entry_width(
 ) -> (f32, f32) {
     if key == StatusKey::CursorOffscreen {
         return (12.0, 12.0);
+    }
+    if tabular(key) {
+        let width = measure_stable(frame, size, widest, text);
+        return (width, width);
     }
     let extra = match item {
         Some(StatusItem::Branch | StatusItem::Worktree) => BRANCH_ICON + BRANCH_ARROW,
@@ -226,17 +255,30 @@ pub(in crate::view) fn worktree_full_label(app: &App) -> Option<String> {
     }
 }
 
+/// 状态栏使用窗框底色，和面板底色不同。预留 8 位通道量化余量。
+fn status_muted(p: &Palette) -> Color {
+    crate::theme::readable(p.text_muted, p.frame_bg, 4.55)
+}
+
+/// 同一帧的各组共用字号对应的数字步长与次要文字颜色。
+#[derive(Clone, Copy)]
+struct StatusText {
+    widest: char,
+    muted: Color,
+}
+
 /// 从 `right` 起向左绘制状态栏右侧的一组项，并把可点击项的命中区域追加到 `hits`。
 ///
 /// `group` 列出该组可能出现的全部项，`entries` 是本帧要显示的项，宽度与不透明度由 `motion`
 /// 计算。`opacity` 为整组内容的不透明度，小于 1 时各项随之淡化且不可点击。返回时 `right` 位于
-/// 最左一项左侧一个 `STATUS_GAP` 处。
+/// 最左一项的左间距外。
 #[allow(clippy::too_many_arguments)]
 fn draw_group(
     frame: &mut Frame<'_>,
     app: &App,
     motion: &mut StatusMotion,
     animate: bool,
+    style: StatusText,
     group: &[StatusKey],
     entries: Vec<(StatusKey, String, Option<StatusItem>)>,
     opacity: f32,
@@ -245,12 +287,10 @@ fn draw_group(
     hits: &mut Vec<(Rect, StatusItem)>,
 ) {
     let size = app.fonts.ui_small;
-    // 占用宽度按最宽的数字计算每一位数字：光标移动时位数不变，宽度也不变。
-    let widest = widest_digit(frame, size);
     let entries = entries
         .into_iter()
         .map(|(key, text, item)| {
-            let (content, width) = measure_entry_width(frame, size, widest, key, &text, item);
+            let (content, width) = measure_entry_width(frame, size, style.widest, key, &text, item);
             StatusEntry {
                 key,
                 content,
@@ -321,21 +361,29 @@ fn draw_group(
             bar.h,
         ));
         // 更新按钮的文字紧跟在左端的图标后面，百分比按「100%」留出的空位在右边。
-        let start = |content: f32| {
-            if row.key == StatusKey::Update {
+        let mut draw = |text: &str, content: f32, alpha: f32| {
+            let x = if row.key == StatusKey::Update {
                 *right
             } else {
                 *right + w - content
-            }
+            };
+            draw_content(
+                frame,
+                app,
+                x,
+                bar,
+                clip,
+                text,
+                row.key,
+                style,
+                alpha * opacity,
+            );
         };
         if let Some((text, content, alpha)) = &row.previous {
-            let x = start(*content);
-            draw_content(frame, app, x, bar, clip, text, row.key, alpha * opacity);
+            draw(text, *content, *alpha);
         }
-        let (text, content) = &row.text;
-        let x = start(*content);
-        draw_content(frame, app, x, bar, clip, text, row.key, row.alpha * opacity);
-        *right -= STATUS_GAP * row.share;
+        draw(&row.text.0, row.text.1, row.alpha);
+        *right -= status_gap(row.key) * row.share;
     }
 }
 
@@ -352,6 +400,7 @@ fn draw_content(
     clip: Rect,
     text: &str,
     key: StatusKey,
+    style: StatusText,
     alpha: f32,
 ) {
     if alpha <= 0.0 {
@@ -371,11 +420,32 @@ fn draw_content(
         icons::chevron(frame, (x + 6.0, cy), 6.5, dir, fade(color), clip);
         return;
     }
-    let hovered = app.pointer.hover == Hover::Status(StatusItem::Update);
-    let ink = match update_button(app).filter(|_| key == StatusKey::Update) {
-        Some(button) => button.colors(p, hovered).1,
-        None => p.text_muted,
+    let ink = match key {
+        StatusKey::Position | StatusKey::PdfPage | StatusKey::PictureSize => p.text,
+        StatusKey::Update => {
+            let hovered = app.pointer.hover == Hover::Status(StatusItem::Update);
+            update_button(app).map_or(style.muted, |button| button.colors(p, hovered).1)
+        }
+        _ => style.muted,
     };
+    if tabular(key) {
+        // 与 measure_stable 同用最宽数字的步长，避免 1:11 变成 1:18 时连冒号也跟着动。
+        let font = Font::ui(app.fonts.ui_small);
+        let cell = frame.measure(font, style.widest.encode_utf8(&mut [0; 4]));
+        let mut x = x;
+        let mut start = 0;
+        for (i, digit) in text.match_indices(|c: char| c.is_ascii_digit()) {
+            if i > start {
+                x = ui_text_small(frame, app, x, bar, &text[start..i], fade(ink), clip);
+            }
+            let offset = (cell - frame.measure(font, digit)) / 2.0;
+            ui_text_small(frame, app, x + offset, bar, digit, fade(ink), clip);
+            x += cell;
+            start = i + digit.len();
+        }
+        ui_text_small(frame, app, x, bar, &text[start..], fade(ink), clip);
+        return;
+    }
     let picker = matches!(key, StatusKey::Branch | StatusKey::Worktree);
     let icon = match key {
         _ if picker => BRANCH_ICON,
@@ -386,9 +456,9 @@ fn draw_content(
         let cy = icon_center_y(app, bar, app.fonts.ui_small);
         let text_w = frame.measure(Font::ui(app.fonts.ui_small), text);
         if key == StatusKey::Branch {
-            icons::branch_small(frame, (x + 4.0, cy), fade(p.text_muted), clip);
+            icons::branch_small(frame, (x + 4.0, cy), fade(style.muted), clip);
         } else {
-            icons::folder_small(frame, (x + 4.0, cy), fade(p.text_muted), clip);
+            icons::folder_small(frame, (x + 4.0, cy), fade(style.muted), clip);
         }
         let arrow = (x + icon + text_w + 7.0, cy);
         icons::chevron(frame, arrow, 5.5, Direction::Down, fade(p.text_dim), clip);
@@ -589,7 +659,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         let open = app.terminal_dock_shown(crate::app::terminal::Dock::Primary);
         let hovered = enabled && app.pointer.hover == Hover::Status(item);
         frame.with_opacity(opacity, |frame| {
-            draw_button(frame, p, pill, bar, hovered, false);
+            draw_toggle(frame, p, pill, bar, hovered, open);
         });
         let color = if open || hovered {
             p.text
@@ -676,6 +746,16 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         status_hits.push((pill, item));
     }
 
+    // 图标从右向左排，最后一个槽位已经让出了 ICON_GAP。
+    right -= TOOL_GAP - ICON_GAP;
+    let tools_edge = right;
+    let size = app.fonts.ui_small;
+    let widest = widest_digit(frame, size);
+    let style = StatusText {
+        widest,
+        muted: status_muted(p),
+    };
+
     // 后台检查更新找到了新版本：在终端开关左边放一个更新按钮（见 [`update_button`]）。
     let mut items = Vec::new();
     if let Some(button) = update_button(app) {
@@ -686,6 +766,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         app,
         &mut motion,
         animate,
+        style,
         &[StatusKey::Update],
         items,
         1.0,
@@ -719,6 +800,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         app,
         &mut motion,
         animate,
+        style,
         PICTURE,
         items,
         1.0,
@@ -738,6 +820,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         app,
         &mut motion,
         animate,
+        style,
         PDF,
         items,
         1.0,
@@ -806,7 +889,8 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
                 ),
             };
             let time = crate::app::preview::markdown::chapters::reading_time(total);
-            items.insert(0, (StatusKey::Words, format!("{words} · {time}"), None));
+            items.insert(0, (StatusKey::ReadingTime, time, None));
+            items.insert(0, (StatusKey::Words, words, None));
         }
         items.extend([
             (
@@ -890,13 +974,11 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         0.0
     };
 
-    let size = app.fonts.ui_small;
-    let widest = widest_digit(frame, size);
     let measure_entries =
         |frame: &mut Frame<'_>, list: &[(StatusKey, String, Option<StatusItem>)]| {
             list.iter()
                 .map(|(k, text, item)| {
-                    measure_entry_width(frame, size, widest, *k, text, *item).1 + STATUS_GAP
+                    measure_entry_width(frame, size, widest, *k, text, *item).1 + status_gap(*k)
                 })
                 .sum::<f32>()
         };
@@ -961,6 +1043,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         app,
         &mut motion,
         animate,
+        style,
         DOCUMENT,
         items,
         1.0,
@@ -980,11 +1063,11 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
         if locked {
             let cy = icon_center_y(app, chip, app.fonts.ui_small);
-            icons::lock(frame, (chip.x + 13.0, cy), p.text_muted, bar);
+            icons::lock(frame, (chip.x + 13.0, cy), p.text, bar);
         }
 
         let x = chip.x + 8.0 + icon_w;
-        ui_text_small(frame, app, x, chip, text, p.text_muted, bar);
+        ui_text_small(frame, app, x, chip, text, p.text, bar);
         right = chip.x - 10.0;
     }
 
@@ -1011,6 +1094,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             app,
             &mut motion,
             animate,
+            style,
             &[StatusKey::Worktree, StatusKey::Branch],
             git_items,
             branch_opacity,
@@ -1019,6 +1103,15 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             &mut status_hits,
         );
         right = start - (start - right) * branch_share;
+    }
+
+    // 空工作区只有工具，不留孤立的分隔线或额外的空白。
+    if right < tools_edge {
+        let x = (tools_edge + TOOL_GAP / 2.0).floor();
+        let line = Rect::new(x, bar.y + (bar.h - 14.0) / 2.0, 1.0, 14.0);
+        frame.rect_clipped(line, 0.0, p.tab_divider, bar);
+    } else {
+        right += TOOL_GAP - ICON_GAP;
     }
 
     let left = Rect::new(bar.x, bar.y, (right - 16.0 - bar.x).max(0.0), bar.h);
@@ -1168,11 +1261,15 @@ fn draw_outline_toggle(
     let item = StatusItem::Outline;
     let (pill, center) = icon_slot(bar, right, BOX_INK, share);
     let hovered = enabled && app.pointer.hover == Hover::Status(item);
+    let open = app.outline_shown();
     frame.with_opacity(opacity, |frame| {
-        draw_button(frame, p, pill, bar, hovered, false);
+        draw_toggle(frame, p, pill, bar, hovered, open);
     });
-    let lit = app.outline_shown() || hovered;
-    let color = if lit { p.text } else { p.text_muted };
+    let color = if open || hovered {
+        p.text
+    } else {
+        p.text_muted
+    };
     icons::outline(frame, center, color.alpha(opacity), bar);
     if enabled {
         hits.push((pill, item));
@@ -1198,11 +1295,15 @@ fn draw_other_terminal_toggle(
     let item = StatusItem::OtherTerminal;
     let (pill, center) = icon_slot(bar, right, BOX_INK, share);
     let hovered = enabled && app.pointer.hover == Hover::Status(item);
+    let open = app.terminal_dock_shown(Dock::Other);
     frame.with_opacity(opacity, |frame| {
-        draw_button(frame, p, pill, bar, hovered, false);
+        draw_toggle(frame, p, pill, bar, hovered, open);
     });
-    let lit = app.terminal_dock_shown(Dock::Other) || hovered;
-    let color = if lit { p.text } else { p.text_muted };
+    let color = if open || hovered {
+        p.text
+    } else {
+        p.text_muted
+    };
     let side = app.dock_right(Dock::Other);
     icons::panel(frame, center, side, color.alpha(opacity), bar);
     if enabled {
@@ -1292,11 +1393,15 @@ fn draw_git_panel_toggle(
     let item = StatusItem::GitPanel;
     let (pill, center) = icon_slot(bar, right, HISTORY_INK, share);
     let hovered = enabled && app.pointer.hover == Hover::Status(item);
+    let open = app.git_panel_shown();
     frame.with_opacity(opacity, |frame| {
-        draw_button(frame, p, pill, bar, hovered, false);
+        draw_toggle(frame, p, pill, bar, hovered, open);
     });
-    let lit = app.git_panel_shown() || hovered;
-    let color = if lit { p.text } else { p.text_muted };
+    let color = if open || hovered {
+        p.text
+    } else {
+        p.text_muted
+    };
     icons::history(frame, center, color.alpha(opacity), bar);
     if enabled {
         hits.push((pill, item));

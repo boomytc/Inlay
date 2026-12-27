@@ -683,12 +683,14 @@ pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
 pub const BREADCRUMB_HEIGHT: f32 = 26.0;
 /// 状态栏高度。
 pub const STATUS_HEIGHT: f32 = 26.0;
-/// 侧栏第二行（项目、分支和当前视图的工具）的高度。
-pub const SIDEBAR_HEADER: f32 = 32.0;
+/// 项目工具栏与路径栏同高，左右两栏从同一条水平线开始显示内容。
+pub const SIDEBAR_HEADER: f32 = BREADCRUMB_HEIGHT;
+/// 项目名、顶栏首个文件图标与路径首段相对各自面板的起点。
+pub const WORKSPACE_INSET: f32 = 14.0;
 /// 侧栏里上下相邻两块（第二行的按钮、输入框、「提交」按钮）之间看得见的间距，各个视图统一。
 pub const SIDEBAR_GAP: f32 = 8.0;
 /// 第二行下面第一块的纵向偏移（相对第二行下沿）：第二行里的按钮都是 `BUTTON_SMALL` 高、上下
-/// 居中，下面已经留了 4，再加 4 正好是 `SIDEBAR_GAP`。
+/// 居中，扣掉按钮下方已有的留白。
 pub const SIDEBAR_FIRST: f32 = SIDEBAR_GAP - (SIDEBAR_HEADER - BUTTON_SMALL) / 2.0;
 /// 输入框、按钮到下方列表的间距：列表行自带上下留白（24 高的行里内容约 16），
 /// 因此只留一半，视觉上与 `SIDEBAR_GAP` 相等。

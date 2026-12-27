@@ -676,15 +676,18 @@ impl App {
     fn place_preview_button(&mut self) {
         let present = self.editor.active().is_some_and(|d| d.can_preview());
         let share = self.motion.module_fx.preview.share(present);
-        let scale = self.preview_modes().len() as f32 / 3.0;
+        let count = self.preview_modes().len();
         let l = &mut self.layout;
         l.preview = Rect::default();
-        let compact = crate::layout::PREVIEW_GROUP_W * scale;
+        let compact = crate::layout::segment_group_width(count, crate::layout::SEGMENT_W);
         if share <= 0.0 || l.tabs.w < compact * 2.0 {
             self.preview.preview_labels = false;
             return;
         }
-        let labeled = crate::app::preview::preview_labeled_group_width(self.fonts.ui_small) * scale;
+        let labeled = crate::layout::segment_group_width(
+            count,
+            crate::app::preview::preview_label_width(self.fonts.ui_small),
+        );
         let tab_count = self.editor.documents.len().max(1);
         let tabs_min = (tab_count.min(4) as f32 * 116.0).max(160.0) + BUTTON + TAB_GAP * 2.0;
         let show_labels = if self.preview.preview_labels {
@@ -697,9 +700,9 @@ impl App {
         let (tabs, w) = (l.tabs, full * share);
         l.preview = Rect::new(
             tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
+            tabs.y + (tabs.h - TAB_HEIGHT) / 2.0,
             w,
-            BUTTON,
+            TAB_HEIGHT,
         );
         l.tabs.w -= (full + TAB_GAP) * share;
     }

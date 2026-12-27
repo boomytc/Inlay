@@ -192,7 +192,7 @@ pub(in crate::layout) fn first_button_x(icon_width: f32) -> f32 {
 /// [`SEGMENT_SPACING`]，外面的底槽每边再宽 2。
 pub const SEGMENT_W: f32 = 28.0;
 /// 视图切换里一段的高度（逻辑像素）：22 高的横条，图标上下各留 4。
-pub const SEGMENT_H: f32 = 22.0;
+pub const SEGMENT_H: f32 = TAB_HEIGHT - 2.0 * SEGMENT_PAD;
 /// 分段控件里相邻两段之间的缝：选中一段凸起时与旁边一段分开，不贴在一起。
 pub const SEGMENT_SPACING: f32 = 2.0;
 /// 视图切换和侧栏开关之间至少隔多远（侧栏最窄时）。
@@ -215,8 +215,8 @@ pub fn view_tabs(
         .iter()
         .enumerate()
         .map(|(i, v)| (SEGMENT_W + gap(i)) * v.1);
-    let track_w = widths.sum::<f32>() + 4.0;
-    let left = (sidebar.right() - 8.0 - track_w).max(toggle.right() + SEGMENT_GAP) + 2.0;
+    let track_w = widths.sum::<f32>() + 2.0 * SEGMENT_PAD;
+    let left = (sidebar.right() - 8.0 - track_w).max(toggle.right() + SEGMENT_GAP) + SEGMENT_PAD;
     let y = toggle.y + (toggle.h - SEGMENT_H) / 2.0;
     let mut x = left;
     views

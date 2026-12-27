@@ -1,7 +1,8 @@
-//! 设置和开始页共用的控件的绘制：点击后弹出菜单的值、开关、分段控件的底槽和凸起的一段。
+//! 工作区、设置和开始页共用的控件绘制：点击后弹出菜单的值、开关、分段控件的底槽和凸起的一段。
 //!
 //! 这里只绘制，控件的位置、状态和点击区域由调用方决定。
 
+use super::workspace::panel::over;
 use super::*;
 
 /// 绘制点击后弹出菜单的值：平时是一段右对齐的淡色文本（未选择时 `dim` 为真，颜色更淡），
@@ -53,8 +54,30 @@ pub(in crate::view) fn switch(frame: &mut Frame<'_>, p: &Palette, track: Rect, t
     frame.rect_clipped(knob, knob.h / 2.0, p.switch_knob, clip);
 }
 
+/// 分段控件里凸起那一段的底色和细边：浅色配色是叠了 [`SEGMENT_LIGHT`] 白色的卡片底色、淡黑边；
+/// 深色配色是比底槽 `track` 亮一档的灰、淡白边。
+///
+/// 都是不透明色，叠在底槽上不会透出下面。浅色配色的卡片近白时凸起的一段接近纯白；卡片带颜色
+/// （例如米色）时同样偏向该颜色，不显得突兀。
+fn segment_colors(p: &Palette, track: Color) -> (Color, Color) {
+    let white = Color::hex(0xFFFFFF);
+    if p.dark {
+        let raised = over(track, white.alpha(0.09));
+        (raised, over(track, white.alpha(0.14)))
+    } else {
+        let raised = over(p.editor_bg, white.alpha(SEGMENT_LIGHT));
+        (raised, over(track, Color::hex(0x000000).alpha(0.08)))
+    }
+}
+
+/// 浅色配色中分段控件凸起的一段在卡片底色上叠加的白色不透明度（0 到 1）。
+///
+/// 取自调参：内置浅色配色的卡片叠加后每个通道与纯白相差不超过 6（最暖的 `#F7F4EE` 为
+/// `#FDFCFA`）；米色卡片 `#F2E5BC` 叠加后为 `#FBF7EB`，仍明显亮于底槽。
+const SEGMENT_LIGHT: f32 = 0.7;
+
 /// 绘制分段控件的底槽 `track` 和其中凸起的一段 `slot`（没有选中项时为 `None`），各段的文字由
-/// 调用方压在上面。`under` 是控件下面的底色，凸起段的颜色据此算出。
+/// 调用方压在上面。`under` 是控件下面的底色，返回底槽和选中段叠加后的底色，供图标和提示圆点使用。
 pub(in crate::view) fn segment_track(
     frame: &mut Frame<'_>,
     p: &Palette,
@@ -62,14 +85,15 @@ pub(in crate::view) fn segment_track(
     under: Color,
     slot: Option<Rect>,
     clip: Rect,
-) {
-    frame.rect_clipped(track, RADIUS_ROW + 2.0, p.hover, clip);
-    let track_bg = super::workspace::panel::over(under, p.hover);
-    let (raised, edge) = super::workspace::panel::segment_colors(p, track_bg);
+) -> (Color, Color) {
+    frame.rect_clipped(track, RADIUS_TAB, p.hover, clip);
+    let track_bg = over(under, p.hover);
+    let (raised, edge) = segment_colors(p, track_bg);
     if let Some(slot) = slot {
         frame.rect_clipped(slot, RADIUS_ROW, edge, clip);
         frame.rect_clipped(slot.inset(0.5, 0.5), RADIUS_ROW - 0.5, raised, clip);
     }
+    (track_bg, raised)
 }
 
 /// 线性混合两个颜色（`t = 0.0` 为 `a`，`t = 1.0` 为 `b`）。

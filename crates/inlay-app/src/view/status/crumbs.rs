@@ -10,9 +10,6 @@ use crate::app::{
     symbol_display_name,
 };
 
-/// 路径导航栏左右内边距（逻辑像素），与底部状态栏和编辑区左侧留白保持一致。
-const PAD_X: f32 = 14.0;
-
 /// 相邻两段文字之间的距离（逻辑像素），右向小箭头绘制在正中。
 const CRUMB_GAP: f32 = 20.0;
 
@@ -77,7 +74,7 @@ pub(in crate::view) fn draw_breadcrumbs(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     let size = app.fonts.ui_small;
-    let max = (bar.w - 2.0 * PAD_X).max(0.0);
+    let max = (bar.w - 2.0 * WORKSPACE_INSET).max(0.0);
     let names: Vec<&str> = crumbs.iter().map(|c| c.name.as_str()).collect();
     let has_path = crumbs.first().is_some_and(|c| c.path.is_some());
     let file_index = crumbs.len() - 1;
@@ -93,13 +90,13 @@ pub(in crate::view) fn draw_breadcrumbs(app: &mut App, frame: &mut Frame<'_>) {
     );
 
     let clip = Rect::new(
-        bar.x + PAD_X - CRUMB_PAD,
+        bar.x + WORKSPACE_INSET - CRUMB_PAD,
         bar.y,
-        (bar.w - 2.0 * PAD_X + 2.0 * CRUMB_PAD).max(0.0),
+        (bar.w - 2.0 * WORKSPACE_INSET + 2.0 * CRUMB_PAD).max(0.0),
         bar.h,
     );
     let cy = icon_center_y(app, bar, size);
-    let mut x = bar.x + PAD_X;
+    let mut x = bar.x + WORKSPACE_INSET;
     let mut hits = Vec::new();
     let mut drew_any = false;
 

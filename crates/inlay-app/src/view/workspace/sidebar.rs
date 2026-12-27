@@ -1,4 +1,4 @@
-//! 侧栏绘制：第二行的项目和分支、文件树工具栏和「⋯」菜单、文件树、新建条目的输入行。
+//! 侧栏绘制：第二行的项目、文件树工具栏和「⋯」菜单、文件树、新建条目的输入行。
 //!
 //! 纵向和横向滚动、固定在顶部的目录，以及放不下的名称在编辑区上方的延续绘制都在这里处理；
 //! 每一行的矩形和点击命中由 `app::tree` 在绘制时记录。
@@ -25,7 +25,7 @@ use crate::theme::SCROLLBAR_HIT;
 ///
 /// - 顶栏（窗口按钮和侧栏开关右边）：视图切换图标（文件、搜索、提交），见
 ///   [`panel::draw_view_tabs`]；
-/// - 第二行：左边是项目和分支的上下文栏（[`draw_context_bar`]，三个视图都一样），
+/// - 第二行：左边是项目上下文栏（[`draw_context_bar`]，三个视图都一样），
 ///   右端是当前视图的工具按钮；
 /// - 下面是当前视图：文件树、全局搜索面板或提交视图。
 pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
@@ -62,13 +62,12 @@ fn draw_commit_view(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 绘制文件视图的第二行：左边是上下文栏（项目、当前分支），右端是文件树工具栏。
+/// 绘制文件视图的第二行：左边是上下文栏（项目），右端是文件树工具栏。
 fn draw_project_header(app: &mut App, frame: &mut Frame<'_>) {
     let header = app.layout.sidebar_header;
     let bar = ContextBar::new(app, frame);
 
-    // 侧栏变窄时先收工具栏、后截名字：为完整的项目名留出宽度（分支不占宽度：放不下时不再绘制，
-    // 状态栏里始终显示），工具栏放不下时从右向左把按钮收进「⋯」菜单；只剩「⋯」时才截短名字，
+    // 侧栏变窄时先收工具栏、后截名字：为完整的项目名留出宽度，工具栏放不下时从右向左把按钮收进「⋯」菜单；只剩「⋯」时才截短名字，
     // 项目名截到最小宽度（`TREE_NAME_MIN`）为止，它是切换目录的入口，必须始终可点击。
     (app.hits.tree_tools, app.hits.tree_more) = if bar.opened {
         let only_more = header.right() - 8.0 - BUTTON_SMALL - 4.0;
@@ -98,7 +97,7 @@ const GIT_DOT: f32 = 6.0;
 /// 与结果行上按钮左侧的渐隐同宽。
 pub(in crate::view) const NAME_FADE: f32 = 20.0;
 /// 项目名相对项目按钮左边的偏移（逻辑像素）。
-const PROJECT_PAD: f32 = 6.0;
+const PROJECT_PAD: f32 = WORKSPACE_INSET - SIDEBAR_GAP;
 
 /// 项目名与其后未保存的标注之间的间隔（逻辑像素）。
 const UNSAVED_GAP: f32 = 6.0;
@@ -136,7 +135,7 @@ impl ContextBar {
         ContextBar {
             project,
             opened,
-            left: app.layout.sidebar_header.x + 8.0,
+            left: app.layout.sidebar_header.x + SIDEBAR_GAP,
             project_w,
             unsaved,
         }
@@ -287,7 +286,7 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     let Some(ws) = app.editor.workspace.as_ref() else {
         // 顶部已经显示「未打开目录」，这里只提示打开方式，并与该文本左对齐。
         let row = Rect::new(tree.x, tree.y + 4.0, tree.w, TREE_ROW);
-        let x = app.layout.sidebar_header.x + 14.0;
+        let x = app.layout.sidebar_header.x + WORKSPACE_INSET;
         // 只有 macOS 的选择器能同时选文件和目录，其他平台上提示打开目录的快捷键。
         let hint = if cfg!(target_os = "macos") {
             match keymap::shortcut(Action::OpenFile) {
@@ -564,27 +563,27 @@ fn draw_tree_entry(
     if let Some(color) = background {
         frame.rect_corners(pill.0, pill.1, color, clip);
     }
-    if selected && focused && app.show_focus_ring() {
+    let cy = icon_center_y(app, row, app.fonts.ui);
+    draw_tree_guides(
+        app,
+        frame,
+        (row, clip, cy),
+        entry.parent,
+        entry.end,
+        index.is_none(),
+    );
+    // 多选时只有当前行是下一次键盘移动的起点，它本身也可能已移出选区。
+    if focused && app.show_focus_ring() && index.is_some() && index == ws.and_then(|w| w.selected) {
         draw_focus_ring(frame, p, pill.0, RADIUS_ROW, clip);
     }
 
-    let indent = row.x + 14.0 + shift;
-    let cy = icon_center_y(app, row, app.fonts.ui);
-
-    // 缩进参考线：每级一条，位于父目录箭头的正下方，相邻行的参考线连成竖线。
-    for level in 0..entry.depth {
-        let x = (indent + level as f32 * TREE_INDENT + 4.0).round();
-        frame.rect_clipped(Rect::new(x, row.y, 1.0, row.h), 0.0, p.indent_guide, clip);
-    }
-
-    let mut x = indent + entry.depth as f32 * TREE_INDENT;
-
+    let arrow = tree_arrow_x(row, entry.depth, shift);
     if entry.kind == EntryKind::Dir {
         let angle = open * FRAC_PI_2;
-        icons::chevron_turned(frame, (x + 4.0, cy), 6.0, angle, p.text_muted, clip);
+        icons::chevron_turned(frame, (arrow, cy), 6.0, angle, p.text_muted, clip);
     }
 
-    x += 14.0;
+    let x = arrow + 10.0;
 
     if entry.kind == EntryKind::Dir {
         let top = (cy - 6.0).round();
@@ -684,6 +683,59 @@ fn draw_tree_entry(
     end - shift - row.x
 }
 
+/// 每行只接向直属父目录。祖先还有后续子项时才延续竖线，末项在图标中线转弯收住。
+fn draw_tree_guides(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (row, clip, cy): (Rect, Rect, f32),
+    mut parent: Option<usize>,
+    mut child_end: usize,
+    closing: bool,
+) {
+    let Some(ws) = &app.editor.workspace else {
+        return;
+    };
+    let motion = app.panels.tree.motion.as_ref().filter(|_| closing);
+    let guide = app.palette.indent_guide;
+    let mut direct = true;
+    while let Some(i) = parent {
+        // 收起中的子树沿用收起前的下标。回到收起的目录时，临时补回它的子项数。
+        let dir = match motion {
+            Some(m) if i > m.parent => m.removed.get(i - m.parent - 1),
+            _ => ws.rows().get(i),
+        };
+        let Some(dir) = dir else { break };
+        let end = motion
+            .filter(|m| i == m.parent)
+            .map_or(dir.end, |m| m.block().1);
+        let x = tree_arrow_x(row, dir.depth, -app.panels.tree.scroll_x).round();
+        if x + TREE_INDENT <= clip.x {
+            break;
+        }
+        // 给子目录的折叠箭头留出半个图标和间隙。
+        let tip = x + TREE_INDENT - 6.0;
+        if child_end < end {
+            frame.rect_clipped(Rect::new(x, row.y, 1.0, row.h), 0.0, guide, clip);
+            if direct {
+                let branch = Rect::new(x + 1.0, cy - 0.5, tip - x - 1.0, 1.0);
+                frame.rect_clipped(branch, 0.0, guide, clip);
+            }
+        } else if direct {
+            let r = 5.0;
+            let x = x + 0.5;
+            let elbow = [
+                Stroke::Line(x, row.y, x, cy - r),
+                Stroke::Arc(x + r, cy - r, r, FRAC_PI_2, std::f32::consts::PI),
+                Stroke::Line(x + r, cy, tip - 0.5, cy),
+            ];
+            frame.stroke(&elbow, 1.0, guide, clip);
+        }
+        direct = false;
+        parent = dir.parent;
+        child_end = dir.end;
+    }
+}
+
 /// Git 状态在文件树、变更视图里用的颜色。
 pub(in crate::view) fn git_color(p: &Palette, change: Change) -> Color {
     match change {
@@ -762,26 +814,27 @@ fn draw_name_input(
     frame.rect_corners(pill, radii, fill, row_clip);
 
     // 缩进和图标按普通行的位置放置，与上下相邻的条目对齐。
-    let indent = row.x + 14.0 + shift;
-    let x = indent + depth as f32 * TREE_INDENT + 14.0;
+    let arrow_x = tree_arrow_x(row, depth, shift);
+    let x = arrow_x + 10.0;
 
-    // 缩进参考线：与普通行相同，每级一条。
-    for level in 0..depth {
-        let guide = (indent + level as f32 * TREE_INDENT + 4.0).round();
-        frame.rect_clipped(
-            Rect::new(guide, row.y, 1.0, row.h),
-            0.0,
-            p.indent_guide,
-            row_clip,
-        );
-    }
+    // 新建行插在父目录之后，尚未占用数据中的下标；重命名沿用原行。
+    let (parent, end) = if entry.rename.is_some() {
+        app.editor
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.rows().get(entry.index))
+            .map_or((None, 0), |e| (e.parent, e.end))
+    } else {
+        (entry.index.checked_sub(1), entry.index)
+    };
+    draw_tree_guides(app, frame, (row, row_clip, cy), parent, end, false);
 
     // 重命名目录时仍然绘制箭头，使该行看起来就是原来的那一行变成了输入框。
     let open = match entry.rename {
         Some((_, expanded)) => {
             if kind == EntryKind::Dir {
                 let angle = if expanded { FRAC_PI_2 } else { 0.0 };
-                let arrow = (x - 14.0 + 4.0, cy);
+                let arrow = (arrow_x, cy);
                 icons::chevron_turned(frame, arrow, 6.0, angle, p.text_muted, row_clip);
             }
             expanded
@@ -833,12 +886,17 @@ pub(in crate::view) const CHAIN_GAP: f32 = 4.0;
 /// 合并显示的目录放不下时代替被折叠的各级的记号。
 pub(in crate::view) const CHAIN_FOLD: &str = "…";
 
+/// 目录箭头的中线，也是子项的引导线位置。
+fn tree_arrow_x(row: Rect, depth: usize, shift: f32) -> f32 {
+    row.x + WORKSPACE_INSET + 4.0 + depth as f32 * TREE_INDENT + shift
+}
+
 /// 返回文件树一行内名称起点的 x 坐标：位于缩进、箭头和图标之后，再加上横向滚动偏移
 /// `shift`（为负值）。
 ///
 /// 目录和文件的图标同宽。
 fn tree_label_x(row: Rect, depth: usize, shift: f32) -> f32 {
-    row.x + 48.0 + depth as f32 * TREE_INDENT + shift
+    tree_arrow_x(row, depth, shift) + 30.0
 }
 
 /// 是否名称末尾 `label_end` 超出了该行圆角底色的右边界。
@@ -1008,7 +1066,7 @@ fn draw_overflow_band(
     let clip = Rect::new(rect.x, tree.y, rect.w, tree.h);
     let radii = [0.0, RADIUS_ROW, RADIUS_ROW, 0.0];
     let selected = ws.is_selected(index);
-    let focused = app.focus == Focus::Tree;
+    let focused = app.focus == Focus::Tree && app.window.focused;
 
     // 底层先垫一层侧栏底色，再叠半透明的当前文件、选中色，使颜色与文件树中的那一段一致。
     frame.rect_corners(rect, radii, p.sidebar_bg, clip);

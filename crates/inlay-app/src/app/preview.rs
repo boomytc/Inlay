@@ -29,8 +29,8 @@ fn line_text(rope: &ropey::Rope, line: usize) -> String {
     text.trim_end_matches(['\n', '\r']).to_owned()
 }
 
-/// 计算三段模式切换在带短标签展开模式下的等宽总宽度（逻辑像素），兼顾中英文标签宽度。
-pub(in crate::app) fn preview_labeled_group_width(font_size: f32) -> f32 {
+/// 计算预览切换在带短标签展开模式下的单段宽度（逻辑像素），兼顾中英文标签宽度。
+pub(in crate::app) fn preview_label_width(font_size: f32) -> f32 {
     let labels = [
         t!("preview-mode-source"),
         t!("preview-mode-split"),
@@ -51,8 +51,7 @@ pub(in crate::app) fn preview_labeled_group_width(font_size: f32) -> f32 {
                 .sum::<f32>()
         })
         .fold(0.0_f32, f32::max);
-    let seg_w = (14.0_f32 + 5.0 + max_text + 14.0).ceil().max(58.0);
-    seg_w * 3.0 + crate::layout::PREVIEW_SEG_GAP * 2.0 + crate::layout::PREVIEW_TRACK_PAD * 2.0
+    (14.0_f32 + 5.0 + max_text + 14.0).ceil().max(58.0)
 }
 
 impl App {

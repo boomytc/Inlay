@@ -60,9 +60,12 @@ struct TabLabel {
     elided: bool,
 }
 
-/// 标签中除文本以外的部分的宽度（逻辑像素）：左内边距 10、文件图标、间隔 7，文本后的间隔 6、
+/// 首个标签的图标与下方路径导航共用内容起点。
+const TAB_ICON_PAD: f32 = WORKSPACE_INSET - TAB_INSET;
+
+/// 标签中除文本以外的部分：左内边距、文件图标、间隔 7，文本后的间隔 6、
 /// 关闭按钮 16、右内边距 6。
-const TAB_CHROME: f32 = 10.0 + icons::FILE_WIDTH + 7.0 + 6.0 + 16.0 + 6.0;
+const TAB_CHROME: f32 = TAB_ICON_PAD + icons::FILE_WIDTH + 7.0 + 6.0 + 16.0 + 6.0;
 
 /// 文件名与上级目录名之间的间距（逻辑像素）。
 const TAB_FOLDER_GAP: f32 = 6.0;
@@ -183,17 +186,19 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
 /// 标签放不下时，新建按钮和最右端「⌄」之间的间距（逻辑像素）。
 const TAB_LIST_GAP: f32 = 2.0;
 
-/// 一个标签最宽多少（逻辑像素）。
-///
-/// 显示完整文件名时是标签栏在标签放不下时露出标签的宽度（右端让出新建按钮和「⌄」）：一个标签
-/// 总能整个看见，文件名比这还长才截短；标签栏比 [`TAB_WIDTH_MAX`] 还窄时按它。不显示完整文件名
-/// 时就是 [`TAB_WIDTH_MAX`]。
+/// 溢出时右侧固定的新建按钮、列表按钮和间隙。
+const TAB_OVERFLOW_TOOLS: f32 = 2.0 * BUTTON + TAB_LIST_GAP + 6.0;
+
+/// 窄栏里优先让整张标签（包括关闭按钮）滚入视口。
 fn tab_width_limit(app: &App) -> f32 {
+    let view = (app.layout.tabs.w - TAB_OVERFLOW_TOOLS)
+        .floor()
+        .max(TAB_WIDTH_MIN);
     if app.config.full_tab_names == Some(false) {
-        return TAB_WIDTH_MAX;
+        view.min(TAB_WIDTH_MAX)
+    } else {
+        view
     }
-    let view = app.layout.tabs.w - TAB_INSET - 2.0 * BUTTON - TAB_LIST_GAP - 6.0;
-    view.floor().max(TAB_WIDTH_MAX)
 }
 
 /// 绘制标签栏：当前标签是实心胶囊，相邻两个未选中标签之间绘制一条竖线；有未保存修改的标签
@@ -242,10 +247,10 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     // 新建按钮位于其左侧。
     let list = overflow.then(|| Rect::new(area.right() - BUTTON, button_y, BUTTON, BUTTON));
     let view = match list {
-        Some(list) => Rect::new(
+        Some(_) => Rect::new(
             area.x,
             area.y,
-            (list.x - TAB_LIST_GAP - BUTTON - 6.0 - area.x).max(0.0),
+            (area.w - TAB_OVERFLOW_TOOLS).max(0.0),
             area.h,
         ),
         None => area,
@@ -271,6 +276,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     };
 
     let tabs = &mut app.tabs;
+    let previous_width = tabs.view.w;
     tabs.view = view;
     tabs.new_tab = new_tab;
     tabs.list = list;
@@ -281,10 +287,18 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     if let Some(active) = app.editor.active {
         let id = app.editor.documents[active].id;
 
-        if tabs.revealed != Some(id) {
+        // 窗口或面板变宽、变窄时，只跟随原本完整可见的标签。用户已滚走时保持其浏览位置。
+        let follow_resize = view.w != previous_width
+            && tabs.drag.is_none()
+            && tabs.widths.get(active).is_some_and(|width| {
+                let x = tabs.widths[..active].iter().sum::<f32>() + active as f32 * TAB_GAP
+                    - tabs.scroll;
+                x >= -0.5 && x + width <= previous_width + 0.5
+            });
+        if tabs.revealed != Some(id) || follow_resize {
             let start = offsets[active];
             let end = start + labels[active].width;
-            let margin = if overflow { TAB_FADE } else { 0.0 };
+            let margin = ((view.w - labels[active].width) / 2.0).clamp(0.0, TAB_FADE);
 
             if start - margin < tabs.scroll {
                 tabs.scroll = start - margin;
@@ -335,7 +349,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
                 let full = Rect::new(tab.x, tab.y, ghost.width, tab.h);
                 draw_tab_fill(frame, p, full, true, false, clip);
             }
-            let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
+            let icon = (tab.x + TAB_ICON_PAD, icon_center_y(app, tab, app.fonts.ui));
             let text_x = if ghost.log {
                 let c = (icon.0 + icons::FILE_WIDTH / 2.0, icon.1);
                 icons::git(frame, c, 1.0, p.accent, clip);
@@ -549,8 +563,8 @@ fn draw_tab_button(
     });
 }
 
-/// 绘制标签栏右端的「源代码 / 分栏 / 预览」三段切换：统一低对比度底槽，当前实际生效的
-/// 模式使用低饱和强调底色与清晰正文色；空间充足时三项等宽同时显示图标与短标签，空间不足时
+/// 绘制标签栏右端的「源代码 / 分栏 / 预览」三段切换：统一低对比度底槽，与侧栏共用选中段
+/// 的底色与正文色；空间充足时三项等宽同时显示图标与短标签，空间不足时
 /// 整组退回纯图标；分栏因空间不足暂切单栏时，在分栏段底边显示细强调线提示偏好已保留。
 fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
     use inlay_editor::PreviewMode::*;
@@ -583,24 +597,17 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
     };
     // 底槽与三段内容一同淡入淡出，避免出现/消失途中出现漂移底色。
     frame.with_opacity(opacity, |frame| {
-        frame.rect_clipped(group, RADIUS_TAB, p.hover, top_clip);
-        let track_outline = Stroke::rounded_rect(group.inset(0.5, 0.5), RADIUS_TAB - 0.5);
-        frame.stroke(
-            track_outline.as_slice(),
-            1.0,
-            p.border.alpha(0.65),
-            top_clip,
-        );
+        let slot = modes
+            .iter()
+            .position(|&mode| mode == current)
+            .map(|i| segments[i]);
+        controls::segment_track(frame, p, group, p.editor_bg, slot, top_clip);
         for (idx, (&mode, button)) in modes.iter().zip(segments).enumerate() {
             let text = label(mode);
             let hovered = present && hover == Hover::Preview(mode);
             let on = current == mode;
             let clip = button.intersect(top_clip);
-            if on {
-                frame.rect_clipped(button, RADIUS_ROW, p.tab_fill, top_clip);
-                let edge = Stroke::rounded_rect(button.inset(0.5, 0.5), RADIUS_ROW - 0.5);
-                frame.stroke(edge.as_slice(), 1.0, p.border, top_clip);
-            } else if hovered {
+            if !on && hovered {
                 frame.rect_clipped(button, RADIUS_ROW, p.hover, top_clip);
             }
             let color = if on || hovered { p.text } else { p.text_muted };
@@ -612,7 +619,10 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
                 let gap = 5.0;
                 let total_w = icon_w + gap + text_w;
                 let start_x = button.x + ((button.w - total_w) / 2.0).max(5.0);
-                let icon_center = (start_x + icon_w / 2.0, button.y + button.h / 2.0);
+                let icon_center = (
+                    start_x + icon_w / 2.0,
+                    text_icon_center_y(app, button, size, text),
+                );
                 match mode {
                     Source => icons::code_scaled(frame, icon_center, k, color, clip),
                     Split => icons::split_scaled(frame, icon_center, k, rows, color, clip),
@@ -669,7 +679,7 @@ fn draw_tab(
     // 不在前台的窗格的当前标签：底色同样一半深，文字淡一些，看得出哪个窗格在前台。
     let behind = active && app.panes.drawing_background;
 
-    // 当前的是一块带细边的底（颜色由主题定：带一点强调色，其余是凸起的一块灰），悬停只铺浅色。
+    // 当前标签用主题提供的实底，悬停只铺浅色。
     if marked || behind {
         frame.rect_clipped(tab, RADIUS_TAB, p.tab_fill.alpha(p.tab_fill.a * 0.5), view);
     } else {
@@ -677,7 +687,7 @@ fn draw_tab(
     }
 
     // 图标按 `tab_icon_name` 取；日志标签绘制 Git 的图标。
-    let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
+    let icon = (tab.x + TAB_ICON_PAD, icon_center_y(app, tab, app.fonts.ui));
     let cx = if doc.panel_ref::<LogView>().is_some() {
         let c = (icon.0 + icons::FILE_WIDTH / 2.0, icon.1);
         // 实色的强调色，与文件标签的彩色图标同样醒目。
@@ -708,15 +718,7 @@ fn draw_tab(
     };
 
     if let Some(folder) = &label.folder {
-        ui_text_small(
-            frame,
-            app,
-            cx + TAB_FOLDER_GAP,
-            tab,
-            folder,
-            p.text_dim,
-            view,
-        );
+        draw_tab_folder(frame, app, cx + TAB_FOLDER_GAP, tab, folder, view);
     }
 
     let close = tab_close(tab);
@@ -739,6 +741,24 @@ fn draw_tab(
         close,
         elided: label.elided,
     }
+}
+
+/// 同名文件靠目录区分。小字号沿用文件名基线，切换列表和标签栏保持一致。
+pub(super) fn draw_tab_folder(
+    frame: &mut Frame<'_>,
+    app: &App,
+    x: f32,
+    row: Rect,
+    folder: &str,
+    clip: Rect,
+) {
+    frame.text(
+        Font::ui(app.fonts.ui_small),
+        (x, ui_baseline(app, row, app.fonts.ui)),
+        folder,
+        app.palette.text_muted,
+        clip,
+    );
 }
 
 /// 标签和标签页切换列表中文件名的颜色：文件有 Git 状态时用该状态的颜色（与文件树相同），否则
@@ -793,6 +813,3 @@ pub(in crate::view) fn draw_tab_close(
     let color = if on { p.text_muted } else { p.text_dim };
     icons::close(frame, center(close), 6.5, color, clip);
 }
-
-#[cfg(test)]
-mod tests {}

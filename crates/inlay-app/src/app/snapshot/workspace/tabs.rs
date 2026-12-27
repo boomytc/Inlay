@@ -21,6 +21,40 @@ fn tab_rect(app: &App, index: usize) -> Rect {
     app.hits.tabs.iter().find(|h| h.index == index).unwrap().tab
 }
 
+/// 缩窗时当前长标签和关闭入口都应可见，手动滚走后不要抢回滚动位置。
+#[test]
+fn narrow_tabs_keep_the_active_close_button_reachable() {
+    let dir = sample_folder("narrow-tabs");
+    let long = dir.join("workspace-configuration-and-layout.txt");
+    std::fs::write(&long, "text").unwrap();
+    let mut app = app_with(&dir, false);
+    for file in ["Cargo.toml", "src/main.rs", "a.txt"] {
+        app.open_path(&dir.join(file));
+    }
+    app.open_path(&long);
+    paint(&mut app);
+    assert!(app.tabs.list.is_none());
+    for width in [760.0, 460.0] {
+        app.frame.renderer = Some(offscreen(&app, (width, 480.0), SCALE));
+        shoot_if_asked(&mut app, &format!("tabs-{width}"));
+        let view = app.tabs.view;
+        let hit = app.hits.tabs.iter().find(|h| h.index == 3).unwrap();
+        assert!(hit.tab.x >= view.x - 0.5 && hit.tab.right() <= view.right() + 0.5);
+        assert_eq!(
+            app.tab_at(hit.close.x + 8.0, hit.close.y + 8.0),
+            Some((3, true))
+        );
+        assert!(view.right() <= app.tabs.new_tab.x);
+        assert!(app.tabs.new_tab.right() <= app.tabs.list.unwrap().x);
+    }
+    assert!(app.tabs.scroll > 0.0);
+    app.tabs.scroll = 0.0;
+    app.frame.renderer = Some(offscreen(&app, (520.0, 480.0), SCALE));
+    paint(&mut app);
+    assert_eq!(app.tabs.scroll, 0.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 「转到第 N 个标签页」按标签栏的顺序切换；没有第 N 个标签页时不切换。
 #[test]
 fn numbered_tab_commands_switch_by_position() {

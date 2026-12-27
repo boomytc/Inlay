@@ -126,12 +126,12 @@ impl App {
         if !shown || l.tree.h <= 0.0 {
             return;
         }
-        let row = (PANEL_FIELD + SIDEBAR_GAP).min(l.tree.h);
+        let row = (SIDEBAR_FIRST + PANEL_FIELD + SIDEBAR_LIST_GAP).min(l.tree.h);
         l.tree_filter = Rect::new(
-            l.tree.x + 8.0,
-            l.tree.y,
-            (l.tree.w - 16.0).max(0.0),
-            PANEL_FIELD,
+            l.tree.x + SIDEBAR_GAP,
+            l.tree.y + SIDEBAR_FIRST,
+            (l.tree.w - 2.0 * SIDEBAR_GAP).max(0.0),
+            PANEL_FIELD.min((row - SIDEBAR_FIRST).max(0.0)),
         );
         l.tree.y += row;
         l.tree.h -= row;
