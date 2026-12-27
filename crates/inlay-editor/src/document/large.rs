@@ -289,7 +289,10 @@ impl LargeText {
         };
         let times = (metadata.modified, metadata.changed);
         let known = || verified.lock().unwrap_or_else(PoisonError::into_inner);
-        if metadata.len == size && metadata.changed.is_some() && *known() == times {
+        // Windows 上等长写入还原修改时间后，ChangeTime 也可能与上次相同。
+        // 保存前后都要核对原始字节，包括转码前的文件。
+        if !cfg!(windows) && metadata.len == size && metadata.changed.is_some() && *known() == times
+        {
             return false;
         }
         // 原地等长写入可还原 mtime。无法确认变更时间时，核对片段引用的旧字节。

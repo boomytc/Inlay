@@ -276,6 +276,13 @@ fn decoded_text_uses_the_digest_before_transcoding() {
     let stamp = file.metadata().unwrap().modified().unwrap();
     inlay_backend::local::write_at(&file, 2, b"X").unwrap();
     file.set_modified(stamp).unwrap();
+    // 稳定复现 Windows 同一时钟刻度内改写后两个时间戳都相同的情况。
+    #[cfg(windows)]
+    {
+        let (source, _, verified) = decoded.local_source().unwrap();
+        let metadata = source.metadata().unwrap();
+        *verified.lock().unwrap() = (metadata.modified, metadata.changed);
+    }
     assert!(decoded.original_changed());
     std::fs::remove_file(path).unwrap();
 }
