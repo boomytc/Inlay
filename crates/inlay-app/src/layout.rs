@@ -289,6 +289,15 @@ pub fn scroll_to_show(scroll: f32, top: f32, bottom: f32, view: f32) -> f32 {
     }
 }
 
+/// 只有多标签溢出时才有列表按钮。测量文件名和布置按钮用同一份留白。
+pub fn tab_tools_width(count: usize) -> f32 {
+    if count > 1 {
+        2.0 * BUTTON + BUTTON_GAP + 6.0
+    } else {
+        BUTTON + TAB_GAP
+    }
+}
+
 /// 侧栏视图与预览模式切换共用的底槽内边距。
 pub const SEGMENT_PAD: f32 = 2.0;
 

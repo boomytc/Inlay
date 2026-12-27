@@ -21,6 +21,61 @@ fn tab_rect(app: &App, index: usize) -> Rect {
     app.hits.tabs.iter().find(|h| h.index == index).unwrap().tab
 }
 
+#[test]
+fn a_single_tab_uses_the_space_before_the_new_button() {
+    let dir = sample_folder("one-tab-width");
+    let path = dir.join("workspace-settings.txt");
+    std::fs::write(&path, "text").unwrap();
+    let mut app = app_with(&path, false);
+    app.panels.sidebar.width = MIN_PANEL_WIDTH;
+    paint(&mut app);
+    let full = tab_rect(&app, 0).w;
+    // 缩小到刚好能放下完整标签和新建按钮，不为未显示的标签列表预留一格。
+    let width = app.layout.window.w - app.layout.tabs.w + full + TAB_GAP + BUTTON;
+    app.frame.renderer = Some(offscreen(&app, (width, 480.0), SCALE));
+    shoot_if_asked(&mut app, "single-tab-fit");
+    assert!(app.tabs.list.is_none());
+    assert_eq!(tab_rect(&app, 0).w, full);
+    assert!(!app.hits.tabs[0].elided);
+    assert!(app.tabs.new_tab.right() <= app.layout.tabs.right());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn preview_tabs_keep_the_close_button_through_compact_widths() {
+    let dir = sample_folder("compact-preview-tabs");
+    let file = dir.join("notes.md");
+    std::fs::write(&file, "# Notes").unwrap();
+    let mut app = app_with(&dir.join("a.txt"), false);
+    app.open_path(&file);
+    paint(&mut app);
+    assert!(app.focus_preview_mode());
+    // 预览切换让位给文件名时，焦点回到编辑器。极窄视口里仍可关闭标签。
+    for width in [520.0, 480.0, 460.0, 444.0, 426.0, 380.0, 360.0, 640.0] {
+        app.frame.renderer = Some(offscreen(&app, (width, 480.0), SCALE));
+        shoot_if_asked(&mut app, &format!("compact-preview-{width}"));
+        if width == 520.0 {
+            assert!(app.layout.preview.w > 0.0);
+            assert_eq!(app.focus, Focus::PreviewMode);
+        } else {
+            assert_eq!(app.focus, Focus::Editor);
+            assert_eq!(app.preview.preview_focus_index, None);
+        }
+        if width >= 426.0 {
+            assert!(app.tabs.view.w >= TAB_WIDTH_MIN);
+        }
+        let hit = app.hits.tabs.iter().find(|h| h.index == 1).unwrap();
+        let close = hit.close;
+        assert_eq!(
+            app.tab_at(close.x + 8.0, close.y + 8.0),
+            Some((1, true)),
+            "width={width}, view={:?}, close={close:?}",
+            app.tabs.view
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// 缩窗时当前长标签和关闭入口都应可见，手动滚走后不要抢回滚动位置。
 #[test]
 fn narrow_tabs_keep_the_active_close_button_reachable() {

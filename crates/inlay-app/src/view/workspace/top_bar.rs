@@ -4,6 +4,7 @@ use super::sidebar::git_color;
 use super::*;
 use crate::app::TabHit;
 use crate::app::terminal::TerminalTab;
+use crate::layout::tab_tools_width;
 use inlay_git::log::LogView;
 
 /// 绘制顶栏：底色与编辑区相同，与下方的代码区之间不绘制分隔线。
@@ -183,15 +184,9 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
         .collect()
 }
 
-/// 标签放不下时，新建按钮和最右端「⌄」之间的间距（逻辑像素）。
-const TAB_LIST_GAP: f32 = 2.0;
-
-/// 溢出时右侧固定的新建按钮、列表按钮和间隙。
-const TAB_OVERFLOW_TOOLS: f32 = 2.0 * BUTTON + TAB_LIST_GAP + 6.0;
-
 /// 窄栏里优先让整张标签（包括关闭按钮）滚入视口。
 fn tab_width_limit(app: &App) -> f32 {
-    let view = (app.layout.tabs.w - TAB_OVERFLOW_TOOLS)
+    let view = (app.layout.tabs.w - tab_tools_width(app.editor.tabs().len()))
         .floor()
         .max(TAB_WIDTH_MIN);
     if app.config.full_tab_names == Some(false) {
@@ -243,17 +238,19 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         .collect();
     let content = offsets[labels.len()];
     let overflow = content + BUTTON > area.w;
-    // 放不下时最右端显示「⌄」，点击后列出全部标签，使滚出可见范围的标签也能直接切换；
+    // 多个标签放不下时最右端显示「⌄」，点击后列出全部标签，使滚出可见范围的标签也能直接切换；
     // 新建按钮位于其左侧。
-    let list = overflow.then(|| Rect::new(area.right() - BUTTON, button_y, BUTTON, BUTTON));
-    let view = match list {
-        Some(_) => Rect::new(
+    let list = (overflow && labels.len() > 1)
+        .then(|| Rect::new(area.right() - BUTTON, button_y, BUTTON, BUTTON).intersect(area));
+    let view = if overflow {
+        Rect::new(
             area.x,
             area.y,
-            (area.w - TAB_OVERFLOW_TOOLS).max(0.0),
+            (area.w - tab_tools_width(labels.len())).max(0.0),
             area.h,
-        ),
-        None => area,
+        )
+    } else {
+        area
     };
     // 新建按钮跟着最后一个标签走：关掉一个标签、右边的还在滑回来时，它和最后一个标签一起滑，
     // 不先跳到终点压在还没滑到的标签上；关掉的是最后一个时，跟着它收窄的右边往回走。
@@ -270,7 +267,8 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         ghosts.fold(last, f32::max).max(0.0)
     };
     let new_tab = if overflow {
-        Rect::new(view.right() + 6.0, button_y, BUTTON, BUTTON)
+        let right = list.map_or(area.right(), |button| button.x - BUTTON_GAP);
+        Rect::new(right - BUTTON, button_y, BUTTON, BUTTON).intersect(area)
     } else {
         Rect::new(area.x + content + trailing, button_y, BUTTON, BUTTON)
     };
@@ -287,23 +285,24 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     if let Some(active) = app.editor.active {
         let id = app.editor.documents[active].id;
 
-        // 窗口或面板变宽、变窄时，只跟随原本完整可见的标签。用户已滚走时保持其浏览位置。
+        // 仅跟随原本完整可见的标签。窄到只能显示右半段时，以关闭按钮所在的右端为准。
         let follow_resize = view.w != previous_width
             && tabs.drag.is_none()
             && tabs.widths.get(active).is_some_and(|width| {
                 let x = tabs.widths[..active].iter().sum::<f32>() + active as f32 * TAB_GAP
                     - tabs.scroll;
-                x >= -0.5 && x + width <= previous_width + 0.5
+                let end = x + width;
+                end >= width.min(previous_width) - 0.5 && end <= previous_width + 0.5
             });
         if tabs.revealed != Some(id) || follow_resize {
             let start = offsets[active];
             let end = start + labels[active].width;
             let margin = ((view.w - labels[active].width) / 2.0).clamp(0.0, TAB_FADE);
 
-            if start - margin < tabs.scroll {
-                tabs.scroll = start - margin;
-            } else if end + margin > tabs.scroll + view.w {
+            if labels[active].width > view.w || end + margin > tabs.scroll + view.w {
                 tabs.scroll = end + margin - view.w;
+            } else if start - margin < tabs.scroll {
+                tabs.scroll = start - margin;
             }
 
             if grow[active] >= 1.0 {
@@ -419,17 +418,19 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         hits.push(draw_tab(app, frame, index, tab, &labels[index], view));
     }
 
-    let fade_h = Rect::new(view.x, top, TAB_FADE, TAB_HEIGHT);
+    // 极窄窗格里，渐隐不能越过视口盖住相邻窗格或右端工具。
+    let fade_width = TAB_FADE.min(view.w / 2.0);
+    let fade_h = Rect::new(view.x, top, fade_width, TAB_HEIGHT);
 
     // 渐隐的强度随离两端的距离在 `TAB_FADE` 内线性变化，滚到两端附近时不突然出现或消失。
     let left = (scroll / TAB_FADE).min(1.0);
-    if left > 0.0 {
+    if left > 0.0 && fade_width > 0.0 {
         frame.with_opacity(left, |frame| fade(frame, fade_h, p.editor_bg, true));
     }
 
     let rest = ((app.tabs.max_scroll() - scroll) / TAB_FADE).min(1.0);
-    if rest > 0.0 {
-        let right = Rect::new(view.right() - TAB_FADE, top, TAB_FADE, TAB_HEIGHT);
+    if rest > 0.0 && fade_width > 0.0 {
+        let right = Rect::new(view.right() - fade_width, top, fade_width, TAB_HEIGHT);
         frame.with_opacity(rest, |frame| fade(frame, right, p.editor_bg, false));
     }
 
@@ -441,7 +442,13 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         app.pointer.hover == Hover::NewTab,
         app.overlays.menu_button == Some(MenuButton::NewTab),
     );
-    icons::plus(frame, center(new_tab), 9.0, p.text_muted, area);
+    icons::plus(
+        frame,
+        center(new_tab),
+        9.0,
+        p.text_muted,
+        new_tab.intersect(area),
+    );
     if let Some(list) = list {
         // 菜单打开时按钮显示为按下状态。
         let open = app.overlays.menu_button == Some(MenuButton::TabList);

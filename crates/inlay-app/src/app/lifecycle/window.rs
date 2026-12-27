@@ -585,6 +585,11 @@ impl App {
             self.layout.search.y += top;
         }
         self.place_editor_parts();
+        // 收窄后不能让已隐藏的模式切换继续接收方向键和回车。
+        if self.focus == Focus::PreviewMode && self.layout.preview.w <= 0.0 {
+            self.preview.preview_focus_index = None;
+            self.focus = Focus::Editor;
+        }
         // 查找条的最终宽度由侧栏、终端、窗格拆分与分栏预览共同决定：统一按最终宽度与替换行
         // 展开进度算出最终高度（支持窄分屏紧凑两行与替换行平滑高度过渡）。
         if self.layout.search.h > 0.0 {
@@ -680,7 +685,10 @@ impl App {
         let l = &mut self.layout;
         l.preview = Rect::default();
         let compact = crate::layout::segment_group_width(count, crate::layout::SEGMENT_W);
-        if share <= 0.0 || l.tabs.w < compact * 2.0 {
+        // 先给当前标签和右端按钮留位。仅能露出关闭按钮时，模式切换让位给文件名。
+        let tab_count = self.editor.tabs().len().max(1);
+        let minimum = TAB_WIDTH_MIN + crate::layout::tab_tools_width(tab_count);
+        if share <= 0.0 || l.tabs.w < minimum + TAB_GAP + compact {
             self.preview.preview_labels = false;
             return;
         }
@@ -688,7 +696,6 @@ impl App {
             count,
             crate::app::preview::preview_label_width(self.fonts.ui_small),
         );
-        let tab_count = self.editor.documents.len().max(1);
         let tabs_min = (tab_count.min(4) as f32 * 116.0).max(160.0) + BUTTON + TAB_GAP * 2.0;
         let show_labels = if self.preview.preview_labels {
             l.tabs.w >= tabs_min + labeled
@@ -727,7 +734,8 @@ impl App {
     /// 按钮不显示或标签栏过窄时返回空矩形。
     fn take_tab_button(&mut self, share: f32) -> Rect {
         let l = &mut self.layout;
-        if share <= 0.0 || l.tabs.w < BUTTON * 4.0 {
+        let minimum = TAB_WIDTH_MIN + crate::layout::tab_tools_width(self.editor.tabs().len());
+        if share <= 0.0 || l.tabs.w < minimum + TAB_GAP + BUTTON {
             return Rect::default();
         }
         let (tabs, w) = (l.tabs, BUTTON * share);
